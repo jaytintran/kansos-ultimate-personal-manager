@@ -23,12 +23,12 @@ export const LISTS_CARD_STYLE_OPTIONS: ListsCardStyleMeta[] = [
   {
     id: "bento",
     label: "Compact Tile",
-    tagline: "Horizontal density for scanning",
+    tagline: "Left content & right square cover",
   },
   {
     id: "quiet",
     label: "Quiet Focus",
-    tagline: "Text-first with zero clutter",
+    tagline: "Airy editorial with quiet controls",
   },
 ];
 
@@ -146,17 +146,13 @@ const StyleMiniature: React.FC<{
   if (styleId === "bento") {
     return (
       <div
-        className="w-full h-11 rounded-md border p-1.5 flex items-center gap-1.5"
+        className="w-full h-11 rounded-md border p-1.5 flex items-center justify-between gap-2"
         style={{
           backgroundColor: "var(--bg-canvas)",
           borderColor: active ? "var(--accent)" : "var(--border-subtle)",
         }}
       >
-        <div
-          className="w-6 h-6 rounded shrink-0"
-          style={{ backgroundColor: mediaFill }}
-        />
-        <div className="flex-1 min-w-0 space-y-1">
+        <div className="flex-1 min-w-0 space-y-1.5">
           <div
             className="h-1.5 w-full rounded-full"
             style={{ backgroundColor: accentLine }}
@@ -166,13 +162,25 @@ const StyleMiniature: React.FC<{
             style={{ backgroundColor: mutedLine }}
           />
         </div>
+        <div
+          className="w-7 h-7 rounded border border-dashed shrink-0 flex items-center justify-center"
+          style={{
+            backgroundColor: mediaFill,
+            borderColor: accentLine,
+          }}
+        >
+          <span
+            className="w-2 h-2 rounded-full opacity-70"
+            style={{ backgroundColor: accentLine }}
+          />
+        </div>
       </div>
     );
   }
 
   return (
     <div
-      className="w-full h-11 rounded-md border p-2 flex flex-col justify-between"
+      className="w-full h-11 rounded-md border p-2.5 flex flex-col justify-between"
       style={{
         backgroundColor: "var(--bg-canvas)",
         borderColor: active ? "var(--accent)" : "var(--border-subtle)",
@@ -180,7 +188,7 @@ const StyleMiniature: React.FC<{
     >
       <div className="flex items-center gap-1.5">
         <span
-          className="w-2 h-2 rounded-full shrink-0"
+          className="w-1.5 h-1.5 rounded-full shrink-0 opacity-65"
           style={{ backgroundColor: accentLine }}
         />
         <span
@@ -189,7 +197,7 @@ const StyleMiniature: React.FC<{
         />
       </div>
       <div
-        className="h-1 w-1/2 rounded-full"
+        className="h-1 w-1/2 rounded-full opacity-75"
         style={{ backgroundColor: mutedLine }}
       />
     </div>

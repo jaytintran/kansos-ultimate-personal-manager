@@ -30,6 +30,7 @@ import {
   Lock,
   MoreHorizontal,
   MoreVertical,
+  Palette,
   PanelRight,
   PauseCircle,
   Pencil,
@@ -204,6 +205,7 @@ interface PersistedListsSingleTabState {
 interface LayoutConfig {
   viewMode: ListsViewMode;
   cardStyle?: ListsCardStyle;
+  colorCardsByStatus?: boolean;
   groupBy: ListsGroupBy;
   thenBy: ListsGroupBy;
   sortBy: ListsSortMode;
@@ -332,6 +334,7 @@ type ListsTableColumnKey = "title" | "status" | "dueDate";
 function loadGlobalPrefs(): LayoutConfig & {
   splitOpen: boolean;
   inspectorEnabled: boolean;
+  truncateTitles: boolean;
   itemVisibility: ListsItemVisibility;
   perListVisibility: Record<string, ListsItemVisibility>;
 } {
@@ -362,6 +365,11 @@ function loadGlobalPrefs(): LayoutConfig & {
         ...parsed,
         viewMode: normalizeListsViewMode(parsed?.viewMode),
         cardStyle: normalizeListsCardStyle(parsed?.cardStyle),
+        colorCardsByStatus: Boolean(parsed?.colorCardsByStatus),
+        truncateTitles:
+          parsed?.truncateTitles !== undefined
+            ? Boolean(parsed.truncateTitles)
+            : true,
         itemVisibility: normalizeVisibilityRecord(parsed?.itemVisibility),
         perListVisibility,
       };
@@ -372,6 +380,8 @@ function loadGlobalPrefs(): LayoutConfig & {
   return {
     viewMode: "grid",
     cardStyle: "editorial",
+    colorCardsByStatus: false,
+    truncateTitles: true,
     groupBy: "status",
     thenBy: "none",
     sortBy: "custom",
@@ -767,6 +777,7 @@ export const ListsView: React.FC<ListsViewProps> = ({
     LayoutConfig & {
       splitOpen: boolean;
       inspectorEnabled: boolean;
+      truncateTitles: boolean;
       itemVisibility: ListsItemVisibility;
       perListVisibility: Record<string, ListsItemVisibility>;
     }
@@ -964,54 +975,6 @@ export const ListsView: React.FC<ListsViewProps> = ({
     }
     return normalizeVisibilityRecord(prefs.itemVisibility);
   }, [activeListIdForVisibility, prefs.perListVisibility, prefs.itemVisibility]);
-
-  const toggleItemVisibility = useCallback(
-    (key: keyof ListsItemVisibility) => {
-      setPrefs((prev) => {
-        if (activeListIdForVisibility) {
-          const current = normalizeVisibilityRecord(
-            prev.perListVisibility?.[activeListIdForVisibility],
-          );
-          return {
-            ...prev,
-            perListVisibility: {
-              ...(prev.perListVisibility || {}),
-              [activeListIdForVisibility]: {
-                ...current,
-                [key]: !current[key],
-              },
-            },
-          };
-        }
-        return {
-          ...prev,
-          itemVisibility: {
-            ...prev.itemVisibility,
-            [key]: !prev.itemVisibility[key],
-          },
-        };
-      });
-    },
-    [activeListIdForVisibility],
-  );
-
-  const resetItemVisibility = useCallback(() => {
-    setPrefs((prev) => {
-      if (activeListIdForVisibility) {
-        return {
-          ...prev,
-          perListVisibility: {
-            ...(prev.perListVisibility || {}),
-            [activeListIdForVisibility]: { ...ALL_SHOWN_ITEM_VISIBILITY },
-          },
-        };
-      }
-      return {
-        ...prev,
-        itemVisibility: { ...ALL_SHOWN_ITEM_VISIBILITY },
-      };
-    });
-  }, [activeListIdForVisibility]);
 
   // Persist local workspace state on device only
   useEffect(() => {
@@ -1263,6 +1226,7 @@ export const ListsView: React.FC<ListsViewProps> = ({
       return {
         viewMode: normalizeListsViewMode(prefs.viewMode),
         cardStyle: normalizeListsCardStyle(prefs.cardStyle),
+        colorCardsByStatus: Boolean(prefs.colorCardsByStatus),
         groupBy: defaultGroup,
         thenBy: isSmartScope || isResourcesScope ? "none" : prefs.thenBy,
         sortBy: prefs.sortBy,
@@ -1271,6 +1235,8 @@ export const ListsView: React.FC<ListsViewProps> = ({
     return {
       viewMode: normalizeListsViewMode(saved.viewMode),
       cardStyle: normalizeListsCardStyle(saved.cardStyle ?? prefs.cardStyle),
+      colorCardsByStatus:
+        saved.colorCardsByStatus ?? Boolean(prefs.colorCardsByStatus),
       groupBy: saved.groupBy || defaultGroup,
       thenBy: saved.thenBy || "none",
       sortBy: saved.sortBy || "custom",
@@ -1324,11 +1290,27 @@ export const ListsView: React.FC<ListsViewProps> = ({
 
   const updateActiveLayout = useCallback(
     (patch: Partial<LayoutConfig>) => {
-      if (patch.cardStyle) {
-        const nextStyle = normalizeListsCardStyle(patch.cardStyle);
-        setPrefs((prev) =>
-          prev.cardStyle === nextStyle ? prev : { ...prev, cardStyle: nextStyle },
-        );
+      if (patch.cardStyle || patch.colorCardsByStatus !== undefined) {
+        setPrefs((prev) => {
+          const nextStyle = patch.cardStyle
+            ? normalizeListsCardStyle(patch.cardStyle)
+            : prev.cardStyle;
+          const nextColor =
+            patch.colorCardsByStatus !== undefined
+              ? Boolean(patch.colorCardsByStatus)
+              : prev.colorCardsByStatus;
+          if (
+            nextStyle === prev.cardStyle &&
+            nextColor === prev.colorCardsByStatus
+          ) {
+            return prev;
+          }
+          return {
+            ...prev,
+            cardStyle: nextStyle,
+            colorCardsByStatus: nextColor,
+          };
+        });
       }
       setLocalState((prev) => {
         const defaultGroup: ListsGroupBy = isSmartScope
@@ -1341,6 +1323,7 @@ export const ListsView: React.FC<ListsViewProps> = ({
         const current = prev.perListLayout[scopeKey] || {
           viewMode: prefs.viewMode,
           cardStyle: normalizeListsCardStyle(prefs.cardStyle),
+          colorCardsByStatus: Boolean(prefs.colorCardsByStatus),
           groupBy: defaultGroup,
           thenBy: isSmartScope || isResourcesScope ? "none" : prefs.thenBy,
           sortBy: prefs.sortBy,
@@ -1356,6 +1339,61 @@ export const ListsView: React.FC<ListsViewProps> = ({
     },
     [scopeKey, isSmartScope, isResourcesScope, hasSublists, prefs],
   );
+
+  const toggleItemVisibility = useCallback(
+    (key: keyof ListsItemVisibility) => {
+      if (key === "dragHandle" && !activeItemVisibility.dragHandle) {
+        updateActiveLayout({ sortBy: "custom" });
+      }
+      setPrefs((prev) => {
+        if (activeListIdForVisibility) {
+          const current = normalizeVisibilityRecord(
+            prev.perListVisibility?.[activeListIdForVisibility],
+          );
+          return {
+            ...prev,
+            perListVisibility: {
+              ...(prev.perListVisibility || {}),
+              [activeListIdForVisibility]: {
+                ...current,
+                [key]: !current[key],
+              },
+            },
+          };
+        }
+        return {
+          ...prev,
+          itemVisibility: {
+            ...prev.itemVisibility,
+            [key]: !prev.itemVisibility[key],
+          },
+        };
+      });
+    },
+    [
+      activeListIdForVisibility,
+      activeItemVisibility.dragHandle,
+      updateActiveLayout,
+    ],
+  );
+
+  const resetItemVisibility = useCallback(() => {
+    setPrefs((prev) => {
+      if (activeListIdForVisibility) {
+        return {
+          ...prev,
+          perListVisibility: {
+            ...(prev.perListVisibility || {}),
+            [activeListIdForVisibility]: { ...ALL_SHOWN_ITEM_VISIBILITY },
+          },
+        };
+      }
+      return {
+        ...prev,
+        itemVisibility: { ...ALL_SHOWN_ITEM_VISIBILITY },
+      };
+    });
+  }, [activeListIdForVisibility]);
 
   // Drag & drop state
   const activeDragItemIdRef = useRef<string | null>(null);
@@ -3416,6 +3454,8 @@ export const ListsView: React.FC<ListsViewProps> = ({
         selectionActive={selectionMode || selectedIds.size > 0}
         visibility={activeItemVisibility}
         cardStyle={activeCardStyle}
+        colorCardsByStatus={Boolean(activeLayout.colorCardsByStatus)}
+        truncateTitles={prefs.truncateTitles}
         snippet={getItemSnippet(item)}
         linkedNotesCount={linkedNotesCountByItemId.get(item.id) || 0}
         resumeLabel={resumeLabel}
@@ -3485,6 +3525,7 @@ export const ListsView: React.FC<ListsViewProps> = ({
         isChecked={isChecked}
         selectionActive={selectionMode || selectedIds.size > 0}
         visibility={activeItemVisibility}
+        truncateTitles={prefs.truncateTitles}
         snippet={getItemSnippet(item)}
         linkedNotesCount={linkedNotesCountByItemId.get(item.id) || 0}
         resumeLabel={resumeLabel}
@@ -5895,37 +5936,77 @@ export const ListsView: React.FC<ListsViewProps> = ({
                           </div>
                         </div>
 
-                        <div
-                          className="pt-2.5 border-t space-y-1.5"
-                          style={{ borderColor: "var(--border-subtle)" }}
-                        >
-                          <div className="flex items-center justify-between gap-2">
-                            <span
-                              className="text-xs font-semibold"
-                              style={{ color: "var(--text-primary)" }}
-                            >
-                              Card Design
-                            </span>
-                            {activeLayout.viewMode !== "grid" && (
+                        {activeLayout.viewMode === "grid" && (
+                          <div
+                            className="pt-2.5 border-t space-y-1.5"
+                            style={{ borderColor: "var(--border-subtle)" }}
+                          >
+                            <div className="flex items-center justify-between gap-2">
                               <span
-                                className="text-[11px]"
-                                style={{ color: "var(--text-muted)" }}
+                                className="text-xs font-semibold"
+                                style={{ color: "var(--text-primary)" }}
                               >
-                                Switches to Grid
+                                Card Design
                               </span>
-                            )}
+                            </div>
+                            <ListsCardStylePicker
+                              value={activeCardStyle}
+                              compact
+                              onChange={(cs) =>
+                                updateActiveLayout({
+                                  cardStyle: cs,
+                                })
+                              }
+                            />
                           </div>
-                          <ListsCardStylePicker
-                            value={activeCardStyle}
-                            compact
-                            onChange={(cs) =>
-                              updateActiveLayout({
-                                cardStyle: cs,
-                                viewMode: "grid",
-                              })
-                            }
-                          />
-                        </div>
+                        )}
+
+                        {!isResourcesScope &&
+                          (activeLayout.viewMode === "grid" ||
+                            activeLayout.viewMode === "board") && (
+                            <div
+                              className="pt-2.5 border-t"
+                              style={{ borderColor: "var(--border-subtle)" }}
+                            >
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  updateActiveLayout({
+                                    colorCardsByStatus:
+                                      !activeLayout.colorCardsByStatus,
+                                  })
+                                }
+                                aria-pressed={Boolean(
+                                  activeLayout.colorCardsByStatus,
+                                )}
+                                className="w-full h-8 px-2.5 rounded-lg border text-xs font-medium flex items-center justify-between gap-2 whitespace-nowrap transition-colors hover:bg-[var(--bg-surface-subtle)] cursor-pointer"
+                                style={{
+                                  backgroundColor:
+                                    activeLayout.colorCardsByStatus
+                                      ? "var(--accent-soft)"
+                                      : "var(--bg-surface)",
+                                  borderColor: activeLayout.colorCardsByStatus
+                                    ? "var(--accent)"
+                                    : "var(--border-subtle)",
+                                  color: activeLayout.colorCardsByStatus
+                                    ? "var(--accent)"
+                                    : "var(--text-secondary)",
+                                }}
+                              >
+                                <span className="inline-flex items-center gap-1.5 min-w-0">
+                                  <Palette className="w-3.5 h-3.5 shrink-0" />
+                                  <span className="truncate">
+                                    Color Cards by Status
+                                  </span>
+                                </span>
+                                <span className="font-mono text-[10px] shrink-0">
+                                  {activeLayout.colorCardsByStatus
+                                    ? "On"
+                                    : "Off"}
+                                </span>
+                              </button>
+                            </div>
+                          )}
 
                         {activeLayout.viewMode === "board" &&
                         currentList &&
@@ -6095,35 +6176,51 @@ export const ListsView: React.FC<ListsViewProps> = ({
                           </select>
                         </div>
 
-                        <button
-                          type="button"
-                          onClick={() =>
-                            updateActiveLayout({
-                              sortBy: isCustomSort ? "newest" : "custom",
-                            })
-                          }
-                          aria-pressed={isCustomSort}
-                          className="w-full h-8 px-2.5 rounded-lg border text-xs font-medium flex items-center justify-between transition-colors cursor-pointer"
-                          style={{
-                            backgroundColor: isCustomSort
-                              ? "var(--accent-soft)"
-                              : "var(--bg-surface)",
-                            borderColor: isCustomSort
-                              ? "var(--accent)"
-                              : "var(--border-subtle)",
-                            color: isCustomSort
-                              ? "var(--accent)"
-                              : "var(--text-secondary)",
-                          }}
-                        >
-                          <span className="inline-flex items-center gap-1.5">
-                            <GripVertical className="w-3.5 h-3.5" />
-                            <span>Drag-to-reorder</span>
+                        <div className="space-y-1">
+                          <span
+                            className="text-[11px] font-medium block"
+                            style={{ color: "var(--text-muted)" }}
+                          >
+                            Item Titles
                           </span>
-                          <span className="font-mono text-[10px]">
-                            {isCustomSort ? "On" : "Off"}
-                          </span>
-                        </button>
+                          <div className="grid grid-cols-2 gap-1">
+                            {(
+                              [
+                                { truncate: true, label: "Truncate" },
+                                { truncate: false, label: "Wrap" },
+                              ] as const
+                            ).map((opt) => {
+                              const active = prefs.truncateTitles === opt.truncate;
+                              return (
+                                <button
+                                  key={opt.label}
+                                  type="button"
+                                  onClick={() =>
+                                    setPrefs((prev) => ({
+                                      ...prev,
+                                      truncateTitles: opt.truncate,
+                                    }))
+                                  }
+                                  aria-pressed={active}
+                                  className="h-7 px-2 rounded-lg border text-[11px] font-medium whitespace-nowrap transition-colors cursor-pointer"
+                                  style={{
+                                    backgroundColor: active
+                                      ? "var(--accent-soft)"
+                                      : "var(--bg-surface)",
+                                    borderColor: active
+                                      ? "var(--accent)"
+                                      : "var(--border-subtle)",
+                                    color: active
+                                      ? "var(--accent)"
+                                      : "var(--text-secondary)",
+                                  }}
+                                >
+                                  {opt.label}
+                                </button>
+                              );
+                            })}
+                          </div>
+                        </div>
 
                         <div
                           className="pt-2.5 border-t space-y-1.5"
@@ -6148,7 +6245,7 @@ export const ListsView: React.FC<ListsViewProps> = ({
                                 className="text-[11px] font-medium hover:underline cursor-pointer"
                                 style={{ color: "var(--accent)" }}
                               >
-                                Show all
+                                Show All
                               </button>
                             )}
                           </div>
@@ -6162,7 +6259,7 @@ export const ListsView: React.FC<ListsViewProps> = ({
                                 },
                                 {
                                   key: "dragHandle" as const,
-                                  label: "Drag handle",
+                                  label: "Drag Handle",
                                 },
                                 !isResourcesScope && {
                                   key: "status" as const,
@@ -6173,16 +6270,16 @@ export const ListsView: React.FC<ListsViewProps> = ({
                                   label: "Subtitle",
                                 },
                                 { key: "cover" as const, label: "Cover" },
-                                { key: "dueDate" as const, label: "Due date" },
+                                { key: "dueDate" as const, label: "Due Date" },
                                 { key: "tags" as const, label: "Tags" },
                                 { key: "link" as const, label: "Links" },
                                 {
                                   key: "resourceBadge" as const,
-                                  label: "Type label",
+                                  label: "Type Label",
                                 },
                                 {
                                   key: "moreActions" as const,
-                                  label: "More actions",
+                                  label: "More Actions",
                                 },
                               ].filter(Boolean) as {
                                 key: keyof ListsItemVisibility;
@@ -6244,7 +6341,7 @@ export const ListsView: React.FC<ListsViewProps> = ({
                                   : "var(--text-secondary)",
                               }}
                             >
-                              <span>Hide card footer</span>
+                              <span>Hide Card Footer</span>
                               <span className="font-mono text-[10px]">
                                 {activeItemVisibility.hideGridFooter
                                   ? "On"
@@ -7273,7 +7370,7 @@ export const ListsView: React.FC<ListsViewProps> = ({
                                             className="text-[11px] font-medium hover:underline cursor-pointer"
                                             style={{ color: "var(--accent)" }}
                                           >
-                                            Show all
+                                            Show All
                                           </button>
                                         )}
                                       </div>
@@ -7306,12 +7403,12 @@ export const ListsView: React.FC<ListsViewProps> = ({
                                             },
                                             {
                                               key: "dueDate",
-                                              label: "Due date",
+                                              label: "Due Date",
                                               icon: Calendar,
                                             },
                                             {
                                               key: "moreActions",
-                                              label: "More actions",
+                                              label: "More Actions",
                                               icon: MoreVertical,
                                             },
                                             {
@@ -7321,7 +7418,7 @@ export const ListsView: React.FC<ListsViewProps> = ({
                                             },
                                             {
                                               key: "dragHandle",
-                                              label: "Drag handle",
+                                              label: "Drag Handle",
                                               icon: GripVertical,
                                             },
                                             {
@@ -7331,7 +7428,7 @@ export const ListsView: React.FC<ListsViewProps> = ({
                                             },
                                             {
                                               key: "resourceBadge",
-                                              label: "Type label",
+                                              label: "Type Label",
                                               icon: Tag,
                                             },
                                             {
@@ -8428,6 +8525,8 @@ export const ListsView: React.FC<ListsViewProps> = ({
         hasSublists={effectiveHasSublists && includeNested}
         viewMode={activeLayout.viewMode}
         cardStyle={activeCardStyle}
+        colorCardsByStatus={Boolean(activeLayout.colorCardsByStatus)}
+        truncateTitles={prefs.truncateTitles}
         groupBy={effectiveGroupBy}
         thenBy={effectiveThenBy}
         sortBy={activeLayout.sortBy}
@@ -8441,8 +8540,14 @@ export const ListsView: React.FC<ListsViewProps> = ({
         }))}
         visibility={activeItemVisibility}
         onChangeViewMode={(vm) => updateActiveLayout({ viewMode: vm })}
-        onChangeCardStyle={(cs) =>
-          updateActiveLayout({ cardStyle: cs, viewMode: "grid" })
+        onChangeCardStyle={(cs) => updateActiveLayout({ cardStyle: cs })}
+        onToggleColorCardsByStatus={() =>
+          updateActiveLayout({
+            colorCardsByStatus: !activeLayout.colorCardsByStatus,
+          })
+        }
+        onChangeTruncateTitles={(truncate) =>
+          setPrefs((prev) => ({ ...prev, truncateTitles: truncate }))
         }
         onChangeGroupBy={(gb) => updateActiveLayout({ groupBy: gb })}
         onChangeThenBy={(tb) => updateActiveLayout({ thenBy: tb })}

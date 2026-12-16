@@ -10,7 +10,12 @@ import {
   Play,
   Square,
 } from "lucide-react";
-import type { BookNoteLink, ListCollection, ListItem } from "../../types";
+import type {
+  BookNoteLink,
+  ListCollection,
+  ListItem,
+  ListItemStatus,
+} from "../../types";
 import { isReferenceList } from "../../lib/listSpaceUtils";
 import { formatCompactDayHeading } from "../../utils/date";
 import {
@@ -74,6 +79,54 @@ export interface ItemCardStatusMeta {
   chipLabel: string;
   color: string;
   icon: React.ComponentType<{ className?: string; style?: React.CSSProperties }>;
+}
+
+export function getStatusCardTint(
+  status: ListItemStatus,
+  isResourceItem: boolean,
+): { backgroundColor: string; borderColor: string } | null {
+  if (isResourceItem || status === "inbox") {
+    return null;
+  }
+  switch (status) {
+    case "processing":
+      return {
+        backgroundColor:
+          "color-mix(in srgb, var(--accent) 18%, var(--bg-surface))",
+        borderColor:
+          "color-mix(in srgb, var(--accent) 36%, var(--border-subtle))",
+      };
+    case "done":
+      return {
+        backgroundColor:
+          "color-mix(in srgb, var(--success) 18%, var(--bg-surface))",
+        borderColor:
+          "color-mix(in srgb, var(--success) 34%, var(--border-subtle))",
+      };
+    case "evergreen":
+      return {
+        backgroundColor:
+          "color-mix(in srgb, var(--evergreen) 18%, var(--bg-surface))",
+        borderColor:
+          "color-mix(in srgb, var(--evergreen) 34%, var(--border-subtle))",
+      };
+    case "maybe-later":
+      return {
+        backgroundColor:
+          "color-mix(in srgb, var(--warning) 16%, var(--bg-surface))",
+        borderColor:
+          "color-mix(in srgb, var(--warning) 32%, var(--border-subtle))",
+      };
+    case "dropped":
+      return {
+        backgroundColor:
+          "color-mix(in srgb, var(--danger) 17%, var(--bg-surface))",
+        borderColor:
+          "color-mix(in srgb, var(--danger) 34%, var(--border-subtle))",
+      };
+    default:
+      return null;
+  }
 }
 
 export interface ListsItemVisibility {
@@ -192,6 +245,8 @@ export interface CommonItemHandlersProps {
   selectionActive: boolean;
   visibility?: ListsItemVisibility;
   cardStyle?: ListsCardStyle;
+  colorCardsByStatus?: boolean;
+  truncateTitles?: boolean;
   snippet?: string | null;
   linkedNotesCount?: number;
   resumeLabel: string | null;
@@ -225,6 +280,7 @@ export const TableListRow: React.FC<CommonItemHandlersProps> = ({
   isSearchHighlighted = false,
   isChecked,
   visibility = DEFAULT_LISTS_ITEM_VISIBILITY,
+  truncateTitles = true,
   statusMeta,
   renderStatusButton,
   dragHandle,
@@ -347,7 +403,11 @@ export const TableListRow: React.FC<CommonItemHandlersProps> = ({
       )}
 
       {/* Col 1: Drag + Checkbox + Status icon + Item Title (+ optional Subtitle) */}
-      <div className="flex items-center gap-2 min-w-0 flex-1">
+      <div
+        className={`flex ${
+          truncateTitles ? "items-center" : "items-start"
+        } gap-2 min-w-0 flex-1`}
+      >
         {visibility.dragHandle ? dragHandle : null}
         {visibility.checkbox && (
           <button
@@ -374,25 +434,35 @@ export const TableListRow: React.FC<CommonItemHandlersProps> = ({
           </button>
         )}
         {visibility.status && !isResourceItem && renderStatusButton()}
-        <span
-          title={item.title}
-          className={`text-[13px] font-medium truncate ${
-            isDone ? "line-through" : ""
+        <div
+          className={`min-w-0 flex-1 ${
+            truncateTitles
+              ? "flex items-center gap-2"
+              : "flex flex-wrap items-baseline gap-x-2 gap-y-0.5 py-0.5"
           }`}
-          style={{
-            color: isSelectedForEdit ? "var(--accent)" : "var(--text-primary)",
-          }}
         >
-          {item.title}
-        </span>
-        {visibility.subtitle && item.subtitle && (
           <span
-            className="hidden xl:inline text-xs truncate max-w-[200px]"
-            style={{ color: "var(--text-muted)" }}
+            title={item.title}
+            className={`text-[13px] font-medium leading-snug ${
+              truncateTitles
+                ? "truncate min-w-0"
+                : "whitespace-normal break-words"
+            } ${isDone ? "line-through" : ""}`}
+            style={{
+              color: isSelectedForEdit ? "var(--accent)" : "var(--text-primary)",
+            }}
           >
-            · {item.subtitle}
+            {item.title}
           </span>
-        )}
+          {visibility.subtitle && item.subtitle && (
+            <span
+              className="hidden xl:inline text-xs truncate max-w-[200px] shrink-0"
+              style={{ color: "var(--text-muted)" }}
+            >
+              · {item.subtitle}
+            </span>
+          )}
+        </div>
       </div>
 
       {/* Col 2: Status / Type Label (Desktop) */}
@@ -515,6 +585,8 @@ export const GridListCard: React.FC<CommonItemHandlersProps> = ({
   selectionActive,
   visibility = DEFAULT_LISTS_ITEM_VISIBILITY,
   cardStyle = "editorial",
+  colorCardsByStatus = false,
+  truncateTitles = true,
   snippet,
   linkedNotesCount = 0,
   resumeLabel,
@@ -581,17 +653,30 @@ export const GridListCard: React.FC<CommonItemHandlersProps> = ({
     (visibility.subtitle && item.subtitle?.trim()) ||
     (snippet?.trim() ? snippet.trim() : "");
 
+  const statusTint = colorCardsByStatus
+    ? getStatusCardTint(item.status, isResourceItem)
+    : null;
+
   const cardSurfaceStyle: React.CSSProperties = {
     backgroundColor: isChecked
       ? "var(--accent-soft)"
-      : isSelectedForEdit
-        ? "var(--bg-surface-subtle)"
-        : "var(--bg-surface)",
+      : statusTint
+        ? statusTint.backgroundColor
+        : isSelectedForEdit
+          ? "var(--bg-surface-subtle)"
+          : "var(--bg-surface)",
     borderColor:
       isSearchHighlighted || isDropTarget || isChecked || isSelectedForEdit
         ? "var(--accent)"
-        : "var(--border-subtle)",
+        : statusTint
+          ? statusTint.borderColor
+          : "var(--border-subtle)",
   };
+  const doneOpacityCls = isDone
+    ? colorCardsByStatus
+      ? "opacity-85"
+      : "opacity-65"
+    : "";
   const highlightRingCls = isSearchHighlighted
     ? "ring-2 ring-[var(--accent)]"
     : "";
@@ -892,7 +977,7 @@ export const GridListCard: React.FC<CommonItemHandlersProps> = ({
   };
 
   /* ------------------------------------------------------------------
-   * VARIANT 1: BENTO — Compact Horizontal Tile (High-density scanning)
+   * VARIANT 1: BENTO — Compact Horizontal Tile (Left text + Right square cover)
    * ------------------------------------------------------------------ */
   if (cardStyle === "bento") {
     const thumbSrc =
@@ -903,107 +988,167 @@ export const GridListCard: React.FC<CommonItemHandlersProps> = ({
             failedSrc !== ytCourseInfo.thumbnailUrl
           ? ytCourseInfo.thumbnailUrl
           : null;
+    const hasRightCover = Boolean(visibility.cover && thumbSrc);
+    const hasMetaOrResource = hasFooterMeta || showResourceLabel;
+
     return (
       <div
         {...commonCardEvents}
         style={cardSurfaceStyle}
-        className={`group relative rounded-xl border p-3 cursor-pointer transition-all duration-150 hover:border-[var(--border-strong)] flex flex-col justify-between gap-2.5 ${
+        className={`group relative rounded-xl border p-3 cursor-pointer transition-all duration-150 hover:border-[var(--border-strong)] flex items-stretch justify-between gap-3 ${
           isCustomSort ? "cursor-grab active:cursor-grabbing" : ""
-        } ${isDragging ? "opacity-45 scale-[0.98]" : isDone ? "opacity-65" : ""} ${
+        } ${isDragging ? "opacity-45 scale-[0.98]" : doneOpacityCls} ${
           isDropTarget ? "ring-1 ring-[var(--accent)]/60" : ""
         } ${highlightRingCls}`}
       >
         {renderDropBar()}
-        <div className="flex items-start gap-2.5 min-w-0">
-          {visibility.cover && thumbSrc ? (
-            <button
-              type="button"
-              onClick={(e) => {
-                if (ytCourseInfo) {
-                  e.stopPropagation();
-                  onPlayYouTube();
-                }
-              }}
-              className="relative w-12 h-12 rounded-lg overflow-hidden border shrink-0 bg-[var(--bg-surface-subtle)]"
-              style={{ borderColor: "var(--border-subtle)" }}
-            >
-              <img
-                src={thumbSrc}
-                alt={item.title}
-                referrerPolicy="no-referrer"
-                loading="lazy"
-                onError={() => setFailedSrc(thumbSrc)}
-                className="w-full h-full object-cover"
-              />
-              {ytCourseInfo && (
-                <span className="absolute inset-0 bg-black/35 flex items-center justify-center">
-                  <Play className="w-3.5 h-3.5 text-white fill-white" />
-                </span>
-              )}
-            </button>
-          ) : (
-            <div className="flex items-center gap-0.5 pt-0.5 shrink-0">
-              {visibility.dragHandle ? dragHandle : null}
-              {visibility.status && !isResourceItem && renderStatusButton()}
-            </div>
-          )}
 
-          <div className="flex-1 min-w-0">
-            <div className="flex items-start justify-between gap-1.5">
+        {/* Left-Aligned Content Column */}
+        <div className="flex-1 min-w-0 flex flex-col justify-between gap-1.5">
+          <div className="space-y-0.5 min-w-0">
+            <div
+              className={`flex ${
+                truncateTitles ? "items-center" : "items-start"
+              } justify-between gap-1.5 min-w-0`}
+            >
               <div
-                title={item.title}
-                className={`text-[13.5px] font-semibold leading-snug line-clamp-2 ${
-                  isDone ? "line-through" : ""
-                }`}
-                style={{
-                  color: isSelectedForEdit
-                    ? "var(--accent)"
-                    : "var(--text-primary)",
-                }}
+                className={`flex ${
+                  truncateTitles ? "items-center" : "items-start"
+                } gap-1.5 min-w-0 flex-1`}
               >
-                {item.title}
+                {visibility.dragHandle ? dragHandle : null}
+                <h3
+                  title={item.title}
+                  className={`text-[13.5px] font-semibold leading-snug min-w-0 flex-1 ${
+                    truncateTitles
+                      ? "truncate"
+                      : "whitespace-normal break-words"
+                  } ${isDone ? "line-through" : ""}`}
+                  style={{
+                    color: isSelectedForEdit
+                      ? "var(--accent)"
+                      : "var(--text-primary)",
+                  }}
+                >
+                  {item.title}
+                </h3>
               </div>
               {renderHoverControls(false)}
             </div>
+
             {secondaryBody && (
               <p
-                className="text-xs line-clamp-1 mt-0.5"
+                className="text-xs line-clamp-1"
                 style={{ color: "var(--text-muted)" }}
               >
                 {secondaryBody}
               </p>
             )}
           </div>
-        </div>
 
-        {(hasFooterMeta || (visibility.cover && thumbSrc)) && (
-          <div className="flex items-center justify-between gap-2">
-            {visibility.cover && thumbSrc && visibility.status && !isResourceItem && (
-              <div className="flex items-center gap-1 shrink-0">
-                {visibility.dragHandle ? dragHandle : null}
-                {renderStatusButton()}
-              </div>
-            )}
-            <div className="flex-1 min-w-0">
+          {hasMetaOrResource && (
+            <div className="space-y-0.5 min-w-0">
+              {showResourceLabel && (
+                <div
+                  className="text-[11px] font-medium truncate"
+                  style={{ color: "var(--text-secondary)" }}
+                >
+                  {item.resourceType!.trim()}
+                </div>
+              )}
               {renderCleanMetadataFooter(false)}
             </div>
-          </div>
-        )}
+          )}
+        </div>
+
+        {/* Far-Right Square Cover (with dashed placeholder + hover status overlay) */}
+        <div
+          onClick={(e) => {
+            if (hasRightCover && ytCourseInfo) {
+              e.stopPropagation();
+              onPlayYouTube();
+            }
+          }}
+          className={`relative w-14 h-14 sm:w-[62px] sm:h-[62px] rounded-lg shrink-0 overflow-hidden flex items-center justify-center self-center ${
+            hasRightCover
+              ? "border"
+              : "border border-dashed"
+          } ${hasRightCover && ytCourseInfo ? "cursor-pointer" : ""}`}
+          style={{
+            backgroundColor: hasRightCover
+              ? "var(--bg-surface-subtle)"
+              : "color-mix(in srgb, var(--bg-surface-subtle) 65%, transparent)",
+            borderColor: hasRightCover
+              ? "var(--border-subtle)"
+              : "var(--border-strong)",
+          }}
+        >
+          {hasRightCover && thumbSrc ? (
+            <>
+              <img
+                src={thumbSrc}
+                alt={item.title}
+                referrerPolicy="no-referrer"
+                loading="lazy"
+                onError={() => setFailedSrc(thumbSrc)}
+                className={`w-full h-full object-cover ${
+                  isDone ? "opacity-65 grayscale-[35%]" : ""
+                }`}
+              />
+              {ytCourseInfo && (
+                <span className="pointer-events-none absolute bottom-1 right-1 w-4 h-4 rounded-full bg-black/60 flex items-center justify-center">
+                  <Play className="w-2.5 h-2.5 text-white fill-white" />
+                </span>
+              )}
+            </>
+          ) : (
+            <span
+              aria-hidden="true"
+              className={`flex items-center justify-center transition-opacity duration-150 ${
+                !isResourceItem && visibility.status
+                  ? "opacity-40 sm:opacity-35 sm:group-hover:opacity-0"
+                  : "opacity-35"
+              }`}
+              style={{ color: "var(--text-muted)" }}
+            >
+              {ytCourseInfo ? (
+                <Play className="w-4 h-4" />
+              ) : showExternalLink ? (
+                <Globe className="w-4 h-4" />
+              ) : (
+                <FileText className="w-4 h-4" />
+              )}
+            </span>
+          )}
+
+          {!isResourceItem && visibility.status && (
+            <div
+              className="pointer-events-none absolute inset-0 flex items-center justify-center opacity-100 sm:opacity-0 sm:group-hover:opacity-100 focus-within:opacity-100 transition-opacity duration-150 backdrop-blur-[1.5px]"
+              style={{
+                backgroundColor: hasRightCover
+                  ? "color-mix(in srgb, var(--bg-elevated) 78%, transparent)"
+                  : "color-mix(in srgb, var(--bg-elevated) 65%, transparent)",
+              }}
+            >
+              <div className="pointer-events-auto">{renderStatusButton()}</div>
+            </div>
+          )}
+        </div>
       </div>
     );
   }
 
   /* ------------------------------------------------------------------
-   * VARIANT 2: QUIET — Minimal Text-First Card
+   * VARIANT 2: QUIET — Airy Editorial Card (Generous padding & quiet controls)
    * ------------------------------------------------------------------ */
   if (cardStyle === "quiet") {
     return (
       <div
         {...commonCardEvents}
         style={cardSurfaceStyle}
-        className={`group relative rounded-xl border p-4 cursor-pointer transition-all duration-150 hover:border-[var(--border-strong)] flex flex-col justify-between gap-3 ${
+        className={`group relative rounded-xl border p-5 cursor-pointer transition-all duration-150 hover:border-[var(--border-strong)] flex flex-col justify-between gap-3.5 ${
           isCustomSort ? "cursor-grab active:cursor-grabbing" : ""
-        } ${isDragging ? "opacity-45 scale-[0.98]" : isDone ? "opacity-65" : ""} ${
+        } ${isDragging ? "opacity-45 scale-[0.98]" : doneOpacityCls} ${
           isDropTarget ? "ring-1 ring-[var(--accent)]/60" : ""
         } ${highlightRingCls}`}
       >
@@ -1011,29 +1156,49 @@ export const GridListCard: React.FC<CommonItemHandlersProps> = ({
         <div className="space-y-2">
           <div className="flex items-start justify-between gap-2">
             <div className="flex items-start gap-2 min-w-0 flex-1">
-              {visibility.dragHandle ? dragHandle : null}
-              {visibility.status && !isResourceItem && renderStatusButton()}
-              <h3
-                title={item.title}
-                className={`text-[15px] font-semibold leading-snug line-clamp-2 pt-0.5 ${
-                  isDone ? "line-through" : ""
-                }`}
-                style={{
-                  color: isSelectedForEdit
-                    ? "var(--accent)"
-                    : "var(--text-primary)",
-                  textWrap: "balance",
-                }}
-              >
-                {item.title}
-              </h3>
+              {visibility.dragHandle ? (
+                <div className="opacity-100 sm:opacity-0 sm:group-hover:opacity-100 focus-within:opacity-100 transition-opacity shrink-0">
+                  {dragHandle}
+                </div>
+              ) : null}
+              {visibility.status && !isResourceItem && (
+                <div className="opacity-65 group-hover:opacity-100 focus-within:opacity-100 transition-opacity shrink-0">
+                  {renderStatusButton()}
+                </div>
+              )}
+              <div className="min-w-0 flex-1 space-y-0.5">
+                {showResourceLabel && (
+                  <div
+                    className="text-[11px] font-medium truncate opacity-70 group-hover:opacity-100 transition-opacity"
+                    style={{ color: "var(--text-muted)" }}
+                  >
+                    {item.resourceType!.trim()}
+                  </div>
+                )}
+                <h3
+                  title={item.title}
+                  className={`text-[15.5px] font-semibold leading-snug tracking-[-0.01em] pt-0.5 ${
+                    truncateTitles
+                      ? "truncate"
+                      : "whitespace-normal break-words"
+                  } ${isDone ? "line-through" : ""}`}
+                  style={{
+                    color: isSelectedForEdit
+                      ? "var(--accent)"
+                      : "var(--text-primary)",
+                    textWrap: truncateTitles ? undefined : "balance",
+                  }}
+                >
+                  {item.title}
+                </h3>
+              </div>
             </div>
             {renderHoverControls(false)}
           </div>
 
           {secondaryBody && (
             <p
-              className="text-xs leading-relaxed line-clamp-2 pl-0.5"
+              className="text-[12.5px] leading-relaxed line-clamp-3 pl-0.5"
               style={{ color: "var(--text-secondary)" }}
             >
               {secondaryBody}
@@ -1041,7 +1206,11 @@ export const GridListCard: React.FC<CommonItemHandlersProps> = ({
           )}
         </div>
 
-        {renderCleanMetadataFooter(false)}
+        {hasFooterMeta && (
+          <div className="opacity-70 group-hover:opacity-100 focus-within:opacity-100 transition-opacity">
+            {renderCleanMetadataFooter(false)}
+          </div>
+        )}
       </div>
     );
   }
@@ -1056,7 +1225,7 @@ export const GridListCard: React.FC<CommonItemHandlersProps> = ({
         style={cardSurfaceStyle}
         className={`group relative rounded-xl border overflow-hidden cursor-pointer transition-all duration-150 hover:border-[var(--border-strong)] flex flex-col ${
           isCustomSort ? "cursor-grab active:cursor-grabbing" : ""
-        } ${isDragging ? "opacity-45 scale-[0.98]" : isDone ? "opacity-65" : ""} ${
+        } ${isDragging ? "opacity-45 scale-[0.98]" : doneOpacityCls} ${
           isDropTarget ? "ring-1 ring-[var(--accent)]/60" : ""
         } ${highlightRingCls}`}
       >
@@ -1098,14 +1267,16 @@ export const GridListCard: React.FC<CommonItemHandlersProps> = ({
                 {visibility.status && !isResourceItem && renderStatusButton()}
                 <h3
                   title={item.title}
-                  className={`text-sm font-semibold leading-snug line-clamp-2 pt-0.5 ${
-                    isDone ? "line-through" : ""
-                  }`}
+                  className={`text-sm font-semibold leading-snug pt-0.5 min-w-0 flex-1 ${
+                    truncateTitles
+                      ? "truncate"
+                      : "whitespace-normal break-words"
+                  } ${isDone ? "line-through" : ""}`}
                   style={{
                     color: isSelectedForEdit
                       ? "var(--accent)"
                       : "var(--text-primary)",
-                    textWrap: "balance",
+                    textWrap: truncateTitles ? undefined : "balance",
                   }}
                 >
                   {item.title}
@@ -1153,7 +1324,7 @@ export const GridListCard: React.FC<CommonItemHandlersProps> = ({
       style={cardSurfaceStyle}
       className={`group relative rounded-xl border overflow-hidden cursor-pointer transition-all duration-150 hover:border-[var(--border-strong)] flex flex-col ${
         isCustomSort ? "cursor-grab active:cursor-grabbing" : ""
-      } ${isDragging ? "opacity-45 scale-[0.98]" : isDone ? "opacity-65" : ""} ${
+      } ${isDragging ? "opacity-45 scale-[0.98]" : doneOpacityCls} ${
         isDropTarget ? "ring-1 ring-[var(--accent)]/60" : ""
       } ${highlightRingCls}`}
     >
@@ -1179,17 +1350,19 @@ export const GridListCard: React.FC<CommonItemHandlersProps> = ({
           </div>
 
           {/* Primary Title + Subtitle / Snippet */}
-          <div className="space-y-1">
+          <div className="space-y-1 min-w-0">
             <h3
               title={item.title}
-              className={`text-[15px] font-semibold leading-snug line-clamp-2 ${
-                isDone ? "line-through" : ""
-              }`}
+              className={`text-[15px] font-semibold leading-snug ${
+                truncateTitles
+                  ? "truncate"
+                  : "whitespace-normal break-words"
+              } ${isDone ? "line-through" : ""}`}
               style={{
                 color: isSelectedForEdit
                   ? "var(--accent)"
                   : "var(--text-primary)",
-                textWrap: "balance",
+                textWrap: truncateTitles ? undefined : "balance",
               }}
             >
               {item.title}
@@ -1224,6 +1397,8 @@ export const KanbanListCard: React.FC<CommonItemHandlersProps> = ({
   isChecked,
   selectionActive,
   visibility = DEFAULT_LISTS_ITEM_VISIBILITY,
+  colorCardsByStatus = false,
+  truncateTitles = true,
   resumeLabel,
   bookLink,
   linkedBookTitle,
@@ -1273,6 +1448,10 @@ export const KanbanListCard: React.FC<CommonItemHandlersProps> = ({
   });
   const typedKanbanDragBindings = dragBindings as React.HTMLAttributes<HTMLDivElement>;
 
+  const kanbanStatusTint = colorCardsByStatus
+    ? getStatusCardTint(item.status, isResourceItem)
+    : null;
+
   return (
     <div
       {...typedKanbanDragBindings}
@@ -1315,17 +1494,29 @@ export const KanbanListCard: React.FC<CommonItemHandlersProps> = ({
       style={{
         backgroundColor: isChecked
           ? "var(--accent-soft)"
-          : isSelectedForEdit
-            ? "var(--bg-surface-subtle)"
-            : "var(--bg-surface)",
+          : kanbanStatusTint
+            ? kanbanStatusTint.backgroundColor
+            : isSelectedForEdit
+              ? "var(--bg-surface-subtle)"
+              : "var(--bg-surface)",
         borderColor:
           isSearchHighlighted || isDropTarget || isChecked || isSelectedForEdit
             ? "var(--accent)"
-            : "var(--border-subtle)",
+            : kanbanStatusTint
+              ? kanbanStatusTint.borderColor
+              : "var(--border-subtle)",
       }}
       className={`group relative rounded-xl border p-3 cursor-pointer transition-all duration-150 hover:border-[var(--border-strong)] flex flex-col gap-2 ${
         isCustomSort ? "cursor-grab active:cursor-grabbing" : ""
-      } ${isDragging ? "opacity-45 scale-[0.98]" : isDone ? "opacity-60" : ""} ${
+      } ${
+        isDragging
+          ? "opacity-45 scale-[0.98]"
+          : isDone
+            ? colorCardsByStatus
+              ? "opacity-85"
+              : "opacity-60"
+            : ""
+      } ${
         isSearchHighlighted ? "ring-2 ring-[var(--accent)]" : ""
       }`}
     >
@@ -1349,9 +1540,11 @@ export const KanbanListCard: React.FC<CommonItemHandlersProps> = ({
           <div className="min-w-0 flex-1 pt-[2px]">
             <div
               title={item.title}
-              className={`text-sm font-semibold leading-snug line-clamp-2 ${
-                isDone ? "line-through" : ""
-              }`}
+              className={`text-sm font-semibold leading-snug ${
+                truncateTitles
+                  ? "truncate"
+                  : "whitespace-normal break-words"
+              } ${isDone ? "line-through" : ""}`}
               style={{
                 color: isSelectedForEdit
                   ? "var(--accent)"

@@ -6,6 +6,7 @@ import {
   Eye,
   EyeOff,
   FileText,
+  Palette,
   Search,
   SlidersHorizontal,
   X,
@@ -495,7 +496,11 @@ interface MobileListsFilterSheetProps {
   statusOptions: { id: ListItemStatus; label: string; count: number }[];
   visibility: ListsItemVisibility;
   cardStyle?: ListsCardStyle;
+  colorCardsByStatus?: boolean;
+  truncateTitles?: boolean;
   onChangeCardStyle?: (cs: ListsCardStyle) => void;
+  onToggleColorCardsByStatus?: () => void;
+  onChangeTruncateTitles?: (truncate: boolean) => void;
   onChangeViewMode: (vm: ListsViewMode) => void;
   onChangeGroupBy: (gb: ListsGroupBy) => void;
   onChangeThenBy: (tb: ListsGroupBy) => void;
@@ -523,7 +528,11 @@ export const MobileListsFilterSheet: React.FC<MobileListsFilterSheetProps> = ({
   statusOptions,
   visibility,
   cardStyle = "editorial",
+  colorCardsByStatus = false,
+  truncateTitles = true,
   onChangeCardStyle,
+  onToggleColorCardsByStatus,
+  onChangeTruncateTitles,
   onChangeViewMode,
   onChangeGroupBy,
   onChangeThenBy,
@@ -635,8 +644,8 @@ export const MobileListsFilterSheet: React.FC<MobileListsFilterSheetProps> = ({
           </div>
         </div>
 
-        {/* Card Design Picker */}
-        {onChangeCardStyle && (
+        {/* Card Design Picker (Grid mode only) */}
+        {viewMode === "grid" && onChangeCardStyle && (
           <div className="space-y-1.5">
             <div className="flex items-center justify-between gap-2">
               <span
@@ -645,27 +654,47 @@ export const MobileListsFilterSheet: React.FC<MobileListsFilterSheetProps> = ({
               >
                 Card Design
               </span>
-              {viewMode !== "grid" && (
-                <button
-                  type="button"
-                  onClick={() => onChangeViewMode("grid")}
-                  className="text-[11px] font-medium hover:underline cursor-pointer"
-                  style={{ color: "var(--accent)" }}
-                >
-                  Switch to Grid
-                </button>
-              )}
             </div>
             <ListsCardStylePicker
               value={cardStyle}
               onChange={(next) => {
                 onChangeCardStyle(next);
-                if (viewMode !== "grid") onChangeViewMode("grid");
               }}
               compact
             />
           </div>
         )}
+
+        {/* Color Cards by Status (Grid & Kanban, non-Reference lists) */}
+        {!hideStatusControls &&
+          (viewMode === "grid" || viewMode === "board") &&
+          onToggleColorCardsByStatus && (
+            <button
+              type="button"
+              onClick={onToggleColorCardsByStatus}
+              aria-pressed={colorCardsByStatus}
+              className="w-full h-9 px-3 rounded-xl border text-xs font-medium flex items-center justify-between gap-2 whitespace-nowrap transition-colors cursor-pointer"
+              style={{
+                backgroundColor: colorCardsByStatus
+                  ? "var(--accent-soft)"
+                  : "var(--bg-surface)",
+                borderColor: colorCardsByStatus
+                  ? "var(--accent)"
+                  : "var(--border-subtle)",
+                color: colorCardsByStatus
+                  ? "var(--accent)"
+                  : "var(--text-secondary)",
+              }}
+            >
+              <span className="inline-flex items-center gap-2 min-w-0">
+                <Palette className="w-3.5 h-3.5 shrink-0" />
+                <span className="truncate">Color Cards by Status</span>
+              </span>
+              <span className="font-mono text-[10px] uppercase shrink-0">
+                {colorCardsByStatus ? "On" : "Off"}
+              </span>
+            </button>
+          )}
 
         {/* Status filter (when viewing a non-Resources specific list) */}
         {!isSmartScope && !hideStatusControls && (
@@ -822,6 +851,48 @@ export const MobileListsFilterSheet: React.FC<MobileListsFilterSheetProps> = ({
           </select>
         </div>
 
+        {/* Item Titles: Truncate vs Wrap */}
+        {onChangeTruncateTitles && (
+          <div className="space-y-1.5">
+            <div
+              className="text-[11px] font-semibold uppercase tracking-wider"
+              style={{ color: "var(--text-muted)" }}
+            >
+              Item Titles
+            </div>
+            <div className="grid grid-cols-2 gap-1.5">
+              {(
+                [
+                  { truncate: true, label: "Truncate" },
+                  { truncate: false, label: "Wrap" },
+                ] as const
+              ).map((opt) => {
+                const active = truncateTitles === opt.truncate;
+                return (
+                  <button
+                    key={opt.label}
+                    type="button"
+                    onClick={() => onChangeTruncateTitles(opt.truncate)}
+                    aria-pressed={active}
+                    className="h-9 rounded-xl border text-xs font-medium whitespace-nowrap cursor-pointer transition-colors"
+                    style={{
+                      backgroundColor: active
+                        ? "var(--accent-soft)"
+                        : "var(--bg-surface)",
+                      borderColor: active
+                        ? "var(--accent)"
+                        : "var(--border-subtle)",
+                      color: active ? "var(--accent)" : "var(--text-secondary)",
+                    }}
+                  >
+                    {opt.label}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        )}
+
         {/* Tags */}
         {uniqueTags.length > 0 && (
           <div className="space-y-1.5">
@@ -902,7 +973,7 @@ export const MobileListsFilterSheet: React.FC<MobileListsFilterSheetProps> = ({
                 className="text-[11px] font-medium hover:underline cursor-pointer"
                 style={{ color: "var(--accent)" }}
               >
-                Show all
+                Show All
               </button>
             )}
           </div>
@@ -910,17 +981,17 @@ export const MobileListsFilterSheet: React.FC<MobileListsFilterSheetProps> = ({
           <div className="grid grid-cols-2 gap-1.5">
             {(
               [
-                { key: "checkbox", label: "Checkbox" },
-                { key: "dragHandle", label: "Drag handle" },
-                { key: "status", label: "Status" },
-                { key: "subtitle", label: "Subtitle" },
-                { key: "cover", label: "Cover" },
-                { key: "dueDate", label: "Due date" },
-                { key: "tags", label: "Tags" },
-                { key: "link", label: "Links" },
-                { key: "resourceBadge", label: "Type label" },
-                { key: "moreActions", label: "More actions" },
-              ] as { key: keyof ListsItemVisibility; label: string }[]
+                !hideStatusControls && { key: "checkbox" as const, label: "Checkbox" },
+                { key: "dragHandle" as const, label: "Drag Handle" },
+                !hideStatusControls && { key: "status" as const, label: "Status" },
+                { key: "subtitle" as const, label: "Subtitle" },
+                { key: "cover" as const, label: "Cover" },
+                { key: "dueDate" as const, label: "Due Date" },
+                { key: "tags" as const, label: "Tags" },
+                { key: "link" as const, label: "Links" },
+                { key: "resourceBadge" as const, label: "Type Label" },
+                { key: "moreActions" as const, label: "More Actions" },
+              ].filter(Boolean) as { key: keyof ListsItemVisibility; label: string }[]
             ).map(({ key, label }) => {
               const shown = visibility[key];
               return (
@@ -971,7 +1042,7 @@ export const MobileListsFilterSheet: React.FC<MobileListsFilterSheetProps> = ({
                   : "var(--text-secondary)",
               }}
             >
-              <span>Hide card footer</span>
+              <span>Hide Card Footer</span>
               <span className="font-mono text-[10px] uppercase">
                 {visibility.hideGridFooter ? "On" : "Off"}
               </span>
