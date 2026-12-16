@@ -253,6 +253,7 @@ export const FinanceSubscriptionsTab: React.FC<
             return (
               <div
                 key={sub.id}
+                data-search-target-id={sub.id}
                 className={`p-4 rounded-2xl border space-y-3 transition-opacity ${
                   sub.active ? "" : "opacity-60"
                 }`}

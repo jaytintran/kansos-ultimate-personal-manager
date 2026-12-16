@@ -1988,15 +1988,51 @@ export const NotesView: React.FC<NotesViewProps> = ({
     if (!noteJumpRequest) return;
     if (lastConsumedNoteJumpNonceRef.current === noteJumpRequest.nonce) return;
     lastConsumedNoteJumpNonceRef.current = noteJumpRequest.nonce;
-    if (!anyNoteById.has(noteJumpRequest.noteId)) {
+
+    if (noteJumpRequest.scope) {
+      handleSelectScope(noteJumpRequest.scope, {
+        newTab: noteJumpRequest.newTab,
+        activate: true,
+      });
+      return;
+    }
+
+    const targetNoteId = noteJumpRequest.noteId;
+    if (!targetNoteId || !anyNoteById.has(targetNoteId)) {
       pushToast("Linked note no longer exists", "neutral");
       return;
     }
-    handleOpenNoteById(noteJumpRequest.noteId, {
-      newTab: tabsRef.current.length === 0 ? false : true,
+
+    const hasSearchHighlight = Boolean(
+      noteJumpRequest.searchHighlight?.query.trim(),
+    );
+    if (hasSearchHighlight && noteJumpRequest.searchHighlight) {
+      const nextNonce = searchHighlightNonceRef.current++;
+      setSearchHighlightRequest({
+        noteId: targetNoteId,
+        query: noteJumpRequest.searchHighlight.query,
+        targetMatchIndex: noteJumpRequest.searchHighlight.targetMatchIndex,
+        targetSnippetText: noteJumpRequest.searchHighlight.targetSnippetText,
+        targetSnippetOrdinal:
+          noteJumpRequest.searchHighlight.targetSnippetOrdinal,
+        nonce: nextNonce,
+      });
+    } else {
+      setSearchHighlightRequest(null);
+    }
+
+    handleOpenNoteById(targetNoteId, {
+      newTab: noteJumpRequest.newTab ?? tabsRef.current.length > 0,
       activate: true,
+      preserveSearchHighlight: hasSearchHighlight,
     });
-  }, [noteJumpRequest, anyNoteById, pushToast, handleOpenNoteById]);
+  }, [
+    noteJumpRequest,
+    anyNoteById,
+    pushToast,
+    handleOpenNoteById,
+    handleSelectScope,
+  ]);
 
   const handleCloseTab = useCallback((tabId: string) => {
     const closingTab = tabsRef.current.find((t) => t.id === tabId);

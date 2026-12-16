@@ -41,6 +41,7 @@ import {
   DOMAIN_JUMP_EVENT,
   type DomainJumpPayload,
 } from "../lib/crossViewBacklinks";
+import { focusAndPulseSearchTarget } from "../lib/searchDomHighlight";
 import { formatCompactDayHeading, getTodayKey } from "../utils/date";
 import { BACK_PRIORITY, useBackHandler } from "../utils/androidBackNav";
 import { stripHtmlToText } from "../utils/noteMarkdown";
@@ -179,11 +180,40 @@ export const FinanceView: React.FC = () => {
   useEffect(() => {
     const applyJump = (payload: DomainJumpPayload | null) => {
       if (!payload || payload.viewId !== "finance") return;
+      if (payload.sourceKind === "finance_account") {
+        setPrefs((prev) =>
+          prev.subTab === "accounts" ? prev : { ...prev, subTab: "accounts" },
+        );
+        focusAndPulseSearchTarget(payload.sourceId);
+        return;
+      }
+      if (payload.sourceKind === "finance_subscription") {
+        setPrefs((prev) =>
+          prev.subTab === "subscriptions"
+            ? prev
+            : { ...prev, subTab: "subscriptions" },
+        );
+        focusAndPulseSearchTarget(payload.sourceId);
+        return;
+      }
       const targetTx = transactions.find((t) => t.id === payload.sourceId);
       if (!targetTx) return;
-      setPrefs((prev) =>
-        prev.subTab === "ledger" ? prev : { ...prev, subTab: "ledger" },
-      );
+      setPrefs((prev) => ({
+        ...prev,
+        subTab: "ledger",
+        periodMode: "all",
+      }));
+      if (targetTx.currency !== activeCurrency) {
+        updateFinanceSettings({ activeCurrency: targetTx.currency });
+      }
+      setSearchQuery("");
+      setTypeFilter("all");
+      setAccountFilter("all");
+      setCategoryFilter("all");
+      if (payload.highlightOnly) {
+        focusAndPulseSearchTarget(targetTx.id);
+        return;
+      }
       setEditingTx(targetTx);
       setQuickPrefill(null);
       setDrawerOpen(true);
@@ -198,7 +228,7 @@ export const FinanceView: React.FC = () => {
     };
     window.addEventListener(DOMAIN_JUMP_EVENT, onJump);
     return () => window.removeEventListener(DOMAIN_JUMP_EVENT, onJump);
-  }, [transactions]);
+  }, [transactions, activeCurrency, updateFinanceSettings]);
 
   // Auto-log due recurring subscriptions once on mount
   const autoLogCheckedRef = useRef(false);
@@ -1002,6 +1032,7 @@ export const FinanceView: React.FC = () => {
                         return (
                           <button
                             key={tx.id}
+                            data-search-target-id={tx.id}
                             type="button"
                             onClick={() => handleOpenEditDrawer(tx)}
                             className="w-full px-4 py-3 flex items-center justify-between gap-3 text-left transition-colors hover:bg-[var(--bg-surface-hover)] cursor-pointer"

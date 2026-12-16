@@ -114,13 +114,42 @@ export interface ListItemNoteLink {
   itemRemoved?: boolean;
 }
 
+export type NoteJumpScopePayload =
+  | { kind: "all" }
+  | { kind: "notebooks" }
+  | { kind: "timeline" }
+  | { kind: "book_notes" }
+  | { kind: "list_notes" }
+  | { kind: "unfiled" }
+  | { kind: "archive" }
+  | { kind: "notebook"; notebookId: string }
+  | { kind: "space"; spaceId: string };
+
+export interface NoteSearchHighlightPayload {
+  query: string;
+  targetMatchIndex: number;
+  targetSnippetText?: string;
+  targetSnippetOrdinal?: number;
+}
+
 export interface NoteJumpRequest {
-  noteId: string;
+  noteId?: string;
+  scope?: NoteJumpScopePayload;
+  newTab?: boolean;
+  searchHighlight?: NoteSearchHighlightPayload;
   nonce: number;
 }
 
+export type ListJumpScopePayload =
+  | { kind: "smart"; status: ListItemStatus }
+  | { kind: "list"; listId: string }
+  | { kind: "space"; spaceId: string };
+
 export interface ListItemJumpRequest {
-  listItemId: string;
+  listItemId?: string;
+  scope?: ListJumpScopePayload;
+  revealInList?: boolean;
+  newTab?: boolean;
   nonce: number;
 }
 

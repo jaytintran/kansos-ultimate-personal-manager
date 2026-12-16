@@ -630,6 +630,7 @@ export const FocusCompletedSection: React.FC<FocusCompletedSectionProps> = ({
                         return (
                           <div
                             key={entry.id}
+                            data-search-target-id={entry.id}
                             onPointerDown={(e) =>
                               rowLongPress.onPointerDown(entry, e)
                             }

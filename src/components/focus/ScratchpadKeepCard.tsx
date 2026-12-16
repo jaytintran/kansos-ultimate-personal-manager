@@ -196,6 +196,7 @@ export const ScratchpadKeepCard: React.FC<ScratchpadKeepCardProps> = ({
   return (
     <div
       ref={cardRef}
+      data-search-target-id={card.id}
       role="button"
       tabIndex={0}
       aria-label={

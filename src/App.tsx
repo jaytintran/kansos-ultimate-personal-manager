@@ -30,6 +30,7 @@ import {
   Play,
   RefreshCw,
   RotateCw,
+  Search,
   Settings,
   SkipBack,
   SkipForward,
@@ -41,6 +42,7 @@ import {
   X,
 } from "lucide-react";
 import { DetailSheet } from "./components/DetailSheet";
+import { GlobalSearchModal } from "./components/GlobalSearchModal";
 import { KansoLogo } from "./components/KansoLogo";
 import { OfflineIndicator } from "./components/OfflineIndicator";
 import { useOnlineStatus } from "./hooks/useOnlineStatus";
@@ -71,6 +73,7 @@ import {
   emitDomainJump,
   type CrossViewBacklink,
 } from "./lib/crossViewBacklinks";
+import type { GlobalSearchAction } from "./lib/globalSearchIndex";
 import {
   AiVaultJumpRequest,
   BookJumpRequest,
@@ -406,6 +409,7 @@ const KansoShell: React.FC = () => {
   } | null>(null);
 
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [globalSearchOpen, setGlobalSearchOpen] = useState(false);
   const [moreSheetOpen, setMoreSheetOpen] = useState(false);
   const [libraryZenMode, setLibraryZenMode] = useState(false);
   const [settingsInitialTab, setSettingsInitialTab] =
@@ -593,6 +597,23 @@ const KansoShell: React.FC = () => {
 
   useEffect(() => {
     ensureAndroidBackListener();
+  }, []);
+
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (
+        (e.metaKey || e.ctrlKey) &&
+        !e.shiftKey &&
+        !e.altKey &&
+        e.key.toLowerCase() === "f"
+      ) {
+        e.preventDefault();
+        setMoreSheetOpen(false);
+        setGlobalSearchOpen((prev) => !prev);
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
   }, []);
 
   useBackHandler(Boolean(contextMenu), BACK_PRIORITY.POPOVER, () => {
@@ -783,7 +804,7 @@ const KansoShell: React.FC = () => {
   );
 
   const handleJumpToAiChat = useCallback(
-    (chatId: string) => {
+    (chatId: string, turnId?: string) => {
       const target = (workspace.aiChats ?? []).find((c) => c.id === chatId);
       if (!target) {
         pushToast("This AI chat is no longer in AI Vault", "error");
@@ -791,14 +812,80 @@ const KansoShell: React.FC = () => {
       }
       setDetailTarget(null);
       setMoreSheetOpen(false);
-      setActiveView("ai-vault");
+      navigateToView("ai-vault");
       aiVaultJumpNonceRef.current += 1;
       setAiVaultJumpRequest({
         chatId: target.id,
+        turnId,
         nonce: aiVaultJumpNonceRef.current,
       });
     },
-    [workspace.aiChats, pushToast],
+    [workspace.aiChats, pushToast, navigateToView],
+  );
+
+  const handleExecuteGlobalSearchAction = useCallback(
+    (
+      action: GlobalSearchAction,
+      options?: {
+        newTab?: boolean;
+        noteSearchHighlight?: NoteJumpRequest["searchHighlight"];
+      },
+    ) => {
+      if (action.kind === "view") {
+        setDetailTarget(null);
+        setMoreSheetOpen(false);
+        navigateToView(action.viewId);
+        return;
+      }
+      if (action.kind === "note_item") {
+        setDetailTarget(null);
+        setMoreSheetOpen(false);
+        navigateToView("notes");
+        noteJumpNonceRef.current += 1;
+        setNoteJumpRequest({
+          ...action.payload,
+          newTab: options?.newTab ?? action.payload.newTab,
+          searchHighlight:
+            options?.noteSearchHighlight ?? action.payload.searchHighlight,
+          nonce: noteJumpNonceRef.current,
+        });
+        return;
+      }
+      if (action.kind === "list_item") {
+        setDetailTarget(null);
+        setMoreSheetOpen(false);
+        navigateToView("lists");
+        listItemJumpNonceRef.current += 1;
+        setListItemJumpRequest({
+          ...action.payload,
+          newTab: options?.newTab ?? action.payload.newTab,
+          nonce: listItemJumpNonceRef.current,
+        });
+        return;
+      }
+      if (action.kind === "book") {
+        setDetailTarget(null);
+        setMoreSheetOpen(false);
+        navigateToView("library");
+        bookJumpNonceRef.current += 1;
+        setBookJumpRequest({
+          ...action.payload,
+          nonce: bookJumpNonceRef.current,
+        });
+        return;
+      }
+      if (action.kind === "ai_chat") {
+        handleJumpToAiChat(action.payload.chatId, action.payload.turnId);
+        return;
+      }
+      if (action.kind === "domain") {
+        setDetailTarget(null);
+        setMoreSheetOpen(false);
+        emitDomainJump(action.payload);
+        navigateToView(action.payload.viewId);
+      }
+    },
+    [navigateToView, handleJumpToAiChat],
   );
 
   const handleOpenDetail = useCallback(
@@ -1311,6 +1398,71 @@ const KansoShell: React.FC = () => {
               </div>
             </div>
           )}
+
+          <div className={desktopSidebarCollapsed ? "flex justify-center pb-2.5 shrink-0" : "pb-3 shrink-0"}>
+            {desktopSidebarCollapsed ? (
+              <button
+                type="button"
+                onClick={() => setGlobalSearchOpen(true)}
+                onMouseEnter={(e) =>
+                  showRailTooltip(e, "Global Search", "Ctrl/Cmd + F")
+                }
+                onFocus={(e) =>
+                  showRailTooltip(e, "Global Search", "Ctrl/Cmd + F")
+                }
+                onMouseLeave={hideRailTooltip}
+                onBlur={hideRailTooltip}
+                className="w-10 h-9 flex items-center justify-center rounded-xl border transition-colors hover:bg-[var(--bg-surface-subtle)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--accent)] cursor-pointer"
+                style={{
+                  backgroundColor: globalSearchOpen
+                    ? "var(--accent-soft)"
+                    : "var(--bg-surface-subtle)",
+                  borderColor: globalSearchOpen
+                    ? "var(--accent)"
+                    : "var(--border-subtle)",
+                  color: globalSearchOpen
+                    ? "var(--accent)"
+                    : "var(--text-secondary)",
+                }}
+                aria-label="Open Global Search"
+              >
+                <Search className="w-4 h-4" />
+              </button>
+            ) : (
+              <button
+                type="button"
+                onClick={() => setGlobalSearchOpen(true)}
+                className="w-full h-9 px-2.5 rounded-xl border flex items-center justify-between gap-2 text-xs transition-colors hover:bg-[var(--bg-surface-hover)] cursor-pointer"
+                style={{
+                  backgroundColor: globalSearchOpen
+                    ? "var(--accent-soft)"
+                    : "var(--bg-surface-subtle)",
+                  borderColor: globalSearchOpen
+                    ? "var(--accent)"
+                    : "var(--border-subtle)",
+                  color: globalSearchOpen
+                    ? "var(--accent)"
+                    : "var(--text-secondary)",
+                }}
+                aria-label="Open Global Search"
+              >
+                <span className="flex items-center gap-2 min-w-0">
+                  <Search className="w-3.5 h-3.5 shrink-0" />
+                  <span className="truncate font-medium">Search...</span>
+                </span>
+                <kbd
+                  className="text-[10px] font-mono tabular-nums px-1.5 py-0.5 rounded border shrink-0"
+                  style={{
+                    backgroundColor: "var(--bg-surface)",
+                    borderColor: "var(--border-subtle)",
+                    color: "var(--text-muted)",
+                  }}
+                >
+                  ⌘F
+                </kbd>
+              </button>
+            )}
+          </div>
 
           <nav
             onScroll={desktopSidebarCollapsed ? hideRailTooltip : undefined}
@@ -3122,7 +3274,7 @@ const KansoShell: React.FC = () => {
       {/* Mobile Bottom Thumb-Zone Navigation */}
       {(() => {
         const isIconOnlyMobileNav =
-          navConfig.mobilePrimaryVisible.length + 1 >= 7;
+          navConfig.mobilePrimaryVisible.length + 2 >= 7;
         const iconSizeClass = isIconOnlyMobileNav
           ? "w-5 h-5"
           : "w-[18px] h-[18px]";
@@ -3150,7 +3302,7 @@ const KansoShell: React.FC = () => {
             <div
               className="h-15 grid items-center px-1 px-safe"
               style={{
-                gridTemplateColumns: `repeat(${navConfig.mobilePrimaryVisible.length + 1}, minmax(0, 1fr))`,
+                gridTemplateColumns: `repeat(${navConfig.mobilePrimaryVisible.length + 2}, minmax(0, 1fr))`,
               }}
             >
               {navConfig.mobilePrimaryVisible.map((id) => {
@@ -3186,6 +3338,33 @@ const KansoShell: React.FC = () => {
                   </button>
                 );
               })}
+
+              <button
+                type="button"
+                onClick={() => {
+                  setMoreSheetOpen(false);
+                  setGlobalSearchOpen(true);
+                }}
+                aria-label="Global Search"
+                title="Search"
+                className="flex flex-col items-center justify-center h-full min-w-0 gap-1 py-1 transition-colors cursor-pointer"
+                style={{
+                  color: globalSearchOpen
+                    ? "var(--accent)"
+                    : "var(--text-muted)",
+                }}
+              >
+                <Search className={`${iconSizeClass} shrink-0`} />
+                {!isIconOnlyMobileNav && (
+                  <span
+                    className={`text-[9.5px] sm:text-[10px] leading-tight tracking-[-0.01em] truncate max-w-full px-0.5 ${
+                      globalSearchOpen ? "font-semibold" : "font-medium"
+                    }`}
+                  >
+                    Search
+                  </span>
+                )}
+              </button>
 
               <button
                 type="button"
@@ -4414,6 +4593,15 @@ const KansoShell: React.FC = () => {
             )}
         </div>
       )}
+
+      {/* Global Master Search Modal / Mobile Bottom Sheet */}
+      <GlobalSearchModal
+        open={globalSearchOpen}
+        onClose={() => setGlobalSearchOpen(false)}
+        workspace={workspace}
+        hiddenViewsSet={navConfig.hiddenSet}
+        onExecuteAction={handleExecuteGlobalSearchAction}
+      />
 
       {/* Themes, Settings & Cloud Sync Modal */}
       <SettingsSyncModal

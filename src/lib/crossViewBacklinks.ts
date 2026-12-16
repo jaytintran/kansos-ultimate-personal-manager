@@ -16,12 +16,30 @@ export type CrossViewSourceKind =
   | "achievement"
   | "list_item"
   | "contact"
+  | "contact_circle"
   | "book"
+  | "bookmark"
   | "highlight"
+  | "library_folder"
   | "finance"
+  | "finance_account"
+  | "finance_subscription"
   | "stream"
+  | "stream_folder"
+  | "stream_preset"
   | "audio"
-  | "language";
+  | "audio_playlist"
+  | "audio_mix_preset"
+  | "language"
+  | "language_deck"
+  | "language_profile"
+  | "habit"
+  | "scratchpad"
+  | "focus_tab"
+  | "ai_chat"
+  | "ai_folder"
+  | "dossier_bio"
+  | "dossier_resume";
 
 export interface CrossViewBacklink {
   id: string;
@@ -49,6 +67,12 @@ export interface DomainJumpPayload {
   bookId?: string;
   unitIndex?: number;
   languageId?: string;
+  subView?: string;
+  tabId?: string | null;
+  folderId?: string | null;
+  dateKey?: string;
+  highlightOnly?: boolean;
+  resumeVariant?: "v1" | "v2";
 }
 
 let pendingDomainJump: DomainJumpPayload | null = null;

@@ -51,6 +51,12 @@ import {
   getTodayKey,
 } from "../utils/date";
 import { parseNlpInput } from "../utils/nlp";
+import {
+  consumePendingDomainJump,
+  DOMAIN_JUMP_EVENT,
+  type DomainJumpPayload,
+} from "../lib/crossViewBacklinks";
+import { focusAndPulseSearchTarget } from "../lib/searchDomHighlight";
 import type { AudioPlaybackSummary } from "./AudioView";
 import type { StreamerPlaybackSummary } from "./StreamerView";
 
@@ -241,6 +247,45 @@ export const FocusView: React.FC<FocusViewProps> = ({
       setActiveTab("today");
     }
   }, [activeTab, activeCustomTabs]);
+
+  // Deep-link jump from Global Search (highlight in place without opening modal)
+  useEffect(() => {
+    const applyJump = (payload: DomainJumpPayload | null) => {
+      if (!payload || payload.viewId !== "focus") return;
+      if (payload.sourceKind === "scratchpad") {
+        setActiveTab("scratchpad");
+        focusAndPulseSearchTarget(payload.sourceId);
+        return;
+      }
+      if (payload.sourceKind === "focus_tab") {
+        const targetTabId = payload.tabId || payload.sourceId;
+        if (activeCustomTabs.some((t) => t.id === targetTabId)) {
+          setActiveTab(targetTabId);
+        }
+        return;
+      }
+      if (
+        payload.tabId &&
+        activeCustomTabs.some((t) => t.id === payload.tabId)
+      ) {
+        setActiveTab(payload.tabId);
+      } else {
+        setActiveTab("today");
+        setMobileSection("all");
+      }
+      focusAndPulseSearchTarget(payload.sourceId);
+    };
+    applyJump(consumePendingDomainJump("focus"));
+    const onJump = (e: Event) => {
+      const detail = (e as CustomEvent<DomainJumpPayload>).detail;
+      if (detail?.viewId === "focus") {
+        consumePendingDomainJump("focus");
+        applyJump(detail);
+      }
+    };
+    window.addEventListener(DOMAIN_JUMP_EVENT, onJump);
+    return () => window.removeEventListener(DOMAIN_JUMP_EVENT, onJump);
+  }, [activeCustomTabs]);
 
   const activeEntries = useMemo(() => workspace.entries, [workspace.entries]);
 
@@ -1086,6 +1131,7 @@ export const FocusView: React.FC<FocusViewProps> = ({
                             return (
                               <div
                                 key={entry.id}
+                                data-search-target-id={entry.id}
                                 ref={(el) => {
                                   if (el) xRowRefs.current.set(entry.id, el);
                                   else xRowRefs.current.delete(entry.id);

@@ -52,6 +52,12 @@ import {
 } from "../utils/date";
 import { BACK_PRIORITY, useBackHandler } from "../utils/androidBackNav";
 import { VIEW_PREFERENCE_SYNC_EVENT } from "../utils/viewPreferences";
+import {
+  consumePendingDomainJump,
+  DOMAIN_JUMP_EVENT,
+  type DomainJumpPayload,
+} from "../lib/crossViewBacklinks";
+import { focusAndPulseSearchTarget } from "../lib/searchDomHighlight";
 
 type EventCatFilter = "all" | "official" | "personal";
 type EventTimeframeFilter = "all" | "upcoming" | "today" | "past";
@@ -202,6 +208,31 @@ export const EventsView: React.FC<EventsViewProps> = ({
 
   useEffect(() => {
     return subscribeEventComposerPrefs(setComposerPrefs);
+  }, []);
+
+  useEffect(() => {
+    const applyJump = (payload: DomainJumpPayload | null) => {
+      if (!payload || payload.viewId !== "events") return;
+      setSearch("");
+      setFilters((prev) => ({
+        ...prev,
+        category: "all",
+        timeframe: "all",
+        status: "all",
+        viewMode: prev.viewMode === "calendar" ? "grid" : prev.viewMode,
+      }));
+      focusAndPulseSearchTarget(payload.sourceId);
+    };
+    applyJump(consumePendingDomainJump("events"));
+    const onJump = (e: Event) => {
+      const detail = (e as CustomEvent<DomainJumpPayload>).detail;
+      if (detail?.viewId === "events") {
+        consumePendingDomainJump("events");
+        applyJump(detail);
+      }
+    };
+    window.addEventListener(DOMAIN_JUMP_EVENT, onJump);
+    return () => window.removeEventListener(DOMAIN_JUMP_EVENT, onJump);
   }, []);
 
   const activeLists = useMemo(
@@ -991,6 +1022,7 @@ export const EventsView: React.FC<EventsViewProps> = ({
               return (
                 <article
                   key={ev.id}
+                  data-search-target-id={ev.id}
                   onClick={() => handleOpenEventClick(ev)}
                   onDoubleClick={() =>
                     onOpenDetail({ mode: "event", id: ev.id })
@@ -1209,6 +1241,7 @@ export const EventsView: React.FC<EventsViewProps> = ({
               return (
                 <div
                   key={ev.id}
+                  data-search-target-id={ev.id}
                   onClick={() => handleOpenEventClick(ev)}
                   onDoubleClick={() =>
                     onOpenDetail({ mode: "event", id: ev.id })

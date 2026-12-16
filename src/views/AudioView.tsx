@@ -240,22 +240,6 @@ export const AudioView = React.forwardRef<AudioControllerHandle, AudioViewProps>
       null,
     );
     const [editingTrackId, setEditingTrackId] = useState<string | null>(null);
-
-    useEffect(() => {
-      const applyJump = (payload: DomainJumpPayload | null) => {
-        if (!payload || payload.viewId !== "audio") return;
-        const target = tracks.find((t) => t.id === payload.sourceId);
-        if (target) {
-          setInspectedTrackId(target.id);
-          setInspectorOpen(true);
-          setEditingTrackId(target.id);
-        }
-      };
-      applyJump(consumePendingDomainJump("audio"));
-      const onJump = () => applyJump(consumePendingDomainJump("audio"));
-      window.addEventListener(DOMAIN_JUMP_EVENT, onJump);
-      return () => window.removeEventListener(DOMAIN_JUMP_EVENT, onJump);
-    }, [tracks]);
     const [tracksPendingDelete, setTracksPendingDelete] = useState<
       AudioTrackRecord[]
     >([]);
@@ -420,6 +404,32 @@ export const AudioView = React.forwardRef<AudioControllerHandle, AudioViewProps>
       }),
       [mixer],
     );
+
+    useEffect(() => {
+      const applyJump = (payload: DomainJumpPayload | null) => {
+        if (!payload || payload.viewId !== "audio") return;
+        if (payload.sourceKind === "audio_playlist") {
+          setActiveFilter({ kind: "playlist", id: payload.sourceId });
+          setSelectedIds(new Set());
+          return;
+        }
+        if (payload.sourceKind === "audio_mix_preset") {
+          loadAudioMixPreset(payload.sourceId);
+          mixer.ensurePlaying({ scope: "mixer" });
+          return;
+        }
+        const target = tracks.find((t) => t.id === payload.sourceId);
+        if (target) {
+          setInspectedTrackId(target.id);
+          setInspectorOpen(true);
+          setEditingTrackId(target.id);
+        }
+      };
+      applyJump(consumePendingDomainJump("audio"));
+      const onJump = () => applyJump(consumePendingDomainJump("audio"));
+      window.addEventListener(DOMAIN_JUMP_EVENT, onJump);
+      return () => window.removeEventListener(DOMAIN_JUMP_EVENT, onJump);
+    }, [tracks, loadAudioMixPreset, mixer]);
 
     // Derived Tags & Counts
     const allTags = useMemo(() => {

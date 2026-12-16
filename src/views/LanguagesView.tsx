@@ -206,7 +206,8 @@ export const LanguagesView: React.FC = () => {
   );
 
   const pendingLanguageJumpRef = useRef<{
-    itemId: string;
+    itemId: string | null;
+    deckId?: string;
     languageId?: string;
   } | null>(null);
 
@@ -216,10 +217,11 @@ export const LanguagesView: React.FC = () => {
     if (pending && (!pending.languageId || pending.languageId === activeLanguage?.id)) {
       pendingLanguageJumpRef.current = null;
       setSelectedItemId(pending.itemId);
+      setDeckFilter(pending.deckId || "all");
     } else {
       setSelectedItemId(null);
+      setDeckFilter("all");
     }
-    setDeckFilter("all");
     setTagFilter("all");
     setTopicFilter("all");
     setStudioFocusedPatternId(null);
@@ -228,6 +230,33 @@ export const LanguagesView: React.FC = () => {
   useEffect(() => {
     const applyJump = (payload: DomainJumpPayload | null) => {
       if (!payload || payload.viewId !== "languages") return;
+      if (payload.sourceKind === "language_profile") {
+        const targetLangId = payload.languageId || payload.sourceId;
+        setStudioTab("vault");
+        setSelectedItemId(null);
+        setDeckFilter("all");
+        setActiveLanguageId(targetLangId);
+        return;
+      }
+      if (payload.sourceKind === "language_deck") {
+        const deck = (workspace.languageDecks ?? []).find(
+          (d) => d.id === payload.sourceId,
+        );
+        const targetLangId = payload.languageId || deck?.languageId;
+        setStudioTab("vault");
+        if (targetLangId && targetLangId !== activeLanguage?.id) {
+          pendingLanguageJumpRef.current = {
+            itemId: null,
+            deckId: payload.sourceId,
+            languageId: targetLangId,
+          };
+          setActiveLanguageId(targetLangId);
+        } else {
+          setSelectedItemId(null);
+          setDeckFilter(payload.sourceId);
+        }
+        return;
+      }
       const targetItem = allItems.find((it) => it.id === payload.sourceId);
       if (!targetItem) return;
       const targetLangId = payload.languageId || targetItem.languageId;
@@ -240,6 +269,9 @@ export const LanguagesView: React.FC = () => {
         };
         setActiveLanguageId(targetLangId);
       } else {
+        setDeckFilter("all");
+        setTagFilter("all");
+        setTopicFilter("all");
         setSelectedItemId(targetItem.id);
       }
     };
@@ -247,7 +279,7 @@ export const LanguagesView: React.FC = () => {
     const onJump = () => applyJump(consumePendingDomainJump("languages"));
     window.addEventListener(DOMAIN_JUMP_EVENT, onJump);
     return () => window.removeEventListener(DOMAIN_JUMP_EVENT, onJump);
-  }, [allItems, activeLanguage?.id, setActiveLanguageId]);
+  }, [allItems, workspace.languageDecks, activeLanguage?.id, setActiveLanguageId]);
 
   const availableTopics = useMemo(() => {
     const set = new Set<string>(LANGUAGE_TOPIC_PACKS);

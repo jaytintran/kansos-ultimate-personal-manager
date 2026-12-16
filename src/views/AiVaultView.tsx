@@ -39,6 +39,12 @@ import { useWorkspace } from "../context/WorkspaceContext";
 import { aiVaultDb, AI_VAULT_BODY_CHANGE_EVENT } from "../lib/db";
 import { emitSyncBodyDirty } from "../lib/bodyStore";
 import {
+  consumePendingDomainJump,
+  DOMAIN_JUMP_EVENT,
+  type DomainJumpPayload,
+} from "../lib/crossViewBacklinks";
+import { focusAndPulseSearchTarget } from "../lib/searchDomHighlight";
+import {
   buildNoteHtmlFromAiTurns,
   buildSearchFieldsForChat,
   exportAiChatToMarkdown,
@@ -1251,8 +1257,30 @@ export const AiVaultView: React.FC<AiVaultViewProps> = ({
         newTab: tabsRef.current.length > 0,
         activate: true,
       });
+      if (aiVaultJumpRequest.turnId) {
+        focusAndPulseSearchTarget(
+          aiVaultJumpRequest.turnId,
+          "data-ai-turn-id",
+        );
+      }
     }
   }, [aiVaultJumpRequest, chatById, openChatTab]);
+
+  useEffect(() => {
+    const applyJump = (payload: DomainJumpPayload | null) => {
+      if (!payload || payload.viewId !== "ai-vault") return;
+      if (payload.sourceKind === "ai_folder") {
+        handleSelectScope({
+          kind: "folder",
+          folderId: payload.folderId || payload.sourceId,
+        });
+      }
+    };
+    applyJump(consumePendingDomainJump("ai-vault"));
+    const onJump = () => applyJump(consumePendingDomainJump("ai-vault"));
+    window.addEventListener(DOMAIN_JUMP_EVENT, onJump);
+    return () => window.removeEventListener(DOMAIN_JUMP_EVENT, onJump);
+  }, [handleSelectScope]);
 
   // Global Cmd/Ctrl+V clipboard paste on AI Vault Home -> open importer pre-populated
   useEffect(() => {

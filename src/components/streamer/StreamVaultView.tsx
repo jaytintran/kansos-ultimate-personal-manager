@@ -227,6 +227,7 @@ function loadChannelsPrefs(): { viewMode: ChannelsViewMode; sortBy: ChannelsSort
 
 interface StreamVaultViewProps {
   isActiveView?: boolean;
+  jumpFolderRequest?: { folderId: string; nonce: number } | null;
   streams: StreamItem[];
   folders: StreamFolder[];
   activeStreams: StreamItem[];
@@ -1637,6 +1638,7 @@ const VaultDesktopTableRow = React.memo<VaultDesktopTableRowProps>(({
 
 export const StreamVaultView: React.FC<StreamVaultViewProps> = ({
   isActiveView = true,
+  jumpFolderRequest = null,
   streams,
   folders,
   activeStreams,
@@ -1683,6 +1685,10 @@ export const StreamVaultView: React.FC<StreamVaultViewProps> = ({
   onNotify,
 }) => {
   const [scope, setScope] = useState<VaultScope>({ kind: 'channels' });
+  useEffect(() => {
+    if (!jumpFolderRequest) return;
+    setScope({ kind: 'folder', folderId: jumpFolderRequest.folderId });
+  }, [jumpFolderRequest]);
   const [vaultPlayedSlots, setVaultPlayedSlots] = useState<StackSlot[]>(loadVaultPlayedSlots);
   const [autoPlaySlotIds, setAutoPlaySlotIds] = useState<Set<string>>(() => new Set());
   const [vaultCardContextMenu, setVaultCardContextMenu] = useState<{

@@ -255,6 +255,10 @@ export const StreamerView = forwardRef<
   const isAndroidBackgrounded = useAndroidBackgroundState();
 
   const [subView, setSubView] = useState<StreamerSubView>("grid");
+  const [vaultJumpFolderRequest, setVaultJumpFolderRequest] = useState<{
+    folderId: string;
+    nonce: number;
+  } | null>(null);
   const [mobileSidebarOpen, setMobileSidebarOpen] = useState(false);
 
   const [desktopSidebarOpen, setDesktopSidebarOpen] = useState<boolean>(() =>
@@ -445,6 +449,19 @@ export const StreamerView = forwardRef<
   useEffect(() => {
     const applyJump = (payload: DomainJumpPayload | null) => {
       if (!payload || payload.viewId !== "streamer") return;
+      if (payload.sourceKind === "stream_folder") {
+        setSubView("vault");
+        setVaultJumpFolderRequest({
+          folderId: payload.folderId || payload.sourceId,
+          nonce: Date.now(),
+        });
+        return;
+      }
+      if (payload.sourceKind === "stream_preset") {
+        setSubView("grid");
+        openStreamPlaylistTab(payload.sourceId);
+        return;
+      }
       const target = streams.find((s) => s.id === payload.sourceId);
       if (target) {
         setQuickEditStreamId(null);
@@ -455,7 +472,7 @@ export const StreamerView = forwardRef<
     const onJump = () => applyJump(consumePendingDomainJump("streamer"));
     window.addEventListener(DOMAIN_JUMP_EVENT, onJump);
     return () => window.removeEventListener(DOMAIN_JUMP_EVENT, onJump);
-  }, [streams]);
+  }, [streams, openStreamPlaylistTab]);
   const [isLargeViewport, setIsLargeViewport] = useState<boolean>(() =>
     typeof window !== "undefined"
       ? window.matchMedia("(min-width: 1024px)").matches
@@ -2309,6 +2326,7 @@ export const StreamerView = forwardRef<
         {subView === "vault" && (
           <StreamVaultView
             isActiveView={isActiveView}
+            jumpFolderRequest={vaultJumpFolderRequest}
             streams={streams}
             folders={streamFolders}
             activeStreams={activeTabStreams}

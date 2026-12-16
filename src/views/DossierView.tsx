@@ -1,6 +1,11 @@
 import React, { useEffect, useMemo, useState } from "react";
 import { Briefcase, FileText, Layers, UserCheck } from "lucide-react";
 import { useWorkspace } from "../context/WorkspaceContext";
+import {
+  consumePendingDomainJump,
+  DOMAIN_JUMP_EVENT,
+  type DomainJumpPayload,
+} from "../lib/crossViewBacklinks";
 import type { DossierResume, DossierSubView } from "../types/dossier";
 import { DEFAULT_DOSSIER_BIO } from "../lib/dossierUtils";
 import { BioView } from "../components/dossier/BioView";
@@ -65,6 +70,10 @@ export const DossierView: React.FC = () => {
   const [activeFolderId, setActiveFolderId] = useState<string | null>(initialNav.activeFolderId);
   const [activeResumeId, setActiveResumeId] = useState<string | null>(initialNav.activeResumeId);
   const [createModalOpen, setCreateModalOpen] = useState(false);
+  const [bioJumpRequest, setBioJumpRequest] = useState<{
+    id: string;
+    nonce: number;
+  } | null>(null);
   const [printingState, setPrintingState] = useState<{
     resume: DossierResume;
     variant: "v1" | "v2";
@@ -80,6 +89,30 @@ export const DossierView: React.FC = () => {
       // Ignore storage errors
     }
   }, [subView, activeFolderId, activeResumeId]);
+
+  useEffect(() => {
+    const applyJump = (payload: DomainJumpPayload | null) => {
+      if (!payload || payload.viewId !== "dossier") return;
+      if (payload.sourceKind === "dossier_resume") {
+        const targetSubView: DossierSubView =
+          payload.subView === "resume-v2" || payload.resumeVariant === "v2"
+            ? "resume-v2"
+            : "resume";
+        setSubView(targetSubView);
+        setActiveResumeId(payload.sourceId);
+        return;
+      }
+      if (payload.sourceKind === "dossier_bio") {
+        setSubView("bio");
+        setActiveResumeId(null);
+        setBioJumpRequest({ id: payload.sourceId, nonce: Date.now() });
+      }
+    };
+    applyJump(consumePendingDomainJump("dossier"));
+    const onJump = () => applyJump(consumePendingDomainJump("dossier"));
+    window.addEventListener(DOMAIN_JUMP_EVENT, onJump);
+    return () => window.removeEventListener(DOMAIN_JUMP_EVENT, onJump);
+  }, []);
 
   const activeResume = useMemo(
     () =>
@@ -273,6 +306,7 @@ export const DossierView: React.FC = () => {
         <BioView
           bio={bio}
           resumes={resumes}
+          jumpItemRequest={bioJumpRequest}
           onCommit={(nextBio, nextResumes) => {
             if (nextResumes) {
               updateDossierState(() => ({ bio: nextBio, resumes: nextResumes }));

@@ -45,6 +45,12 @@ import {
   useNoteBodiesSearchCache,
 } from "../lib/bodyStore";
 import {
+  consumePendingDomainJump,
+  DOMAIN_JUMP_EVENT,
+  type DomainJumpPayload,
+} from "../lib/crossViewBacklinks";
+import { focusAndPulseSearchTarget } from "../lib/searchDomHighlight";
+import {
   AchievementViewMode,
   ContextMenuRecord,
   DetailSheetTarget,
@@ -299,6 +305,31 @@ export const AchievementsView: React.FC<AchievementsViewProps> = ({
       document.removeEventListener("keydown", handleKeyDown);
     };
   }, [infoOpen, fieldsMenuOpen]);
+
+  // Deep-link jump from Global Search (switch filters/mode to reveal and pulse without opening modal)
+  useEffect(() => {
+    const applyJump = (payload: DomainJumpPayload | null) => {
+      if (!payload || payload.viewId !== "achievements") return;
+      setTimeFilter("all");
+      setSourceFilter("all");
+      setIdentityFilter("all");
+      setCoreProofOnly(false);
+      setWithProofOnly(false);
+      setSearchQuery("");
+      setViewMode((prev) =>
+        prev === "identity-pillars" ||
+        prev === "calendar" ||
+        prev === "trophy-shelf"
+          ? "evidence-wall"
+          : prev,
+      );
+      focusAndPulseSearchTarget(payload.sourceId);
+    };
+    applyJump(consumePendingDomainJump("achievements"));
+    const onJump = () => applyJump(consumePendingDomainJump("achievements"));
+    window.addEventListener(DOMAIN_JUMP_EVENT, onJump);
+    return () => window.removeEventListener(DOMAIN_JUMP_EVENT, onJump);
+  }, []);
 
   const todayKey = getTodayKey();
   const timeFormat = workspace.settings.timeFormat;

@@ -543,6 +543,13 @@ export const UpgradedTimelineFeedView: React.FC<{
               return (
                 <div
                   key={row.id}
+                  data-search-target-id={
+                    row.record.kind === "list_item"
+                      ? row.record.item.id
+                      : row.record.kind === "entry"
+                        ? row.record.entry.id
+                        : row.id
+                  }
                   onClick={() => onRowClick(row)}
                   onContextMenu={(e) => {
                     e.preventDefault();
@@ -1210,6 +1217,13 @@ export const CompactTableView: React.FC<{
               return (
                 <tr
                   key={row.id}
+                  data-search-target-id={
+                    row.record.kind === "list_item"
+                      ? row.record.item.id
+                      : row.record.kind === "entry"
+                        ? row.record.entry.id
+                        : row.id
+                  }
                   onClick={() => onRowClick(row)}
                   onContextMenu={(e) => {
                     e.preventDefault();

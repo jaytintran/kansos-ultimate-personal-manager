@@ -2380,15 +2380,41 @@ export const ListsView: React.FC<ListsViewProps> = ({
       return;
     }
     lastConsumedItemJumpNonceRef.current = listItemJumpRequest.nonce;
-    if (!listItemById.has(listItemJumpRequest.listItemId)) {
+
+    if (listItemJumpRequest.scope) {
+      handleSelectScope(listItemJumpRequest.scope, {
+        newTab: listItemJumpRequest.newTab,
+        activate: true,
+      });
+      return;
+    }
+
+    const targetItemId = listItemJumpRequest.listItemId;
+    const item = targetItemId ? listItemById.get(targetItemId) : undefined;
+    if (!targetItemId || !item) {
       pushToast("Linked list item no longer exists", "neutral");
       return;
     }
-    handleOpenItemTab(listItemJumpRequest.listItemId, {
-      newTab: tabsRef.current.length > 0,
+
+    if (listItemJumpRequest.revealInList) {
+      handleRevealItemInList(item, {
+        newTab: listItemJumpRequest.newTab,
+      });
+      return;
+    }
+
+    handleOpenItemTab(targetItemId, {
+      newTab: listItemJumpRequest.newTab ?? tabsRef.current.length > 0,
       activate: true,
     });
-  }, [listItemJumpRequest, listItemById, pushToast, handleOpenItemTab]);
+  }, [
+    listItemJumpRequest,
+    listItemById,
+    pushToast,
+    handleOpenItemTab,
+    handleRevealItemInList,
+    handleSelectScope,
+  ]);
 
   const handleCloseTab = useCallback((tabId: string) => {
     const closingTab = tabsRef.current.find((t) => t.id === tabId);

@@ -20,23 +20,18 @@ import {
   resolveNoteSpace,
   resolveSpaceOrNotebookIcon,
 } from "../../lib/noteSpaceUtils";
+import {
+  findMatchingNoteSnippets,
+  type MatchingSnippetItem,
+  type QuickSwitcherSearchHighlight,
+} from "../../lib/quickSwitcherUtils";
 import type { Entry, NoteNotebook, NoteSpace } from "../../types";
 import { isVisibleOnTimeline } from "../../utils/date";
 import { DynamicIcon, NotePageIcon } from "../IconLibrary";
+import { HighlightedText } from "../ui/HighlightedText";
 import type { NotesScope } from "./NotesLeftSidebar";
 
-export interface QuickSwitcherSearchHighlight {
-  query: string;
-  targetMatchIndex: number;
-  targetSnippetText?: string;
-  targetSnippetOrdinal?: number;
-}
-
-interface MatchingSnippetItem {
-  text: string;
-  matchIndex: number;
-  snippetOrdinal: number;
-}
+export type { QuickSwitcherSearchHighlight };
 
 interface QuickSwitcherItem {
   id: string;
@@ -81,72 +76,6 @@ interface NotesQuickSwitcherModalProps {
       searchHighlight?: QuickSwitcherSearchHighlight;
     },
   ) => void;
-}
-
-function decodeHtmlEntities(input: string): string {
-  return input
-    .replace(/&nbsp;/gi, " ")
-    .replace(/&amp;/gi, "&")
-    .replace(/&lt;/gi, "<")
-    .replace(/&gt;/gi, ">")
-    .replace(/&quot;/gi, '"')
-    .replace(/&#39;/gi, "'");
-}
-
-function extractParagraphsFromNote(
-  html: string,
-  fallbackPreview?: string,
-): string[] {
-  if (html && html.trim()) {
-    const withBreaks = html
-      .replace(/<\s*br\s*\/?>/gi, "\n")
-      .replace(/<\/(p|div|li|h[1-6]|blockquote|tr|pre)>/gi, "\n");
-    const stripped = decodeHtmlEntities(withBreaks.replace(/<[^>]+>/g, " "));
-    const lines = stripped
-      .split(/\n+/)
-      .map((line) => line.replace(/\s+/g, " ").trim())
-      .filter(Boolean);
-    if (lines.length > 0) return lines;
-  }
-  const preview = fallbackPreview?.trim();
-  return preview ? [preview] : [];
-}
-
-function renderHighlightedText(text: string, rawQuery: string): React.ReactNode {
-  const q = rawQuery.trim();
-  if (!q) return text;
-  const lowerText = text.toLowerCase();
-  const lowerQ = q.toLowerCase();
-  const parts: React.ReactNode[] = [];
-  let cursor = 0;
-  let matchIdx = lowerText.indexOf(lowerQ, cursor);
-  let keyCounter = 0;
-
-  while (matchIdx !== -1) {
-    if (matchIdx > cursor) {
-      parts.push(text.slice(cursor, matchIdx));
-    }
-    parts.push(
-      <mark
-        key={keyCounter++}
-        className="rounded px-0.5 font-medium"
-        style={{
-          backgroundColor: "var(--accent-soft)",
-          color: "var(--accent)",
-        }}
-      >
-        {text.slice(matchIdx, matchIdx + q.length)}
-      </mark>,
-    );
-    cursor = matchIdx + q.length;
-    matchIdx = lowerText.indexOf(lowerQ, cursor);
-  }
-
-  if (cursor < text.length) {
-    parts.push(text.slice(cursor));
-  }
-
-  return parts.length > 0 ? parts : text;
 }
 
 export const NotesQuickSwitcherModal: React.FC<
@@ -377,32 +306,11 @@ export const NotesQuickSwitcherModal: React.FC<
 
       const bodyRec = noteBodiesMap.get(note.id);
       const html = bodyRec?.content || getEffectiveEntryContent(note);
-      const paragraphs = extractParagraphsFromNote(html, note.contentPreview);
-      const matchingSnippets: MatchingSnippetItem[] = [];
-      const seenSnippetCounts = new Map<string, number>();
-      let runningMatchIndex = 0;
-
-      for (const para of paragraphs) {
-        const lowerPara = para.toLowerCase();
-        let occCount = 0;
-        let searchCursor = 0;
-        while (searchCursor <= lowerPara.length - normalizedQuery.length) {
-          const hit = lowerPara.indexOf(normalizedQuery, searchCursor);
-          if (hit === -1) break;
-          occCount += 1;
-          searchCursor = hit + Math.max(1, normalizedQuery.length);
-        }
-        if (occCount > 0) {
-          const snippetOrdinal = seenSnippetCounts.get(lowerPara) ?? 0;
-          seenSnippetCounts.set(lowerPara, snippetOrdinal + 1);
-          matchingSnippets.push({
-            text: para,
-            matchIndex: runningMatchIndex,
-            snippetOrdinal,
-          });
-          runningMatchIndex += occCount;
-        }
-      }
+      const matchingSnippets = findMatchingNoteSnippets(
+        html,
+        normalizedQuery,
+        note.contentPreview,
+      );
 
       if (titleMatch || subtitleMatch || tagMatch || matchingSnippets.length > 0) {
         const score =
@@ -615,7 +523,7 @@ export const NotesQuickSwitcherModal: React.FC<
                           className="text-xs font-semibold truncate"
                           style={{ color: "var(--text-primary)" }}
                         >
-                          {renderHighlightedText(item.title, rawQuery)}
+                          <HighlightedText text={item.title} query={rawQuery} />
                         </span>
                       </div>
 
@@ -670,7 +578,7 @@ export const NotesQuickSwitcherModal: React.FC<
                               color: "var(--text-secondary)",
                             }}
                           >
-                            {renderHighlightedText(snippet.text, rawQuery)}
+                            <HighlightedText text={snippet.text} query={rawQuery} />
                           </button>
                         ))}
                         {extraMatchesCount > 0 && item.noteId && (
@@ -759,9 +667,11 @@ export const NotesQuickSwitcherModal: React.FC<
                       className="text-xs font-medium truncate"
                       style={{ color: "var(--text-primary)" }}
                     >
-                      {hasActiveQuery
-                        ? renderHighlightedText(item.title, rawQuery)
-                        : item.title}
+                      {hasActiveQuery ? (
+                        <HighlightedText text={item.title} query={rawQuery} />
+                      ) : (
+                        item.title
+                      )}
                     </span>
                   </div>
 

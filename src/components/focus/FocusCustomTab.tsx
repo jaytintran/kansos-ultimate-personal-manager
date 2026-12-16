@@ -609,6 +609,7 @@ export const FocusCustomTab: React.FC<FocusCustomTabProps> = ({
             return (
               <div
                 key={entry.id}
+                data-search-target-id={entry.id}
                 ref={(el) => {
                   if (el) itemRefs.current.set(entry.id, el);
                   else itemRefs.current.delete(entry.id);
@@ -927,6 +928,7 @@ export const FocusCustomTab: React.FC<FocusCustomTabProps> = ({
             return (
               <div
                 key={entry.id}
+                data-search-target-id={entry.id}
                 ref={(el) => {
                   if (el) itemRefs.current.set(entry.id, el);
                   else itemRefs.current.delete(entry.id);

@@ -97,6 +97,11 @@ import {
 import { auditLocalBookAvailability } from "../lib/bookFileLoader";
 import { computeSha256Hex, libraryDb } from "../lib/db";
 import {
+  consumePendingDomainJump,
+  DOMAIN_JUMP_EVENT,
+  type DomainJumpPayload,
+} from "../lib/crossViewBacklinks";
+import {
   getBookFolderIds,
   getFolderDescendantIds,
   getNextTopSortOrder,
@@ -291,6 +296,23 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
     kind: "smart",
     id: "all",
   });
+
+  useEffect(() => {
+    const applyJump = (payload: DomainJumpPayload | null) => {
+      if (!payload || payload.viewId !== "library") return;
+      if (payload.sourceKind === "library_folder") {
+        setActiveBookId(null);
+        setActiveFilter({
+          kind: "folder",
+          id: payload.folderId || payload.sourceId,
+        });
+      }
+    };
+    applyJump(consumePendingDomainJump("library"));
+    const onJump = () => applyJump(consumePendingDomainJump("library"));
+    window.addEventListener(DOMAIN_JUMP_EVENT, onJump);
+    return () => window.removeEventListener(DOMAIN_JUMP_EVENT, onJump);
+  }, []);
   const [selectedTags, setSelectedTags] = useState<string[]>([]);
   const [formatFilter, setFormatFilter] = useState<"all" | BookFormat>("all");
   const [searchQuery, setSearchQuery] = useState("");

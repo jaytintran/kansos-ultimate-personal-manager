@@ -24,6 +24,12 @@ import {
   isHabitScheduledOnDay,
 } from "../utils/date";
 import { VIEW_PREFERENCE_SYNC_EVENT } from "../utils/viewPreferences";
+import {
+  consumePendingDomainJump,
+  DOMAIN_JUMP_EVENT,
+  type DomainJumpPayload,
+} from "../lib/crossViewBacklinks";
+import { focusAndPulseSearchTarget } from "../lib/searchDomHighlight";
 
 type HabitsViewMode = "matrix" | "cards";
 type HabitsRange = "7d" | "14d" | "1m";
@@ -162,6 +168,23 @@ export const HabitsView: React.FC<HabitsViewProps> = ({ onOpenDetail }) => {
     return () => {
       window.removeEventListener(VIEW_PREFERENCE_SYNC_EVENT, onSynced);
     };
+  }, []);
+
+  useEffect(() => {
+    const applyJump = (payload: DomainJumpPayload | null) => {
+      if (!payload || payload.viewId !== "habits") return;
+      focusAndPulseSearchTarget(payload.sourceId);
+    };
+    applyJump(consumePendingDomainJump("habits"));
+    const onJump = (e: Event) => {
+      const detail = (e as CustomEvent<DomainJumpPayload>).detail;
+      if (detail?.viewId === "habits") {
+        consumePendingDomainJump("habits");
+        applyJump(detail);
+      }
+    };
+    window.addEventListener(DOMAIN_JUMP_EVENT, onJump);
+    return () => window.removeEventListener(DOMAIN_JUMP_EVENT, onJump);
   }, []);
 
   const activeHabits = useMemo(() => workspace.habits, [workspace.habits]);
@@ -496,6 +519,7 @@ export const HabitsView: React.FC<HabitsViewProps> = ({ onOpenDetail }) => {
                 return (
                   <div
                     key={habit.id}
+                    data-search-target-id={habit.id}
                     ref={(el) => {
                       if (el) habitElRefs.current.set(habit.id, el);
                       else habitElRefs.current.delete(habit.id);
@@ -789,6 +813,7 @@ export const HabitsView: React.FC<HabitsViewProps> = ({ onOpenDetail }) => {
                     return (
                       <tr
                         key={habit.id}
+                        data-search-target-id={habit.id}
                         ref={(el) => {
                           if (el) habitElRefs.current.set(habit.id, el);
                           else habitElRefs.current.delete(habit.id);
@@ -1042,6 +1067,7 @@ export const HabitsView: React.FC<HabitsViewProps> = ({ onOpenDetail }) => {
                   return (
                     <tr
                       key={habit.id}
+                      data-search-target-id={habit.id}
                       ref={(el) => {
                         if (el) habitElRefs.current.set(habit.id, el);
                         else habitElRefs.current.delete(habit.id);
@@ -1340,6 +1366,7 @@ export const HabitsView: React.FC<HabitsViewProps> = ({ onOpenDetail }) => {
             return (
               <article
                 key={habit.id}
+                data-search-target-id={habit.id}
                 ref={(el) => {
                   if (el) habitElRefs.current.set(habit.id, el);
                   else habitElRefs.current.delete(habit.id);

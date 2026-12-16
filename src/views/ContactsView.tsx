@@ -257,10 +257,19 @@ export const ContactsView: React.FC<ContactsViewProps> = ({
   useEffect(() => {
     const applyJump = (payload: DomainJumpPayload | null) => {
       if (!payload || payload.viewId !== "contacts") return;
+      if (payload.sourceKind === "contact_circle") {
+        setSearchQuery("");
+        setScope({ kind: "circle", circleId: payload.sourceId });
+        setMobileInspectorOpen(false);
+        return;
+      }
       const target = contacts.find((c) => c.id === payload.sourceId);
       if (target) {
+        setSearchQuery("");
         if (target.archived) {
           setScope({ kind: "archived" });
+        } else {
+          setScope({ kind: "all" });
         }
         setSelectedContactId(target.id);
         setMobileInspectorOpen(true);

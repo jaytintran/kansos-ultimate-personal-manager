@@ -83,6 +83,12 @@ import {
 } from "../utils/date";
 import { BACK_PRIORITY, useBackHandler } from "../utils/androidBackNav";
 import { useTimelineLocalPrefs } from "../utils/timelineLocalPrefs";
+import {
+  consumePendingDomainJump,
+  DOMAIN_JUMP_EVENT,
+  type DomainJumpPayload,
+} from "../lib/crossViewBacklinks";
+import { focusAndPulseSearchTarget } from "../lib/searchDomHighlight";
 import { DayPicker } from "react-day-picker";
 import "react-day-picker/dist/style.css";
 import "react-day-picker/style.css";
@@ -372,6 +378,29 @@ export const TimelineView: React.FC<TimelineViewProps> = ({
   useBackHandler(subview !== "day", BACK_PRIORITY.SUBSCREEN, () => {
     setSubview("day");
   });
+
+  useEffect(() => {
+    const applyJump = (payload: DomainJumpPayload | null) => {
+      if (!payload || payload.viewId !== "timeline") return;
+      setSubview("day");
+      if (payload.dateKey) {
+        setSelectedDateKey(payload.dateKey);
+      }
+      setTypeFilter("all");
+      setSearchQuery("");
+      focusAndPulseSearchTarget(payload.sourceId);
+    };
+    applyJump(consumePendingDomainJump("timeline"));
+    const onJump = (e: Event) => {
+      const detail = (e as CustomEvent<DomainJumpPayload>).detail;
+      if (detail?.viewId === "timeline") {
+        consumePendingDomainJump("timeline");
+        applyJump(detail);
+      }
+    };
+    window.addEventListener(DOMAIN_JUMP_EVENT, onJump);
+    return () => window.removeEventListener(DOMAIN_JUMP_EVENT, onJump);
+  }, []);
 
   const searchInputRef = useRef<HTMLInputElement | null>(null);
   const filterMenuRef = useRef<HTMLDivElement | null>(null);
@@ -1149,6 +1178,7 @@ export const TimelineView: React.FC<TimelineViewProps> = ({
       return (
         <div
           key={entry.id}
+          data-search-target-id={entry.id}
           onClick={() => openEntryDetail(entry)}
           onContextMenu={(e) => {
             e.preventDefault();
@@ -1216,6 +1246,7 @@ export const TimelineView: React.FC<TimelineViewProps> = ({
       return (
         <div
           key={entry.id}
+          data-search-target-id={entry.id}
           onClick={() => openEntryDetail(entry)}
           onContextMenu={(e) => {
             e.preventDefault();
@@ -1297,6 +1328,7 @@ export const TimelineView: React.FC<TimelineViewProps> = ({
 
           {/* Right Spine-Through-Icon + Entry Row */}
           <div
+            data-search-target-id={entry.id}
             onClick={() => openEntryDetail(entry)}
             onContextMenu={(e) => {
               e.preventDefault();
@@ -1356,6 +1388,7 @@ export const TimelineView: React.FC<TimelineViewProps> = ({
       return (
         <div
           key={entry.id}
+          data-search-target-id={entry.id}
           onClick={() => openEntryDetail(entry)}
           onContextMenu={(e) => {
             e.preventDefault();
@@ -1442,6 +1475,7 @@ export const TimelineView: React.FC<TimelineViewProps> = ({
     return (
       <div
         key={entry.id}
+        data-search-target-id={entry.id}
         onClick={() => openEntryDetail(entry)}
         onContextMenu={(e) => {
           e.preventDefault();
@@ -1523,6 +1557,7 @@ export const TimelineView: React.FC<TimelineViewProps> = ({
     return (
       <div
         key={block.id}
+        data-search-target-id={block.id}
         className={`relative z-10 ${displayMode === "cards" ? "my-0" : "my-2.5"} ${
           displayMode === "rail" ? "col-span-2 sm:ml-[76px] sm:pl-3.5" : ""
         } ${

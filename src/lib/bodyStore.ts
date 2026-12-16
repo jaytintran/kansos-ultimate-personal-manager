@@ -1229,6 +1229,43 @@ export function useContactBodiesSearchCache(
   return map;
 }
 
+export function useAiChatBodiesSearchCache(
+  enabled: boolean,
+): Map<string, AiChatBodyRecord> {
+  const [map, setMap] = useState<Map<string, AiChatBodyRecord>>(
+    () => new Map(),
+  );
+
+  useEffect(() => {
+    if (!enabled) {
+      setMap(new Map());
+      return;
+    }
+    let cancelled = false;
+    const load = async () => {
+      const all = await aiVaultDb.getAllBodies();
+      if (cancelled) return;
+      const next = new Map<string, AiChatBodyRecord>();
+      for (const rec of all) {
+        if (rec?.chatId) next.set(rec.chatId, rec);
+      }
+      setMap(next);
+    };
+    void load();
+
+    const onChanged = () => {
+      void load();
+    };
+    window.addEventListener(AI_VAULT_BODY_CHANGE_EVENT, onChanged);
+    return () => {
+      cancelled = true;
+      window.removeEventListener(AI_VAULT_BODY_CHANGE_EVENT, onChanged);
+    };
+  }, [enabled]);
+
+  return map;
+}
+
 // Re-export AI Vault body cache refresher for convenience
 export { AI_VAULT_BODY_CHANGE_EVENT };
 

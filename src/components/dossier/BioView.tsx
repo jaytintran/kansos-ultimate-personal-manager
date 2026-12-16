@@ -68,6 +68,7 @@ import {
   DossierInsertionLine,
 } from "./DossierUi";
 import { getCustomFieldLabels } from "../../lib/dossierCustomPresets";
+import { focusAndPulseSearchTarget } from "../../lib/searchDomHighlight";
 import { CustomItemEditor } from "./CustomItemEditor";
 import { HeaderPhotoControl } from "./HeaderPhotoControl";
 
@@ -89,6 +90,7 @@ type ProjectSortMode =
 interface BioViewProps {
   bio: DossierBio;
   resumes: DossierResume[];
+  jumpItemRequest?: { id: string; nonce: number } | null;
   onCommit: (nextBio: DossierBio, nextResumes?: DossierResume[]) => void;
   onOpenResume: (resumeId: string) => void;
   onToast: (text: string, tone?: "neutral" | "success" | "error") => void;
@@ -271,6 +273,7 @@ const UsageBadgePopover: React.FC<{
 export const BioView: React.FC<BioViewProps> = ({
   bio,
   resumes,
+  jumpItemRequest,
   onCommit,
   onOpenResume,
   onToast,
@@ -292,6 +295,38 @@ export const BioView: React.FC<BioViewProps> = ({
   const [newSkillTrackTitle, setNewSkillTrackTitle] = useState("");
   const [presetMenuOpen, setPresetMenuOpen] = useState(false);
   const presetMenuRef = useRef<HTMLDivElement | null>(null);
+
+  const lastHandledJumpNonceRef = useRef<number | null>(null);
+  useEffect(() => {
+    if (!jumpItemRequest) return;
+    if (lastHandledJumpNonceRef.current === jumpItemRequest.nonce) return;
+    lastHandledJumpNonceRef.current = jumpItemRequest.nonce;
+    const id = jumpItemRequest.id;
+    setSearchQuery("");
+    setPinnedOnly(false);
+    if (bio.headers.some((h) => h.id === id)) {
+      setActiveTab("headers");
+    } else if (bio.summaries.some((s) => s.id === id)) {
+      setActiveTab("summaries");
+    } else {
+      const timelineMatch = bio.timelineEntries.find((t) => t.id === id);
+      if (timelineMatch) {
+        if (timelineMatch.kind === "education") {
+          setActiveTab("education");
+          setActiveEduTrackTab("all");
+        } else {
+          setActiveTab("experience");
+          setActiveExpTrackTab("all");
+        }
+      } else if (bio.projects.some((p) => p.id === id)) {
+        setActiveTab("projects");
+      } else if (bio.skillGroups.some((g) => g.id === id)) {
+        setActiveTab("skills");
+        setActiveSkillTrackTab("all");
+      }
+    }
+    focusAndPulseSearchTarget(id);
+  }, [jumpItemRequest, bio]);
 
   useEffect(() => {
     if (!presetMenuOpen) return;
@@ -1074,6 +1109,7 @@ export const BioView: React.FC<BioViewProps> = ({
               return (
                 <div
                   key={entry.id}
+                  data-search-target-id={entry.id}
                   ref={(el) => dnd.registerItemRef(dragSectionKey, entry.id, el)}
                   {...dnd.getCardTouchProps(dragMeta)}
                   className="relative p-3.5 rounded-xl border space-y-2.5 transition-opacity"
@@ -1631,6 +1667,7 @@ export const BioView: React.FC<BioViewProps> = ({
                     return (
                       <div
                         key={hdr.id}
+                        data-search-target-id={hdr.id}
                         ref={(el) => dnd.registerItemRef("headers", hdr.id, el)}
                         {...dnd.getCardTouchProps(hdrDragMeta)}
                         className="relative rounded-xl border overflow-hidden transition-opacity"
@@ -2105,6 +2142,7 @@ export const BioView: React.FC<BioViewProps> = ({
                     return (
                       <article
                         key={sum.id}
+                        data-search-target-id={sum.id}
                         ref={(el) => dnd.registerItemRef("summaries", sum.id, el)}
                         {...dnd.getCardTouchProps(sumDragMeta)}
                         className="relative rounded-xl border overflow-hidden transition-opacity"
@@ -2413,6 +2451,7 @@ export const BioView: React.FC<BioViewProps> = ({
                     return (
                       <article
                         key={proj.id}
+                        data-search-target-id={proj.id}
                         ref={(el) => dnd.registerItemRef("projects", proj.id, el)}
                         {...(isManualSort ? dnd.getCardTouchProps(projDragMeta) : {})}
                         className="relative rounded-xl border overflow-hidden transition-opacity"
@@ -3224,6 +3263,7 @@ export const BioView: React.FC<BioViewProps> = ({
                     return (
                       <div
                         key={grp.id}
+                        data-search-target-id={grp.id}
                         ref={(el) => dnd.registerItemRef("skills", grp.id, el)}
                         {...dnd.getCardTouchProps(skillDragMeta)}
                         className="relative h-[280px] rounded-xl border flex flex-col overflow-hidden transition-opacity"

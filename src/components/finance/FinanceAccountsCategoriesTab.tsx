@@ -248,6 +248,7 @@ export const FinanceAccountsCategoriesTab: React.FC<
             return (
               <div
                 key={acc.id}
+                data-search-target-id={acc.id}
                 className="p-3 rounded-2xl border flex items-center justify-between gap-2.5"
                 style={{
                   backgroundColor: "var(--bg-surface)",

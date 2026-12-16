@@ -956,10 +956,10 @@ export const ReaderView: React.FC<ReaderViewProps> = ({
     }
   }, [narrator.status, onNarrationStart]);
 
-  // Ctrl+F / Cmd+F opens or focuses Search; Escape dismisses open overlays or unpinned drawer
+  // Ctrl+Shift+F / Cmd+Shift+F opens or focuses in-book Search (Ctrl/Cmd+F is reserved for Global Master Search); Escape dismisses open overlays or unpinned drawer
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
-      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "f") {
+      if ((e.metaKey || e.ctrlKey) && e.shiftKey && e.key.toLowerCase() === "f") {
         e.preventDefault();
         setHeaderRevealed(true);
         setDrawerTab("search");

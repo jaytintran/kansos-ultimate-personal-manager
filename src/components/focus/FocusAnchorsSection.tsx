@@ -321,6 +321,7 @@ export const FocusAnchorsSection: React.FC<FocusAnchorsSectionProps> = ({
               return (
                 <div
                   key={entry.id}
+                  data-search-target-id={entry.id}
                   onPointerDown={(e) => rowLongPress.onPointerDown(entry, e)}
                   onPointerMove={rowLongPress.onPointerMove}
                   onPointerUp={rowLongPress.onPointerUp}
@@ -432,6 +433,7 @@ export const FocusAnchorsSection: React.FC<FocusAnchorsSectionProps> = ({
             return (
               <div
                 key={entry.id}
+                data-search-target-id={entry.id}
                 onPointerDown={(e) => rowLongPress.onPointerDown(entry, e)}
                 onPointerMove={rowLongPress.onPointerMove}
                 onPointerUp={rowLongPress.onPointerUp}
@@ -552,6 +554,7 @@ export const FocusAnchorsSection: React.FC<FocusAnchorsSectionProps> = ({
               {hourlyData.anytime.map((entry) => (
                 <div
                   key={entry.id}
+                  data-search-target-id={entry.id}
                   onPointerDown={(e) => rowLongPress.onPointerDown(entry, e)}
                   onPointerMove={rowLongPress.onPointerMove}
                   onPointerUp={rowLongPress.onPointerUp}
@@ -677,6 +680,7 @@ export const FocusAnchorsSection: React.FC<FocusAnchorsSectionProps> = ({
                       return (
                         <div
                           key={entry.id}
+                          data-search-target-id={entry.id}
                           onPointerDown={(e) =>
                             rowLongPress.onPointerDown(entry, e)
                           }

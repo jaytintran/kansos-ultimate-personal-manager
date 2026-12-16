@@ -10,6 +10,7 @@ import {
   resolveSpaceOrListIcon,
 } from "../../lib/listSpaceUtils";
 import { buildListTreeIndex, getListAncestors } from "../../lib/listTree";
+import { extractParagraphsFromHtml } from "../../lib/quickSwitcherUtils";
 import type {
   ListCollection,
   ListItem,
@@ -17,6 +18,7 @@ import type {
   ListSpace,
 } from "../../types";
 import { DynamicIcon, ListIcon as CollectionIcon } from "../IconLibrary";
+import { HighlightedText } from "../ui/HighlightedText";
 import type { ListsSidebarScope } from "./ListsLeftSidebar";
 
 export interface StatusMetaEntry {
@@ -60,69 +62,6 @@ interface ListsQuickSwitcherModalProps {
     options?: { newTab?: boolean; activate?: boolean },
   ) => void;
   onRevealItemInList: (item: ListItem, options?: { newTab?: boolean }) => void;
-}
-
-function decodeHtmlEntities(input: string): string {
-  return input
-    .replace(/&nbsp;/gi, " ")
-    .replace(/&amp;/gi, "&")
-    .replace(/&lt;/gi, "<")
-    .replace(/&gt;/gi, ">")
-    .replace(/&quot;/gi, '"')
-    .replace(/&#39;/gi, "'");
-}
-
-function extractPlainLines(html: string, fallbackPreview?: string): string[] {
-  if (html && html.trim()) {
-    const withBreaks = html
-      .replace(/<\s*br\s*\/?>/gi, "\n")
-      .replace(/<\/(p|div|li|h[1-6]|blockquote|tr|pre)>/gi, "\n");
-    const stripped = decodeHtmlEntities(withBreaks.replace(/<[^>]+>/g, " "));
-    const lines = stripped
-      .split(/\n+/)
-      .map((line) => line.replace(/\s+/g, " ").trim())
-      .filter(Boolean);
-    if (lines.length > 0) return lines;
-  }
-  const preview = fallbackPreview?.trim();
-  return preview ? [preview] : [];
-}
-
-function renderHighlightedText(text: string, rawQuery: string): React.ReactNode {
-  const q = rawQuery.trim();
-  if (!q) return text;
-  const lowerText = text.toLowerCase();
-  const lowerQ = q.toLowerCase();
-  const parts: React.ReactNode[] = [];
-  let cursor = 0;
-  let matchIdx = lowerText.indexOf(lowerQ, cursor);
-  let keyCounter = 0;
-
-  while (matchIdx !== -1) {
-    if (matchIdx > cursor) {
-      parts.push(text.slice(cursor, matchIdx));
-    }
-    parts.push(
-      <mark
-        key={keyCounter++}
-        className="rounded px-0.5 font-medium"
-        style={{
-          backgroundColor: "var(--accent-soft)",
-          color: "var(--accent)",
-        }}
-      >
-        {text.slice(matchIdx, matchIdx + q.length)}
-      </mark>,
-    );
-    cursor = matchIdx + q.length;
-    matchIdx = lowerText.indexOf(lowerQ, cursor);
-  }
-
-  if (cursor < text.length) {
-    parts.push(text.slice(cursor));
-  }
-
-  return parts.length > 0 ? parts : text;
 }
 
 export const ListsQuickSwitcherModal: React.FC<ListsQuickSwitcherModalProps> = ({
@@ -278,7 +217,7 @@ export const ListsQuickSwitcherModal: React.FC<ListsQuickSwitcherModalProps> = (
 
       const bodyHtml =
         itemBodiesMap.get(it.id)?.content || getEffectiveListItemContent(it);
-      const lines = extractPlainLines(bodyHtml, it.contentPreview);
+      const lines = extractParagraphsFromHtml(bodyHtml, it.contentPreview);
       const matchedSnippet = lines.find((line) =>
         line.toLowerCase().includes(normalizedQuery),
       );
@@ -537,9 +476,11 @@ export const ListsQuickSwitcherModal: React.FC<ListsQuickSwitcherModalProps> = (
                         className="text-xs font-medium truncate"
                         style={{ color: "var(--text-primary)" }}
                       >
-                        {hasActiveQuery
-                          ? renderHighlightedText(entry.title, rawQuery)
-                          : entry.title}
+                        {hasActiveQuery ? (
+                          <HighlightedText text={entry.title} query={rawQuery} />
+                        ) : (
+                          entry.title
+                        )}
                       </span>
                     </div>
 
@@ -566,7 +507,7 @@ export const ListsQuickSwitcherModal: React.FC<ListsQuickSwitcherModalProps> = (
                       className="pl-6.5 text-[11px] leading-relaxed line-clamp-2"
                       style={{ color: "var(--text-secondary)" }}
                     >
-                      {renderHighlightedText(entry.snippet, rawQuery)}
+                      <HighlightedText text={entry.snippet} query={rawQuery} />
                     </p>
                   )}
                 </button>

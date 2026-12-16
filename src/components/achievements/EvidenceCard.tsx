@@ -65,6 +65,13 @@ export const EvidenceCard: React.FC<EvidenceCardProps> = ({
 
   return (
     <article
+      data-search-target-id={
+        row.record.kind === "list_item"
+          ? row.record.item.id
+          : row.record.kind === "entry"
+            ? row.record.entry.id
+            : row.id
+      }
       onClick={onClick}
       onContextMenu={(e) => {
         e.preventDefault();

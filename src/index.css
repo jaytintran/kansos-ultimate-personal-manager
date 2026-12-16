@@ -2820,4 +2820,26 @@ html.kanso-android-backgrounded *::after {
   padding-left: 1.25rem;
 }
 
+@keyframes kansoSearchPulse {
+  0% {
+    box-shadow: 0 0 0 0 color-mix(in srgb, var(--accent) 42%, transparent);
+    background-color: color-mix(in srgb, var(--accent) 18%, var(--bg-surface));
+  }
+  25% {
+    box-shadow: 0 0 0 6px color-mix(in srgb, var(--accent) 22%, transparent);
+    background-color: color-mix(in srgb, var(--accent) 14%, var(--bg-surface));
+  }
+  100% {
+    box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 12%, transparent);
+  }
+}
+
+.kanso-search-target-pulse {
+  outline: 2px solid var(--accent) !important;
+  outline-offset: 2px !important;
+  animation: kansoSearchPulse 1.4s cubic-bezier(0.22, 1, 0.36, 1) 1;
+  transition: outline-color 220ms ease, background-color 220ms ease, box-shadow 220ms ease;
+}
+
+
 
