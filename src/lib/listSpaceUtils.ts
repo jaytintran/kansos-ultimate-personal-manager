@@ -9,6 +9,33 @@ import type {
 
 export const DEFAULT_LIST_COLOR = "#4f46e5";
 
+export const LIST_COLOR_SWATCHES = [
+  "#4f46e5",
+  "#0284c7",
+  "#0f766e",
+  "#15803d",
+  "#65a30d",
+  "#d97706",
+  "#ea580c",
+  "#e11d48",
+  "#7c3aed",
+  "#475569",
+] as const;
+
+export function normalizeHexColor(raw: string): string | null {
+  const trimmed = raw.trim();
+  if (!trimmed) return null;
+  const withHash = trimmed.startsWith("#") ? trimmed : `#${trimmed}`;
+  if (/^#[0-9a-fA-F]{6}$/.test(withHash)) {
+    return withHash.toLowerCase();
+  }
+  if (/^#[0-9a-fA-F]{3}$/.test(withHash)) {
+    const [, r, g, b] = withHash;
+    return `#${r}${r}${g}${g}${b}${b}`.toLowerCase();
+  }
+  return null;
+}
+
 export function normalizeListCollectionType(
   raw?: string | null,
 ): ListCollectionType {

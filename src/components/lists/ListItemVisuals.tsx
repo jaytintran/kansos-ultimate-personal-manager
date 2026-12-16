@@ -16,7 +16,12 @@ import type {
   ListItem,
   ListItemStatus,
 } from "../../types";
-import { isReferenceList } from "../../lib/listSpaceUtils";
+import { ListIcon as CollectionIcon } from "../IconLibrary";
+import {
+  DEFAULT_LIST_COLOR,
+  isReferenceList,
+  resolveSpaceOrListIcon,
+} from "../../lib/listSpaceUtils";
 import { formatCompactDayHeading } from "../../utils/date";
 import {
   formatUrlDisplayLabel,
@@ -253,6 +258,7 @@ export interface CommonItemHandlersProps {
   bookLink: BookNoteLink | null;
   linkedBookTitle?: string | null;
   statusMeta: ItemCardStatusMeta;
+  isStatusMenuOpen?: boolean;
   renderStatusButton: () => React.ReactNode;
   dragHandle: React.ReactNode;
   dragBindings: Record<string, unknown>;
@@ -593,6 +599,7 @@ export const GridListCard: React.FC<CommonItemHandlersProps> = ({
   bookLink,
   linkedBookTitle,
   statusMeta,
+  isStatusMenuOpen = false,
   renderStatusButton,
   dragHandle,
   dragBindings,
@@ -610,7 +617,8 @@ export const GridListCard: React.FC<CommonItemHandlersProps> = ({
   const ytCourseInfo = item.url ? parseYouTubeCourseUrl(item.url) : null;
   const validUrl = item.url ? normalizeExternalUrl(item.url) : "";
   const isDone = !isResourceItem && item.status === "done";
-  const palette = getDeterministicBannerPalette(item.id);
+  const listAccentColor = itemList?.color || DEFAULT_LIST_COLOR;
+  const listIconName = resolveSpaceOrListIcon(itemList?.icon, "ListChecks");
 
   const showYouTubeCover = Boolean(ytCourseInfo) && !item.coverUrl;
   const showImageCover =
@@ -851,7 +859,7 @@ export const GridListCard: React.FC<CommonItemHandlersProps> = ({
             e.stopPropagation();
             onPlayYouTube();
           }}
-          className={`relative ${aspectClass} w-full overflow-hidden border-b shrink-0 group/thumb cursor-pointer`}
+          className={`relative ${aspectClass} w-full rounded-t-[11px] overflow-hidden border-b shrink-0 group/thumb cursor-pointer`}
           style={{
             background: "var(--bg-surface-subtle)",
             borderColor: "var(--border-subtle)",
@@ -899,7 +907,7 @@ export const GridListCard: React.FC<CommonItemHandlersProps> = ({
     if (showImageCover && src) {
       return (
         <div
-          className={`relative ${aspectClass} w-full overflow-hidden border-b shrink-0`}
+          className={`relative ${aspectClass} w-full rounded-t-[11px] overflow-hidden border-b shrink-0`}
           style={{
             backgroundColor: "var(--bg-surface-subtle)",
             borderColor: "var(--border-subtle)",
@@ -921,6 +929,51 @@ export const GridListCard: React.FC<CommonItemHandlersProps> = ({
 
     return null;
   };
+
+  const renderCoverSlot = (aspectClass: string) => (
+    <div className="relative">
+      {hasRealMedia ? (
+        renderMediaFrame(aspectClass)
+      ) : (
+        <div
+          className={`relative ${aspectClass} w-full rounded-t-[11px] overflow-hidden border-b shrink-0 flex items-center justify-center`}
+          style={{
+            backgroundColor: `color-mix(in srgb, ${listAccentColor} 9%, var(--bg-surface-subtle))`,
+            borderColor: "var(--border-subtle)",
+          }}
+        >
+          <CollectionIcon
+            name={listIconName}
+            className={`w-8 h-8 transition-transform duration-150 group-hover:scale-105 ${
+              isDone ? "opacity-55" : "opacity-85"
+            }`}
+            style={{ color: listAccentColor }}
+          />
+        </div>
+      )}
+
+      {visibility.status && !isResourceItem && (
+        <div
+          onClick={(e) => e.stopPropagation()}
+          className={`absolute top-2.5 left-2.5 rounded-lg border backdrop-blur-md shadow-sm p-0.5 ${
+            isStatusMenuOpen ? "z-50" : "z-10 focus-within:z-50"
+          }`}
+          style={{
+            backgroundColor:
+              "color-mix(in srgb, var(--bg-elevated) 84%, transparent)",
+            borderColor:
+              "color-mix(in srgb, var(--border-strong) 55%, transparent)",
+          }}
+        >
+          {renderStatusButton()}
+        </div>
+      )}
+
+      <div className="absolute top-2.5 right-2.5 z-10">
+        {renderHoverControls(true)}
+      </div>
+    </div>
+  );
 
   const gridLongPress = useTouchLongPress((clientX, clientY) => {
     if (onOpenMobileActionSheet) {
@@ -1223,48 +1276,31 @@ export const GridListCard: React.FC<CommonItemHandlersProps> = ({
       <div
         {...commonCardEvents}
         style={cardSurfaceStyle}
-        className={`group relative rounded-xl border overflow-hidden cursor-pointer transition-all duration-150 hover:border-[var(--border-strong)] flex flex-col ${
+        className={`group relative rounded-xl border cursor-pointer transition-all duration-150 hover:border-[var(--border-strong)] flex flex-col ${
           isCustomSort ? "cursor-grab active:cursor-grabbing" : ""
         } ${isDragging ? "opacity-45 scale-[0.98]" : doneOpacityCls} ${
           isDropTarget ? "ring-1 ring-[var(--accent)]/60" : ""
-        } ${highlightRingCls}`}
+        } ${isStatusMenuOpen ? "z-40" : ""} ${highlightRingCls}`}
       >
         {renderDropBar()}
-        {visibility.cover && (
-          <div className="relative">
-            {hasRealMedia ? (
-              renderMediaFrame("aspect-[16/10]")
-            ) : (
-              <div
-                className="h-14 w-full px-3.5 border-b flex items-center justify-between gap-2"
-                style={{
-                  background: palette.bg,
-                  borderColor: "var(--border-subtle)",
-                }}
-              >
-                <span
-                  className="text-xs font-medium truncate opacity-85"
-                  style={{ color: palette.fg }}
-                >
-                  {showResourceLabel
-                    ? item.resourceType!.trim()
-                    : itemList?.title || (isResourceItem ? "Reference" : statusMeta.label)}
-                </span>
-              </div>
-            )}
-
-            <div className="absolute top-2.5 right-2.5 z-10">
-              {renderHoverControls(true)}
-            </div>
-          </div>
-        )}
+        {visibility.cover && renderCoverSlot("aspect-[16/10]")}
 
         <div className="p-3.5 sm:p-4 flex-1 flex flex-col justify-between gap-3">
           <div className="space-y-1.5">
+            {showResourceLabel && (
+              <div
+                className="text-[11px] font-medium truncate"
+                style={{ color: "var(--text-muted)" }}
+              >
+                {item.resourceType!.trim()}
+              </div>
+            )}
             <div className="flex items-start justify-between gap-2">
               <div className="flex items-start gap-2 min-w-0 flex-1">
                 {visibility.dragHandle ? dragHandle : null}
-                {visibility.status && !isResourceItem && renderStatusButton()}
+                {!visibility.cover && visibility.status && !isResourceItem && (
+                  <div className="shrink-0">{renderStatusButton()}</div>
+                )}
                 <h3
                   title={item.title}
                   className={`text-sm font-semibold leading-snug pt-0.5 min-w-0 flex-1 ${
@@ -1304,78 +1340,66 @@ export const GridListCard: React.FC<CommonItemHandlersProps> = ({
   /* ------------------------------------------------------------------
    * VARIANT 4: EDITORIAL (Default) — Adaptive Cover + Architectural Index
    * ------------------------------------------------------------------ */
-  const kickerParts: string[] = [];
-  if (showResourceLabel) {
-    kickerParts.push(item.resourceType!.trim());
-  } else if (itemList?.title) {
-    kickerParts.push(itemList.title);
-  } else if (!isResourceItem) {
-    kickerParts.push(statusMeta.label);
-  } else {
-    kickerParts.push("Reference");
-  }
-  if (!isResourceItem && itemList?.title) {
-    kickerParts.push(statusMeta.label);
-  }
-
   return (
     <div
       {...commonCardEvents}
       style={cardSurfaceStyle}
-      className={`group relative rounded-xl border overflow-hidden cursor-pointer transition-all duration-150 hover:border-[var(--border-strong)] flex flex-col ${
+      className={`group relative rounded-xl border cursor-pointer transition-all duration-150 hover:border-[var(--border-strong)] flex flex-col ${
         isCustomSort ? "cursor-grab active:cursor-grabbing" : ""
       } ${isDragging ? "opacity-45 scale-[0.98]" : doneOpacityCls} ${
         isDropTarget ? "ring-1 ring-[var(--accent)]/60" : ""
-      } ${highlightRingCls}`}
+      } ${isStatusMenuOpen ? "z-40" : ""} ${highlightRingCls}`}
     >
       {renderDropBar()}
 
-      {visibility.cover && hasRealMedia && renderMediaFrame("aspect-video")}
+      {visibility.cover && renderCoverSlot("aspect-video")}
 
       <div className="p-4 flex-1 flex flex-col justify-between gap-3">
-        <div className="space-y-2">
-          {/* Quiet 1-line Kicker + Controls */}
-          <div className="flex items-center justify-between gap-2 min-h-[24px]">
-            <div className="flex items-center gap-1.5 min-w-0">
-              {visibility.dragHandle ? dragHandle : null}
-              {visibility.status && !isResourceItem && renderStatusButton()}
-              <span
-                className="text-[11.5px] font-medium truncate"
-                style={{ color: "var(--text-muted)" }}
-              >
-                {kickerParts.join(" · ")}
-              </span>
+        <div className="space-y-1.5 min-w-0">
+          {showResourceLabel && (
+            <div
+              className="text-[11px] font-medium truncate"
+              style={{ color: "var(--text-muted)" }}
+            >
+              {item.resourceType!.trim()}
             </div>
-            {renderHoverControls(false)}
+          )}
+
+          {/* Primary Title + Optional Fallback Controls when Cover is Hidden */}
+          <div className="flex items-start justify-between gap-2">
+            <div className="flex items-start gap-2 min-w-0 flex-1">
+              {visibility.dragHandle ? dragHandle : null}
+              {!visibility.cover && visibility.status && !isResourceItem && (
+                <div className="shrink-0">{renderStatusButton()}</div>
+              )}
+              <h3
+                title={item.title}
+                className={`text-[15px] font-semibold leading-snug min-w-0 flex-1 ${
+                  truncateTitles
+                    ? "truncate"
+                    : "whitespace-normal break-words"
+                } ${isDone ? "line-through" : ""}`}
+                style={{
+                  color: isSelectedForEdit
+                    ? "var(--accent)"
+                    : "var(--text-primary)",
+                  textWrap: truncateTitles ? undefined : "balance",
+                }}
+              >
+                {item.title}
+              </h3>
+            </div>
+            {!visibility.cover && renderHoverControls(false)}
           </div>
 
-          {/* Primary Title + Subtitle / Snippet */}
-          <div className="space-y-1 min-w-0">
-            <h3
-              title={item.title}
-              className={`text-[15px] font-semibold leading-snug ${
-                truncateTitles
-                  ? "truncate"
-                  : "whitespace-normal break-words"
-              } ${isDone ? "line-through" : ""}`}
-              style={{
-                color: isSelectedForEdit
-                  ? "var(--accent)"
-                  : "var(--text-primary)",
-                textWrap: truncateTitles ? undefined : "balance",
-              }}
+          {secondaryBody && (
+            <p
+              className="text-xs leading-relaxed line-clamp-2"
+              style={{ color: "var(--text-secondary)" }}
             >
-              {item.title}
-            </h3>
-            {secondaryBody && (
-              <p
-                className="text-xs leading-relaxed line-clamp-2"
-                style={{ color: "var(--text-secondary)" }}
-              >
-                {secondaryBody}
-              </p>
-            )}
-          </div>
+              {secondaryBody}
+            </p>
+          )}
         </div>
 
         {renderCleanMetadataFooter(true)}

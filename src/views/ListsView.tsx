@@ -79,6 +79,8 @@ import { ListsQuickSwitcherModal } from "../components/lists/ListsQuickSwitcherM
 import {
   DEFAULT_LIST_COLOR,
   isReferenceList,
+  LIST_COLOR_SWATCHES,
+  normalizeHexColor,
   normalizeListCollectionType,
   resolveListSpace,
   resolveSpaceOrListIcon,
@@ -892,6 +894,14 @@ export const ListsView: React.FC<ListsViewProps> = ({
     listType: ListCollectionType;
     parentId: string | null;
   } | null>(null);
+  const [listColorHexDraft, setListColorHexDraft] =
+    useState<string>(DEFAULT_LIST_COLOR);
+
+  const isListModalOpen = Boolean(listModal);
+  useEffect(() => {
+    if (!listModal) return;
+    setListColorHexDraft(listModal.color || DEFAULT_LIST_COLOR);
+  }, [isListModalOpen, listModal?.mode, listModal?.list?.id, listModal?.parentId]);
 
   const [isDesktop, setIsDesktop] = useState<boolean>(() =>
     typeof window !== "undefined" ? window.innerWidth >= 1024 : true,
@@ -2810,11 +2820,13 @@ export const ListsView: React.FC<ListsViewProps> = ({
     if (!listModal || !listModal.title.trim()) return;
     const targetParentId = listModal.parentId ?? null;
     const normalizedType = normalizeListCollectionType(listModal.listType);
+    const chosenColor =
+      normalizeHexColor(listModal.color) || DEFAULT_LIST_COLOR;
     if (listModal.mode === "create") {
       const created = addList(
         listModal.title.trim(),
         listModal.icon,
-        DEFAULT_LIST_COLOR,
+        chosenColor,
         normalizedType,
         targetParentId,
       );
@@ -2828,7 +2840,7 @@ export const ListsView: React.FC<ListsViewProps> = ({
       updateList(listModal.list.id, {
         title: listModal.title.trim(),
         icon: listModal.icon,
-        color: DEFAULT_LIST_COLOR,
+        color: chosenColor,
         listType: normalizedType,
       });
     }
@@ -2854,7 +2866,7 @@ export const ListsView: React.FC<ListsViewProps> = ({
         mode: "create",
         title: "",
         icon: parentList.icon || "FolderKanban",
-        color: DEFAULT_LIST_COLOR,
+        color: parentList.color || DEFAULT_LIST_COLOR,
         listType: normalizeListCollectionType(parentList.listType),
         parentId: parentList.id,
       }),
@@ -3231,14 +3243,14 @@ export const ListsView: React.FC<ListsViewProps> = ({
         {pickerOpen && (
           <>
             <div
-              className="fixed inset-0 z-20"
+              className="fixed inset-0 z-40"
               onClick={(e) => {
                 e.stopPropagation();
                 setStatusPickerItemId(null);
               }}
             />
             <div
-              className="absolute left-0 top-7 z-30 w-40 rounded-xl border p-1 space-y-0.5"
+              className="absolute left-0 top-7 z-50 w-40 rounded-xl border p-1 space-y-0.5"
               onClick={(e) => e.stopPropagation()}
               style={{
                 backgroundColor: "var(--bg-elevated)",
@@ -3462,6 +3474,7 @@ export const ListsView: React.FC<ListsViewProps> = ({
         bookLink={bookLink}
         linkedBookTitle={linkedBookRecord?.title || null}
         statusMeta={statusMeta}
+        isStatusMenuOpen={statusPickerItemId === item.id}
         renderStatusButton={() => renderStatusButton(item)}
         dragHandle={makeDragHandle(item)}
         dragBindings={makeCommonDragHandlers(item)}
@@ -4821,7 +4834,7 @@ export const ListsView: React.FC<ListsViewProps> = ({
             list,
             title: list.title,
             icon: list.icon,
-            color: DEFAULT_LIST_COLOR,
+            color: list.color || DEFAULT_LIST_COLOR,
             listType: normalizeListCollectionType(list.listType),
             parentId: list.parentId ?? null,
           })
@@ -5297,7 +5310,7 @@ export const ListsView: React.FC<ListsViewProps> = ({
                                 list: currentList,
                                 title: currentList.title,
                                 icon: currentList.icon,
-                                color: DEFAULT_LIST_COLOR,
+                                color: currentList.color || DEFAULT_LIST_COLOR,
                                 listType: normalizeListCollectionType(
                                   currentList.listType,
                                 ),
@@ -8583,9 +8596,16 @@ export const ListsView: React.FC<ListsViewProps> = ({
       {/* Create / Edit List Modal */}
       {listModal && (
         <div
-          className="fixed inset-0 z-50 flex items-end sm:items-center justify-center p-0 sm:p-4"
+          className="fixed inset-0 z-50 flex items-end sm:items-center justify-center p-0 sm:p-4 overscroll-none"
           role="dialog"
           aria-modal="true"
+          aria-label={
+            listModal.mode === "create"
+              ? listModal.parentId
+                ? "New Sublist"
+                : "New List"
+              : "Edit List"
+          }
         >
           <div
             className="fixed inset-0 bg-black/45 backdrop-blur-[2px]"
@@ -8593,14 +8613,14 @@ export const ListsView: React.FC<ListsViewProps> = ({
           />
           <form
             onSubmit={handleSaveListModal}
-            className="relative z-10 w-full max-w-md rounded-t-2xl sm:rounded-2xl border p-5 pb-[calc(1.25rem+env(safe-area-inset-bottom,0px))] sm:pb-5 space-y-4 max-h-[90dvh] overflow-y-auto animate-in slide-in-from-bottom-4 sm:fade-in sm:zoom-in-95 duration-200"
+            className="relative z-10 w-full sm:max-w-md rounded-t-2xl sm:rounded-2xl border-t sm:border px-5 pt-3 pb-[calc(1.25rem+env(safe-area-inset-bottom,0px))] sm:p-5 space-y-4 max-h-[90dvh] overflow-y-auto animate-folio-sheet-up sm:animate-none"
             style={{
               backgroundColor: "var(--bg-elevated)",
               borderColor: "var(--border-strong)",
               boxShadow: "var(--shadow-popover)",
             }}
           >
-            <div className="sm:hidden flex justify-center -mt-2 mb-1">
+            <div className="sm:hidden flex justify-center pb-0.5">
               <div
                 className="w-10 h-1 rounded-full"
                 style={{ backgroundColor: "var(--border-strong)" }}
@@ -8716,6 +8736,115 @@ export const ListsView: React.FC<ListsViewProps> = ({
               </div>
             </div>
 
+            <div className="space-y-2">
+              <div className="flex items-center justify-between gap-2">
+                <label
+                  className="text-xs font-medium"
+                  style={{ color: "var(--text-secondary)" }}
+                >
+                  Color
+                </label>
+                <span
+                  className="text-[11px] font-mono tabular-nums uppercase"
+                  style={{ color: "var(--text-muted)" }}
+                >
+                  {listModal.color || DEFAULT_LIST_COLOR}
+                </span>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2">
+                {LIST_COLOR_SWATCHES.map((hex) => {
+                  const activeColor = (
+                    listModal.color || DEFAULT_LIST_COLOR
+                  ).toLowerCase();
+                  const selected = activeColor === hex.toLowerCase();
+                  return (
+                    <button
+                      key={hex}
+                      type="button"
+                      onClick={() => {
+                        setListModal({ ...listModal, color: hex });
+                        setListColorHexDraft(hex);
+                      }}
+                      aria-label={`Select color ${hex}`}
+                      aria-pressed={selected}
+                      className={`w-7 h-7 sm:w-6 sm:h-6 rounded-full flex items-center justify-center transition-transform cursor-pointer shrink-0 ${
+                        selected
+                          ? "ring-2 ring-offset-2 ring-[var(--accent)] ring-offset-[var(--bg-elevated)] scale-110"
+                          : "hover:scale-105"
+                      }`}
+                      style={{ backgroundColor: hex }}
+                    >
+                      {selected && <Check className="w-3.5 h-3.5 sm:w-3 sm:h-3 text-white" />}
+                    </button>
+                  );
+                })}
+              </div>
+
+              <div className="flex items-center gap-2 pt-0.5">
+                <label
+                  className="relative w-9 h-9 sm:w-8 sm:h-8 rounded-lg border overflow-hidden shrink-0 cursor-pointer"
+                  title="Pick custom color"
+                  style={{
+                    borderColor: "var(--border-subtle)",
+                    backgroundColor: listModal.color || DEFAULT_LIST_COLOR,
+                  }}
+                >
+                  <input
+                    type="color"
+                    aria-label="Custom color picker"
+                    value={
+                      normalizeHexColor(listModal.color) || DEFAULT_LIST_COLOR
+                    }
+                    onChange={(e) => {
+                      const next = e.target.value.toLowerCase();
+                      setListModal({ ...listModal, color: next });
+                      setListColorHexDraft(next);
+                    }}
+                    className="absolute inset-0 w-full h-full opacity-0 cursor-pointer"
+                  />
+                </label>
+                <input
+                  type="text"
+                  value={listColorHexDraft}
+                  onChange={(e) => {
+                    const nextRaw = e.target.value;
+                    setListColorHexDraft(nextRaw);
+                    const trimmed = nextRaw.trim();
+                    const withHash = trimmed.startsWith("#")
+                      ? trimmed
+                      : `#${trimmed}`;
+                    if (/^#[0-9a-fA-F]{6}$/.test(withHash)) {
+                      setListModal({
+                        ...listModal,
+                        color: withHash.toLowerCase(),
+                      });
+                    }
+                  }}
+                  onBlur={() => {
+                    const normalized = normalizeHexColor(listColorHexDraft);
+                    if (normalized) {
+                      setListModal({ ...listModal, color: normalized });
+                      setListColorHexDraft(normalized);
+                    } else {
+                      setListColorHexDraft(
+                        listModal.color || DEFAULT_LIST_COLOR,
+                      );
+                    }
+                  }}
+                  placeholder="#4f46e5"
+                  maxLength={7}
+                  aria-label="Custom hex color"
+                  className="flex-1 min-w-0 h-9 sm:h-8 px-2.5 rounded-lg border text-xs font-mono uppercase outline-none focus:border-[var(--accent)]"
+                  style={{
+                    backgroundColor: "var(--bg-surface)",
+                    borderColor: "var(--border-subtle)",
+                    color: "var(--text-primary)",
+                  }}
+                />
+              </div>
+            </div>
+
             <div className="space-y-1.5">
               <div className="flex items-center justify-between">
                 <label
@@ -8731,14 +8860,14 @@ export const ListsView: React.FC<ListsViewProps> = ({
                   <CollectionIcon
                     name={listModal.icon}
                     className="w-3.5 h-3.5"
-                    style={{ color: DEFAULT_LIST_COLOR }}
+                    style={{ color: listModal.color || DEFAULT_LIST_COLOR }}
                   />
                   <span>{listModal.icon}</span>
                 </span>
               </div>
               <IconPicker
                 value={listModal.icon}
-                accentColor={DEFAULT_LIST_COLOR}
+                accentColor={listModal.color || DEFAULT_LIST_COLOR}
                 onChange={(key) => setListModal({ ...listModal, icon: key })}
               />
             </div>
@@ -8903,7 +9032,7 @@ export const ListsView: React.FC<ListsViewProps> = ({
               list,
               title: list.title,
               icon: list.icon,
-              color: DEFAULT_LIST_COLOR,
+              color: list.color || DEFAULT_LIST_COLOR,
               listType: normalizeListCollectionType(list.listType),
               parentId: list.parentId ?? null,
             });
