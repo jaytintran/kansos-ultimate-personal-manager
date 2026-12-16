@@ -46,7 +46,7 @@ export function useRowTouchLongPress<T>(
       const target = e.target as HTMLElement | null;
       if (
         target?.closest(
-          'button, a, input, select, textarea, [role="button"], [data-drag-handle="true"]',
+          'button, a, input, select, textarea, [role="button"], [data-drag-handle="true"], [data-af-drag-handle="true"]',
         )
       ) {
         return;

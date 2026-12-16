@@ -1300,7 +1300,14 @@ export const FocusAutofocusWorkspace: React.FC<FocusAutofocusWorkspaceProps> = (
                 }}
                 onContextMenu={(e) => {
                   e.preventDefault();
-                  if (draggingEntryId) return;
+                  const targetEl = e.target as HTMLElement | null;
+                  if (
+                    draggingEntryId ||
+                    pendingDragRef.current ||
+                    targetEl?.closest("[data-af-drag-handle]")
+                  ) {
+                    return;
+                  }
                   setAfContextMenu({ entry, x: e.clientX, y: e.clientY });
                 }}
                 className={`group transition-colors cursor-pointer ${
@@ -1327,8 +1334,13 @@ export const FocusAutofocusWorkspace: React.FC<FocusAutofocusWorkspaceProps> = (
                     aria-label={`Drag to reorder slot ${slotIndex}`}
                     title="Drag to reorder or move to another page"
                     onClick={(e) => e.stopPropagation()}
+                    onContextMenu={(e) => {
+                      e.preventDefault();
+                      e.stopPropagation();
+                    }}
                     onPointerDown={(e) => {
                       e.stopPropagation();
+                      rowLongPress.onPointerCancel();
                       try {
                         e.currentTarget.setPointerCapture(e.pointerId);
                       } catch {
@@ -1397,8 +1409,12 @@ export const FocusAutofocusWorkspace: React.FC<FocusAutofocusWorkspaceProps> = (
                       clearDragState();
                       suppressDragClickRef.current = false;
                     }}
-                    className="relative before:content-[''] before:absolute before:-inset-y-2 before:-inset-x-1.5 sm:before:inset-0 inline-block w-5 sm:w-6 pt-0.5 sm:pt-0 text-right font-mono tabular-nums text-[11px] shrink-0 select-none touch-none cursor-grab active:cursor-grabbing opacity-70 hover:opacity-100"
-                    style={{ color: "var(--text-muted)" }}
+                    className="relative before:content-[''] before:absolute before:-inset-y-2.5 before:-inset-x-2 sm:before:inset-0 inline-block w-5 sm:w-6 pt-0.5 sm:pt-0 text-right font-mono tabular-nums text-[11px] shrink-0 select-none touch-none cursor-grab active:cursor-grabbing opacity-70 hover:opacity-100"
+                    style={{
+                      color: "var(--text-muted)",
+                      WebkitTouchCallout: "none",
+                      WebkitUserSelect: "none",
+                    }}
                   >
                     {String(slotIndex).padStart(2, "0")}
                   </span>
@@ -2007,7 +2023,7 @@ export const FocusAutofocusWorkspace: React.FC<FocusAutofocusWorkspaceProps> = (
               const isEntryCompleted = Boolean(quickEditEntry?.completed);
               return (
                 <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
-                  <div className="flex items-center gap-1.5">
+                  <div className="flex flex-wrap items-center gap-1.5">
                     <button
                       type="button"
                       onClick={() => {
@@ -2079,6 +2095,25 @@ export const FocusAutofocusWorkspace: React.FC<FocusAutofocusWorkspaceProps> = (
                         <span>Dismiss</span>
                       </button>
                     )}
+
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const targetId = quickEditSession.entryId;
+                        quickEditEntryIdRef.current = null;
+                        setQuickEditSession(null);
+                        deleteAutofocusItemWithUndo(targetId);
+                      }}
+                      className="h-10 sm:h-9 px-3 rounded-xl border text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer hover:bg-[var(--bg-surface-subtle)]"
+                      style={{
+                        borderColor: "var(--border-subtle)",
+                        color: "var(--danger)",
+                      }}
+                      title="Delete item (with Undo)"
+                    >
+                      <Trash2 className="w-3.5 h-3.5 shrink-0" />
+                      <span>Delete</span>
+                    </button>
                   </div>
 
                   <div className="flex items-center gap-2 ml-auto">
