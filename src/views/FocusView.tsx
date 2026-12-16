@@ -4,6 +4,7 @@ import {
   Check,
   Circle,
   GripVertical,
+  HelpCircle,
   MoreVertical,
   Play,
   Plus,
@@ -13,6 +14,7 @@ import {
 } from "lucide-react";
 import { InlineTitleEdit } from "../components/InlineTitleEdit";
 import { FocusAnchorsSection } from "../components/focus/FocusAnchorsSection";
+import { FocusAutofocusGuideModal } from "../components/focus/FocusAutofocusGuideModal";
 import {
   FocusAutofocusCaptureBar,
   FocusAutofocusWorkspace,
@@ -162,6 +164,7 @@ export const FocusView: React.FC<FocusViewProps> = ({
   } | null>(null);
   const [autofocusPage, setAutofocusPage] = useState<number | "all">(1);
   const [autofocusJumpId, setAutofocusJumpId] = useState<string | null>(null);
+  const [autofocusGuideOpen, setAutofocusGuideOpen] = useState(false);
 
   const [internalFocusedEntryId, setInternalFocusedEntryId] = useState<
     string | null
@@ -775,10 +778,26 @@ export const FocusView: React.FC<FocusViewProps> = ({
             style={{ borderColor: "var(--border-subtle)" }}
           >
             <div className="flex flex-wrap items-baseline justify-between gap-2 pb-1">
-              <div className="flex items-baseline gap-2.5 min-w-0">
+              <div className="flex items-baseline gap-2 min-w-0">
                 <h1 className="font-display text-lg sm:text-[20px] font-semibold tracking-tight leading-tight">
                   Focus
                 </h1>
+                {isAutofocusMode && (
+                  <button
+                    type="button"
+                    onClick={() => setAutofocusGuideOpen(true)}
+                    className="relative before:content-[''] before:absolute before:-inset-2 sm:before:inset-0 inline-flex items-center justify-center w-6 h-6 rounded-full border transition-colors cursor-pointer hover:bg-[var(--bg-surface-hover)] self-center shrink-0"
+                    style={{
+                      borderColor: "var(--border-subtle)",
+                      backgroundColor: "var(--bg-surface)",
+                      color: "var(--text-muted)",
+                    }}
+                    title="Autofocus Quick Guide"
+                    aria-label="Open Autofocus Quick Guide"
+                  >
+                    <HelpCircle className="w-3.5 h-3.5" />
+                  </button>
+                )}
                 <span
                   className="text-xs font-mono tabular-nums truncate"
                   style={{ color: "var(--text-muted)" }}
@@ -1998,6 +2017,12 @@ export const FocusView: React.FC<FocusViewProps> = ({
         xLimit={xLimit}
         onSelectSwapOut={handleConfirmSwapOut}
         onCancel={() => setPendingSwap(null)}
+      />
+
+      {/* Autofocus Quick-Guide Modal / Bottom Sheet */}
+      <FocusAutofocusGuideModal
+        isOpen={isAutofocusMode && autofocusGuideOpen}
+        onClose={() => setAutofocusGuideOpen(false)}
       />
     </div>
   );

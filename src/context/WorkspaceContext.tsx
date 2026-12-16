@@ -4229,8 +4229,12 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
         ...prev,
         entries: prev.entries.map((e) => (e.id === entryId ? updated : e)),
       }));
+      const afType = target.autofocusType ?? "t";
+      const timeLabel = formatTime(nowIso, currentWs.settings.timeFormat);
       pushToast(
-        `Completed at ${formatTime(nowIso, currentWs.settings.timeFormat)}`,
+        afType === "w" || afType === "c"
+          ? `Crossed out at ${timeLabel}`
+          : `Crossed out at ${timeLabel} · synced to Timeline`,
         "success",
       );
     },

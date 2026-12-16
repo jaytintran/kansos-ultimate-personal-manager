@@ -106,6 +106,10 @@ export function isVisibleOnTimeline(entry: Entry): boolean {
     ) {
       return Boolean(entry.scheduledAt);
     }
+    const afType = entry.autofocusType ?? "t";
+    if (afType === "w" || afType === "c") {
+      return Boolean(entry.scheduledAt);
+    }
     return entry.completed || Boolean(entry.scheduledAt);
   }
   return true;

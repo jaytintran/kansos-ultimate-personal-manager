@@ -4,6 +4,7 @@ import {
   ArrowUpToLine,
   BookOpen,
   CalendarClock,
+  CheckCircle2,
   Edit3,
   ExternalLink,
   FileText,
@@ -45,6 +46,7 @@ interface FocusAutofocusContextMenuProps {
   onPromoteToNote: (entry: Entry) => void;
   onPromoteToCommonplacing: (entry: Entry) => void;
   onJumpToTarget: (target: AutofocusPromotedTarget) => void;
+  onCrossOutItem: (entry: Entry) => void;
   onRestoreItem: (entry: Entry) => void;
   onSendToTop: (entry: Entry) => void;
   onSendToBottom: (entry: Entry) => void;
@@ -63,6 +65,7 @@ export const FocusAutofocusContextMenu: React.FC<
   onPromoteToNote,
   onPromoteToCommonplacing,
   onJumpToTarget,
+  onCrossOutItem,
   onRestoreItem,
   onSendToTop,
   onSendToBottom,
@@ -108,7 +111,8 @@ export const FocusAutofocusContextMenu: React.FC<
   const canSchedule = !isCompleted && afType === "t";
   const canReenter =
     !isCompleted && (afType === "t" || afType === "m" || afType === "i");
-  const canToList = !isCompleted && afType === "m" && !promotedTarget;
+  const canToList =
+    !isCompleted && (afType === "m" || afType === "i") && !promotedTarget;
   const canToNote =
     !isCompleted &&
     (afType === "w" || afType === "i" || afType === "c") &&
@@ -125,7 +129,7 @@ export const FocusAutofocusContextMenu: React.FC<
     : null;
 
   const menuWidth = subPanel === "schedule" ? 296 : 244;
-  const menuHeight = subPanel === "schedule" ? 380 : isCompleted ? 260 : 370;
+  const menuHeight = subPanel === "schedule" ? 380 : isCompleted ? 260 : 410;
   const safeX =
     typeof window !== "undefined"
       ? Math.min(Math.max(12, state.x), window.innerWidth - menuWidth - 12)
@@ -260,6 +264,22 @@ export const FocusAutofocusContextMenu: React.FC<
             </>
           ) : (
             <>
+              <button
+                type="button"
+                onClick={() => {
+                  onCrossOutItem(freshEntry);
+                  onClose();
+                }}
+                className={btnCls}
+                style={{ color: "var(--text-primary)" }}
+              >
+                <CheckCircle2
+                  className="w-3.5 h-3.5 shrink-0"
+                  style={{ color: "var(--success)" }}
+                />
+                <span>Cross Out</span>
+              </button>
+
               {canSchedule && (
                 <button
                   type="button"

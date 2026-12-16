@@ -4,10 +4,10 @@ import {
   ArrowRight,
   ArrowUpToLine,
   Check,
+  CheckCircle2,
   ChevronDown,
   ChevronLeft,
   ChevronRight,
-  Circle,
   Clock,
   CornerDownLeft,
   ExternalLink,
@@ -52,6 +52,7 @@ import {
   toLocalDateKey,
 } from "../../utils/date";
 import { parseNlpInput } from "../../utils/nlp";
+import { AutofocusTypeIcon } from "./AutofocusTypeIcon";
 import {
   AutofocusContextMenuState,
   FocusAutofocusContextMenu,
@@ -1398,41 +1399,6 @@ export const FocusAutofocusWorkspace: React.FC<FocusAutofocusWorkspaceProps> = (
                     {String(slotIndex).padStart(2, "0")}
                   </span>
 
-                  {/* Cross-out button */}
-                  <button
-                    type="button"
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      if (!entry.completed) {
-                        completeAutofocusItem(entry.id);
-                      } else {
-                        toggleEntryCompleted(entry.id);
-                      }
-                    }}
-                    className="min-h-[44px] min-w-[36px] sm:min-h-0 sm:min-w-0 sm:h-6 sm:w-6 -my-2 sm:my-0 flex items-center justify-center rounded-full shrink-0 transition-colors cursor-pointer"
-                    style={{
-                      color: entry.completed
-                        ? "var(--success)"
-                        : "var(--text-muted)",
-                    }}
-                    title={
-                      entry.completed
-                        ? "Uncross item"
-                        : "Cross out as completed (syncs to Timeline)"
-                    }
-                    aria-label={
-                      entry.completed
-                        ? `Uncross ${entry.title}`
-                        : `Cross out ${entry.title}`
-                    }
-                  >
-                    {entry.completed ? (
-                      <Check className="w-4 h-4" />
-                    ) : (
-                      <Circle className="w-4 h-4" />
-                    )}
-                  </button>
-
                   {/* Monospaced unboxed type marker */}
                   <span
                     className="font-mono text-xs font-bold shrink-0 pt-0.5 sm:pt-0 select-none"
@@ -1528,6 +1494,21 @@ export const FocusAutofocusWorkspace: React.FC<FocusAutofocusWorkspaceProps> = (
                       </div>
                     )}
                   </div>
+
+                  {/* Far-right entry type icon */}
+                  <span
+                    className="shrink-0 pt-0.5 sm:pt-0 flex items-center justify-center"
+                    style={{
+                      color: entry.completed
+                        ? "var(--text-muted)"
+                        : meta.accentCss,
+                      opacity: entry.completed ? 0.55 : 0.9,
+                    }}
+                    title={`${meta.label} ([${afType}])`}
+                    aria-label={meta.label}
+                  >
+                    <AutofocusTypeIcon type={afType} className="w-4 h-4" />
+                  </span>
                 </div>
 
                 {/* Inline Re-entry Log Prompt */}
@@ -1710,7 +1691,7 @@ export const FocusAutofocusWorkspace: React.FC<FocusAutofocusWorkspaceProps> = (
           className="fixed inset-0 z-50 flex items-end sm:items-center justify-center p-0 sm:p-4"
           role="dialog"
           aria-modal="true"
-          aria-label="Send media item to list"
+          aria-label="Send item to list"
         >
           <div
             className="fixed inset-0 bg-black/45 backdrop-blur-[2px]"
@@ -1727,7 +1708,9 @@ export const FocusAutofocusWorkspace: React.FC<FocusAutofocusWorkspaceProps> = (
             <div className="flex items-start justify-between gap-3">
               <div className="min-w-0">
                 <h3 className="font-display text-sm font-bold">
-                  Send Media to List
+                  {getAutofocusEntryType(mediaPromoteEntry) === "i"
+                    ? "Send Info to List"
+                    : "Send Media to List"}
                 </h3>
                 <p
                   className="text-xs truncate mt-0.5"
@@ -2009,33 +1992,85 @@ export const FocusAutofocusWorkspace: React.FC<FocusAutofocusWorkspaceProps> = (
               />
             </div>
 
-            <div className="flex items-center justify-end gap-2 pt-1">
-              <button
-                type="button"
-                onClick={() => {
-                  quickEditEntryIdRef.current = null;
-                  setQuickEditSession(null);
-                }}
-                className="h-10 sm:h-9 px-3.5 rounded-xl border text-xs font-medium cursor-pointer hover:bg-[var(--bg-surface-subtle)]"
-                style={{
-                  borderColor: "var(--border-subtle)",
-                  color: "var(--text-secondary)",
-                }}
-              >
-                Cancel
-              </button>
-              <button
-                type="submit"
-                disabled={!quickEditSession.title.trim()}
-                className="h-10 sm:h-9 px-4 rounded-xl text-xs font-semibold disabled:opacity-40 cursor-pointer"
-                style={{
-                  backgroundColor: "var(--accent)",
-                  color: "var(--accent-fg)",
-                }}
-              >
-                Save Changes
-              </button>
-            </div>
+            {(() => {
+              const quickEditEntry = workspace.entries.find(
+                (e) => e.id === quickEditSession.entryId,
+              );
+              const isEntryCompleted = Boolean(quickEditEntry?.completed);
+              return (
+                <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const trimmedTitle = quickEditSession.title.trim();
+                      if (trimmedTitle) {
+                        updateEntry(quickEditSession.entryId, {
+                          title: trimmedTitle,
+                          autofocusType: quickEditSession.autofocusType,
+                          content: textToAutofocusHtml(
+                            quickEditSession.contentText,
+                          ),
+                        });
+                      }
+                      if (isEntryCompleted) {
+                        toggleEntryCompleted(quickEditSession.entryId);
+                      } else {
+                        completeAutofocusItem(quickEditSession.entryId);
+                      }
+                      quickEditEntryIdRef.current = null;
+                      setQuickEditSession(null);
+                    }}
+                    className="h-10 sm:h-9 px-3 rounded-xl border text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer hover:bg-[var(--bg-surface-subtle)]"
+                    style={{
+                      borderColor: "var(--border-subtle)",
+                      color: isEntryCompleted
+                        ? "var(--accent)"
+                        : "var(--success)",
+                    }}
+                  >
+                    {isEntryCompleted ? (
+                      <>
+                        <RotateCcw className="w-3.5 h-3.5 shrink-0" />
+                        <span>Restore</span>
+                      </>
+                    ) : (
+                      <>
+                        <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
+                        <span>Cross Out</span>
+                      </>
+                    )}
+                  </button>
+
+                  <div className="flex items-center gap-2 ml-auto">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        quickEditEntryIdRef.current = null;
+                        setQuickEditSession(null);
+                      }}
+                      className="h-10 sm:h-9 px-3.5 rounded-xl border text-xs font-medium cursor-pointer hover:bg-[var(--bg-surface-subtle)]"
+                      style={{
+                        borderColor: "var(--border-subtle)",
+                        color: "var(--text-secondary)",
+                      }}
+                    >
+                      Cancel
+                    </button>
+                    <button
+                      type="submit"
+                      disabled={!quickEditSession.title.trim()}
+                      className="h-10 sm:h-9 px-4 rounded-xl text-xs font-semibold disabled:opacity-40 cursor-pointer"
+                      style={{
+                        backgroundColor: "var(--accent)",
+                        color: "var(--accent-fg)",
+                      }}
+                    >
+                      Save Changes
+                    </button>
+                  </div>
+                </div>
+              );
+            })()}
           </form>
         </div>
       )}
@@ -2059,6 +2094,11 @@ export const FocusAutofocusWorkspace: React.FC<FocusAutofocusWorkspaceProps> = (
           handlePromoteAndPrompt(entry, { target: "commonplacing" })
         }
         onJumpToTarget={handleJumpToTarget}
+        onCrossOutItem={(entry) => {
+          if (!entry.completed) {
+            completeAutofocusItem(entry.id);
+          }
+        }}
         onRestoreItem={(entry) => {
           if (entry.completed) {
             toggleEntryCompleted(entry.id);
