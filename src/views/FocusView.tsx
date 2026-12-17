@@ -221,6 +221,10 @@ export const FocusView: React.FC<FocusViewProps> = ({
     useState<ScratchpadModalSession | null>(null);
   const [scratchpadDockEl, setScratchpadDockEl] =
     useState<HTMLDivElement | null>(null);
+  const [autofocusBulkDockEl, setAutofocusBulkDockEl] =
+    useState<HTMLDivElement | null>(null);
+  const [autofocusSelectionActive, setAutofocusSelectionActive] =
+    useState(false);
 
   useBackHandler(Boolean(tabModal), BACK_PRIORITY.MODAL, () => {
     setTabModal(null);
@@ -285,6 +289,17 @@ export const FocusView: React.FC<FocusViewProps> = ({
       setActiveTab("today");
     }
   }, [activeTab, activeCustomTabs, isAutofocusMode]);
+
+  useEffect(() => {
+    if (
+      !isAutofocusMode ||
+      (activeTab !== "today" &&
+        activeTab !== "af-crossed" &&
+        activeTab !== "af-dismissed")
+    ) {
+      setAutofocusSelectionActive(false);
+    }
+  }, [isAutofocusMode, activeTab]);
 
   // Deep-link jump from Global Search (highlight in place without opening modal)
   useEffect(() => {
@@ -1186,6 +1201,8 @@ export const FocusView: React.FC<FocusViewProps> = ({
               onJumpTargetHandled={() => setAutofocusJumpId(null)}
               selectedPage={autofocusPage}
               onSelectedPageChange={setAutofocusPage}
+              bulkDockContainer={autofocusBulkDockEl}
+              onSelectionModeChange={setAutofocusSelectionActive}
             />
           )}
 
@@ -1200,6 +1217,8 @@ export const FocusView: React.FC<FocusViewProps> = ({
               onJumpTargetHandled={() => setAutofocusJumpId(null)}
               selectedPage={autofocusCrossedPage}
               onSelectedPageChange={setAutofocusCrossedPage}
+              bulkDockContainer={autofocusBulkDockEl}
+              onSelectionModeChange={setAutofocusSelectionActive}
             />
           )}
 
@@ -1214,6 +1233,8 @@ export const FocusView: React.FC<FocusViewProps> = ({
               onJumpTargetHandled={() => setAutofocusJumpId(null)}
               selectedPage={autofocusDismissedPage}
               onSelectedPageChange={setAutofocusDismissedPage}
+              bulkDockContainer={autofocusBulkDockEl}
+              onSelectionModeChange={setAutofocusSelectionActive}
             />
           )}
 
@@ -2011,8 +2032,20 @@ export const FocusView: React.FC<FocusViewProps> = ({
         </div>
       </div>
 
+      {/* Floating Bottom Dock Portal Host for Autofocus Multi-Select Mode (replaces capture bar) */}
+      {isAutofocusMode &&
+        (activeTab === "today" ||
+          activeTab === "af-crossed" ||
+          activeTab === "af-dismissed") &&
+        autofocusSelectionActive && (
+          <div
+            ref={setAutofocusBulkDockEl}
+            className="shrink-0 z-30 pointer-events-none lg:sticky lg:bottom-4"
+          />
+        )}
+
       {/* Docked Mobile Bottom Capture Bar · Sticky Bottom Capture Bar on Desktop */}
-      {activeTab === "today" && (
+      {activeTab === "today" && (!isAutofocusMode || !autofocusSelectionActive) && (
         <div className="shrink-0 border-t border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-3 py-2 lg:border-t-0 lg:bg-transparent lg:sticky lg:bottom-4 lg:z-20 lg:px-8 lg:pb-4 lg:pt-0 lg:pointer-events-none">
           <div className="max-w-6xl mx-auto lg:pointer-events-auto">
             {isAutofocusMode ? (

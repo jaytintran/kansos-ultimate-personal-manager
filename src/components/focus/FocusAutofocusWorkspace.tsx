@@ -1,10 +1,12 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import {
   ArrowDownToLine,
   ArrowRight,
   ArrowUpToLine,
   Calendar,
   Check,
+  CheckCheck,
   CheckCircle2,
   ChevronDown,
   ChevronLeft,
@@ -453,6 +455,8 @@ interface FocusAutofocusWorkspaceProps {
   onJumpTargetHandled?: () => void;
   selectedPage: number | "all";
   onSelectedPageChange: (next: number | "all") => void;
+  bulkDockContainer?: HTMLDivElement | null;
+  onSelectionModeChange?: (active: boolean) => void;
 }
 
 export const FocusAutofocusWorkspace: React.FC<FocusAutofocusWorkspaceProps> = ({
@@ -465,6 +469,8 @@ export const FocusAutofocusWorkspace: React.FC<FocusAutofocusWorkspaceProps> = (
   onJumpTargetHandled,
   selectedPage,
   onSelectedPageChange,
+  bulkDockContainer,
+  onSelectionModeChange,
 }) => {
   const {
     workspace,
@@ -474,6 +480,11 @@ export const FocusAutofocusWorkspace: React.FC<FocusAutofocusWorkspaceProps> = (
     completeAutofocusItem,
     dismissAutofocusItem,
     dismissAutofocusPage,
+    bulkCompleteAutofocusItems,
+    bulkRestoreAutofocusItems,
+    bulkScheduleAutofocusItems,
+    bulkMoveAutofocusItemsToTarget,
+    bulkDeleteAutofocusItems,
     moveAutofocusToBucket,
     promoteAutofocusItem,
     reorderAutofocusItem,
@@ -550,9 +561,17 @@ export const FocusAutofocusWorkspace: React.FC<FocusAutofocusWorkspaceProps> = (
   // Send-to-top / Send-to-bottom dialog (when multiple filtered pages exist)
   const [sendPositionDialog, setSendPositionDialog] = useState<{
     direction: "top" | "bottom";
-    entry: Entry;
+    entries: Entry[];
     currentPageNumber: number;
   } | null>(null);
+
+  // Multi-select bulk mode state
+  const [selectionMode, setSelectionMode] = useState(false);
+  const [selectedIds, setSelectedIds] = useState<Set<string>>(() => new Set());
+  const [bulkScheduleEntries, setBulkScheduleEntries] = useState<Entry[] | null>(
+    null,
+  );
+  const [bulkDeleteConfirmOpen, setBulkDeleteConfirmOpen] = useState(false);
 
   // Post-promotion prompt (keep crossed out or delete from Autofocus)
   const [postPromotePrompt, setPostPromotePrompt] = useState<{
@@ -671,6 +690,41 @@ export const FocusAutofocusWorkspace: React.FC<FocusAutofocusWorkspaceProps> = (
       window.removeEventListener("keydown", onKeyDown);
     };
   }, [mobileTypeDropdownOpen, pageActionsOpen]);
+
+  const clearSelection = () => {
+    setSelectionMode(false);
+    setSelectedIds(new Set());
+    setBulkDeleteConfirmOpen(false);
+    setBulkScheduleEntries(null);
+  };
+
+  useEffect(() => {
+    onSelectionModeChange?.(selectionMode);
+  }, [selectionMode, onSelectionModeChange]);
+
+  useEffect(() => {
+    return () => {
+      onSelectionModeChange?.(false);
+    };
+  }, [onSelectionModeChange]);
+
+  useEffect(() => {
+    clearSelection();
+  }, [bucket]);
+
+  useBackHandler(selectionMode, BACK_PRIORITY.SUBSCREEN, clearSelection);
+
+  useBackHandler(bulkDeleteConfirmOpen, BACK_PRIORITY.MODAL, () => {
+    setBulkDeleteConfirmOpen(false);
+  });
+
+  useBackHandler(
+    Boolean(bulkScheduleEntries && bulkScheduleEntries.length > 0),
+    BACK_PRIORITY.MODAL,
+    () => {
+      setBulkScheduleEntries(null);
+    },
+  );
 
   useBackHandler(Boolean(quickEditSession), BACK_PRIORITY.MODAL, () => {
     quickEditEntryIdRef.current = null;
@@ -932,7 +986,135 @@ export const FocusAutofocusWorkspace: React.FC<FocusAutofocusWorkspaceProps> = (
     }
     const idx = filteredEntries.findIndex((e) => e.id === entry.id);
     const currentPageNumber = idx >= 0 ? Math.floor(idx / pageSize) + 1 : 1;
-    setSendPositionDialog({ direction, entry, currentPageNumber });
+    setSendPositionDialog({
+      direction,
+      entries: [entry],
+      currentPageNumber,
+    });
+  };
+
+  useEffect(() => {
+    if (!selectionMode) return;
+    const validSet = new Set(filteredEntries.map((e) => e.id));
+    setSelectedIds((prev) => {
+      let changed = false;
+      const next = new Set<string>();
+      for (const id of prev) {
+        if (validSet.has(id)) next.add(id);
+        else changed = true;
+      }
+      return changed ? next : prev;
+    });
+  }, [selectionMode, filteredEntries]);
+
+  useEffect(() => {
+    if (!selectionMode) return;
+    const onKeyDown = (ev: KeyboardEvent) => {
+      if (
+        ev.key === "Escape" &&
+        !bulkDeleteConfirmOpen &&
+        !bulkScheduleEntries &&
+        !sendPositionDialog &&
+        !quickEditSession &&
+        !afContextMenu &&
+        !dismissPageModalOpen &&
+        !mediaPromoteEntry &&
+        !postPromotePrompt &&
+        !reenteringId
+      ) {
+        clearSelection();
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [
+    selectionMode,
+    bulkDeleteConfirmOpen,
+    bulkScheduleEntries,
+    sendPositionDialog,
+    quickEditSession,
+    afContextMenu,
+    dismissPageModalOpen,
+    mediaPromoteEntry,
+    postPromotePrompt,
+    reenteringId,
+  ]);
+
+  const toggleSelectRow = (entryId: string) => {
+    setSelectedIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(entryId)) next.delete(entryId);
+      else next.add(entryId);
+      return next;
+    });
+  };
+
+  const selectedEntries = useMemo(() => {
+    if (!selectionMode || selectedIds.size === 0) return [];
+    return filteredEntries.filter((e) => selectedIds.has(e.id));
+  }, [selectionMode, selectedIds, filteredEntries]);
+
+  const selectedOpenEntries = useMemo(
+    () => selectedEntries.filter((e) => !e.completed),
+    [selectedEntries],
+  );
+
+  const selectedCompletedEntries = useMemo(
+    () => selectedEntries.filter((e) => e.completed),
+    [selectedEntries],
+  );
+
+  const canBulkSchedule = useMemo(
+    () =>
+      selectedEntries.length > 0 &&
+      selectedEntries.every(
+        (e) => !e.completed && getAutofocusEntryType(e) === "t",
+      ),
+    [selectedEntries],
+  );
+
+  const allVisibleSelected = useMemo(() => {
+    if (visibleRows.length === 0) return false;
+    return visibleRows.every((r) => selectedIds.has(r.entry.id));
+  }, [visibleRows, selectedIds]);
+
+  const handleToggleSelectAllVisible = () => {
+    setSelectedIds((prev) => {
+      const next = new Set(prev);
+      if (allVisibleSelected) {
+        for (const row of visibleRows) next.delete(row.entry.id);
+      } else {
+        for (const row of visibleRows) next.add(row.entry.id);
+      }
+      return next;
+    });
+  };
+
+  const handleBulkSendRequest = (direction: "top" | "bottom") => {
+    if (selectedEntries.length === 0) return;
+    if (filteredVirtualPages.length <= 1) {
+      bulkMoveAutofocusItemsToTarget(
+        selectedEntries.map((e) => e.id),
+        { kind: direction === "top" ? "list-top" : "list-bottom" },
+        filteredIds,
+      );
+      clearSelection();
+      return;
+    }
+    const firstIdx = filteredEntries.findIndex(
+      (e) => e.id === selectedEntries[0].id,
+    );
+    const currentPageNumber =
+      selectedPage === "all"
+        ? firstIdx >= 0
+          ? Math.floor(firstIdx / pageSize) + 1
+          : 1
+        : selectedPage;
+    setSendPositionDialog({
+      direction,
+      entries: selectedEntries,
+      currentPageNumber,
+    });
   };
 
   const handleJumpToTarget = (target: AutofocusPromotedTarget) => {
@@ -1127,6 +1309,181 @@ export const FocusAutofocusWorkspace: React.FC<FocusAutofocusWorkspaceProps> = (
   const totalPages = filteredVirtualPages.length;
   const activeTypeMeta =
     typeFilter === "all" ? null : AUTOFOCUS_TYPE_META[typeFilter];
+
+  const bulkDockMarkup = selectionMode ? (
+    <div className="px-3 pb-2.5 pt-1 lg:px-8 lg:pb-0 lg:pt-0">
+      <div
+        className="max-w-4xl mx-auto pointer-events-auto relative rounded-2xl border px-2 py-1.5 sm:px-3 sm:py-2 flex items-center gap-1.5 sm:gap-2 shadow-2xl backdrop-blur-md"
+        style={{
+          backgroundColor:
+            "color-mix(in srgb, var(--bg-elevated) 94%, transparent)",
+          borderColor:
+            "color-mix(in srgb, var(--accent) 45%, var(--border-strong))",
+          boxShadow:
+            "0 12px 32px -8px rgba(0, 0, 0, 0.32), 0 0 0 1px color-mix(in srgb, var(--accent) 18%, transparent)",
+        }}
+        role="region"
+        aria-label="Bulk edit Autofocus items"
+      >
+        {/* Fixed Left: Close + Numeric Count */}
+        <div className="flex items-center gap-1 shrink-0">
+          <button
+            type="button"
+            onClick={clearSelection}
+            className="h-9 w-9 rounded-xl flex items-center justify-center hover:bg-[var(--bg-surface-hover)] cursor-pointer shrink-0"
+            style={{ color: "var(--text-primary)" }}
+            aria-label="Exit selection mode"
+            title="Exit selection mode"
+          >
+            <X className="w-4 h-4" />
+          </button>
+          <span
+            className="min-w-[24px] h-6 px-1.5 rounded-lg inline-flex items-center justify-center text-xs font-semibold font-mono tabular-nums shrink-0"
+            style={{
+              backgroundColor: "var(--accent-soft)",
+              color: "var(--accent)",
+            }}
+            aria-label={`${selectedIds.size} selected`}
+          >
+            {selectedIds.size}
+          </span>
+        </div>
+
+        <span
+          className="h-5 w-px shrink-0"
+          style={{ backgroundColor: "var(--border-subtle)" }}
+          aria-hidden="true"
+        />
+
+        {/* Scrollable Single-Row Bulk Actions */}
+        <div className="flex-1 min-w-0 flex items-center sm:justify-end gap-1 overflow-x-auto no-scrollbar">
+          <button
+            type="button"
+            disabled={visibleRows.length === 0}
+            onClick={handleToggleSelectAllVisible}
+            className="h-9 px-2.5 rounded-xl text-xs font-medium inline-flex items-center justify-center gap-1.5 hover:bg-[var(--bg-surface-hover)] disabled:opacity-40 cursor-pointer shrink-0 whitespace-nowrap"
+            style={{
+              color: allVisibleSelected
+                ? "var(--accent)"
+                : "var(--text-secondary)",
+              backgroundColor: allVisibleSelected
+                ? "var(--accent-soft)"
+                : "transparent",
+            }}
+            title={
+              allVisibleSelected
+                ? "Deselect visible items on this page"
+                : "Select all visible items on this page"
+            }
+          >
+            <CheckCheck className="w-3.5 h-3.5 shrink-0" />
+            <span>{allVisibleSelected ? "None" : "All"}</span>
+          </button>
+
+          {selectedOpenEntries.length > 0 && (
+            <>
+              <button
+                type="button"
+                onClick={() => {
+                  bulkCompleteAutofocusItems(
+                    selectedOpenEntries.map((e) => e.id),
+                  );
+                  clearSelection();
+                }}
+                className="h-9 px-2.5 rounded-xl text-xs font-medium inline-flex items-center justify-center gap-1.5 hover:bg-[var(--bg-surface-hover)] cursor-pointer shrink-0 whitespace-nowrap"
+                style={{ color: "var(--success)" }}
+                title="Cross out selected open items"
+              >
+                <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
+                <span>Cross Out</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  dismissAutofocusPage(selectedOpenEntries.map((e) => e.id));
+                  clearSelection();
+                }}
+                className="h-9 px-2.5 rounded-xl text-xs font-medium inline-flex items-center justify-center gap-1.5 hover:bg-[var(--bg-surface-hover)] cursor-pointer shrink-0 whitespace-nowrap"
+                style={{ color: "var(--text-secondary)" }}
+                title="Dismiss selected open items"
+              >
+                <CircleSlash className="w-3.5 h-3.5 shrink-0" />
+                <span>Dismiss</span>
+              </button>
+            </>
+          )}
+
+          {selectedCompletedEntries.length > 0 && (
+            <button
+              type="button"
+              onClick={() => {
+                bulkRestoreAutofocusItems(
+                  selectedCompletedEntries.map((e) => e.id),
+                );
+                clearSelection();
+              }}
+              className="h-9 px-2.5 rounded-xl text-xs font-medium inline-flex items-center justify-center gap-1.5 hover:bg-[var(--bg-surface-hover)] cursor-pointer shrink-0 whitespace-nowrap"
+              style={{ color: "var(--accent)" }}
+              title="Restore selected items"
+            >
+              <RotateCcw className="w-3.5 h-3.5 shrink-0" />
+              <span>Restore</span>
+            </button>
+          )}
+
+          {canBulkSchedule && (
+            <button
+              type="button"
+              onClick={() => setBulkScheduleEntries(selectedEntries)}
+              className="h-9 px-2.5 rounded-xl text-xs font-medium inline-flex items-center justify-center gap-1.5 hover:bg-[var(--bg-surface-hover)] cursor-pointer shrink-0 whitespace-nowrap"
+              style={{ color: "var(--accent)" }}
+              title="Schedule selected tasks"
+            >
+              <Calendar className="w-3.5 h-3.5 shrink-0" />
+              <span>Schedule</span>
+            </button>
+          )}
+
+          <button
+            type="button"
+            disabled={selectedEntries.length === 0}
+            onClick={() => handleBulkSendRequest("top")}
+            className="h-9 px-2.5 rounded-xl text-xs font-medium inline-flex items-center justify-center gap-1.5 hover:bg-[var(--bg-surface-hover)] disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer shrink-0 whitespace-nowrap"
+            style={{ color: "var(--text-primary)" }}
+            title="Send selected items to top"
+          >
+            <ArrowUpToLine className="w-3.5 h-3.5 shrink-0" />
+            <span>Top</span>
+          </button>
+
+          <button
+            type="button"
+            disabled={selectedEntries.length === 0}
+            onClick={() => handleBulkSendRequest("bottom")}
+            className="h-9 px-2.5 rounded-xl text-xs font-medium inline-flex items-center justify-center gap-1.5 hover:bg-[var(--bg-surface-hover)] disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer shrink-0 whitespace-nowrap"
+            style={{ color: "var(--text-primary)" }}
+            title="Send selected items to bottom"
+          >
+            <ArrowDownToLine className="w-3.5 h-3.5 shrink-0" />
+            <span>Bottom</span>
+          </button>
+
+          <button
+            type="button"
+            disabled={selectedEntries.length === 0}
+            onClick={() => setBulkDeleteConfirmOpen(true)}
+            className="h-9 px-2.5 rounded-xl text-xs font-medium inline-flex items-center justify-center gap-1.5 hover:bg-[var(--bg-surface-hover)] disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer shrink-0 whitespace-nowrap"
+            style={{ color: "var(--danger)" }}
+            title="Delete selected items"
+          >
+            <Trash2 className="w-3.5 h-3.5 shrink-0" />
+            <span>Delete</span>
+          </button>
+        </div>
+      </div>
+    </div>
+  ) : null;
 
   return (
     <div className="space-y-4">
@@ -1775,6 +2132,7 @@ export const FocusAutofocusWorkspace: React.FC<FocusAutofocusWorkspaceProps> = (
               Boolean(resolutionLabel) ||
               logs.length > 0 ||
               entry.tags.length > 0;
+            const isSelected = selectionMode && selectedIds.has(entry.id);
 
             return (
               <div
@@ -1786,24 +2144,29 @@ export const FocusAutofocusWorkspace: React.FC<FocusAutofocusWorkspaceProps> = (
                 data-af-row-id={entry.id}
                 data-search-target-id={entry.id}
                 onPointerDown={(e) => {
+                  if (selectionMode) return;
                   if ((e.target as HTMLElement).closest("[data-af-drag-handle]")) {
                     return;
                   }
                   rowLongPress.onPointerDown(entry, e);
                 }}
                 onPointerMove={(e) => {
-                  if (pendingDragRef.current) return;
+                  if (selectionMode || pendingDragRef.current) return;
                   rowLongPress.onPointerMove(e);
                 }}
                 onPointerUp={() => {
-                  if (pendingDragRef.current) return;
+                  if (selectionMode || pendingDragRef.current) return;
                   rowLongPress.onPointerUp();
                 }}
                 onPointerCancel={() => {
-                  if (pendingDragRef.current) return;
+                  if (selectionMode || pendingDragRef.current) return;
                   rowLongPress.onPointerCancel();
                 }}
                 onClick={(e) => {
+                  if (selectionMode) {
+                    toggleSelectRow(entry.id);
+                    return;
+                  }
                   if (
                     suppressDragClickRef.current ||
                     rowLongPress.consumeLongPressClick()
@@ -1822,6 +2185,7 @@ export const FocusAutofocusWorkspace: React.FC<FocusAutofocusWorkspaceProps> = (
                 }}
                 onContextMenu={(e) => {
                   e.preventDefault();
+                  if (selectionMode) return;
                   const targetEl = e.target as HTMLElement | null;
                   if (
                     draggingEntryId ||
@@ -1839,6 +2203,9 @@ export const FocusAutofocusWorkspace: React.FC<FocusAutofocusWorkspaceProps> = (
                 }`}
                 style={{
                   borderColor: "var(--border-subtle)",
+                  backgroundColor: isSelected
+                    ? "color-mix(in srgb, var(--accent) 10%, transparent)"
+                    : undefined,
                   boxShadow:
                     rowDropPosition === "before"
                       ? "inset 0 2.5px 0 var(--accent)"
@@ -1848,103 +2215,127 @@ export const FocusAutofocusWorkspace: React.FC<FocusAutofocusWorkspaceProps> = (
                 }}
               >
                 <div className="flex items-start sm:items-center gap-1.5 sm:gap-2 px-2 sm:px-3 py-2.5">
-                  {/* Draggable Slot # (Mobile + Desktop) */}
-                  <span
-                    role="button"
-                    tabIndex={0}
-                    data-af-drag-handle="true"
-                    aria-label={`Drag to reorder slot ${slotIndex}`}
-                    title="Drag to reorder or move to another page"
-                    onClick={(e) => e.stopPropagation()}
-                    onContextMenu={(e) => {
-                      e.preventDefault();
-                      e.stopPropagation();
-                    }}
-                    onPointerDown={(e) => {
-                      e.stopPropagation();
-                      rowLongPress.onPointerCancel();
-                      try {
-                        e.currentTarget.setPointerCapture(e.pointerId);
-                      } catch {
-                        // Ignore if pointer capture unavailable
-                      }
-                      pendingDragRef.current = {
-                        entryId: entry.id,
-                        startX: e.clientX,
-                        startY: e.clientY,
-                        activated: false,
-                      };
-                    }}
-                    onPointerMove={(e) => {
-                      const pending = pendingDragRef.current;
-                      if (!pending || pending.entryId !== entry.id) return;
-                      if (!pending.activated) {
-                        const dist = Math.hypot(
-                          e.clientX - pending.startX,
-                          e.clientY - pending.startY,
-                        );
-                        if (dist < 4) return;
-                        pending.activated = true;
-                        suppressDragClickRef.current = true;
-                        setDraggingEntryId(entry.id);
-                      }
-                      e.preventDefault();
-                      setDropTarget(
-                        resolvePointerDropTarget(e.clientX, e.clientY, entry.id),
-                      );
-                    }}
-                    onPointerUp={(e) => {
-                      const pending = pendingDragRef.current;
-                      if (!pending || pending.entryId !== entry.id) return;
-                      e.stopPropagation();
-                      if (pending.activated) {
-                        const finalDrop =
-                          resolvePointerDropTarget(
-                            e.clientX,
-                            e.clientY,
-                            entry.id,
-                          ) ?? dropTarget;
-                        clearDragState();
-                        if (finalDrop?.kind === "page") {
-                          moveAutofocusItemToTarget(
-                            entry.id,
-                            {
-                              kind: "page-bottom",
-                              pageNumber: finalDrop.pageNumber,
-                            },
-                            filteredIds,
-                          );
-                        } else if (
-                          finalDrop?.kind === "row" &&
-                          finalDrop.entryId !== entry.id
-                        ) {
-                          reorderAutofocusItem(
-                            entry.id,
-                            finalDrop.entryId,
-                            finalDrop.position,
-                            filteredIds,
-                          );
+                  {selectionMode ? (
+                    <span
+                      role="checkbox"
+                      aria-checked={isSelected}
+                      aria-label={`Select ${entry.title}`}
+                      className="w-5 sm:w-6 pt-0.5 sm:pt-0 flex items-center justify-end shrink-0 select-none"
+                    >
+                      <span
+                        className="w-4 h-4 rounded-md border flex items-center justify-center transition-colors"
+                        style={{
+                          backgroundColor: isSelected
+                            ? "var(--accent)"
+                            : "var(--bg-canvas)",
+                          borderColor: isSelected
+                            ? "var(--accent)"
+                            : "var(--border-strong)",
+                          color: "var(--accent-fg)",
+                        }}
+                      >
+                        {isSelected && <Check className="w-3 h-3 stroke-[2.75]" />}
+                      </span>
+                    </span>
+                  ) : (
+                    /* Draggable Slot # (Mobile + Desktop) */
+                    <span
+                      role="button"
+                      tabIndex={0}
+                      data-af-drag-handle="true"
+                      aria-label={`Drag to reorder slot ${slotIndex}`}
+                      title="Drag to reorder or move to another page"
+                      onClick={(e) => e.stopPropagation()}
+                      onContextMenu={(e) => {
+                        e.preventDefault();
+                        e.stopPropagation();
+                      }}
+                      onPointerDown={(e) => {
+                        e.stopPropagation();
+                        rowLongPress.onPointerCancel();
+                        try {
+                          e.currentTarget.setPointerCapture(e.pointerId);
+                        } catch {
+                          // Ignore if pointer capture unavailable
                         }
-                        window.setTimeout(() => {
-                          suppressDragClickRef.current = false;
-                        }, 120);
-                      } else {
+                        pendingDragRef.current = {
+                          entryId: entry.id,
+                          startX: e.clientX,
+                          startY: e.clientY,
+                          activated: false,
+                        };
+                      }}
+                      onPointerMove={(e) => {
+                        const pending = pendingDragRef.current;
+                        if (!pending || pending.entryId !== entry.id) return;
+                        if (!pending.activated) {
+                          const dist = Math.hypot(
+                            e.clientX - pending.startX,
+                            e.clientY - pending.startY,
+                          );
+                          if (dist < 4) return;
+                          pending.activated = true;
+                          suppressDragClickRef.current = true;
+                          setDraggingEntryId(entry.id);
+                        }
+                        e.preventDefault();
+                        setDropTarget(
+                          resolvePointerDropTarget(e.clientX, e.clientY, entry.id),
+                        );
+                      }}
+                      onPointerUp={(e) => {
+                        const pending = pendingDragRef.current;
+                        if (!pending || pending.entryId !== entry.id) return;
+                        e.stopPropagation();
+                        if (pending.activated) {
+                          const finalDrop =
+                            resolvePointerDropTarget(
+                              e.clientX,
+                              e.clientY,
+                              entry.id,
+                            ) ?? dropTarget;
+                          clearDragState();
+                          if (finalDrop?.kind === "page") {
+                            moveAutofocusItemToTarget(
+                              entry.id,
+                              {
+                                kind: "page-bottom",
+                                pageNumber: finalDrop.pageNumber,
+                              },
+                              filteredIds,
+                            );
+                          } else if (
+                            finalDrop?.kind === "row" &&
+                            finalDrop.entryId !== entry.id
+                          ) {
+                            reorderAutofocusItem(
+                              entry.id,
+                              finalDrop.entryId,
+                              finalDrop.position,
+                              filteredIds,
+                            );
+                          }
+                          window.setTimeout(() => {
+                            suppressDragClickRef.current = false;
+                          }, 120);
+                        } else {
+                          clearDragState();
+                        }
+                      }}
+                      onPointerCancel={() => {
                         clearDragState();
-                      }
-                    }}
-                    onPointerCancel={() => {
-                      clearDragState();
-                      suppressDragClickRef.current = false;
-                    }}
-                    className="relative before:content-[''] before:absolute before:-inset-y-2.5 before:-inset-x-2 sm:before:inset-0 inline-block w-5 sm:w-6 pt-0.5 sm:pt-0 text-right font-mono tabular-nums text-[11px] shrink-0 select-none touch-none cursor-grab active:cursor-grabbing opacity-70 hover:opacity-100"
-                    style={{
-                      color: "var(--text-muted)",
-                      WebkitTouchCallout: "none",
-                      WebkitUserSelect: "none",
-                    }}
-                  >
-                    {String(slotIndex).padStart(2, "0")}
-                  </span>
+                        suppressDragClickRef.current = false;
+                      }}
+                      className="relative before:content-[''] before:absolute before:-inset-2.5 before:-inset-x-2 sm:before:inset-0 inline-block w-5 sm:w-6 pt-0.5 sm:pt-0 text-right font-mono tabular-nums text-[11px] shrink-0 select-none touch-none cursor-grab active:cursor-grabbing opacity-70 hover:opacity-100"
+                      style={{
+                        color: "var(--text-muted)",
+                        WebkitTouchCallout: "none",
+                        WebkitUserSelect: "none",
+                      }}
+                    >
+                      {String(slotIndex).padStart(2, "0")}
+                    </span>
+                  )}
 
                   {/* Monospaced unboxed type marker */}
                   <span
@@ -2850,6 +3241,10 @@ export const FocusAutofocusWorkspace: React.FC<FocusAutofocusWorkspaceProps> = (
       <FocusAutofocusContextMenu
         state={afContextMenu}
         onClose={() => setAfContextMenu(null)}
+        onEnterSelectMode={(entry) => {
+          setSelectionMode(true);
+          setSelectedIds(new Set([entry.id]));
+        }}
         onOpenDetail={onOpenDetail}
         onOpenSchedule={(entry) => setScheduleModalEntry(entry)}
         onStartReentry={openReentryPrompt}
@@ -2888,10 +3283,21 @@ export const FocusAutofocusWorkspace: React.FC<FocusAutofocusWorkspaceProps> = (
       {/* Centered Schedule Modal with Date & Time Controls */}
       <FocusAutofocusScheduleModal
         entry={scheduleModalEntry}
+        bulkEntries={bulkScheduleEntries}
         timeFormat={timeFormat}
-        onClose={() => setScheduleModalEntry(null)}
+        onClose={() => {
+          setScheduleModalEntry(null);
+          setBulkScheduleEntries(null);
+        }}
         onSaveSchedule={(targetEntry, patch) => {
           updateEntry(targetEntry.id, patch);
+        }}
+        onSaveBulkSchedule={(entries, patch) => {
+          bulkScheduleAutofocusItems(
+            entries.map((e) => e.id),
+            patch,
+          );
+          clearSelection();
         }}
       />
 
@@ -2994,8 +3400,8 @@ export const FocusAutofocusWorkspace: React.FC<FocusAutofocusWorkspaceProps> = (
           aria-modal="true"
           aria-label={
             sendPositionDialog.direction === "top"
-              ? "Send item to top"
-              : "Send item to bottom"
+              ? "Send to top"
+              : "Send to bottom"
           }
         >
           <div
@@ -3028,7 +3434,9 @@ export const FocusAutofocusWorkspace: React.FC<FocusAutofocusWorkspaceProps> = (
                   className="text-xs truncate mt-0.5"
                   style={{ color: "var(--text-muted)" }}
                 >
-                  {sendPositionDialog.entry.title}
+                  {sendPositionDialog.entries.length === 1
+                    ? sendPositionDialog.entries[0].title
+                    : `${sendPositionDialog.entries.length} selected items`}
                 </p>
               </div>
               <button
@@ -3046,17 +3454,27 @@ export const FocusAutofocusWorkspace: React.FC<FocusAutofocusWorkspaceProps> = (
               <button
                 type="button"
                 onClick={() => {
-                  moveAutofocusItemToTarget(
-                    sendPositionDialog.entry.id,
-                    {
-                      kind:
-                        sendPositionDialog.direction === "top"
-                          ? "page-top"
-                          : "page-bottom",
-                      pageNumber: sendPositionDialog.currentPageNumber,
-                    },
-                    filteredIds,
-                  );
+                  const destination = {
+                    kind:
+                      sendPositionDialog.direction === "top"
+                        ? ("page-top" as const)
+                        : ("page-bottom" as const),
+                    pageNumber: sendPositionDialog.currentPageNumber,
+                  };
+                  if (sendPositionDialog.entries.length === 1) {
+                    moveAutofocusItemToTarget(
+                      sendPositionDialog.entries[0].id,
+                      destination,
+                      filteredIds,
+                    );
+                  } else {
+                    bulkMoveAutofocusItemsToTarget(
+                      sendPositionDialog.entries.map((e) => e.id),
+                      destination,
+                      filteredIds,
+                    );
+                    clearSelection();
+                  }
                   setSendPositionDialog(null);
                 }}
                 className="w-full px-3.5 py-3 rounded-xl border text-left transition-colors hover:bg-[var(--bg-surface-subtle)] cursor-pointer flex items-center justify-between gap-2"
@@ -3096,16 +3514,26 @@ export const FocusAutofocusWorkspace: React.FC<FocusAutofocusWorkspaceProps> = (
               <button
                 type="button"
                 onClick={() => {
-                  moveAutofocusItemToTarget(
-                    sendPositionDialog.entry.id,
-                    {
-                      kind:
-                        sendPositionDialog.direction === "top"
-                          ? "list-top"
-                          : "list-bottom",
-                    },
-                    filteredIds,
-                  );
+                  const destination = {
+                    kind:
+                      sendPositionDialog.direction === "top"
+                        ? ("list-top" as const)
+                        : ("list-bottom" as const),
+                  };
+                  if (sendPositionDialog.entries.length === 1) {
+                    moveAutofocusItemToTarget(
+                      sendPositionDialog.entries[0].id,
+                      destination,
+                      filteredIds,
+                    );
+                  } else {
+                    bulkMoveAutofocusItemsToTarget(
+                      sendPositionDialog.entries.map((e) => e.id),
+                      destination,
+                      filteredIds,
+                    );
+                    clearSelection();
+                  }
                   setSendPositionDialog(null);
                 }}
                 className="w-full px-3.5 py-3 rounded-xl border text-left transition-colors hover:bg-[var(--bg-surface-subtle)] cursor-pointer flex items-center justify-between gap-2"
@@ -3282,6 +3710,94 @@ export const FocusAutofocusWorkspace: React.FC<FocusAutofocusWorkspaceProps> = (
           </div>
         </div>
       )}
+
+      {/* Bulk Delete Confirmation Modal / Mobile Sheet */}
+      {bulkDeleteConfirmOpen && (
+        <div
+          className="fixed inset-0 z-50 flex items-end sm:items-center justify-center p-0 sm:p-4"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Confirm mass delete"
+        >
+          <div
+            className="fixed inset-0 bg-black/45 backdrop-blur-[2px]"
+            onClick={() => setBulkDeleteConfirmOpen(false)}
+          />
+          <div
+            className="relative z-10 w-full sm:max-w-sm rounded-t-2xl sm:rounded-2xl border p-5 pb-[calc(1.25rem+env(safe-area-inset-bottom,0px))] sm:pb-5 space-y-4 animate-in slide-in-from-bottom-4 sm:fade-in sm:zoom-in-95 duration-200"
+            style={{
+              backgroundColor: "var(--bg-elevated)",
+              borderColor: "var(--border-strong)",
+              boxShadow: "var(--shadow-popover)",
+            }}
+          >
+            <div className="sm:hidden flex justify-center -mt-2 mb-1">
+              <div
+                className="w-10 h-1 rounded-full"
+                style={{ backgroundColor: "var(--border-strong)" }}
+              />
+            </div>
+
+            <div className="flex items-start justify-between gap-3">
+              <div className="min-w-0">
+                <h3 className="font-display text-sm font-bold">
+                  Delete {selectedEntries.length}{" "}
+                  {selectedEntries.length === 1 ? "item" : "items"}?
+                </h3>
+                <p
+                  className="text-xs mt-1 leading-relaxed"
+                  style={{ color: "var(--text-secondary)" }}
+                >
+                  This will permanently remove the selected Autofocus{" "}
+                  {selectedEntries.length === 1 ? "entry" : "entries"} from your
+                  workspace.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setBulkDeleteConfirmOpen(false)}
+                className="h-9 w-9 sm:h-7 sm:w-7 flex items-center justify-center rounded-lg cursor-pointer shrink-0"
+                style={{ color: "var(--text-muted)" }}
+                aria-label="Close"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="flex items-center justify-end gap-2 pt-1">
+              <button
+                type="button"
+                onClick={() => setBulkDeleteConfirmOpen(false)}
+                className="h-10 sm:h-9 px-3.5 rounded-xl border text-xs font-medium cursor-pointer hover:bg-[var(--bg-surface-subtle)]"
+                style={{
+                  borderColor: "var(--border-subtle)",
+                  color: "var(--text-secondary)",
+                }}
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  bulkDeleteAutofocusItems(selectedEntries.map((e) => e.id));
+                  clearSelection();
+                }}
+                className="h-10 sm:h-9 px-4 rounded-xl text-xs font-semibold cursor-pointer"
+                style={{
+                  backgroundColor: "var(--danger)",
+                  color: "#fff",
+                }}
+              >
+                Delete {selectedEntries.length}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {bulkDockContainer && bulkDockMarkup
+        ? createPortal(bulkDockMarkup, bulkDockContainer)
+        : null}
     </div>
   );
 };

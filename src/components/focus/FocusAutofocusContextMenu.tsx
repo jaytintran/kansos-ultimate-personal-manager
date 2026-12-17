@@ -5,6 +5,7 @@ import {
   BookOpen,
   CalendarClock,
   CheckCircle2,
+  CheckSquare,
   CircleSlash,
   Edit3,
   ExternalLink,
@@ -41,6 +42,7 @@ interface FocusAutofocusContextMenuProps {
   state: AutofocusContextMenuState | null;
   onClose: () => void;
   onOpenDetail: (target: DetailSheetTarget) => void;
+  onEnterSelectMode: (entry: Entry) => void;
   onOpenSchedule: (entry: Entry) => void;
   onStartReentry: (entryId: string) => void;
   onStartToList: (entry: Entry) => void;
@@ -61,6 +63,7 @@ export const FocusAutofocusContextMenu: React.FC<
   state,
   onClose,
   onOpenDetail,
+  onEnterSelectMode,
   onOpenSchedule,
   onStartReentry,
   onStartToList,
@@ -173,6 +176,22 @@ export const FocusAutofocusContextMenu: React.FC<
           style={{ color: "var(--text-secondary)" }}
         />
         <span>Edit Details</span>
+      </button>
+
+      <button
+        type="button"
+        onClick={() => {
+          onEnterSelectMode(freshEntry);
+          onClose();
+        }}
+        className={btnCls}
+        style={{ color: "var(--text-primary)" }}
+      >
+        <CheckSquare
+          className="w-3.5 h-3.5 shrink-0"
+          style={{ color: "var(--accent)" }}
+        />
+        <span>Select</span>
       </button>
 
       {isCompleted ? (

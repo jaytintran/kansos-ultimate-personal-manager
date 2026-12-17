@@ -20,10 +20,15 @@ import { KansoCalendarPanel } from "../ui/KansoDatePicker";
 
 interface FocusAutofocusScheduleModalProps {
   entry: Entry | null;
+  bulkEntries?: Entry[] | null;
   timeFormat: "12h" | "24h";
   onClose: () => void;
   onSaveSchedule: (
     entry: Entry,
+    patch: { scheduledAt: string | null; endAt?: string | null },
+  ) => void;
+  onSaveBulkSchedule?: (
+    entries: Entry[],
     patch: { scheduledAt: string | null; endAt?: string | null },
   ) => void;
 }
@@ -54,7 +59,17 @@ function formatTimeFromMinutes(
 
 export const FocusAutofocusScheduleModal: React.FC<
   FocusAutofocusScheduleModalProps
-> = ({ entry, timeFormat, onClose, onSaveSchedule }) => {
+> = ({
+  entry,
+  bulkEntries = null,
+  timeFormat,
+  onClose,
+  onSaveSchedule,
+  onSaveBulkSchedule,
+}) => {
+  const isBulkMode = Boolean(bulkEntries && bulkEntries.length > 0);
+  const primaryEntry = entry ?? bulkEntries?.[0] ?? null;
+
   const todayKey = getTodayKey();
   const [dateKey, setDateKey] = useState<string>(todayKey);
   const [minutes, setMinutes] = useState<number>(9 * 60);
@@ -65,15 +80,15 @@ export const FocusAutofocusScheduleModal: React.FC<
   const [isEditingDigits, setIsEditingDigits] = useState(false);
 
   useEffect(() => {
-    if (!entry) return;
-    const initDate = entry.scheduledAt
-      ? toLocalDateKey(entry.scheduledAt)
+    if (!primaryEntry) return;
+    const initDate = primaryEntry.scheduledAt
+      ? toLocalDateKey(primaryEntry.scheduledAt)
       : getTodayKey();
-    const initMins = isoToMinutes(entry.scheduledAt, 9 * 60);
+    const initMins = isoToMinutes(primaryEntry.scheduledAt, 9 * 60);
     setDateKey(initDate || getTodayKey());
     setMinutes(initMins);
     setIsEditingDigits(false);
-  }, [entry]);
+  }, [primaryEntry]);
 
   useEffect(() => {
     if (isEditingDigits) return;
@@ -85,10 +100,10 @@ export const FocusAutofocusScheduleModal: React.FC<
     setMinuteDraft(pad2(m));
   }, [minutes, timeFormat, isEditingDigits]);
 
-  useBackHandler(Boolean(entry), BACK_PRIORITY.MODAL, onClose);
+  useBackHandler(Boolean(primaryEntry), BACK_PRIORITY.MODAL, onClose);
 
   useEffect(() => {
-    if (!entry) return;
+    if (!primaryEntry) return;
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === "Escape") {
         e.preventDefault();
@@ -98,9 +113,9 @@ export const FocusAutofocusScheduleModal: React.FC<
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [entry, onClose]);
+  }, [primaryEntry, onClose]);
 
-  if (!entry) return null;
+  if (!primaryEntry) return null;
 
   const currentHour24 = Math.floor(minutes / 60);
   const currentMinute = minutes % 60;
@@ -146,12 +161,28 @@ export const FocusAutofocusScheduleModal: React.FC<
     setMinutes(d.getHours() * 60 + d.getMinutes());
   };
 
+  const handleClearSchedule = () => {
+    if (isBulkMode && bulkEntries && onSaveBulkSchedule) {
+      onSaveBulkSchedule(bulkEntries, { scheduledAt: null, endAt: null });
+    } else if (entry) {
+      onSaveSchedule(entry, { scheduledAt: null, endAt: null });
+    }
+    onClose();
+  };
+
   const handleConfirm = () => {
     const activeDay = dateKey || getTodayKey();
     const h = Math.floor(minutes / 60);
     const m = minutes % 60;
     const nextScheduledAt = buildDateAtTime(activeDay, h, m);
 
+    if (isBulkMode && bulkEntries && onSaveBulkSchedule) {
+      onSaveBulkSchedule(bulkEntries, { scheduledAt: nextScheduledAt });
+      onClose();
+      return;
+    }
+
+    if (!entry) return;
     let nextEndAt: string | null | undefined;
     if (entry.endAt && entry.scheduledAt) {
       const oldStart = new Date(entry.scheduledAt).getTime();
@@ -212,14 +243,18 @@ export const FocusAutofocusScheduleModal: React.FC<
                 style={{ color: "var(--accent)" }}
               />
               <h3 className="font-display text-sm font-bold leading-tight">
-                Schedule Task
+                {isBulkMode && bulkEntries && bulkEntries.length > 1
+                  ? `Schedule ${bulkEntries.length} Tasks`
+                  : "Schedule Task"}
               </h3>
             </div>
             <p
               className="text-xs truncate mt-0.5"
               style={{ color: "var(--text-muted)" }}
             >
-              {entry.title || "Untitled"}
+              {isBulkMode && bulkEntries && bulkEntries.length > 1
+                ? `Applies date & time to ${bulkEntries.length} selected tasks`
+                : primaryEntry.title || "Untitled"}
             </p>
           </div>
           <button
@@ -265,8 +300,7 @@ export const FocusAutofocusScheduleModal: React.FC<
               value={dateKey}
               onSelectDate={(nextKey) => {
                 if (nextKey === null) {
-                  onSaveSchedule(entry, { scheduledAt: null, endAt: null });
-                  onClose();
+                  handleClearSchedule();
                   return;
                 }
                 setDateKey(nextKey);
@@ -461,7 +495,7 @@ export const FocusAutofocusScheduleModal: React.FC<
                 minutes={minutes}
                 timeFormat={timeFormat}
                 accentColor="var(--accent)"
-                isUnset={!entry.scheduledAt}
+                isUnset={!primaryEntry.scheduledAt}
                 onChange={setMinutes}
               />
             ) : (
@@ -538,13 +572,12 @@ export const FocusAutofocusScheduleModal: React.FC<
           }}
         >
           <div>
-            {entry.scheduledAt && (
+            {(isBulkMode
+              ? bulkEntries?.some((e) => Boolean(e.scheduledAt))
+              : Boolean(entry?.scheduledAt)) && (
               <button
                 type="button"
-                onClick={() => {
-                  onSaveSchedule(entry, { scheduledAt: null, endAt: null });
-                  onClose();
-                }}
+                onClick={handleClearSchedule}
                 className="h-9 px-3 rounded-xl border text-xs font-medium hover:bg-[var(--bg-surface-hover)] cursor-pointer"
                 style={{
                   borderColor: "var(--border-subtle)",

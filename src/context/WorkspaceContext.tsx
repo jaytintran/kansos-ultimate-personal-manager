@@ -1698,9 +1698,15 @@ interface WorkspaceContextValue {
     logText: string,
   ) => { crossedOut: Entry; reentered: Entry } | null;
   completeAutofocusItem: (entryId: string, noteText?: string) => void;
+  bulkCompleteAutofocusItems: (entryIds: string[]) => number;
   dismissAutofocusItem: (entryId: string) => void;
   dismissAutofocusPage: (entryIds: string[]) => number;
   restoreAutofocusItem: (entryId: string) => void;
+  bulkRestoreAutofocusItems: (entryIds: string[]) => number;
+  bulkScheduleAutofocusItems: (
+    entryIds: string[],
+    patch: { scheduledAt: string | null; endAt?: string | null },
+  ) => number;
   moveAutofocusToBucket: (targetBucket: "crossed" | "dismissed") => number;
   promoteAutofocusItem: (
     entryId: string,
@@ -1721,7 +1727,17 @@ interface WorkspaceContextValue {
       | { kind: "list-top" },
     filteredIds?: string[],
   ) => void;
+  bulkMoveAutofocusItemsToTarget: (
+    entryIds: string[],
+    destination:
+      | { kind: "page-bottom"; pageNumber?: number }
+      | { kind: "list-bottom" }
+      | { kind: "page-top"; pageNumber?: number }
+      | { kind: "list-top" },
+    filteredIds?: string[],
+  ) => void;
   deleteAutofocusItemWithUndo: (entryId: string) => void;
+  bulkDeleteAutofocusItems: (entryIds: string[]) => number;
   moveFocusItem: (
     entryId: string,
     targetBucket: "anchor" | "x-active" | "custom-tab" | "timeline",
@@ -4274,6 +4290,45 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
     [mutateWorkspace, pushToast],
   );
 
+  const bulkCompleteAutofocusItems = useCallback(
+    (entryIds: string[]): number => {
+      const targetSet = new Set(entryIds);
+      if (targetSet.size === 0) return 0;
+      const currentWs = latestWorkspaceRef.current;
+      const matchedIds = new Set(
+        currentWs.entries
+          .filter(
+            (e) =>
+              targetSet.has(e.id) &&
+              e.source === "autofocus" &&
+              !e.archived &&
+              !e.completed,
+          )
+          .map((e) => e.id),
+      );
+      if (matchedIds.size === 0) return 0;
+      const nowIso = new Date().toISOString();
+      mutateWorkspace((prev) => ({
+        ...prev,
+        entries: prev.entries.map((e) => {
+          if (!matchedIds.has(e.id)) return e;
+          return prepareEntryForState(
+            {
+              ...e,
+              completed: true,
+              completedAt: nowIso,
+              autofocusResolution: "completed",
+              updatedAt: nowIso,
+            },
+            true,
+          );
+        }),
+      }));
+      return matchedIds.size;
+    },
+    [mutateWorkspace],
+  );
+
   const dismissAutofocusItem = useCallback(
     (entryId: string) => {
       const currentWs = latestWorkspaceRef.current;
@@ -4442,6 +4497,102 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
             : e,
         ),
       }));
+    },
+    [mutateWorkspace],
+  );
+
+  const bulkRestoreAutofocusItems = useCallback(
+    (entryIds: string[]): number => {
+      const targetSet = new Set(entryIds);
+      if (targetSet.size === 0) return 0;
+      const currentWs = latestWorkspaceRef.current;
+      const matchedIds = new Set(
+        currentWs.entries
+          .filter(
+            (e) =>
+              targetSet.has(e.id) &&
+              e.source === "autofocus" &&
+              !e.archived &&
+              e.completed,
+          )
+          .map((e) => e.id),
+      );
+      if (matchedIds.size === 0) return 0;
+      const nowIso = new Date().toISOString();
+      mutateWorkspace((prev) => ({
+        ...prev,
+        entries: prev.entries.map((e) =>
+          matchedIds.has(e.id)
+            ? {
+                ...e,
+                completed: false,
+                completedAt: null,
+                isAchievement: false,
+                autofocusResolution: undefined,
+                autofocusBucket: "main" as AutofocusBucket,
+                updatedAt: nowIso,
+              }
+            : e,
+        ),
+      }));
+      return matchedIds.size;
+    },
+    [mutateWorkspace],
+  );
+
+  const bulkScheduleAutofocusItems = useCallback(
+    (
+      entryIds: string[],
+      patch: { scheduledAt: string | null; endAt?: string | null },
+    ): number => {
+      const targetSet = new Set(entryIds);
+      if (targetSet.size === 0) return 0;
+      const currentWs = latestWorkspaceRef.current;
+      const matchedIds = new Set(
+        currentWs.entries
+          .filter(
+            (e) =>
+              targetSet.has(e.id) &&
+              e.source === "autofocus" &&
+              !e.archived &&
+              !e.completed &&
+              (e.autofocusType ?? "t") === "t",
+          )
+          .map((e) => e.id),
+      );
+      if (matchedIds.size === 0) return 0;
+      const nowIso = new Date().toISOString();
+      mutateWorkspace((prev) => ({
+        ...prev,
+        entries: prev.entries.map((e) => {
+          if (!matchedIds.has(e.id)) return e;
+          if (!patch.scheduledAt) {
+            return {
+              ...e,
+              scheduledAt: null,
+              endAt: null,
+              updatedAt: nowIso,
+            };
+          }
+          let nextEndAt: string | null = e.endAt ?? null;
+          if (e.scheduledAt && e.endAt) {
+            const duration =
+              new Date(e.endAt).getTime() - new Date(e.scheduledAt).getTime();
+            if (duration > 0) {
+              nextEndAt = new Date(
+                new Date(patch.scheduledAt).getTime() + duration,
+              ).toISOString();
+            }
+          }
+          return {
+            ...e,
+            scheduledAt: patch.scheduledAt,
+            endAt: nextEndAt,
+            updatedAt: nowIso,
+          };
+        }),
+      }));
+      return matchedIds.size;
     },
     [mutateWorkspace],
   );
@@ -4846,6 +4997,108 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
       }
     },
     [mutateWorkspace, pushToast],
+  );
+
+  const bulkMoveAutofocusItemsToTarget = useCallback(
+    (
+      entryIds: string[],
+      destination:
+        | { kind: "page-bottom"; pageNumber?: number }
+        | { kind: "list-bottom" }
+        | { kind: "page-top"; pageNumber?: number }
+        | { kind: "list-top" },
+      filteredIds?: string[],
+    ) => {
+      const selectedSet = new Set(entryIds);
+      if (selectedSet.size === 0) return;
+      const nowIso = new Date().toISOString();
+      mutateWorkspace((prev) => {
+        const allSorted = getSortedAutofocusEntries(prev.entries);
+        const firstSelected = allSorted.find((e) => selectedSet.has(e.id));
+        if (!firstSelected) return prev;
+
+        const targetBucket = getAutofocusBucket(firstSelected);
+        const filterSet =
+          filteredIds && filteredIds.length > 0 ? new Set(filteredIds) : null;
+
+        const slotIndices: number[] = [];
+        const subset: Entry[] = [];
+        allSorted.forEach((entry, idx) => {
+          const matches = filterSet
+            ? filterSet.has(entry.id)
+            : getAutofocusBucket(entry) === targetBucket;
+          if (matches) {
+            slotIndices.push(idx);
+            subset.push(entry);
+          }
+        });
+
+        const moved = subset.filter((e) => selectedSet.has(e.id));
+        if (moved.length === 0) return prev;
+        const remaining = subset.filter((e) => !selectedSet.has(e.id));
+        const pageSize = clampAutofocusPageSize(
+          prev.settings.autofocusPageSize,
+        );
+
+        let nextSubset: Entry[];
+        if (destination.kind === "list-bottom") {
+          nextSubset = [...remaining, ...moved];
+        } else if (destination.kind === "list-top") {
+          nextSubset = [...moved, ...remaining];
+        } else if (destination.kind === "page-top") {
+          const firstIdx = subset.findIndex((e) => selectedSet.has(e.id));
+          const targetPage =
+            destination.pageNumber ?? Math.floor(firstIdx / pageSize) + 1;
+          const insertIdx = Math.max(
+            0,
+            Math.min((targetPage - 1) * pageSize, remaining.length),
+          );
+          nextSubset = [
+            ...remaining.slice(0, insertIdx),
+            ...moved,
+            ...remaining.slice(insertIdx),
+          ];
+        } else {
+          const firstIdx = subset.findIndex((e) => selectedSet.has(e.id));
+          const targetPage =
+            destination.pageNumber ?? Math.floor(firstIdx / pageSize) + 1;
+          const insertIdx = Math.max(
+            0,
+            Math.min(targetPage * pageSize - moved.length, remaining.length),
+          );
+          nextSubset = [
+            ...remaining.slice(0, insertIdx),
+            ...moved,
+            ...remaining.slice(insertIdx),
+          ];
+        }
+
+        if (nextSubset.every((e, i) => e.id === subset[i]?.id)) {
+          return prev;
+        }
+
+        const nextMaster = [...allSorted];
+        slotIndices.forEach((slotIdx, j) => {
+          nextMaster[slotIdx] = nextSubset[j];
+        });
+
+        const seqMap = new Map<string, number>();
+        nextMaster.forEach((e, idx) => seqMap.set(e.id, idx + 1));
+        return {
+          ...prev,
+          entries: prev.entries.map((e) => {
+            const nextSeq = seqMap.get(e.id);
+            if (nextSeq === undefined || nextSeq === e.autofocusSeq) return e;
+            return {
+              ...e,
+              autofocusSeq: nextSeq,
+              ...(selectedSet.has(e.id) ? { updatedAt: nowIso } : {}),
+            };
+          }),
+        };
+      });
+    },
+    [mutateWorkspace],
   );
 
   const moveFocusItem = useCallback(
@@ -5638,6 +5891,19 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
       });
     },
     [deleteEntriesBatch, mutateWorkspace, pushToast],
+  );
+
+  const bulkDeleteAutofocusItems = useCallback(
+    (entryIds: string[]): number => {
+      const targetSet = new Set(entryIds);
+      if (targetSet.size === 0) return 0;
+      const validIds = latestWorkspaceRef.current.entries
+        .filter((e) => targetSet.has(e.id) && e.source === "autofocus")
+        .map((e) => e.id);
+      if (validIds.length === 0) return 0;
+      return deleteEntriesBatch(validIds);
+    },
+    [deleteEntriesBatch],
   );
 
   const deleteFocusDayEntries = useCallback(
@@ -14604,14 +14870,19 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
       addAutofocusItem,
       reenterAutofocusItem,
       completeAutofocusItem,
+      bulkCompleteAutofocusItems,
       dismissAutofocusItem,
       dismissAutofocusPage,
       restoreAutofocusItem,
+      bulkRestoreAutofocusItems,
+      bulkScheduleAutofocusItems,
       moveAutofocusToBucket,
       promoteAutofocusItem,
       reorderAutofocusItem,
       moveAutofocusItemToTarget,
+      bulkMoveAutofocusItemsToTarget,
       deleteAutofocusItemWithUndo,
+      bulkDeleteAutofocusItems,
       moveFocusItem,
       clearFocusDayFromView,
       clearAllFocusFromView,
@@ -14860,14 +15131,19 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
       addAutofocusItem,
       reenterAutofocusItem,
       completeAutofocusItem,
+      bulkCompleteAutofocusItems,
       dismissAutofocusItem,
       dismissAutofocusPage,
       restoreAutofocusItem,
+      bulkRestoreAutofocusItems,
+      bulkScheduleAutofocusItems,
       moveAutofocusToBucket,
       promoteAutofocusItem,
       reorderAutofocusItem,
       moveAutofocusItemToTarget,
+      bulkMoveAutofocusItemsToTarget,
       deleteAutofocusItemWithUndo,
+      bulkDeleteAutofocusItems,
       moveFocusItem,
       clearFocusDayFromView,
       clearAllFocusFromView,
