@@ -223,6 +223,8 @@ export const FocusView: React.FC<FocusViewProps> = ({
     useState<HTMLDivElement | null>(null);
   const [autofocusBulkDockEl, setAutofocusBulkDockEl] =
     useState<HTMLDivElement | null>(null);
+  const [autofocusToolbarHostEl, setAutofocusToolbarHostEl] =
+    useState<HTMLDivElement | null>(null);
   const [autofocusSelectionActive, setAutofocusSelectionActive] =
     useState(false);
 
@@ -833,16 +835,22 @@ export const FocusView: React.FC<FocusViewProps> = ({
   const showAnchorsSection =
     mobileSection === "all" || mobileSection === "anchors";
   const showDoneSection = mobileSection === "all" || mobileSection === "done";
+  const showAutofocusToolbarDock =
+    isAutofocusMode &&
+    (activeTab === "today" ||
+      activeTab === "af-crossed" ||
+      activeTab === "af-dismissed");
 
   return (
     <div className="h-full flex-1 min-h-0 flex flex-col overflow-hidden overscroll-none lg:min-h-dvh lg:h-auto lg:overflow-visible">
       <div className="flex-1 min-h-0 overflow-y-auto overscroll-none lg:overflow-visible">
-        <div className="max-w-6xl mx-auto px-4 sm:px-6 lg:px-8 pt-0 pb-20 lg:pb-12 space-y-5">
-          {/* Pinned Header + Shelf Tab Bar + Mobile Section Pills */}
-          <header
-            className="sticky top-0 z-20 -mx-4 px-4 sm:-mx-6 sm:px-6 lg:-mx-8 lg:px-8 pt-3 sm:pt-4 pb-3 border-b bg-[var(--bg-canvas)] space-y-2"
-            style={{ borderColor: "var(--border-subtle)" }}
-          >
+        <div className="max-w-6xl mx-auto px-4 sm:px-6 lg:px-8 pt-0 pb-20 lg:pb-12">
+          {/* Pinned Header + Shelf Tab Bar + Docked Sticky Autofocus Toolbar */}
+          <div className="sticky top-0 z-20 -mx-4 sm:-mx-6 lg:-mx-8 bg-[var(--bg-canvas)]">
+            <header
+              className="px-4 sm:px-6 lg:px-8 pt-3 sm:pt-4 pb-3 border-b bg-[var(--bg-canvas)] space-y-2"
+              style={{ borderColor: "var(--border-subtle)" }}
+            >
             <div className="flex flex-wrap items-baseline justify-between gap-2 pb-1">
               <div className="flex items-baseline gap-2 min-w-0">
                 <h1 className="font-display text-lg sm:text-[20px] font-semibold tracking-tight leading-tight">
@@ -1187,8 +1195,20 @@ export const FocusView: React.FC<FocusViewProps> = ({
                 <Plus className="w-3.5 h-3.5" />
               </button>
             </nav>
-          </header>
+            </header>
+            {showAutofocusToolbarDock && (
+              <div
+                ref={setAutofocusToolbarHostEl}
+                className="px-4 sm:px-6 lg:px-8 pt-3 pb-2.5 bg-[var(--bg-canvas)]"
+              />
+            )}
+          </div>
 
+          <div
+            className={
+              showAutofocusToolbarDock ? "pt-0.5 space-y-5" : "pt-5 space-y-5"
+            }
+          >
           {/* ================= TODAY / AUTOFOCUS TAB ================= */}
           {activeTab === "today" && isAutofocusMode && (
             <FocusAutofocusWorkspace
@@ -1202,6 +1222,7 @@ export const FocusView: React.FC<FocusViewProps> = ({
               selectedPage={autofocusPage}
               onSelectedPageChange={setAutofocusPage}
               bulkDockContainer={autofocusBulkDockEl}
+              stickyToolbarContainer={autofocusToolbarHostEl}
               onSelectionModeChange={setAutofocusSelectionActive}
             />
           )}
@@ -1218,6 +1239,7 @@ export const FocusView: React.FC<FocusViewProps> = ({
               selectedPage={autofocusCrossedPage}
               onSelectedPageChange={setAutofocusCrossedPage}
               bulkDockContainer={autofocusBulkDockEl}
+              stickyToolbarContainer={autofocusToolbarHostEl}
               onSelectionModeChange={setAutofocusSelectionActive}
             />
           )}
@@ -1234,6 +1256,7 @@ export const FocusView: React.FC<FocusViewProps> = ({
               selectedPage={autofocusDismissedPage}
               onSelectedPageChange={setAutofocusDismissedPage}
               bulkDockContainer={autofocusBulkDockEl}
+              stickyToolbarContainer={autofocusToolbarHostEl}
               onSelectionModeChange={setAutofocusSelectionActive}
             />
           )}
@@ -2029,6 +2052,7 @@ export const FocusView: React.FC<FocusViewProps> = ({
               onDeleteTab={() => deleteCustomTab(currentCustomTab.id)}
             />
           )}
+          </div>
         </div>
       </div>
 

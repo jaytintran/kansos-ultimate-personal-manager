@@ -457,6 +457,7 @@ interface FocusAutofocusWorkspaceProps {
   selectedPage: number | "all";
   onSelectedPageChange: (next: number | "all") => void;
   bulkDockContainer?: HTMLDivElement | null;
+  stickyToolbarContainer?: HTMLDivElement | null;
   onSelectionModeChange?: (active: boolean) => void;
 }
 
@@ -471,6 +472,7 @@ export const FocusAutofocusWorkspace: React.FC<FocusAutofocusWorkspaceProps> = (
   selectedPage,
   onSelectedPageChange,
   bulkDockContainer,
+  stickyToolbarContainer,
   onSelectionModeChange,
 }) => {
   const {
@@ -524,7 +526,7 @@ export const FocusAutofocusWorkspace: React.FC<FocusAutofocusWorkspaceProps> = (
 
   const [desktopStatusDropdownOpen, setDesktopStatusDropdownOpen] =
     useState(false);
-  const [mobileTypeDropdownOpen, setMobileTypeDropdownOpen] = useState(false);
+  const [mobileFiltersOpen, setMobileFiltersOpen] = useState(false);
   const [pageActionsOpen, setPageActionsOpen] = useState(false);
   const [dismissPageModalOpen, setDismissPageModalOpen] = useState(false);
   const [scheduleModalEntry, setScheduleModalEntry] = useState<Entry | null>(
@@ -532,7 +534,7 @@ export const FocusAutofocusWorkspace: React.FC<FocusAutofocusWorkspaceProps> = (
   );
 
   const desktopStatusDropdownRef = useRef<HTMLDivElement | null>(null);
-  const mobileTypeDropdownRef = useRef<HTMLDivElement | null>(null);
+  const mobileFiltersRef = useRef<HTMLDivElement | null>(null);
   const pageActionsRef = useRef<HTMLDivElement | null>(null);
   const lastNumericPageRef = useRef<number>(
     typeof selectedPage === "number" ? selectedPage : 1,
@@ -663,7 +665,7 @@ export const FocusAutofocusWorkspace: React.FC<FocusAutofocusWorkspaceProps> = (
   useEffect(() => {
     if (
       !desktopStatusDropdownOpen &&
-      !mobileTypeDropdownOpen &&
+      !mobileFiltersOpen &&
       !pageActionsOpen
     ) {
       return;
@@ -679,12 +681,12 @@ export const FocusAutofocusWorkspace: React.FC<FocusAutofocusWorkspaceProps> = (
         setDesktopStatusDropdownOpen(false);
       }
       if (
-        mobileTypeDropdownOpen &&
-        mobileTypeDropdownRef.current &&
+        mobileFiltersOpen &&
+        mobileFiltersRef.current &&
         target &&
-        !mobileTypeDropdownRef.current.contains(target)
+        !mobileFiltersRef.current.contains(target)
       ) {
-        setMobileTypeDropdownOpen(false);
+        setMobileFiltersOpen(false);
       }
       if (
         pageActionsOpen &&
@@ -698,7 +700,7 @@ export const FocusAutofocusWorkspace: React.FC<FocusAutofocusWorkspaceProps> = (
     const onKeyDown = (ev: KeyboardEvent) => {
       if (ev.key === "Escape") {
         setDesktopStatusDropdownOpen(false);
-        setMobileTypeDropdownOpen(false);
+        setMobileFiltersOpen(false);
         setPageActionsOpen(false);
       }
     };
@@ -708,7 +710,7 @@ export const FocusAutofocusWorkspace: React.FC<FocusAutofocusWorkspaceProps> = (
       window.removeEventListener("pointerdown", onPointerDown);
       window.removeEventListener("keydown", onKeyDown);
     };
-  }, [desktopStatusDropdownOpen, mobileTypeDropdownOpen, pageActionsOpen]);
+  }, [desktopStatusDropdownOpen, mobileFiltersOpen, pageActionsOpen]);
 
   const clearSelection = () => {
     setSelectionMode(false);
@@ -1504,745 +1506,881 @@ export const FocusAutofocusWorkspace: React.FC<FocusAutofocusWorkspaceProps> = (
     </div>
   ) : null;
 
-  return (
-    <div className="space-y-3">
-      {/* Unified Static Borderless Header & Filter Section
-          - Main bucket desktop: Left [Page Switcher + Page Actions], Right [Status Dropdown | Horizontal Type Pills]
-          - Main bucket mobile: Row 1 [Segmented Status | Type Dropdown], Row 2 [Page Switcher + Page Actions]
-          - Crossed/Dismissed buckets: Left [Page Switcher], Right [Type Filters] */}
-      <div
-        className={
-          isMainBucket
-            ? "flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2"
-            : "flex items-center justify-between gap-2"
-        }
-      >
-        {/* Left Zone on Desktop (Bottom Row on Mobile when isMainBucket) */}
-        {(totalPages > 1 || isMainBucket) && (
-          <div
-            className={
-              isMainBucket
-                ? "order-2 sm:order-1 flex items-center justify-between sm:justify-start gap-2 shrink-0"
-                : "flex items-center gap-2 shrink-0"
-            }
+  const hasActiveMobileFilter = statusFilter !== "all" || typeFilter !== "all";
+  const mobileFilterDotColor =
+    activeTypeMeta?.accentCss ??
+    (statusFilter === "crossed"
+      ? "var(--success)"
+      : statusFilter === "dismissed"
+        ? "var(--text-secondary)"
+        : "var(--accent)");
+
+  const unifiedToolbarMarkup = (
+    <div className="flex items-center gap-1.5 sm:gap-2">
+      {/* Page Switcher (far left on both mobile and desktop when > 1 page) */}
+      {totalPages > 1 && (
+        <div
+          className="order-1 inline-flex items-stretch h-[34px] sm:h-8 rounded-xl border divide-x overflow-hidden shrink-0"
+          style={{
+            backgroundColor: "var(--bg-surface)",
+            borderColor: "var(--border-subtle)",
+          }}
+        >
+          <button
+            type="button"
+            disabled={selectedPage === "all" || selectedPage <= 1}
+            onClick={() => {
+              if (typeof selectedPage === "number" && selectedPage > 1) {
+                onSelectedPageChange(selectedPage - 1);
+              }
+            }}
+            className="min-w-[30px] h-full inline-flex items-center justify-center disabled:opacity-35 cursor-pointer hover:bg-[var(--bg-surface-subtle)] transition-colors"
+            style={{
+              color: "var(--text-secondary)",
+              borderColor: "var(--border-subtle)",
+            }}
+            aria-label="Previous page"
           >
-            {totalPages > 1 ? (
+            <ChevronLeft className="w-4 h-4 sm:w-3.5 sm:h-3.5" />
+          </button>
+
+          <button
+            type="button"
+            onClick={() => {
+              if (selectedPage === "all") {
+                const fallback = Math.min(
+                  Math.max(1, lastNumericPageRef.current),
+                  totalPages,
+                );
+                onSelectedPageChange(fallback);
+              } else {
+                onSelectedPageChange("all");
+              }
+            }}
+            title={
+              selectedPage === "all"
+                ? "Return to paginated view"
+                : "Tap to view All Pages"
+            }
+            className="px-2 sm:px-2.5 h-full inline-flex items-center justify-center font-mono tabular-nums text-xs font-semibold whitespace-nowrap cursor-pointer transition-colors hover:bg-[var(--bg-surface-subtle)]"
+            style={{
+              backgroundColor:
+                selectedPage === "all"
+                  ? "var(--accent-soft)"
+                  : "transparent",
+              color:
+                selectedPage === "all"
+                  ? "var(--accent)"
+                  : "var(--text-primary)",
+              borderColor: "var(--border-subtle)",
+            }}
+          >
+            {selectedPage === "all"
+              ? `All Pages (${totalPages})`
+              : `Page ${selectedPage}/${totalPages}`}
+          </button>
+
+          <button
+            type="button"
+            disabled={selectedPage === "all" || selectedPage >= totalPages}
+            onClick={() => {
+              if (
+                typeof selectedPage === "number" &&
+                selectedPage < totalPages
+              ) {
+                onSelectedPageChange(selectedPage + 1);
+              }
+            }}
+            className="min-w-[30px] h-full inline-flex items-center justify-center disabled:opacity-35 cursor-pointer hover:bg-[var(--bg-surface-subtle)] transition-colors"
+            style={{
+              color: "var(--text-secondary)",
+              borderColor: "var(--border-subtle)",
+            }}
+            aria-label="Next page"
+          >
+            <ChevronRight className="w-4 h-4 sm:w-3.5 sm:h-3.5" />
+          </button>
+        </div>
+      )}
+
+      {/* Actions / Page Actions (rightmost on mobile, left after Page Switcher on desktop) */}
+      {isMainBucket && (
+        <div
+          ref={pageActionsRef}
+          className="order-3 sm:order-2 relative shrink-0"
+        >
+          <button
+            type="button"
+            aria-haspopup="menu"
+            aria-expanded={pageActionsOpen}
+            onClick={() => setPageActionsOpen((o) => !o)}
+            className="h-[34px] sm:h-8 px-2 sm:px-2.5 rounded-xl border text-xs font-medium inline-flex items-center gap-1.5 whitespace-nowrap transition-colors hover:bg-[var(--bg-surface-subtle)] cursor-pointer"
+            style={{
+              backgroundColor: pageActionsOpen
+                ? "var(--bg-elevated)"
+                : "var(--bg-surface)",
+              borderColor: pageActionsOpen
+                ? "var(--accent)"
+                : "var(--border-subtle)",
+              color: "var(--text-primary)",
+            }}
+          >
+            <SlidersHorizontal
+              className="w-3.5 h-3.5 shrink-0"
+              style={{ color: "var(--accent)" }}
+            />
+            <span className="sm:hidden">Actions</span>
+            <span className="hidden sm:inline">Page Actions</span>
+            <ChevronDown
+              className={`w-3.5 h-3.5 transition-transform duration-150 ${
+                pageActionsOpen ? "rotate-180" : ""
+              }`}
+              style={{ color: "var(--text-muted)" }}
+            />
+          </button>
+
+          {pageActionsOpen && (
+            <div
+              role="menu"
+              aria-label="Page Actions"
+              className="absolute right-0 sm:right-auto sm:left-0 top-full mt-1.5 w-64 rounded-xl border p-1.5 z-40 space-y-1 animate-in fade-in zoom-in-95 duration-150"
+              style={{
+                backgroundColor: "var(--bg-elevated)",
+                borderColor: "var(--border-strong)",
+                boxShadow: "var(--shadow-popover)",
+              }}
+            >
               <div
-                className="inline-flex items-stretch h-[34px] sm:h-8 rounded-xl border divide-x overflow-hidden shrink-0"
-                style={{
-                  backgroundColor: "var(--bg-surface)",
-                  borderColor: "var(--border-subtle)",
-                }}
+                className="px-2.5 pt-1 pb-0.5 text-[10px] font-mono uppercase tracking-wider"
+                style={{ color: "var(--text-muted)" }}
               >
-                <button
-                  type="button"
-                  disabled={selectedPage === "all" || selectedPage <= 1}
-                  onClick={() => {
-                    if (typeof selectedPage === "number" && selectedPage > 1) {
-                      onSelectedPageChange(selectedPage - 1);
-                    }
-                  }}
-                  className="min-w-[36px] sm:min-w-[30px] h-full inline-flex items-center justify-center disabled:opacity-35 cursor-pointer hover:bg-[var(--bg-surface-subtle)] transition-colors"
-                  style={{
-                    color: "var(--text-secondary)",
-                    borderColor: "var(--border-subtle)",
-                  }}
-                  aria-label="Previous page"
-                >
-                  <ChevronLeft className="w-4 h-4 sm:w-3.5 sm:h-3.5" />
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() => {
-                    if (selectedPage === "all") {
-                      const fallback = Math.min(
-                        Math.max(1, lastNumericPageRef.current),
-                        totalPages,
-                      );
-                      onSelectedPageChange(fallback);
-                    } else {
-                      onSelectedPageChange("all");
-                    }
-                  }}
-                  title={
-                    selectedPage === "all"
-                      ? "Return to paginated view"
-                      : "Tap to view All Pages"
-                  }
-                  className="px-2.5 h-full inline-flex items-center justify-center font-mono tabular-nums text-xs font-semibold whitespace-nowrap cursor-pointer transition-colors hover:bg-[var(--bg-surface-subtle)]"
-                  style={{
-                    backgroundColor:
-                      selectedPage === "all"
-                        ? "var(--accent-soft)"
-                        : "transparent",
-                    color:
-                      selectedPage === "all"
-                        ? "var(--accent)"
-                        : "var(--text-primary)",
-                    borderColor: "var(--border-subtle)",
-                  }}
-                >
-                  {selectedPage === "all"
-                    ? `All Pages (${totalPages})`
-                    : `Page ${selectedPage}/${totalPages}`}
-                </button>
-
-                <button
-                  type="button"
-                  disabled={
-                    selectedPage === "all" || selectedPage >= totalPages
-                  }
-                  onClick={() => {
-                    if (
-                      typeof selectedPage === "number" &&
-                      selectedPage < totalPages
-                    ) {
-                      onSelectedPageChange(selectedPage + 1);
-                    }
-                  }}
-                  className="min-w-[36px] sm:min-w-[30px] h-full inline-flex items-center justify-center disabled:opacity-35 cursor-pointer hover:bg-[var(--bg-surface-subtle)] transition-colors"
-                  style={{
-                    color: "var(--text-secondary)",
-                    borderColor: "var(--border-subtle)",
-                  }}
-                  aria-label="Next page"
-                >
-                  <ChevronRight className="w-4 h-4 sm:w-3.5 sm:h-3.5" />
-                </button>
+                Visibility &amp; Capture
               </div>
-            ) : (
-              <span className="sm:hidden" />
-            )}
 
-            {isMainBucket && (
-              <div ref={pageActionsRef} className="relative shrink-0">
+              {statusFilter !== "crossed" && (
                 <button
                   type="button"
-                  aria-haspopup="menu"
-                  aria-expanded={pageActionsOpen}
-                  onClick={() => setPageActionsOpen((o) => !o)}
-                  className="h-[34px] sm:h-8 px-2.5 rounded-xl border text-xs font-medium inline-flex items-center gap-1.5 whitespace-nowrap transition-colors hover:bg-[var(--bg-surface-subtle)] cursor-pointer"
+                  role="menuitemcheckbox"
+                  aria-checked={hideCrossed}
+                  onClick={() => setHideCrossed((v) => !v)}
+                  className="w-full h-9 px-2.5 rounded-lg flex items-center justify-between gap-2 text-xs font-medium cursor-pointer hover:bg-[var(--bg-surface-subtle)]"
+                  style={{ color: "var(--text-primary)" }}
+                >
+                  <span>Hide Crossed Out</span>
+                  <span
+                    className="w-4 h-4 rounded border inline-flex items-center justify-center shrink-0"
+                    style={{
+                      backgroundColor: hideCrossed
+                        ? "var(--accent)"
+                        : "transparent",
+                      borderColor: hideCrossed
+                        ? "var(--accent)"
+                        : "var(--border-strong)",
+                      color: "var(--accent-fg)",
+                    }}
+                  >
+                    {hideCrossed && <Check className="w-3 h-3" />}
+                  </span>
+                </button>
+              )}
+
+              {statusFilter !== "dismissed" && (
+                <button
+                  type="button"
+                  role="menuitemcheckbox"
+                  aria-checked={hideDismissed}
+                  onClick={() => setHideDismissed((v) => !v)}
+                  className="w-full h-9 px-2.5 rounded-lg flex items-center justify-between gap-2 text-xs font-medium cursor-pointer hover:bg-[var(--bg-surface-subtle)]"
+                  style={{ color: "var(--text-primary)" }}
+                >
+                  <span>Hide Dismissed</span>
+                  <span
+                    className="w-4 h-4 rounded border inline-flex items-center justify-center shrink-0"
+                    style={{
+                      backgroundColor: hideDismissed
+                        ? "var(--accent)"
+                        : "transparent",
+                      borderColor: hideDismissed
+                        ? "var(--accent)"
+                        : "var(--border-strong)",
+                      color: "var(--accent-fg)",
+                    }}
+                  >
+                    {hideDismissed && <Check className="w-3 h-3" />}
+                  </span>
+                </button>
+              )}
+
+              <button
+                type="button"
+                role="menuitemcheckbox"
+                aria-checked={!dateTimeParserDisabled}
+                onClick={() =>
+                  setAutofocusDateTimeParserDisabled(!dateTimeParserDisabled)
+                }
+                className="w-full h-9 px-2.5 rounded-lg flex items-center justify-between gap-2 text-xs font-medium cursor-pointer hover:bg-[var(--bg-surface-subtle)]"
+                style={{ color: "var(--text-primary)" }}
+              >
+                <span>Time/Date Parser</span>
+                <span
+                  className="px-1.5 py-0.5 rounded font-mono text-[10px] font-semibold"
                   style={{
-                    backgroundColor: pageActionsOpen
+                    backgroundColor: !dateTimeParserDisabled
+                      ? "var(--accent-soft)"
+                      : "var(--bg-surface-subtle)",
+                    color: !dateTimeParserDisabled
+                      ? "var(--accent)"
+                      : "var(--text-muted)",
+                  }}
+                >
+                  {!dateTimeParserDisabled ? "ON" : "OFF"}
+                </span>
+              </button>
+
+              <div
+                className="my-1 border-t"
+                style={{ borderColor: "var(--border-subtle)" }}
+              />
+
+              <div
+                className="px-2.5 pt-0.5 pb-0.5 text-[10px] font-mono uppercase tracking-wider"
+                style={{ color: "var(--text-muted)" }}
+              >
+                Page &amp; Archive
+              </div>
+
+              <button
+                type="button"
+                role="menuitem"
+                disabled={visibleOpenItemsOnPage.length === 0}
+                onClick={() => {
+                  setPageActionsOpen(false);
+                  setDismissPageModalOpen(true);
+                }}
+                className="w-full h-9 px-2.5 rounded-lg flex items-center justify-between gap-2 text-xs font-medium cursor-pointer hover:bg-[var(--bg-surface-subtle)] disabled:opacity-40 disabled:cursor-not-allowed"
+                style={{ color: "var(--text-primary)" }}
+                title="Dismiss visible open items on this page without adding them to Timeline"
+              >
+                <span className="inline-flex items-center gap-1.5">
+                  <CircleSlash
+                    className="w-3.5 h-3.5 shrink-0"
+                    style={{ color: "var(--warning)" }}
+                  />
+                  <span>Dismiss Page</span>
+                </span>
+                <span
+                  className="font-mono tabular-nums text-[11px]"
+                  style={{ color: "var(--text-muted)" }}
+                >
+                  {visibleOpenItemsOnPage.length}
+                </span>
+              </button>
+
+              <button
+                type="button"
+                role="menuitem"
+                disabled={mainSweepCounts.crossed === 0}
+                onClick={() => {
+                  moveAutofocusToBucket("crossed");
+                  setPageActionsOpen(false);
+                }}
+                className="w-full h-9 px-2.5 rounded-lg flex items-center justify-between gap-2 text-xs font-medium cursor-pointer hover:bg-[var(--bg-surface-subtle)] disabled:opacity-40 disabled:cursor-not-allowed"
+                style={{ color: "var(--text-primary)" }}
+              >
+                <span className="inline-flex items-center gap-1.5">
+                  <CheckCircle2
+                    className="w-3.5 h-3.5 shrink-0"
+                    style={{ color: "var(--success)" }}
+                  />
+                  <span>Send All Crossed</span>
+                </span>
+                <span
+                  className="font-mono tabular-nums text-[11px]"
+                  style={{ color: "var(--text-muted)" }}
+                >
+                  {mainSweepCounts.crossed}
+                </span>
+              </button>
+
+              <button
+                type="button"
+                role="menuitem"
+                disabled={mainSweepCounts.dismissed === 0}
+                onClick={() => {
+                  moveAutofocusToBucket("dismissed");
+                  setPageActionsOpen(false);
+                }}
+                className="w-full h-9 px-2.5 rounded-lg flex items-center justify-between gap-2 text-xs font-medium cursor-pointer hover:bg-[var(--bg-surface-subtle)] disabled:opacity-40 disabled:cursor-not-allowed"
+                style={{ color: "var(--text-primary)" }}
+              >
+                <span className="inline-flex items-center gap-1.5">
+                  <CircleSlash
+                    className="w-3.5 h-3.5 shrink-0"
+                    style={{ color: "var(--text-muted)" }}
+                  />
+                  <span>Send All Dismissed</span>
+                </span>
+                <span
+                  className="font-mono tabular-nums text-[11px]"
+                  style={{ color: "var(--text-muted)" }}
+                >
+                  {mainSweepCounts.dismissed}
+                </span>
+              </button>
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* Filters Zone:
+          - Desktop: Status Dropdown | Horizontal Type Pills on the right
+          - Mobile Main: Single "Filters" Popover button (with Status segmented bar + Type list) before Actions on the right
+          - Mobile Crossed/Dismissed: Compact Type Dropdown on the right */}
+      <div className="order-2 sm:order-3 ml-auto min-w-0 flex items-center justify-end gap-2">
+        {/* Desktop Status Dropdown + Vertical Divider */}
+        {isMainBucket && (
+          <>
+            <div
+              ref={desktopStatusDropdownRef}
+              className="relative hidden sm:block shrink-0"
+            >
+              <button
+                type="button"
+                aria-haspopup="listbox"
+                aria-expanded={desktopStatusDropdownOpen}
+                onClick={() => setDesktopStatusDropdownOpen((o) => !o)}
+                className="h-8 px-2.5 rounded-xl border text-xs font-medium inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer transition-colors hover:bg-[var(--bg-surface-subtle)]"
+                style={{
+                  backgroundColor:
+                    statusFilter !== "all"
                       ? "var(--bg-elevated)"
                       : "var(--bg-surface)",
-                    borderColor: pageActionsOpen
-                      ? "var(--accent)"
-                      : "var(--border-subtle)",
-                    color: "var(--text-primary)",
-                  }}
-                >
-                  <SlidersHorizontal
+                  borderColor:
+                    statusFilter === "crossed"
+                      ? "var(--success)"
+                      : statusFilter === "dismissed"
+                        ? "var(--border-strong)"
+                        : desktopStatusDropdownOpen
+                          ? "var(--accent)"
+                          : "var(--border-subtle)",
+                  color: "var(--text-primary)",
+                }}
+              >
+                {statusFilter === "crossed" ? (
+                  <CheckCircle2
                     className="w-3.5 h-3.5 shrink-0"
-                    style={{ color: "var(--accent)" }}
+                    style={{ color: "var(--success)" }}
                   />
-                  <span>Page Actions</span>
-                  <ChevronDown
-                    className={`w-3.5 h-3.5 transition-transform duration-150 ${
-                      pageActionsOpen ? "rotate-180" : ""
-                    }`}
+                ) : statusFilter === "dismissed" ? (
+                  <CircleSlash
+                    className="w-3.5 h-3.5 shrink-0"
                     style={{ color: "var(--text-muted)" }}
                   />
-                </button>
+                ) : (
+                  <ListFilter
+                    className="w-3.5 h-3.5 shrink-0"
+                    style={{ color: "var(--text-muted)" }}
+                  />
+                )}
+                <span>
+                  {statusFilter === "all"
+                    ? "All"
+                    : statusFilter === "crossed"
+                      ? "Crossed"
+                      : "Dismissed"}
+                </span>
+                <ChevronDown
+                  className={`w-3.5 h-3.5 transition-transform duration-150 ${
+                    desktopStatusDropdownOpen ? "rotate-180" : ""
+                  }`}
+                  style={{ color: "var(--text-muted)" }}
+                />
+              </button>
 
-                {pageActionsOpen && (
-                  <div
-                    role="menu"
-                    aria-label="Page Actions"
-                    className="absolute right-0 sm:right-auto sm:left-0 top-full mt-1.5 w-64 rounded-xl border p-1.5 z-40 space-y-1 animate-in fade-in zoom-in-95 duration-150"
-                    style={{
-                      backgroundColor: "var(--bg-elevated)",
-                      borderColor: "var(--border-strong)",
-                      boxShadow: "var(--shadow-popover)",
-                    }}
-                  >
-                    <div
-                      className="px-2.5 pt-1 pb-0.5 text-[10px] font-mono uppercase tracking-wider"
-                      style={{ color: "var(--text-muted)" }}
-                    >
-                      Visibility &amp; Capture
-                    </div>
-
-                    {statusFilter !== "crossed" && (
+              {desktopStatusDropdownOpen && (
+                <div
+                  role="listbox"
+                  aria-label="Filter Autofocus item status"
+                  className="absolute left-0 top-full mt-1.5 w-44 rounded-xl border p-1 z-40 space-y-0.5 animate-in fade-in zoom-in-95 duration-150"
+                  style={{
+                    backgroundColor: "var(--bg-elevated)",
+                    borderColor: "var(--border-strong)",
+                    boxShadow: "var(--shadow-popover)",
+                  }}
+                >
+                  {(
+                    [
+                      {
+                        id: "all",
+                        label: "All",
+                        count: sortedEntries.length,
+                      },
+                      {
+                        id: "crossed",
+                        label: "Crossed",
+                        count: mainSweepCounts.crossed,
+                      },
+                      {
+                        id: "dismissed",
+                        label: "Dismissed",
+                        count: mainSweepCounts.dismissed,
+                      },
+                    ] as const
+                  ).map((opt) => {
+                    const active = statusFilter === opt.id;
+                    return (
                       <button
+                        key={opt.id}
                         type="button"
-                        role="menuitemcheckbox"
-                        aria-checked={hideCrossed}
-                        onClick={() => setHideCrossed((v) => !v)}
-                        className="w-full h-9 px-2.5 rounded-lg flex items-center justify-between gap-2 text-xs font-medium cursor-pointer hover:bg-[var(--bg-surface-subtle)]"
-                        style={{ color: "var(--text-primary)" }}
-                      >
-                        <span>Hide Crossed Out</span>
-                        <span
-                          className="w-4 h-4 rounded border inline-flex items-center justify-center shrink-0"
-                          style={{
-                            backgroundColor: hideCrossed
-                              ? "var(--accent)"
-                              : "transparent",
-                            borderColor: hideCrossed
-                              ? "var(--accent)"
-                              : "var(--border-strong)",
-                            color: "var(--accent-fg)",
-                          }}
-                        >
-                          {hideCrossed && <Check className="w-3 h-3" />}
-                        </span>
-                      </button>
-                    )}
-
-                    {statusFilter !== "dismissed" && (
-                      <button
-                        type="button"
-                        role="menuitemcheckbox"
-                        aria-checked={hideDismissed}
-                        onClick={() => setHideDismissed((v) => !v)}
-                        className="w-full h-9 px-2.5 rounded-lg flex items-center justify-between gap-2 text-xs font-medium cursor-pointer hover:bg-[var(--bg-surface-subtle)]"
-                        style={{ color: "var(--text-primary)" }}
-                      >
-                        <span>Hide Dismissed</span>
-                        <span
-                          className="w-4 h-4 rounded border inline-flex items-center justify-center shrink-0"
-                          style={{
-                            backgroundColor: hideDismissed
-                              ? "var(--accent)"
-                              : "transparent",
-                            borderColor: hideDismissed
-                              ? "var(--accent)"
-                              : "var(--border-strong)",
-                            color: "var(--accent-fg)",
-                          }}
-                        >
-                          {hideDismissed && <Check className="w-3 h-3" />}
-                        </span>
-                      </button>
-                    )}
-
-                    <button
-                      type="button"
-                      role="menuitemcheckbox"
-                      aria-checked={!dateTimeParserDisabled}
-                      onClick={() =>
-                        setAutofocusDateTimeParserDisabled(
-                          !dateTimeParserDisabled,
-                        )
-                      }
-                      className="w-full h-9 px-2.5 rounded-lg flex items-center justify-between gap-2 text-xs font-medium cursor-pointer hover:bg-[var(--bg-surface-subtle)]"
-                      style={{ color: "var(--text-primary)" }}
-                    >
-                      <span>Time/Date Parser</span>
-                      <span
-                        className="px-1.5 py-0.5 rounded font-mono text-[10px] font-semibold"
+                        role="option"
+                        aria-selected={active}
+                        onClick={() => {
+                          setStatusFilter(opt.id);
+                          setDesktopStatusDropdownOpen(false);
+                        }}
+                        className="w-full h-8 px-2.5 rounded-lg flex items-center justify-between gap-2 text-xs font-medium cursor-pointer hover:bg-[var(--bg-surface-subtle)]"
                         style={{
-                          backgroundColor: !dateTimeParserDisabled
+                          backgroundColor: active
                             ? "var(--accent-soft)"
-                            : "var(--bg-surface-subtle)",
-                          color: !dateTimeParserDisabled
+                            : "transparent",
+                          color: active
                             ? "var(--accent)"
-                            : "var(--text-muted)",
+                            : "var(--text-primary)",
                         }}
                       >
-                        {!dateTimeParserDisabled ? "ON" : "OFF"}
-                      </span>
-                    </button>
+                        <span className="inline-flex items-center gap-1.5">
+                          {opt.id === "crossed" ? (
+                            <CheckCircle2
+                              className="w-3.5 h-3.5 shrink-0"
+                              style={{ color: "var(--success)" }}
+                            />
+                          ) : opt.id === "dismissed" ? (
+                            <CircleSlash
+                              className="w-3.5 h-3.5 shrink-0"
+                              style={{ color: "var(--text-muted)" }}
+                            />
+                          ) : (
+                            <ListFilter
+                              className="w-3.5 h-3.5 shrink-0"
+                              style={{ color: "var(--text-muted)" }}
+                            />
+                          )}
+                          <span>{opt.label}</span>
+                        </span>
+                        <span className="font-mono tabular-nums text-[11px] opacity-75">
+                          {opt.count}
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
 
-                    <div
-                      className="my-1 border-t"
-                      style={{ borderColor: "var(--border-subtle)" }}
-                    />
-
-                    <div
-                      className="px-2.5 pt-0.5 pb-0.5 text-[10px] font-mono uppercase tracking-wider"
-                      style={{ color: "var(--text-muted)" }}
-                    >
-                      Page &amp; Archive
-                    </div>
-
-                    <button
-                      type="button"
-                      role="menuitem"
-                      disabled={visibleOpenItemsOnPage.length === 0}
-                      onClick={() => {
-                        setPageActionsOpen(false);
-                        setDismissPageModalOpen(true);
-                      }}
-                      className="w-full h-9 px-2.5 rounded-lg flex items-center justify-between gap-2 text-xs font-medium cursor-pointer hover:bg-[var(--bg-surface-subtle)] disabled:opacity-40 disabled:cursor-not-allowed"
-                      style={{ color: "var(--text-primary)" }}
-                      title="Dismiss visible open items on this page without adding them to Timeline"
-                    >
-                      <span className="inline-flex items-center gap-1.5">
-                        <CircleSlash
-                          className="w-3.5 h-3.5 shrink-0"
-                          style={{ color: "var(--warning)" }}
-                        />
-                        <span>Dismiss Page</span>
-                      </span>
-                      <span
-                        className="font-mono tabular-nums text-[11px]"
-                        style={{ color: "var(--text-muted)" }}
-                      >
-                        {visibleOpenItemsOnPage.length}
-                      </span>
-                    </button>
-
-                    <button
-                      type="button"
-                      role="menuitem"
-                      disabled={mainSweepCounts.crossed === 0}
-                      onClick={() => {
-                        moveAutofocusToBucket("crossed");
-                        setPageActionsOpen(false);
-                      }}
-                      className="w-full h-9 px-2.5 rounded-lg flex items-center justify-between gap-2 text-xs font-medium cursor-pointer hover:bg-[var(--bg-surface-subtle)] disabled:opacity-40 disabled:cursor-not-allowed"
-                      style={{ color: "var(--text-primary)" }}
-                    >
-                      <span className="inline-flex items-center gap-1.5">
-                        <CheckCircle2
-                          className="w-3.5 h-3.5 shrink-0"
-                          style={{ color: "var(--success)" }}
-                        />
-                        <span>Send All Crossed</span>
-                      </span>
-                      <span
-                        className="font-mono tabular-nums text-[11px]"
-                        style={{ color: "var(--text-muted)" }}
-                      >
-                        {mainSweepCounts.crossed}
-                      </span>
-                    </button>
-
-                    <button
-                      type="button"
-                      role="menuitem"
-                      disabled={mainSweepCounts.dismissed === 0}
-                      onClick={() => {
-                        moveAutofocusToBucket("dismissed");
-                        setPageActionsOpen(false);
-                      }}
-                      className="w-full h-9 px-2.5 rounded-lg flex items-center justify-between gap-2 text-xs font-medium cursor-pointer hover:bg-[var(--bg-surface-subtle)] disabled:opacity-40 disabled:cursor-not-allowed"
-                      style={{ color: "var(--text-primary)" }}
-                    >
-                      <span className="inline-flex items-center gap-1.5">
-                        <CircleSlash
-                          className="w-3.5 h-3.5 shrink-0"
-                          style={{ color: "var(--text-muted)" }}
-                        />
-                        <span>Send All Dismissed</span>
-                      </span>
-                      <span
-                        className="font-mono tabular-nums text-[11px]"
-                        style={{ color: "var(--text-muted)" }}
-                      >
-                        {mainSweepCounts.dismissed}
-                      </span>
-                    </button>
-                  </div>
-                )}
-              </div>
-            )}
-          </div>
+            <div
+              className="hidden sm:block w-px h-5 shrink-0"
+              style={{ backgroundColor: "var(--border-subtle)" }}
+              aria-hidden="true"
+            />
+          </>
         )}
 
-        {/* Right Zone on Desktop (Top Row on Mobile when isMainBucket) */}
+        {/* Desktop Horizontal Type Pills (scrollable inside filter zone) */}
         <div
-          className={
-            isMainBucket
-              ? "order-1 sm:order-2 flex items-center gap-2 min-w-0 sm:flex-1 sm:justify-end"
-              : `flex items-center gap-2 min-w-0 flex-1 ${
-                  totalPages > 1 ? "justify-end" : "justify-start sm:justify-end"
-                }`
-          }
+          className="hidden sm:flex items-center gap-1 overflow-x-auto no-scrollbar py-0.5 min-w-0"
+          role="tablist"
+          aria-label="Filter Autofocus entry types"
         >
-          {isMainBucket && (
-            <>
-              {/* Mobile Segmented Control: All | Crossed | Dismissed */}
-              <div
-                className="sm:hidden inline-flex items-center p-0.5 rounded-xl border shrink-0"
-                style={{
-                  backgroundColor: "var(--bg-surface-subtle)",
-                  borderColor: "var(--border-subtle)",
-                }}
-                role="tablist"
-                aria-label="Filter Autofocus item status"
-              >
-                {(
-                  [
-                    { id: "all", label: "All" },
-                    { id: "crossed", label: "Crossed" },
-                    { id: "dismissed", label: "Dismissed" },
-                  ] as const
-                ).map((item) => {
-                  const active = statusFilter === item.id;
-                  return (
-                    <button
-                      key={item.id}
-                      type="button"
-                      role="tab"
-                      aria-selected={active}
-                      onClick={() => setStatusFilter(item.id)}
-                      className="h-7 px-2 rounded-lg text-xs font-medium whitespace-nowrap shrink-0 transition-colors cursor-pointer"
-                      style={{
-                        backgroundColor: active
-                          ? "var(--bg-surface)"
-                          : "transparent",
-                        color: active
-                          ? "var(--text-primary)"
-                          : "var(--text-muted)",
-                        fontWeight: active ? 600 : 500,
-                        boxShadow: active
-                          ? "0 1px 2px rgba(0,0,0,0.06)"
-                          : "none",
-                      }}
-                    >
-                      {item.label}
-                    </button>
-                  );
-                })}
-              </div>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={typeFilter === "all"}
+            onClick={() => setTypeFilter("all")}
+            className="h-8 px-2.5 rounded-xl border text-xs font-medium whitespace-nowrap shrink-0 transition-colors cursor-pointer"
+            style={{
+              backgroundColor:
+                typeFilter === "all"
+                  ? "var(--accent-soft)"
+                  : "var(--bg-surface)",
+              borderColor:
+                typeFilter === "all"
+                  ? "var(--accent)"
+                  : "var(--border-subtle)",
+              color:
+                typeFilter === "all"
+                  ? "var(--accent)"
+                  : "var(--text-secondary)",
+            }}
+          >
+            All · {typeCounts.total}
+          </button>
 
-              {/* Desktop Status Dropdown Selector: All | Crossed | Dismissed */}
-              <div
-                ref={desktopStatusDropdownRef}
-                className="relative hidden sm:block shrink-0"
+          {AUTOFOCUS_TYPE_ORDER.map((code) => {
+            const meta = AUTOFOCUS_TYPE_META[code];
+            const selected = typeFilter === code;
+            const cnt = typeCounts.counts[code];
+            return (
+              <button
+                key={code}
+                type="button"
+                role="tab"
+                aria-selected={selected}
+                onClick={() => setTypeFilter(code)}
+                className="h-8 px-2.5 rounded-xl border text-xs font-medium inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 transition-colors cursor-pointer"
+                style={{
+                  backgroundColor: selected
+                    ? "var(--bg-elevated)"
+                    : "var(--bg-surface)",
+                  borderColor: selected
+                    ? meta.accentCss
+                    : "var(--border-subtle)",
+                  color: selected
+                    ? "var(--text-primary)"
+                    : "var(--text-secondary)",
+                }}
               >
-                <button
-                  type="button"
-                  aria-haspopup="listbox"
-                  aria-expanded={desktopStatusDropdownOpen}
-                  onClick={() => setDesktopStatusDropdownOpen((o) => !o)}
-                  className="h-8 px-2.5 rounded-xl border text-xs font-medium inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer transition-colors hover:bg-[var(--bg-surface-subtle)]"
+                <span
+                  className="font-mono font-bold text-[11px]"
+                  style={{ color: meta.accentCss }}
+                >
+                  [{code}]
+                </span>
+                <span>{meta.label}</span>
+                {cnt > 0 && (
+                  <span
+                    className="font-mono tabular-nums text-[11px]"
+                    style={{ color: "var(--text-muted)" }}
+                  >
+                    {cnt}
+                  </span>
+                )}
+              </button>
+            );
+          })}
+        </div>
+
+        {/* Mobile Combined Filters Popover (Main) OR Compact Type Dropdown (Crossed/Dismissed) */}
+        <div ref={mobileFiltersRef} className="relative sm:hidden shrink-0">
+          {isMainBucket ? (
+            <>
+              <button
+                type="button"
+                aria-haspopup="dialog"
+                aria-expanded={mobileFiltersOpen}
+                onClick={() => setMobileFiltersOpen((o) => !o)}
+                className="h-[34px] px-2 rounded-xl border text-xs font-medium inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer transition-colors hover:bg-[var(--bg-surface-subtle)]"
+                style={{
+                  backgroundColor:
+                    mobileFiltersOpen || hasActiveMobileFilter
+                      ? "var(--bg-elevated)"
+                      : "var(--bg-surface)",
+                  borderColor: mobileFiltersOpen
+                    ? "var(--accent)"
+                    : hasActiveMobileFilter
+                      ? "color-mix(in srgb, var(--accent) 45%, var(--border-subtle))"
+                      : "var(--border-subtle)",
+                  color: "var(--text-primary)",
+                }}
+              >
+                <ListFilter
+                  className="w-3.5 h-3.5 shrink-0"
                   style={{
-                    backgroundColor:
-                      statusFilter !== "all"
-                        ? "var(--bg-elevated)"
-                        : "var(--bg-surface)",
-                    borderColor:
-                      statusFilter === "crossed"
-                        ? "var(--success)"
-                        : statusFilter === "dismissed"
-                          ? "var(--border-strong)"
-                          : desktopStatusDropdownOpen
-                            ? "var(--accent)"
-                            : "var(--border-subtle)",
-                    color: "var(--text-primary)",
+                    color: hasActiveMobileFilter
+                      ? mobileFilterDotColor
+                      : "var(--text-muted)",
+                  }}
+                />
+                <span>Filters</span>
+                {hasActiveMobileFilter && (
+                  <span
+                    className="w-1.5 h-1.5 rounded-full shrink-0"
+                    style={{ backgroundColor: mobileFilterDotColor }}
+                    aria-hidden="true"
+                  />
+                )}
+                <ChevronDown
+                  className={`w-3.5 h-3.5 transition-transform duration-150 ${
+                    mobileFiltersOpen ? "rotate-180" : ""
+                  }`}
+                  style={{ color: "var(--text-muted)" }}
+                />
+              </button>
+
+              {mobileFiltersOpen && (
+                <div
+                  role="dialog"
+                  aria-label="Filter Autofocus items"
+                  className="absolute right-0 top-full mt-1.5 w-60 rounded-xl border p-2 z-40 space-y-2 animate-in fade-in zoom-in-95 duration-150"
+                  style={{
+                    backgroundColor: "var(--bg-elevated)",
+                    borderColor: "var(--border-strong)",
+                    boxShadow: "var(--shadow-popover)",
                   }}
                 >
-                  {statusFilter === "crossed" ? (
-                    <CheckCircle2
-                      className="w-3.5 h-3.5 shrink-0"
-                      style={{ color: "var(--success)" }}
-                    />
-                  ) : statusFilter === "dismissed" ? (
-                    <CircleSlash
-                      className="w-3.5 h-3.5 shrink-0"
+                  {/* Segmented Status Row at top */}
+                  <div className="space-y-1">
+                    <div
+                      className="px-1 text-[10px] font-mono uppercase tracking-wider"
                       style={{ color: "var(--text-muted)" }}
-                    />
-                  ) : (
-                    <ListFilter
-                      className="w-3.5 h-3.5 shrink-0"
-                      style={{ color: "var(--text-muted)" }}
-                    />
-                  )}
-                  <span>
-                    {statusFilter === "all"
-                      ? "All"
-                      : statusFilter === "crossed"
-                        ? "Crossed"
-                        : "Dismissed"}
-                  </span>
-                  <ChevronDown
-                    className={`w-3.5 h-3.5 transition-transform duration-150 ${
-                      desktopStatusDropdownOpen ? "rotate-180" : ""
-                    }`}
-                    style={{ color: "var(--text-muted)" }}
-                  />
-                </button>
+                    >
+                      Status
+                    </div>
+                    <div
+                      className="grid grid-cols-3 p-0.5 rounded-lg border"
+                      style={{
+                        backgroundColor: "var(--bg-surface-subtle)",
+                        borderColor: "var(--border-subtle)",
+                      }}
+                      role="tablist"
+                      aria-label="Filter Autofocus item status"
+                    >
+                      {(
+                        [
+                          { id: "all", label: "All" },
+                          { id: "crossed", label: "Crossed" },
+                          { id: "dismissed", label: "Dismissed" },
+                        ] as const
+                      ).map((item) => {
+                        const active = statusFilter === item.id;
+                        return (
+                          <button
+                            key={item.id}
+                            type="button"
+                            role="tab"
+                            aria-selected={active}
+                            onClick={() => setStatusFilter(item.id)}
+                            className="h-7 px-1.5 rounded-md text-xs font-medium whitespace-nowrap transition-colors cursor-pointer"
+                            style={{
+                              backgroundColor: active
+                                ? "var(--bg-surface)"
+                                : "transparent",
+                              color: active
+                                ? "var(--text-primary)"
+                                : "var(--text-muted)",
+                              fontWeight: active ? 600 : 500,
+                              boxShadow: active
+                                ? "0 1px 2px rgba(0,0,0,0.06)"
+                                : "none",
+                            }}
+                          >
+                            {item.label}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
 
-                {desktopStatusDropdownOpen && (
                   <div
-                    role="listbox"
-                    aria-label="Filter Autofocus item status"
-                    className="absolute left-0 top-full mt-1.5 w-44 rounded-xl border p-1 z-40 space-y-0.5 animate-in fade-in zoom-in-95 duration-150"
-                    style={{
-                      backgroundColor: "var(--bg-elevated)",
-                      borderColor: "var(--border-strong)",
-                      boxShadow: "var(--shadow-popover)",
-                    }}
-                  >
-                    {(
-                      [
-                        {
-                          id: "all",
-                          label: "All",
-                          count: sortedEntries.length,
-                        },
-                        {
-                          id: "crossed",
-                          label: "Crossed",
-                          count: mainSweepCounts.crossed,
-                        },
-                        {
-                          id: "dismissed",
-                          label: "Dismissed",
-                          count: mainSweepCounts.dismissed,
-                        },
-                      ] as const
-                    ).map((opt) => {
-                      const active = statusFilter === opt.id;
+                    className="border-t"
+                    style={{ borderColor: "var(--border-subtle)" }}
+                  />
+
+                  {/* Entry Type List below */}
+                  <div className="space-y-0.5">
+                    <div
+                      className="px-1 pb-0.5 text-[10px] font-mono uppercase tracking-wider"
+                      style={{ color: "var(--text-muted)" }}
+                    >
+                      Entry Type
+                    </div>
+                    <button
+                      type="button"
+                      role="option"
+                      aria-selected={typeFilter === "all"}
+                      onClick={() => {
+                        setTypeFilter("all");
+                        setMobileFiltersOpen(false);
+                      }}
+                      className="w-full h-8 px-2 rounded-lg flex items-center justify-between gap-2 text-xs font-medium cursor-pointer hover:bg-[var(--bg-surface-subtle)]"
+                      style={{
+                        backgroundColor:
+                          typeFilter === "all"
+                            ? "var(--accent-soft)"
+                            : "transparent",
+                        color:
+                          typeFilter === "all"
+                            ? "var(--accent)"
+                            : "var(--text-primary)",
+                      }}
+                    >
+                      <span>All Types</span>
+                      <span className="font-mono tabular-nums text-[11px] opacity-75">
+                        {typeCounts.total}
+                      </span>
+                    </button>
+
+                    {AUTOFOCUS_TYPE_ORDER.map((code) => {
+                      const meta = AUTOFOCUS_TYPE_META[code];
+                      const selected = typeFilter === code;
                       return (
                         <button
-                          key={opt.id}
+                          key={code}
                           type="button"
                           role="option"
-                          aria-selected={active}
+                          aria-selected={selected}
                           onClick={() => {
-                            setStatusFilter(opt.id);
-                            setDesktopStatusDropdownOpen(false);
+                            setTypeFilter(code);
+                            setMobileFiltersOpen(false);
                           }}
-                          className="w-full h-8 px-2.5 rounded-lg flex items-center justify-between gap-2 text-xs font-medium cursor-pointer hover:bg-[var(--bg-surface-subtle)]"
+                          className="w-full h-8 px-2 rounded-lg flex items-center justify-between gap-2 text-xs font-medium cursor-pointer hover:bg-[var(--bg-surface-subtle)]"
                           style={{
-                            backgroundColor: active
-                              ? "var(--accent-soft)"
+                            backgroundColor: selected
+                              ? "var(--bg-surface-subtle)"
                               : "transparent",
-                            color: active
-                              ? "var(--accent)"
-                              : "var(--text-primary)",
+                            color: "var(--text-primary)",
                           }}
                         >
-                          <span className="inline-flex items-center gap-1.5">
-                            {opt.id === "crossed" ? (
-                              <CheckCircle2
-                                className="w-3.5 h-3.5 shrink-0"
-                                style={{ color: "var(--success)" }}
-                              />
-                            ) : opt.id === "dismissed" ? (
-                              <CircleSlash
-                                className="w-3.5 h-3.5 shrink-0"
-                                style={{ color: "var(--text-muted)" }}
-                              />
-                            ) : (
-                              <ListFilter
-                                className="w-3.5 h-3.5 shrink-0"
-                                style={{ color: "var(--text-muted)" }}
-                              />
-                            )}
-                            <span>{opt.label}</span>
+                          <span className="inline-flex items-center gap-1.5 min-w-0">
+                            <span
+                              className="font-mono font-bold text-[11px]"
+                              style={{ color: meta.accentCss }}
+                            >
+                              [{code}]
+                            </span>
+                            <span className="truncate">{meta.label}</span>
                           </span>
-                          <span className="font-mono tabular-nums text-[11px] opacity-75">
-                            {opt.count}
+                          <span
+                            className="font-mono tabular-nums text-[11px]"
+                            style={{ color: "var(--text-muted)" }}
+                          >
+                            {typeCounts.counts[code]}
                           </span>
                         </button>
                       );
                     })}
                   </div>
-                )}
-              </div>
-
-              {/* Vertical Divider */}
-              <div
-                className="w-px h-5 shrink-0"
-                style={{ backgroundColor: "var(--border-subtle)" }}
-                aria-hidden="true"
-              />
+                </div>
+              )}
             </>
-          )}
-
-          {/* Desktop Horizontal Type Pills (scrollable inside filter zone when space is tight) */}
-          <div
-            className="hidden sm:flex items-center gap-1 overflow-x-auto no-scrollbar py-0.5 min-w-0"
-            role="tablist"
-            aria-label="Filter Autofocus entry types"
-          >
-            <button
-              type="button"
-              role="tab"
-              aria-selected={typeFilter === "all"}
-              onClick={() => setTypeFilter("all")}
-              className="h-8 px-2.5 rounded-xl border text-xs font-medium whitespace-nowrap shrink-0 transition-colors cursor-pointer"
-              style={{
-                backgroundColor:
-                  typeFilter === "all"
-                    ? "var(--accent-soft)"
-                    : "var(--bg-surface)",
-                borderColor:
-                  typeFilter === "all"
-                    ? "var(--accent)"
-                    : "var(--border-subtle)",
-                color:
-                  typeFilter === "all"
-                    ? "var(--accent)"
-                    : "var(--text-secondary)",
-              }}
-            >
-              All · {typeCounts.total}
-            </button>
-
-            {AUTOFOCUS_TYPE_ORDER.map((code) => {
-              const meta = AUTOFOCUS_TYPE_META[code];
-              const selected = typeFilter === code;
-              const cnt = typeCounts.counts[code];
-              return (
-                <button
-                  key={code}
-                  type="button"
-                  role="tab"
-                  aria-selected={selected}
-                  onClick={() => setTypeFilter(code)}
-                  className="h-8 px-2.5 rounded-xl border text-xs font-medium inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 transition-colors cursor-pointer"
-                  style={{
-                    backgroundColor: selected
+          ) : (
+            <>
+              <button
+                type="button"
+                aria-haspopup="listbox"
+                aria-expanded={mobileFiltersOpen}
+                onClick={() => setMobileFiltersOpen((o) => !o)}
+                className="h-[34px] px-2.5 rounded-xl border text-xs font-medium inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer"
+                style={{
+                  backgroundColor:
+                    typeFilter !== "all"
                       ? "var(--bg-elevated)"
                       : "var(--bg-surface)",
-                    borderColor: selected
-                      ? meta.accentCss
-                      : "var(--border-subtle)",
-                    color: selected
-                      ? "var(--text-primary)"
-                      : "var(--text-secondary)",
-                  }}
-                >
-                  <span
-                    className="font-mono font-bold text-[11px]"
-                    style={{ color: meta.accentCss }}
-                  >
-                    [{code}]
-                  </span>
-                  <span>{meta.label}</span>
-                  {cnt > 0 && (
-                    <span
-                      className="font-mono tabular-nums text-[11px]"
-                      style={{ color: "var(--text-muted)" }}
-                    >
-                      {cnt}
-                    </span>
-                  )}
-                </button>
-              );
-            })}
-          </div>
-
-          {/* Mobile Custom Compact Type Dropdown */}
-          <div ref={mobileTypeDropdownRef} className="relative sm:hidden shrink-0">
-            <button
-              type="button"
-              aria-haspopup="listbox"
-              aria-expanded={mobileTypeDropdownOpen}
-              onClick={() => setMobileTypeDropdownOpen((o) => !o)}
-              className="h-[34px] px-2.5 rounded-xl border text-xs font-medium inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer"
-              style={{
-                backgroundColor:
-                  typeFilter !== "all"
-                    ? "var(--bg-elevated)"
-                    : "var(--bg-surface)",
-                borderColor:
-                  activeTypeMeta?.accentCss ?? "var(--border-subtle)",
-                color: "var(--text-primary)",
-              }}
-            >
-              {activeTypeMeta ? (
-                <>
-                  <span
-                    className="font-mono font-bold text-[11px]"
-                    style={{ color: activeTypeMeta.accentCss }}
-                  >
-                    [{typeFilter}]
-                  </span>
-                  <span>{activeTypeMeta.label}</span>
-                </>
-              ) : (
-                <span>All Types</span>
-              )}
-              <ChevronDown
-                className={`w-3.5 h-3.5 transition-transform duration-150 ${
-                  mobileTypeDropdownOpen ? "rotate-180" : ""
-                }`}
-                style={{ color: "var(--text-muted)" }}
-              />
-            </button>
-
-            {mobileTypeDropdownOpen && (
-              <div
-                role="listbox"
-                aria-label="Filter Autofocus entry type"
-                className={`absolute ${
-                  isMainBucket || totalPages > 1 ? "right-0" : "left-0"
-                } top-full mt-1.5 w-48 rounded-xl border p-1 z-40 space-y-0.5 animate-in fade-in zoom-in-95 duration-150`}
-                style={{
-                  backgroundColor: "var(--bg-elevated)",
-                  borderColor: "var(--border-strong)",
-                  boxShadow: "var(--shadow-popover)",
+                  borderColor:
+                    activeTypeMeta?.accentCss ?? "var(--border-subtle)",
+                  color: "var(--text-primary)",
                 }}
               >
-                <button
-                  type="button"
-                  role="option"
-                  aria-selected={typeFilter === "all"}
-                  onClick={() => {
-                    setTypeFilter("all");
-                    setMobileTypeDropdownOpen(false);
-                  }}
-                  className="w-full h-9 px-2.5 rounded-lg flex items-center justify-between gap-2 text-xs font-medium cursor-pointer hover:bg-[var(--bg-surface-subtle)]"
+                {activeTypeMeta ? (
+                  <>
+                    <span
+                      className="font-mono font-bold text-[11px]"
+                      style={{ color: activeTypeMeta.accentCss }}
+                    >
+                      [{typeFilter}]
+                    </span>
+                    <span>{activeTypeMeta.label}</span>
+                  </>
+                ) : (
+                  <span>All Types</span>
+                )}
+                <ChevronDown
+                  className={`w-3.5 h-3.5 transition-transform duration-150 ${
+                    mobileFiltersOpen ? "rotate-180" : ""
+                  }`}
+                  style={{ color: "var(--text-muted)" }}
+                />
+              </button>
+
+              {mobileFiltersOpen && (
+                <div
+                  role="listbox"
+                  aria-label="Filter Autofocus entry type"
+                  className="absolute right-0 top-full mt-1.5 w-48 rounded-xl border p-1 z-40 space-y-0.5 animate-in fade-in zoom-in-95 duration-150"
                   style={{
-                    backgroundColor:
-                      typeFilter === "all"
-                        ? "var(--accent-soft)"
-                        : "transparent",
-                    color:
-                      typeFilter === "all"
-                        ? "var(--accent)"
-                        : "var(--text-primary)",
+                    backgroundColor: "var(--bg-elevated)",
+                    borderColor: "var(--border-strong)",
+                    boxShadow: "var(--shadow-popover)",
                   }}
                 >
-                  <span>All Types</span>
-                  <span className="font-mono tabular-nums text-[11px] opacity-75">
-                    {typeCounts.total}
-                  </span>
-                </button>
-
-                {AUTOFOCUS_TYPE_ORDER.map((code) => {
-                  const meta = AUTOFOCUS_TYPE_META[code];
-                  const selected = typeFilter === code;
-                  return (
-                    <button
-                      key={code}
-                      type="button"
-                      role="option"
-                      aria-selected={selected}
-                      onClick={() => {
-                        setTypeFilter(code);
-                        setMobileTypeDropdownOpen(false);
-                      }}
-                      className="w-full h-9 px-2.5 rounded-lg flex items-center justify-between gap-2 text-xs font-medium cursor-pointer hover:bg-[var(--bg-surface-subtle)]"
-                      style={{
-                        backgroundColor: selected
-                          ? "var(--bg-surface-subtle)"
+                  <button
+                    type="button"
+                    role="option"
+                    aria-selected={typeFilter === "all"}
+                    onClick={() => {
+                      setTypeFilter("all");
+                      setMobileFiltersOpen(false);
+                    }}
+                    className="w-full h-9 px-2.5 rounded-lg flex items-center justify-between gap-2 text-xs font-medium cursor-pointer hover:bg-[var(--bg-surface-subtle)]"
+                    style={{
+                      backgroundColor:
+                        typeFilter === "all"
+                          ? "var(--accent-soft)"
                           : "transparent",
-                        color: "var(--text-primary)",
-                      }}
-                    >
-                      <span className="inline-flex items-center gap-1.5 min-w-0">
-                        <span
-                          className="font-mono font-bold text-[11px]"
-                          style={{ color: meta.accentCss }}
-                        >
-                          [{code}]
-                        </span>
-                        <span className="truncate">{meta.label}</span>
-                      </span>
-                      <span
-                        className="font-mono tabular-nums text-[11px]"
-                        style={{ color: "var(--text-muted)" }}
+                      color:
+                        typeFilter === "all"
+                          ? "var(--accent)"
+                          : "var(--text-primary)",
+                    }}
+                  >
+                    <span>All Types</span>
+                    <span className="font-mono tabular-nums text-[11px] opacity-75">
+                      {typeCounts.total}
+                    </span>
+                  </button>
+
+                  {AUTOFOCUS_TYPE_ORDER.map((code) => {
+                    const meta = AUTOFOCUS_TYPE_META[code];
+                    const selected = typeFilter === code;
+                    return (
+                      <button
+                        key={code}
+                        type="button"
+                        role="option"
+                        aria-selected={selected}
+                        onClick={() => {
+                          setTypeFilter(code);
+                          setMobileFiltersOpen(false);
+                        }}
+                        className="w-full h-9 px-2.5 rounded-lg flex items-center justify-between gap-2 text-xs font-medium cursor-pointer hover:bg-[var(--bg-surface-subtle)]"
+                        style={{
+                          backgroundColor: selected
+                            ? "var(--bg-surface-subtle)"
+                            : "transparent",
+                          color: "var(--text-primary)",
+                        }}
                       >
-                        {typeCounts.counts[code]}
-                      </span>
-                    </button>
-                  );
-                })}
-              </div>
-            )}
-          </div>
+                        <span className="inline-flex items-center gap-1.5 min-w-0">
+                          <span
+                            className="font-mono font-bold text-[11px]"
+                            style={{ color: meta.accentCss }}
+                          >
+                            [{code}]
+                          </span>
+                          <span className="truncate">{meta.label}</span>
+                        </span>
+                        <span
+                          className="font-mono tabular-nums text-[11px]"
+                          style={{ color: "var(--text-muted)" }}
+                        >
+                          {typeCounts.counts[code]}
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
+            </>
+          )}
         </div>
       </div>
+    </div>
+  );
+
+  return (
+    <div className="space-y-3">
+      {stickyToolbarContainer
+        ? createPortal(unifiedToolbarMarkup, stickyToolbarContainer)
+        : unifiedToolbarMarkup}
 
       {/* Docked Temporary Page Drop-Zone Overlay while dragging across multiple pages */}
       {draggingEntryId && filteredVirtualPages.length > 1 && (
