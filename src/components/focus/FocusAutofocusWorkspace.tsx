@@ -2781,12 +2781,15 @@ export const FocusAutofocusWorkspace: React.FC<FocusAutofocusWorkspaceProps> = (
             displaySettings.timestampPlacement === "below" &&
             Boolean(rowTimestamp);
 
-          const hasMetaLine =
+          const hasConcreteMeta =
             Boolean(entry.autofocusAttribution) ||
             (showPageNumInMeta && totalPages > 1) ||
             Boolean(resolutionLabel) ||
             showBelowTimestamp ||
             entry.tags.length > 0;
+          const enforceBelowRowHeight =
+            displaySettings.timestampPlacement === "below";
+          const hasMetaLine = hasConcreteMeta || enforceBelowRowHeight;
           const isSelected = selectionMode && selectedIds.has(entry.id);
 
           return (
@@ -3030,58 +3033,69 @@ export const FocusAutofocusWorkspace: React.FC<FocusAutofocusWorkspaceProps> = (
 
                   {hasMetaLine && (
                     <div
-                      className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs"
+                      className="min-h-[16px] flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs leading-4"
                       style={{ color: "var(--text-muted)" }}
                     >
-                      {entry.autofocusAttribution && (
-                        <span className="italic">
-                          — {entry.autofocusAttribution}
-                        </span>
-                      )}
-
-                      {showPageNumInMeta && totalPages > 1 && (
-                        <span className="font-mono tabular-nums text-[11px]">
-                          p.{pageNum}
-                        </span>
-                      )}
-
-                      {resolutionLabel && (
-                        <span
-                          className="font-mono tabular-nums text-[11px]"
-                          style={{ color: "var(--text-muted)" }}
-                        >
-                          {resolutionLabel}
-                        </span>
-                      )}
-
-                      {showBelowTimestamp && rowTimestamp && (
-                        <span
-                          className="inline-flex items-center gap-1 font-mono tabular-nums text-[11px]"
-                          style={{
-                            color:
-                              rowTimestamp.kind === "scheduled"
-                                ? "var(--accent)"
-                                : "var(--text-muted)",
-                          }}
-                        >
-                          {rowTimestamp.kind === "scheduled" ? (
-                            <Calendar className="w-3 h-3 shrink-0" />
-                          ) : (
-                            <Clock className="w-3 h-3 shrink-0 opacity-75" />
+                      {hasConcreteMeta ? (
+                        <>
+                          {entry.autofocusAttribution && (
+                            <span className="italic">
+                              — {entry.autofocusAttribution}
+                            </span>
                           )}
-                          <span>{rowTimestamp.label}</span>
+
+                          {showPageNumInMeta && totalPages > 1 && (
+                            <span className="font-mono tabular-nums text-[11px] leading-4">
+                              p.{pageNum}
+                            </span>
+                          )}
+
+                          {resolutionLabel && (
+                            <span
+                              className="font-mono tabular-nums text-[11px] leading-4"
+                              style={{ color: "var(--text-muted)" }}
+                            >
+                              {resolutionLabel}
+                            </span>
+                          )}
+
+                          {showBelowTimestamp && rowTimestamp && (
+                            <span
+                              className="inline-flex items-center gap-1 font-mono tabular-nums text-[11px] leading-4"
+                              style={{
+                                color:
+                                  rowTimestamp.kind === "scheduled"
+                                    ? "var(--accent)"
+                                    : "var(--text-muted)",
+                              }}
+                            >
+                              {rowTimestamp.kind === "scheduled" ? (
+                                <Calendar className="w-3 h-3 shrink-0" />
+                              ) : (
+                                <Clock className="w-3 h-3 shrink-0 opacity-75" />
+                              )}
+                              <span>{rowTimestamp.label}</span>
+                            </span>
+                          )}
+
+                          {entry.tags.map((t) => (
+                            <span
+                              key={t}
+                              className="font-mono text-[11px] leading-4"
+                              style={{ color: "var(--text-muted)" }}
+                            >
+                              #{t}
+                            </span>
+                          ))}
+                        </>
+                      ) : (
+                        <span
+                          className="font-mono text-[11px] leading-4 opacity-45 select-none"
+                          aria-hidden="true"
+                        >
+                          —
                         </span>
                       )}
-
-                      {entry.tags.map((t) => (
-                        <span
-                          key={t}
-                          className="font-mono text-[11px]"
-                          style={{ color: "var(--text-muted)" }}
-                        >
-                          #{t}
-                        </span>
-                      ))}
                     </div>
                   )}
                 </div>
