@@ -7,6 +7,7 @@ import React, {
 } from "react";
 import { Editor } from "@tiptap/react";
 import {
+  Archive,
   ArrowLeft,
   ArrowUpRight,
   Bookmark,
@@ -19,6 +20,7 @@ import {
   ChevronRight,
   ChevronUp,
   Circle,
+  CircleSlash,
   Clock,
   ExternalLink,
   Eye,
@@ -27,6 +29,7 @@ import {
   FolderKanban,
   GitBranch,
   Hash,
+  History,
   Image as ImageIcon,
   Link2,
   ListChecks,
@@ -37,6 +40,7 @@ import {
   Pin,
   Plus,
   Repeat,
+  RotateCcw,
   Sparkles,
   Tag,
   Trash2,
@@ -49,6 +53,21 @@ import { useWorkspace } from "../context/WorkspaceContext";
 import { useBodyDraftSync } from "../hooks/useBodyDraftSync";
 import { useEntryContent, useListItemContent } from "../lib/bodyStore";
 import {
+  AUTOFOCUS_TYPE_META,
+  AUTOFOCUS_TYPE_ORDER,
+  getAutofocusBucket,
+  getAutofocusEntryType,
+} from "../lib/autofocusUtils";
+import { AutofocusTypeIcon } from "./focus/AutofocusTypeIcon";
+import {
+  AutofocusDeletePromptState,
+  FocusAutofocusDeleteModal,
+} from "./focus/FocusAutofocusDeleteModal";
+import {
+  AutofocusLogsModalState,
+  FocusAutofocusLogsModal,
+} from "./focus/FocusAutofocusLogsModal";
+import {
   getNoteAncestorChain,
   getNoteDescendantIds,
 } from "../lib/noteGraphUtils";
@@ -58,6 +77,7 @@ import {
 } from "./notes/NoteDeleteBranchModal";
 import { flattenListTree, formatIndentedListOptionLabel } from "../lib/listTree";
 import {
+  AutofocusEntryType,
   BookNoteLink,
   DetailSheetTarget,
   Entry,
@@ -79,6 +99,8 @@ import {
   getRecentDateKeys,
   getTodayKey,
   isHabitScheduledOnDay,
+  isVisibleOnTimeline,
+  toLocalDateKey,
 } from "../utils/date";
 import {
   DynamicIcon,
@@ -213,6 +235,15 @@ const DetailSheetInner: React.FC<DetailSheetInnerProps> = ({
   const {
     workspace,
     moveFocusItem,
+    completeAutofocusItem,
+    dismissAutofocusItem,
+    restoreAutofocusItem,
+    reenterAutofocusItem,
+    moveAutofocusItemToBucket,
+    addAutofocusLogNote,
+    updateAutofocusLog,
+    deleteAutofocusLog,
+    deleteAutofocusItemWithUndo,
     createEntry,
     updateEntry,
     deleteEntry,
@@ -411,6 +442,16 @@ const DetailSheetInner: React.FC<DetailSheetInnerProps> = ({
   const [subPagesCollapsed, setSubPagesCollapsed] = useState(false);
   const [branchPrompt, setBranchPrompt] =
     useState<NoteBranchActionPrompt | null>(null);
+  const [afType, setAfType] = useState<AutofocusEntryType>(
+    () => initialEntrySrc?.autofocusType ?? "t",
+  );
+  const [afAttribution, setAfAttribution] = useState(
+    () => initialEntrySrc?.autofocusAttribution ?? "",
+  );
+  const [afLogsModal, setAfLogsModal] =
+    useState<AutofocusLogsModalState | null>(null);
+  const [afDeletePrompt, setAfDeletePrompt] =
+    useState<AutofocusDeletePromptState | null>(null);
 
   // Habit draft state
   const [habitPurpose, setHabitPurpose] = useState(
@@ -530,6 +571,8 @@ const DetailSheetInner: React.FC<DetailSheetInnerProps> = ({
       const nextProofUrl = src?.proofUrl ?? "";
       const nextProofImageUrl = src?.proofImageUrl ?? "";
       const nextIdentityLabels = src?.identityLabels ?? [];
+      const nextAfType: AutofocusEntryType = src?.autofocusType ?? "t";
+      const nextAfAttribution = src?.autofocusAttribution ?? "";
 
       setTitle(nextTitle);
       setNoteIcon(nextNoteIcon);
@@ -551,6 +594,10 @@ const DetailSheetInner: React.FC<DetailSheetInnerProps> = ({
       setProofUrl(nextProofUrl);
       setProofImageUrl(nextProofImageUrl);
       setIdentityLabels(nextIdentityLabels);
+      setAfType(nextAfType);
+      setAfAttribution(nextAfAttribution);
+      setAfLogsModal(null);
+      setAfDeletePrompt(null);
 
       lastSavedSnapRef.current = JSON.stringify({
         title: nextTitle,
@@ -571,6 +618,8 @@ const DetailSheetInner: React.FC<DetailSheetInnerProps> = ({
         proofUrl: nextProofUrl,
         proofImageUrl: nextProofImageUrl,
         identityLabels: nextIdentityLabels,
+        autofocusType: nextAfType,
+        autofocusAttribution: nextAfAttribution,
       });
     } else if (target.mode === "habit") {
       const src = existingHabit || (target.draft as Partial<Habit> | undefined);
@@ -687,6 +736,7 @@ const DetailSheetInner: React.FC<DetailSheetInnerProps> = ({
     }
 
     if (isEntryMode) {
+      const isAf = existingEntry?.source === "autofocus";
       const snapObj = {
         title,
         noteIcon,
@@ -706,6 +756,8 @@ const DetailSheetInner: React.FC<DetailSheetInnerProps> = ({
         proofUrl,
         proofImageUrl,
         identityLabels,
+        autofocusType: isAf ? afType : undefined,
+        autofocusAttribution: isAf ? afAttribution : undefined,
       };
       const snap = JSON.stringify(snapObj);
 
@@ -741,6 +793,12 @@ const DetailSheetInner: React.FC<DetailSheetInnerProps> = ({
           proofImageUrl: proofImageUrl.trim() || undefined,
           identityLabels:
             identityLabels.length > 0 ? identityLabels : undefined,
+          ...(isAf
+            ? {
+                autofocusType: afType,
+                autofocusAttribution: afAttribution.trim() || undefined,
+              }
+            : {}),
         });
         lastSavedSnapRef.current = snap;
       } else if (title.trim() || effectiveContent.trim()) {
@@ -918,6 +976,9 @@ const DetailSheetInner: React.FC<DetailSheetInnerProps> = ({
     proofUrl,
     proofImageUrl,
     identityLabels,
+    afType,
+    afAttribution,
+    existingEntry?.source,
     updateEntry,
     createEntry,
     updateHabit,
@@ -1160,6 +1221,10 @@ const DetailSheetInner: React.FC<DetailSheetInnerProps> = ({
 
   const handleDeleteCurrent = () => {
     if (isEntryMode && activeId) {
+      if (liveEntry?.source === "autofocus" && isVisibleOnTimeline(liveEntry)) {
+        setAfDeletePrompt({ entries: [liveEntry], isBulk: false });
+        return;
+      }
       if (target.mode === "note" && descendantIds.size > 0) {
         setBranchPrompt({
           action: "delete",
@@ -1217,154 +1282,380 @@ const DetailSheetInner: React.FC<DetailSheetInnerProps> = ({
   const todayKey = getTodayKey();
   const hasRichEditor = isEntryMode || target.mode === "list_item";
 
+  const isAutofocusEntry = Boolean(liveEntry && liveEntry.source === "autofocus");
+  const afMeta = AUTOFOCUS_TYPE_META[afType];
+  const afBucket = liveEntry ? getAutofocusBucket(liveEntry) : "main";
+  const afIsDismissed = Boolean(
+    liveEntry?.completed && liveEntry.autofocusResolution === "dismissed",
+  );
+  const afIsCrossed = Boolean(liveEntry?.completed && !afIsDismissed);
+  const afCanReenter = Boolean(
+    liveEntry &&
+      !liveEntry.completed &&
+      (afType === "t" || afType === "m" || afType === "i"),
+  );
+  const afLogs = liveEntry?.autofocusLogs ?? [];
+
   // Reusable Notion-style borderless property rows (rendered in right rail on desktop & directly under title on mobile)
   const renderPropertyRows = () => {
     if (isEntryMode) {
       return (
         <div className="space-y-0.5">
-          {/* Task Status row */}
-          {liveEntry && liveEntry.type === "task" && (
-            <PropertyRow
-              icon={<CheckCircle2 className="w-3.5 h-3.5" />}
-              label="Status"
-            >
-              <button
-                type="button"
-                onClick={() => toggleEntryCompleted(liveEntry.id)}
-                className="inline-flex items-center gap-1.5 rounded-md px-2 py-1 -mx-1 font-medium transition-colors hover:bg-[var(--bg-surface-hover)]"
-                style={{
-                  color: liveEntry.completed
-                    ? "var(--success)"
-                    : "var(--text-primary)",
-                }}
+          {/* Autofocus-tailored Properties */}
+          {isAutofocusEntry && liveEntry ? (
+            <>
+              <PropertyRow
+                icon={<CheckCircle2 className="w-3.5 h-3.5" />}
+                label="Status"
               >
-                {liveEntry.completed ? (
-                  <CheckCircle2 className="w-3.5 h-3.5" />
-                ) : (
-                  <Circle className="w-3.5 h-3.5 opacity-60" />
-                )}
-                <span>{liveEntry.completed ? "Completed" : "Open"}</span>
-              </button>
-            </PropertyRow>
-          )}
+                <div className="flex flex-wrap items-center gap-1.5 -mx-1 px-1 py-0.5">
+                  <span
+                    className="inline-flex items-center gap-1.5 text-xs font-medium"
+                    style={{
+                      color: afIsDismissed
+                        ? "var(--text-muted)"
+                        : afIsCrossed
+                          ? "var(--success)"
+                          : "var(--text-primary)",
+                    }}
+                  >
+                    {afIsDismissed ? (
+                      <CircleSlash className="w-3.5 h-3.5" />
+                    ) : afIsCrossed ? (
+                      <CheckCircle2 className="w-3.5 h-3.5" />
+                    ) : (
+                      <Circle className="w-3.5 h-3.5 opacity-60" />
+                    )}
+                    <span>
+                      {afIsDismissed
+                        ? "Dismissed"
+                        : liveEntry.autofocusResolution === "reentered"
+                          ? "Re-entered"
+                          : liveEntry.autofocusResolution === "promoted"
+                            ? "Promoted"
+                            : afIsCrossed
+                              ? "Crossed Out"
+                              : "Open"}
+                    </span>
+                  </span>
+                  {liveEntry.completed && (
+                    <span
+                      className="text-[11px] font-mono"
+                      style={{ color: "var(--text-muted)" }}
+                    >
+                      ·{" "}
+                      {afBucket === "crossed"
+                        ? "Crossed Tab"
+                        : afBucket === "dismissed"
+                          ? "Dismissed Tab"
+                          : "Main Ledger"}
+                    </span>
+                  )}
+                </div>
+              </PropertyRow>
 
-          {/* Focus Bucket Switcher (Anchor / X-Active / Custom Tab / Timeline) */}
-          {liveEntry && liveEntry.type === "task" && !liveEntry.completed && (
-            <PropertyRow
-              icon={<Sparkles className="w-3.5 h-3.5" />}
-              label="Focus Bucket"
-              alignTop
-            >
-              <div className="flex flex-wrap items-center gap-1 -mx-1">
-                {(() => {
-                  const isAnchor =
-                    liveEntry.source === "focus-anchor" ||
-                    liveEntry.focusBucket === "anchor";
-                  const isXActive =
-                    liveEntry.source === "focus-active" ||
-                    liveEntry.focusBucket === "x-active";
-                  const customTabId =
-                    liveEntry.source === "custom-tab" ? liveEntry.tabId : null;
-                  const isTimelineOnly =
-                    !isAnchor && !isXActive && !customTabId;
-
-                  const applyMove = (
-                    targetBucket:
-                      | "anchor"
-                      | "x-active"
-                      | "custom-tab"
-                      | "timeline",
-                    tabId?: string,
-                  ) => {
-                    const res = moveFocusItem(liveEntry.id, targetBucket, {
-                      tabId,
-                    });
-                    if (!res.ok && res.reason === "capacity") {
-                      window.dispatchEvent(
-                        new CustomEvent("kanso:focus-swap-request", {
-                          detail: { entryId: liveEntry.id },
-                        }),
-                      );
-                    }
-                  };
-
-                  return (
-                    <>
+              <PropertyRow
+                icon={<Tag className="w-3.5 h-3.5" />}
+                label="Entry Type"
+                alignTop
+              >
+                <div className="flex flex-wrap items-center gap-1 -mx-1">
+                  {AUTOFOCUS_TYPE_ORDER.map((code) => {
+                    const meta = AUTOFOCUS_TYPE_META[code];
+                    const active = afType === code;
+                    return (
                       <button
+                        key={code}
                         type="button"
-                        onClick={() => applyMove("x-active")}
-                        className="px-2 py-1 rounded-md text-xs font-medium transition-colors"
+                        onClick={() => setAfType(code)}
+                        className="px-2 py-1 rounded-md text-xs font-medium inline-flex items-center gap-1 transition-colors cursor-pointer"
                         style={{
-                          backgroundColor: isXActive
-                            ? "var(--accent-soft)"
+                          backgroundColor: active
+                            ? "var(--bg-surface-hover)"
                             : "transparent",
-                          color: isXActive
-                            ? "var(--accent)"
-                            : "var(--text-secondary)",
-                        }}
-                      >
-                        X-Active
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => applyMove("anchor")}
-                        className="px-2 py-1 rounded-md text-xs font-medium transition-colors"
-                        style={{
-                          backgroundColor: isAnchor
-                            ? "var(--accent-soft)"
-                            : "transparent",
-                          color: isAnchor
-                            ? "var(--accent)"
-                            : "var(--text-secondary)",
-                        }}
-                      >
-                        Anchor
-                      </button>
-                      {(workspace.customTabs ?? []).map((ct) => {
-                        const active = customTabId === ct.id;
-                        return (
-                          <button
-                            key={ct.id}
-                            type="button"
-                            onClick={() => applyMove("custom-tab", ct.id)}
-                            className="inline-flex items-center gap-1.5 px-2 py-1 rounded-md text-xs font-medium transition-colors"
-                            style={{
-                              backgroundColor: active
-                                ? "var(--accent-soft)"
-                                : "transparent",
-                              color: active
-                                ? ct.color
-                                : "var(--text-secondary)",
-                            }}
-                          >
-                            <span
-                              className="w-1.5 h-1.5 rounded-full shrink-0"
-                              style={{ backgroundColor: ct.color }}
-                            />
-                            <span>{ct.name}</span>
-                          </button>
-                        );
-                      })}
-                      <button
-                        type="button"
-                        onClick={() => applyMove("timeline")}
-                        className="px-2 py-1 rounded-md text-xs font-medium transition-colors"
-                        style={{
-                          backgroundColor: isTimelineOnly
-                            ? "var(--accent-soft)"
-                            : "transparent",
-                          color: isTimelineOnly
+                          color: active
                             ? "var(--text-primary)"
                             : "var(--text-muted)",
                         }}
                       >
-                        Timeline
+                        <span
+                          className="font-mono font-bold text-[11px]"
+                          style={{
+                            color: active
+                              ? meta.accentCss
+                              : "var(--text-muted)",
+                          }}
+                        >
+                          [{code}]
+                        </span>
+                        <span>{meta.label}</span>
                       </button>
+                    );
+                  })}
+                </div>
+              </PropertyRow>
+
+              <PropertyRow
+                icon={<Type className="w-3.5 h-3.5" />}
+                label="Source"
+              >
+                <input
+                  type="text"
+                  value={afAttribution}
+                  onChange={(e) => setAfAttribution(e.target.value)}
+                  placeholder="Author, book, link..."
+                  className="w-full bg-transparent rounded-md px-2 py-1 -mx-1 text-xs outline-none transition-colors hover:bg-[var(--bg-surface-hover)] focus:bg-[var(--bg-surface-hover)] placeholder:opacity-50"
+                  style={{ color: "var(--text-primary)" }}
+                />
+              </PropertyRow>
+
+              <PropertyRow
+                icon={<Sparkles className="w-3.5 h-3.5" />}
+                label="Actions"
+                alignTop
+              >
+                <div className="flex flex-wrap items-center gap-1.5 -mx-1">
+                  {!liveEntry.completed ? (
+                    <>
+                      <button
+                        type="button"
+                        onClick={() => completeAutofocusItem(liveEntry.id)}
+                        className="px-2 py-1 rounded-md text-xs font-medium inline-flex items-center gap-1 transition-colors hover:bg-[var(--bg-surface-hover)] cursor-pointer"
+                        style={{ color: "var(--success)" }}
+                      >
+                        <CheckCircle2 className="w-3.5 h-3.5" />
+                        <span>Cross Out</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => dismissAutofocusItem(liveEntry.id)}
+                        className="px-2 py-1 rounded-md text-xs font-medium inline-flex items-center gap-1 transition-colors hover:bg-[var(--bg-surface-hover)] cursor-pointer"
+                        style={{ color: "var(--text-secondary)" }}
+                      >
+                        <CircleSlash className="w-3.5 h-3.5" />
+                        <span>Dismiss</span>
+                      </button>
+                      {afCanReenter && (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setAfLogsModal({
+                              entryId: liveEntry.id,
+                              mode: "reenter",
+                            })
+                          }
+                          className="px-2 py-1 rounded-md text-xs font-medium inline-flex items-center gap-1 transition-colors hover:bg-[var(--bg-surface-hover)] cursor-pointer"
+                          style={{ color: "var(--accent)" }}
+                        >
+                          <RotateCcw className="w-3.5 h-3.5" />
+                          <span>Re-enter</span>
+                        </button>
+                      )}
                     </>
-                  );
-                })()}
-              </div>
-            </PropertyRow>
+                  ) : (
+                    <>
+                      <button
+                        type="button"
+                        onClick={() => restoreAutofocusItem(liveEntry.id)}
+                        className="px-2 py-1 rounded-md text-xs font-medium inline-flex items-center gap-1 transition-colors hover:bg-[var(--bg-surface-hover)] cursor-pointer"
+                        style={{ color: "var(--accent)" }}
+                      >
+                        <RotateCcw className="w-3.5 h-3.5" />
+                        <span>Restore</span>
+                      </button>
+                      {afIsCrossed && afBucket === "main" && (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            moveAutofocusItemToBucket(liveEntry.id, "crossed")
+                          }
+                          className="px-2 py-1 rounded-md text-xs font-medium inline-flex items-center gap-1 transition-colors hover:bg-[var(--bg-surface-hover)] cursor-pointer"
+                          style={{ color: "var(--success)" }}
+                        >
+                          <Archive className="w-3.5 h-3.5" />
+                          <span>Send to Crossed</span>
+                        </button>
+                      )}
+                      {afIsDismissed && afBucket === "main" && (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            moveAutofocusItemToBucket(liveEntry.id, "dismissed")
+                          }
+                          className="px-2 py-1 rounded-md text-xs font-medium inline-flex items-center gap-1 transition-colors hover:bg-[var(--bg-surface-hover)] cursor-pointer"
+                          style={{ color: "var(--text-secondary)" }}
+                        >
+                          <Archive className="w-3.5 h-3.5" />
+                          <span>Send to Dismissed</span>
+                        </button>
+                      )}
+                      {afIsCrossed && (
+                        <button
+                          type="button"
+                          onClick={() => toggleEntryAchievement(liveEntry.id)}
+                          className="px-2 py-1 rounded-md text-xs font-medium inline-flex items-center gap-1 transition-colors hover:bg-[var(--bg-surface-hover)] cursor-pointer"
+                          style={{ color: "var(--warning)" }}
+                        >
+                          <Trophy className="w-3.5 h-3.5" />
+                          <span>
+                            {liveEntry.isAchievement
+                              ? "Remove Achievement"
+                              : "Mark Achievement"}
+                          </span>
+                        </button>
+                      )}
+                    </>
+                  )}
+                </div>
+              </PropertyRow>
+            </>
+          ) : (
+            <>
+              {/* Task Status row */}
+              {liveEntry && liveEntry.type === "task" && (
+                <PropertyRow
+                  icon={<CheckCircle2 className="w-3.5 h-3.5" />}
+                  label="Status"
+                >
+                  <button
+                    type="button"
+                    onClick={() => toggleEntryCompleted(liveEntry.id)}
+                    className="inline-flex items-center gap-1.5 rounded-md px-2 py-1 -mx-1 font-medium transition-colors hover:bg-[var(--bg-surface-hover)]"
+                    style={{
+                      color: liveEntry.completed
+                        ? "var(--success)"
+                        : "var(--text-primary)",
+                    }}
+                  >
+                    {liveEntry.completed ? (
+                      <CheckCircle2 className="w-3.5 h-3.5" />
+                    ) : (
+                      <Circle className="w-3.5 h-3.5 opacity-60" />
+                    )}
+                    <span>{liveEntry.completed ? "Completed" : "Open"}</span>
+                  </button>
+                </PropertyRow>
+              )}
+
+              {/* Focus Bucket Switcher (Anchor / X-Active / Custom Tab / Timeline) */}
+              {liveEntry && liveEntry.type === "task" && !liveEntry.completed && (
+                <PropertyRow
+                  icon={<Sparkles className="w-3.5 h-3.5" />}
+                  label="Focus Bucket"
+                  alignTop
+                >
+                  <div className="flex flex-wrap items-center gap-1 -mx-1">
+                    {(() => {
+                      const isAnchor =
+                        liveEntry.source === "focus-anchor" ||
+                        liveEntry.focusBucket === "anchor";
+                      const isXActive =
+                        liveEntry.source === "focus-active" ||
+                        liveEntry.focusBucket === "x-active";
+                      const customTabId =
+                        liveEntry.source === "custom-tab" ? liveEntry.tabId : null;
+                      const isTimelineOnly =
+                        !isAnchor && !isXActive && !customTabId;
+
+                      const applyMove = (
+                        targetBucket:
+                          | "anchor"
+                          | "x-active"
+                          | "custom-tab"
+                          | "timeline",
+                        tabId?: string,
+                      ) => {
+                        const res = moveFocusItem(liveEntry.id, targetBucket, {
+                          tabId,
+                        });
+                        if (!res.ok && res.reason === "capacity") {
+                          window.dispatchEvent(
+                            new CustomEvent("kanso:focus-swap-request", {
+                              detail: { entryId: liveEntry.id },
+                            }),
+                          );
+                        }
+                      };
+
+                      return (
+                        <>
+                          <button
+                            type="button"
+                            onClick={() => applyMove("x-active")}
+                            className="px-2 py-1 rounded-md text-xs font-medium transition-colors"
+                            style={{
+                              backgroundColor: isXActive
+                                ? "var(--accent-soft)"
+                                : "transparent",
+                              color: isXActive
+                                ? "var(--accent)"
+                                : "var(--text-secondary)",
+                            }}
+                          >
+                            X-Active
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => applyMove("anchor")}
+                            className="px-2 py-1 rounded-md text-xs font-medium transition-colors"
+                            style={{
+                              backgroundColor: isAnchor
+                                ? "var(--accent-soft)"
+                                : "transparent",
+                              color: isAnchor
+                                ? "var(--accent)"
+                                : "var(--text-secondary)",
+                            }}
+                          >
+                            Anchor
+                          </button>
+                          {(workspace.customTabs ?? []).map((ct) => {
+                            const active = customTabId === ct.id;
+                            return (
+                              <button
+                                key={ct.id}
+                                type="button"
+                                onClick={() => applyMove("custom-tab", ct.id)}
+                                className="inline-flex items-center gap-1.5 px-2 py-1 rounded-md text-xs font-medium transition-colors"
+                                style={{
+                                  backgroundColor: active
+                                    ? "var(--accent-soft)"
+                                    : "transparent",
+                                  color: active
+                                    ? ct.color
+                                    : "var(--text-secondary)",
+                                }}
+                              >
+                                <span
+                                  className="w-1.5 h-1.5 rounded-full shrink-0"
+                                  style={{ backgroundColor: ct.color }}
+                                />
+                                <span>{ct.name}</span>
+                              </button>
+                            );
+                          })}
+                          <button
+                            type="button"
+                            onClick={() => applyMove("timeline")}
+                            className="px-2 py-1 rounded-md text-xs font-medium transition-colors"
+                            style={{
+                              backgroundColor: isTimelineOnly
+                                ? "var(--accent-soft)"
+                                : "transparent",
+                              color: isTimelineOnly
+                                ? "var(--text-primary)"
+                                : "var(--text-muted)",
+                            }}
+                          >
+                            Timeline
+                          </button>
+                        </>
+                      );
+                    })()}
+                  </div>
+                </PropertyRow>
+              )}
+            </>
           )}
 
           {/* Date row */}
@@ -2556,9 +2847,13 @@ const DetailSheetInner: React.FC<DetailSheetInnerProps> = ({
 
               <span
                 className="w-6 h-6 rounded-md flex items-center justify-center shrink-0"
-                style={{ color: "var(--accent)" }}
+                style={{
+                  color: isAutofocusEntry ? afMeta.accentCss : "var(--accent)",
+                }}
               >
-                {isEntryMode ? (
+                {isAutofocusEntry ? (
+                  <AutofocusTypeIcon type={afType} className="w-4 h-4" />
+                ) : isEntryMode ? (
                   target.mode === "event" && noteIcon ? (
                     <DynamicIcon name={noteIcon} className="w-4 h-4" />
                   ) : (
@@ -2586,7 +2881,9 @@ const DetailSheetInner: React.FC<DetailSheetInnerProps> = ({
                 className="text-xs font-semibold tracking-wide uppercase"
                 style={{ color: "var(--text-secondary)" }}
               >
-                {modeLabel[target.mode]}
+                {isAutofocusEntry
+                  ? `[${afType}] ${afMeta.label}`
+                  : modeLabel[target.mode]}
               </span>
 
               <span
@@ -2605,18 +2902,36 @@ const DetailSheetInner: React.FC<DetailSheetInnerProps> = ({
             </div>
 
             <div className="flex items-center gap-1">
-              {/* Quick Task Complete Toggle */}
+              {/* Quick Task Complete / Autofocus Cross Out Toggle */}
               {liveEntry && liveEntry.type === "task" && (
                 <button
                   type="button"
-                  onClick={() => toggleEntryCompleted(liveEntry.id)}
+                  onClick={() => {
+                    if (isAutofocusEntry) {
+                      if (liveEntry.completed) {
+                        restoreAutofocusItem(liveEntry.id);
+                      } else {
+                        completeAutofocusItem(liveEntry.id);
+                      }
+                    } else {
+                      toggleEntryCompleted(liveEntry.id);
+                    }
+                  }}
                   className="h-9 lg:h-8 px-2.5 flex items-center gap-1.5 rounded-lg text-xs font-medium transition-colors hover:bg-[var(--bg-surface-hover)]"
                   style={{
                     color: liveEntry.completed
                       ? "var(--success)"
                       : "var(--text-secondary)",
                   }}
-                  title={liveEntry.completed ? "Reopen task" : "Complete task"}
+                  title={
+                    isAutofocusEntry
+                      ? liveEntry.completed
+                        ? "Restore item"
+                        : "Cross out item"
+                      : liveEntry.completed
+                        ? "Reopen task"
+                        : "Complete task"
+                  }
                 >
                   {liveEntry.completed ? (
                     <CheckCircle2 className="w-4 h-4" />
@@ -2624,7 +2939,15 @@ const DetailSheetInner: React.FC<DetailSheetInnerProps> = ({
                     <Circle className="w-4 h-4" />
                   )}
                   <span className="hidden sm:inline">
-                    {liveEntry.completed ? "Completed" : "Complete"}
+                    {isAutofocusEntry
+                      ? liveEntry.completed
+                        ? afIsDismissed
+                          ? "Dismissed"
+                          : "Crossed Out"
+                        : "Cross Out"
+                      : liveEntry.completed
+                        ? "Completed"
+                        : "Complete"}
                   </span>
                 </button>
               )}
@@ -2763,6 +3086,40 @@ const DetailSheetInner: React.FC<DetailSheetInnerProps> = ({
                     <span className="truncate">{title.trim() || "Untitled Note"}</span>
                   </span>
                 </nav>
+              )}
+
+              {/* Autofocus Lineage / Location Breadcrumb */}
+              {isAutofocusEntry && liveEntry && (
+                <div
+                  className="flex flex-wrap items-center gap-1.5 text-xs -mb-2"
+                  style={{ color: "var(--text-muted)" }}
+                >
+                  <span>Autofocus</span>
+                  <span aria-hidden="true">·</span>
+                  <span>
+                    {afBucket === "crossed"
+                      ? "Crossed Archive"
+                      : afBucket === "dismissed"
+                        ? "Dismissed Archive"
+                        : "Main Ledger"}
+                  </span>
+                  {typeof liveEntry.autofocusSeq === "number" && (
+                    <>
+                      <span aria-hidden="true">·</span>
+                      <span className="font-mono tabular-nums">
+                        #{liveEntry.autofocusSeq}
+                      </span>
+                    </>
+                  )}
+                  {afAttribution.trim() && (
+                    <>
+                      <span aria-hidden="true">·</span>
+                      <span className="italic truncate max-w-[240px]">
+                        — {afAttribution.trim()}
+                      </span>
+                    </>
+                  )}
+                </div>
               )}
 
               {/* Borderless Auto-Growing Display Title (+ Page / Event Icon Picker) */}
@@ -2946,6 +3303,105 @@ const DetailSheetInner: React.FC<DetailSheetInnerProps> = ({
                     }
                   />
                 </div>
+              )}
+
+              {/* Autofocus Session History Block inside Main Canvas */}
+              {isAutofocusEntry && liveEntry && (afLogs.length > 0 || afCanReenter) && (
+                <section
+                  className="pt-4 border-t space-y-2.5"
+                  style={{ borderColor: "var(--border-subtle)" }}
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="inline-flex items-center gap-1.5 text-xs font-semibold">
+                      <History
+                        className="w-3.5 h-3.5"
+                        style={{ color: "var(--accent)" }}
+                      />
+                      <span>Session History</span>
+                      <span
+                        className="font-mono tabular-nums text-[11px]"
+                        style={{ color: "var(--text-muted)" }}
+                      >
+                        {afLogs.length}
+                      </span>
+                    </div>
+
+                    <div className="flex items-center gap-2">
+                      {afCanReenter && (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setAfLogsModal({
+                              entryId: liveEntry.id,
+                              mode: "reenter",
+                            })
+                          }
+                          className="inline-flex items-center gap-1 text-xs font-medium hover:underline cursor-pointer"
+                          style={{ color: "var(--accent)" }}
+                        >
+                          <RotateCcw className="w-3 h-3" />
+                          <span>Log &amp; Re-enter</span>
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setAfLogsModal({
+                            entryId: liveEntry.id,
+                            mode: "history",
+                          })
+                        }
+                        className="text-xs font-medium hover:underline cursor-pointer"
+                        style={{ color: "var(--text-secondary)" }}
+                      >
+                        {afLogs.length > 0 ? "Edit logs" : "Add log note"}
+                      </button>
+                    </div>
+                  </div>
+
+                  {afLogs.length > 0 ? (
+                    <div
+                      className="rounded-xl border divide-y overflow-hidden"
+                      style={{
+                        backgroundColor: "var(--bg-surface)",
+                        borderColor: "var(--border-subtle)",
+                      }}
+                    >
+                      {afLogs.map((log, idx) => (
+                        <div
+                          key={log.id}
+                          className="px-3 py-2 flex flex-col sm:flex-row sm:items-baseline gap-1 sm:gap-2.5 text-xs"
+                          style={{ borderColor: "var(--border-subtle)" }}
+                        >
+                          <span
+                            className="font-mono tabular-nums text-[11px] shrink-0"
+                            style={{ color: "var(--text-muted)" }}
+                          >
+                            #{idx + 1} ·{" "}
+                            {formatCompactDayHeading(
+                              toLocalDateKey(log.loggedAt),
+                            )}{" "}
+                            · {formatTime(log.loggedAt, timeFormat)}
+                          </span>
+                          <span
+                            className="break-words"
+                            style={{ color: "var(--text-primary)" }}
+                          >
+                            {log.text}
+                          </span>
+                        </div>
+                      ))}
+                    </div>
+                  ) : (
+                    <p
+                      className="text-xs"
+                      style={{ color: "var(--text-muted)" }}
+                    >
+                      No session logs yet. Use Log &amp; Re-enter to record
+                      progress and queue the next session.
+                    </p>
+                  )}
+                </section>
               )}
 
               {/* Linked Notes Section inside List Item Canvas */}
@@ -3356,6 +3812,44 @@ const DetailSheetInner: React.FC<DetailSheetInnerProps> = ({
           />
         );
       })()}
+      {liveEntry?.source === "autofocus" && (
+        <>
+          <FocusAutofocusLogsModal
+            state={afLogsModal}
+            entry={liveEntry}
+            timeFormat={timeFormat}
+            onClose={() => setAfLogsModal(null)}
+            onSwitchMode={(mode) =>
+              setAfLogsModal((prev) => (prev ? { ...prev, mode } : prev))
+            }
+            onReenterAndLog={(entryId, logText) =>
+              reenterAutofocusItem(entryId, logText)
+            }
+            onDoneInstead={(entryId, logText) =>
+              completeAutofocusItem(entryId, logText)
+            }
+            onAddLogNote={addAutofocusLogNote}
+            onUpdateLog={updateAutofocusLog}
+            onDeleteLog={deleteAutofocusLog}
+          />
+          <FocusAutofocusDeleteModal
+            state={afDeletePrompt}
+            onClose={() => setAfDeletePrompt(null)}
+            onDeleteBoth={(entries) => {
+              if (entries[0]) deleteAutofocusItemWithUndo(entries[0].id);
+              onClose();
+            }}
+            onKeepOnTimeline={(entries) => {
+              if (entries[0]) {
+                deleteAutofocusItemWithUndo(entries[0].id, {
+                  keepOnTimeline: true,
+                });
+              }
+              onClose();
+            }}
+          />
+        </>
+      )}
     </div>
   );
 };

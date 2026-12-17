@@ -224,7 +224,9 @@ import {
   formatTime,
   getEntryDayKey,
   getTodayKey,
+  isVisibleOnTimeline,
   parseLocalDateKey,
+  stripHtmlToText,
   toLocalDateKey,
 } from "../utils/date";
 import {
@@ -1708,6 +1710,21 @@ interface WorkspaceContextValue {
     patch: { scheduledAt: string | null; endAt?: string | null },
   ) => number;
   moveAutofocusToBucket: (targetBucket: "crossed" | "dismissed") => number;
+  moveAutofocusItemToBucket: (
+    entryId: string,
+    targetBucket: AutofocusBucket,
+  ) => boolean;
+  addAutofocusLogNote: (
+    entryId: string,
+    text: string,
+    loggedAt?: string,
+  ) => void;
+  updateAutofocusLog: (
+    entryId: string,
+    logId: string,
+    updates: { text?: string; loggedAt?: string },
+  ) => void;
+  deleteAutofocusLog: (entryId: string, logId: string) => void;
   promoteAutofocusItem: (
     entryId: string,
     options: { target: "list" | "note" | "commonplacing"; listId?: string },
@@ -1736,8 +1753,14 @@ interface WorkspaceContextValue {
       | { kind: "list-top" },
     filteredIds?: string[],
   ) => void;
-  deleteAutofocusItemWithUndo: (entryId: string) => void;
-  bulkDeleteAutofocusItems: (entryIds: string[]) => number;
+  deleteAutofocusItemWithUndo: (
+    entryId: string,
+    options?: { keepOnTimeline?: boolean },
+  ) => void;
+  bulkDeleteAutofocusItems: (
+    entryIds: string[],
+    options?: { keepOnTimeline?: boolean },
+  ) => number;
   moveFocusItem: (
     entryId: string,
     targetBucket: "anchor" | "x-active" | "custom-tab" | "timeline",
@@ -4632,6 +4655,160 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
     [mutateWorkspace],
   );
 
+  const moveAutofocusItemToBucket = useCallback(
+    (entryId: string, targetBucket: AutofocusBucket): boolean => {
+      const target = latestWorkspaceRef.current.entries.find(
+        (e) => e.id === entryId && e.source === "autofocus",
+      );
+      if (!target || getAutofocusBucket(target) === targetBucket) return false;
+      const nowIso = new Date().toISOString();
+      mutateWorkspace((prev) => ({
+        ...prev,
+        entries: prev.entries.map((e) =>
+          e.id === entryId
+            ? { ...e, autofocusBucket: targetBucket, updatedAt: nowIso }
+            : e,
+        ),
+      }));
+      return true;
+    },
+    [mutateWorkspace],
+  );
+
+  const addAutofocusLogNote = useCallback(
+    (entryId: string, text: string, loggedAt?: string) => {
+      const trimmed = text.trim();
+      if (!trimmed) return;
+      const target = latestWorkspaceRef.current.entries.find(
+        (e) => e.id === entryId && e.source === "autofocus",
+      );
+      if (!target) return;
+      const nowIso = new Date().toISOString();
+      const newLog: AutofocusLogEntry = {
+        id: uid("aflog"),
+        text: trimmed,
+        loggedAt: loggedAt || nowIso,
+      };
+      const lineageId = target.autofocusLineageId;
+      mutateWorkspace((prev) => ({
+        ...prev,
+        entries: prev.entries.map((e) => {
+          const sameLineage = lineageId
+            ? e.autofocusLineageId === lineageId
+            : e.id === entryId;
+          if (!sameLineage) return e;
+          const nextLogs = [...(e.autofocusLogs ?? []), newLog].sort(
+            (a, b) =>
+              new Date(a.loggedAt).getTime() - new Date(b.loggedAt).getTime(),
+          );
+          return {
+            ...e,
+            autofocusLogs: nextLogs,
+            updatedAt: nowIso,
+          };
+        }),
+      }));
+    },
+    [mutateWorkspace],
+  );
+
+  const updateAutofocusLog = useCallback(
+    (
+      entryId: string,
+      logId: string,
+      updates: { text?: string; loggedAt?: string },
+    ) => {
+      const target = latestWorkspaceRef.current.entries.find(
+        (e) => e.id === entryId && e.source === "autofocus",
+      );
+      if (!target) return;
+      const oldLog = (target.autofocusLogs ?? []).find((l) => l.id === logId);
+      if (!oldLog) return;
+      const nextText =
+        updates.text !== undefined ? updates.text.trim() : oldLog.text;
+      if (!nextText) return;
+      const nextLoggedAt = updates.loggedAt ?? oldLog.loggedAt;
+      const nowIso = new Date().toISOString();
+      const lineageId = target.autofocusLineageId;
+
+      mutateWorkspace((prev) => ({
+        ...prev,
+        entries: prev.entries.map((e) => {
+          const sameLineage = lineageId
+            ? e.autofocusLineageId === lineageId
+            : e.id === entryId;
+          if (!sameLineage) return e;
+          const logs = e.autofocusLogs ?? [];
+          if (!logs.some((l) => l.id === logId)) return e;
+          const nextLogs = logs
+            .map((l) =>
+              l.id === logId ? { ...l, text: nextText, loggedAt: nextLoggedAt } : l,
+            )
+            .sort(
+              (a, b) =>
+                new Date(a.loggedAt).getTime() - new Date(b.loggedAt).getTime(),
+            );
+          const existingPlain = stripHtmlToText(
+            getEffectiveEntryContent(e) || e.contentPreview || "",
+          ).trim();
+          const shouldSyncContent =
+            e.completed &&
+            e.autofocusResolution === "reentered" &&
+            (existingPlain === oldLog.text.trim() ||
+              e.completedAt === oldLog.loggedAt);
+          if (shouldSyncContent) {
+            const syncedHtml = textToAutofocusHtml(nextText);
+            return prepareEntryForState(
+              {
+                ...e,
+                autofocusLogs: nextLogs,
+                content: syncedHtml,
+                contentPreview: buildContentPreview(nextText, 200),
+                ...(updates.loggedAt ? { completedAt: nextLoggedAt } : {}),
+                updatedAt: nowIso,
+              },
+              true,
+            );
+          }
+          return {
+            ...e,
+            autofocusLogs: nextLogs,
+            updatedAt: nowIso,
+          };
+        }),
+      }));
+    },
+    [mutateWorkspace],
+  );
+
+  const deleteAutofocusLog = useCallback(
+    (entryId: string, logId: string) => {
+      const target = latestWorkspaceRef.current.entries.find(
+        (e) => e.id === entryId && e.source === "autofocus",
+      );
+      if (!target) return;
+      const nowIso = new Date().toISOString();
+      const lineageId = target.autofocusLineageId;
+      mutateWorkspace((prev) => ({
+        ...prev,
+        entries: prev.entries.map((e) => {
+          const sameLineage = lineageId
+            ? e.autofocusLineageId === lineageId
+            : e.id === entryId;
+          if (!sameLineage) return e;
+          const logs = e.autofocusLogs ?? [];
+          if (!logs.some((l) => l.id === logId)) return e;
+          return {
+            ...e,
+            autofocusLogs: logs.filter((l) => l.id !== logId),
+            updatedAt: nowIso,
+          };
+        }),
+      }));
+    },
+    [mutateWorkspace],
+  );
+
   const promoteAutofocusItem = useCallback(
     (
       entryId: string,
@@ -5845,12 +6022,47 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
   );
 
   const deleteAutofocusItemWithUndo = useCallback(
-    (entryId: string) => {
+    (entryId: string, options?: { keepOnTimeline?: boolean }) => {
       const target = latestWorkspaceRef.current.entries.find(
         (e) => e.id === entryId,
       );
       if (!target) return;
+      const nowIso = new Date().toISOString();
+      const keepOnTimeline = Boolean(
+        options?.keepOnTimeline && isVisibleOnTimeline(target),
+      );
       const snapshot: Entry = { ...target };
+
+      if (keepOnTimeline) {
+        mutateWorkspace((prev) => ({
+          ...prev,
+          entries: prev.entries.map((e) =>
+            e.id === entryId
+              ? {
+                  ...e,
+                  source: undefined,
+                  focusBucket: null,
+                  autofocusType: undefined,
+                  autofocusSeq: undefined,
+                  autofocusLineageId: undefined,
+                  autofocusResolution: undefined,
+                  autofocusBucket: undefined,
+                  autofocusLogs: undefined,
+                  autofocusAttribution: undefined,
+                  autofocusPromotedTarget: undefined,
+                  updatedAt: nowIso,
+                }
+              : e,
+          ),
+        }));
+        const shortTitle =
+          snapshot.title.length > 42
+            ? `${snapshot.title.slice(0, 39)}...`
+            : snapshot.title;
+        pushToast(`Removed "${shortTitle}" from Autofocus (kept on Timeline)`, "neutral");
+        return;
+      }
+
       let capturedBodyHtml = getEffectiveEntryContent(target);
       const bodyReady =
         target.bodyExternalized && !capturedBodyHtml
@@ -5894,16 +6106,56 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
   );
 
   const bulkDeleteAutofocusItems = useCallback(
-    (entryIds: string[]): number => {
+    (entryIds: string[], options?: { keepOnTimeline?: boolean }): number => {
       const targetSet = new Set(entryIds);
       if (targetSet.size === 0) return 0;
-      const validIds = latestWorkspaceRef.current.entries
-        .filter((e) => targetSet.has(e.id) && e.source === "autofocus")
-        .map((e) => e.id);
-      if (validIds.length === 0) return 0;
-      return deleteEntriesBatch(validIds);
+      const matchingEntries = latestWorkspaceRef.current.entries.filter(
+        (e) => targetSet.has(e.id) && e.source === "autofocus",
+      );
+      if (matchingEntries.length === 0) return 0;
+
+      if (options?.keepOnTimeline) {
+        const keepIds = new Set(
+          matchingEntries
+            .filter((e) => isVisibleOnTimeline(e))
+            .map((e) => e.id),
+        );
+        const removeIds = matchingEntries
+          .filter((e) => !keepIds.has(e.id))
+          .map((e) => e.id);
+        const nowIso = new Date().toISOString();
+        if (keepIds.size > 0) {
+          mutateWorkspace((prev) => ({
+            ...prev,
+            entries: prev.entries.map((e) =>
+              keepIds.has(e.id)
+                ? {
+                    ...e,
+                    source: undefined,
+                    focusBucket: null,
+                    autofocusType: undefined,
+                    autofocusSeq: undefined,
+                    autofocusLineageId: undefined,
+                    autofocusResolution: undefined,
+                    autofocusBucket: undefined,
+                    autofocusLogs: undefined,
+                    autofocusAttribution: undefined,
+                    autofocusPromotedTarget: undefined,
+                    updatedAt: nowIso,
+                  }
+                : e,
+            ),
+          }));
+        }
+        if (removeIds.length > 0) {
+          deleteEntriesBatch(removeIds);
+        }
+        return matchingEntries.length;
+      }
+
+      return deleteEntriesBatch(matchingEntries.map((e) => e.id));
     },
-    [deleteEntriesBatch],
+    [deleteEntriesBatch, mutateWorkspace],
   );
 
   const deleteFocusDayEntries = useCallback(
@@ -14877,6 +15129,10 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
       bulkRestoreAutofocusItems,
       bulkScheduleAutofocusItems,
       moveAutofocusToBucket,
+      moveAutofocusItemToBucket,
+      addAutofocusLogNote,
+      updateAutofocusLog,
+      deleteAutofocusLog,
       promoteAutofocusItem,
       reorderAutofocusItem,
       moveAutofocusItemToTarget,
@@ -15138,6 +15394,10 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
       bulkRestoreAutofocusItems,
       bulkScheduleAutofocusItems,
       moveAutofocusToBucket,
+      moveAutofocusItemToBucket,
+      addAutofocusLogNote,
+      updateAutofocusLog,
+      deleteAutofocusLog,
       promoteAutofocusItem,
       reorderAutofocusItem,
       moveAutofocusItemToTarget,

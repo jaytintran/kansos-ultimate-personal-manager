@@ -1,5 +1,6 @@
 import React, { useEffect } from "react";
 import {
+  Archive,
   ArrowDownToLine,
   ArrowUpToLine,
   BookOpen,
@@ -10,13 +11,16 @@ import {
   Edit3,
   ExternalLink,
   FileText,
+  History,
   ListPlus,
   RotateCcw,
   Trash2,
+  Trophy,
 } from "lucide-react";
 import { useWorkspace } from "../../context/WorkspaceContext";
 import {
   AUTOFOCUS_TYPE_META,
+  getAutofocusBucket,
   getAutofocusEntryType,
 } from "../../lib/autofocusUtils";
 import {
@@ -42,6 +46,7 @@ interface FocusAutofocusContextMenuProps {
   state: AutofocusContextMenuState | null;
   onClose: () => void;
   onOpenDetail: (target: DetailSheetTarget) => void;
+  onOpenLogsHistory: (entry: Entry) => void;
   onEnterSelectMode: (entry: Entry) => void;
   onOpenSchedule: (entry: Entry) => void;
   onStartReentry: (entryId: string) => void;
@@ -52,9 +57,12 @@ interface FocusAutofocusContextMenuProps {
   onCrossOutItem: (entry: Entry) => void;
   onDismissItem: (entry: Entry) => void;
   onRestoreItem: (entry: Entry) => void;
+  onSendToCrossedBucket: (entry: Entry) => void;
+  onSendToDismissedBucket: (entry: Entry) => void;
+  onToggleAchievement: (entry: Entry) => void;
   onSendToTop: (entry: Entry) => void;
   onSendToBottom: (entry: Entry) => void;
-  onDeleteWithUndo: (entryId: string) => void;
+  onRequestDelete: (entry: Entry) => void;
 }
 
 export const FocusAutofocusContextMenu: React.FC<
@@ -63,6 +71,7 @@ export const FocusAutofocusContextMenu: React.FC<
   state,
   onClose,
   onOpenDetail,
+  onOpenLogsHistory,
   onEnterSelectMode,
   onOpenSchedule,
   onStartReentry,
@@ -73,9 +82,12 @@ export const FocusAutofocusContextMenu: React.FC<
   onCrossOutItem,
   onDismissItem,
   onRestoreItem,
+  onSendToCrossedBucket,
+  onSendToDismissedBucket,
+  onToggleAchievement,
   onSendToTop,
   onSendToBottom,
-  onDeleteWithUndo,
+  onRequestDelete,
 }) => {
   const { workspace } = useWorkspace();
   const timeFormat = workspace.settings.timeFormat;
@@ -101,6 +113,11 @@ export const FocusAutofocusContextMenu: React.FC<
   const afType = getAutofocusEntryType(freshEntry);
   const meta = AUTOFOCUS_TYPE_META[afType];
   const isCompleted = freshEntry.completed;
+  const isDismissed =
+    isCompleted && freshEntry.autofocusResolution === "dismissed";
+  const isCrossed = isCompleted && !isDismissed;
+  const currentBucket = getAutofocusBucket(freshEntry);
+  const logsCount = freshEntry.autofocusLogs?.length ?? 0;
   const promotedTarget = freshEntry.autofocusPromotedTarget ?? null;
 
   const canSchedule = !isCompleted && afType === "t";
@@ -126,8 +143,8 @@ export const FocusAutofocusContextMenu: React.FC<
         } · ${formatTime(freshEntry.scheduledAt, timeFormat)}`
       : null;
 
-  const menuWidth = 248;
-  const menuHeight = isCompleted ? 260 : 445;
+  const menuWidth = 256;
+  const menuHeight = isCompleted ? 360 : 475;
   const safeX =
     typeof window !== "undefined"
       ? Math.min(Math.max(12, state.x), window.innerWidth - menuWidth - 12)
@@ -178,6 +195,30 @@ export const FocusAutofocusContextMenu: React.FC<
         <span>Edit Details</span>
       </button>
 
+      {logsCount > 0 && (
+        <button
+          type="button"
+          onClick={() => {
+            onOpenLogsHistory(freshEntry);
+            onClose();
+          }}
+          className={btnCls}
+          style={{ color: "var(--text-primary)" }}
+        >
+          <History
+            className="w-3.5 h-3.5 shrink-0"
+            style={{ color: "var(--accent)" }}
+          />
+          <span>Logs Session History</span>
+          <span
+            className="ml-auto font-mono tabular-nums text-[11px]"
+            style={{ color: "var(--text-muted)" }}
+          >
+            {logsCount}
+          </span>
+        </button>
+      )}
+
       <button
         type="button"
         onClick={() => {
@@ -211,6 +252,64 @@ export const FocusAutofocusContextMenu: React.FC<
             />
             <span>Restore</span>
           </button>
+
+          {isCrossed && currentBucket === "main" && (
+            <button
+              type="button"
+              onClick={() => {
+                onSendToCrossedBucket(freshEntry);
+                onClose();
+              }}
+              className={btnCls}
+              style={{ color: "var(--text-primary)" }}
+            >
+              <Archive
+                className="w-3.5 h-3.5 shrink-0"
+                style={{ color: "var(--success)" }}
+              />
+              <span>Send to Crossed</span>
+            </button>
+          )}
+
+          {isDismissed && currentBucket === "main" && (
+            <button
+              type="button"
+              onClick={() => {
+                onSendToDismissedBucket(freshEntry);
+                onClose();
+              }}
+              className={btnCls}
+              style={{ color: "var(--text-primary)" }}
+            >
+              <Archive
+                className="w-3.5 h-3.5 shrink-0"
+                style={{ color: "var(--text-muted)" }}
+              />
+              <span>Send to Dismissed</span>
+            </button>
+          )}
+
+          {isCrossed && (
+            <button
+              type="button"
+              onClick={() => {
+                onToggleAchievement(freshEntry);
+                onClose();
+              }}
+              className={btnCls}
+              style={{ color: "var(--text-primary)" }}
+            >
+              <Trophy
+                className="w-3.5 h-3.5 shrink-0"
+                style={{ color: "var(--warning)" }}
+              />
+              <span>
+                {freshEntry.isAchievement
+                  ? "Remove Achievement"
+                  : "Mark as Achievement"}
+              </span>
+            </button>
+          )}
 
           {promotedTarget && (
             <button
@@ -264,7 +363,7 @@ export const FocusAutofocusContextMenu: React.FC<
           <button
             type="button"
             onClick={() => {
-              onDeleteWithUndo(freshEntry.id);
+              onRequestDelete(freshEntry);
               onClose();
             }}
             className={btnCls}
@@ -474,7 +573,7 @@ export const FocusAutofocusContextMenu: React.FC<
           <button
             type="button"
             onClick={() => {
-              onDeleteWithUndo(freshEntry.id);
+              onRequestDelete(freshEntry);
               onClose();
             }}
             className={btnCls}

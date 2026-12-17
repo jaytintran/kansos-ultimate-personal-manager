@@ -267,3 +267,80 @@ export function computeAutofocusVirtualPages(
 export function getAutofocusEntryType(entry: Entry): AutofocusEntryType {
   return entry.autofocusType ?? "t";
 }
+
+export type AutofocusTimestampPlacement = "hidden" | "right" | "below";
+export type AutofocusRowDensity = "compact" | "comfortable" | "spacious";
+
+export interface AutofocusDisplaySettings {
+  timestampPlacement: AutofocusTimestampPlacement;
+  showTypeTags: boolean;
+  showRightIcons: boolean;
+  rowDensity: AutofocusRowDensity;
+  groupArchiveByDate: boolean;
+}
+
+const AUTOFOCUS_DISPLAY_SETTINGS_KEY = "kanso.autofocus.displaySettings.v1";
+
+export function getDefaultAutofocusDisplaySettings(): AutofocusDisplaySettings {
+  const isNarrow =
+    typeof window !== "undefined" ? window.innerWidth < 640 : false;
+  return {
+    timestampPlacement: "right",
+    showTypeTags: true,
+    showRightIcons: !isNarrow,
+    rowDensity: "comfortable",
+    groupArchiveByDate: false,
+  };
+}
+
+export function readAutofocusDisplaySettings(): AutofocusDisplaySettings {
+  const defaults = getDefaultAutofocusDisplaySettings();
+  try {
+    const raw = localStorage.getItem(AUTOFOCUS_DISPLAY_SETTINGS_KEY);
+    if (!raw) return defaults;
+    const parsed = JSON.parse(raw) as Partial<AutofocusDisplaySettings> | null;
+    if (!parsed || typeof parsed !== "object") return defaults;
+    return {
+      timestampPlacement:
+        parsed.timestampPlacement === "hidden" ||
+        parsed.timestampPlacement === "right" ||
+        parsed.timestampPlacement === "below"
+          ? parsed.timestampPlacement
+          : defaults.timestampPlacement,
+      showTypeTags:
+        typeof parsed.showTypeTags === "boolean"
+          ? parsed.showTypeTags
+          : defaults.showTypeTags,
+      showRightIcons:
+        typeof parsed.showRightIcons === "boolean"
+          ? parsed.showRightIcons
+          : defaults.showRightIcons,
+      rowDensity:
+        parsed.rowDensity === "compact" ||
+        parsed.rowDensity === "comfortable" ||
+        parsed.rowDensity === "spacious"
+          ? parsed.rowDensity
+          : defaults.rowDensity,
+      groupArchiveByDate:
+        typeof parsed.groupArchiveByDate === "boolean"
+          ? parsed.groupArchiveByDate
+          : defaults.groupArchiveByDate,
+    };
+  } catch {
+    return defaults;
+  }
+}
+
+export function saveAutofocusDisplaySettings(
+  settings: AutofocusDisplaySettings,
+): void {
+  try {
+    localStorage.setItem(
+      AUTOFOCUS_DISPLAY_SETTINGS_KEY,
+      JSON.stringify(settings),
+    );
+  } catch {
+    // Ignore storage error
+  }
+}
+
