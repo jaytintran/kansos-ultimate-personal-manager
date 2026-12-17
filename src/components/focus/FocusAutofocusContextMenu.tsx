@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from "react";
+import React, { useEffect } from "react";
 import {
   ArrowDownToLine,
   ArrowUpToLine,
@@ -26,10 +26,10 @@ import {
 import { BACK_PRIORITY, useBackHandler } from "../../utils/androidBackNav";
 import {
   formatCompactDayHeading,
+  formatTime,
   getTodayKey,
   toLocalDateKey,
 } from "../../utils/date";
-import { KansoCalendarPanel } from "../ui/KansoDatePicker";
 
 export interface AutofocusContextMenuState {
   entry: Entry;
@@ -41,7 +41,7 @@ interface FocusAutofocusContextMenuProps {
   state: AutofocusContextMenuState | null;
   onClose: () => void;
   onOpenDetail: (target: DetailSheetTarget) => void;
-  onScheduleDate: (entry: Entry, dateKey: string | null) => void;
+  onOpenSchedule: (entry: Entry) => void;
   onStartReentry: (entryId: string) => void;
   onStartToList: (entry: Entry) => void;
   onPromoteToNote: (entry: Entry) => void;
@@ -61,7 +61,7 @@ export const FocusAutofocusContextMenu: React.FC<
   state,
   onClose,
   onOpenDetail,
-  onScheduleDate,
+  onOpenSchedule,
   onStartReentry,
   onStartToList,
   onPromoteToNote,
@@ -75,32 +75,21 @@ export const FocusAutofocusContextMenu: React.FC<
   onDeleteWithUndo,
 }) => {
   const { workspace } = useWorkspace();
-  const [subPanel, setSubPanel] = useState<"none" | "schedule">("none");
+  const timeFormat = workspace.settings.timeFormat;
 
-  useEffect(() => {
-    setSubPanel("none");
-  }, [state]);
-
-  useBackHandler(Boolean(state), BACK_PRIORITY.POPOVER, () => {
-    if (subPanel !== "none") {
-      setSubPanel("none");
-    } else {
-      onClose();
-    }
-  });
+  useBackHandler(Boolean(state), BACK_PRIORITY.POPOVER, onClose);
 
   useEffect(() => {
     if (!state) return;
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === "Escape") {
         e.preventDefault();
-        if (subPanel !== "none") setSubPanel("none");
-        else onClose();
+        onClose();
       }
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [state, subPanel, onClose]);
+  }, [state, onClose]);
 
   if (!state) return null;
 
@@ -125,14 +114,17 @@ export const FocusAutofocusContextMenu: React.FC<
   const currentScheduledKey = freshEntry.scheduledAt
     ? toLocalDateKey(freshEntry.scheduledAt)
     : "";
-  const scheduledBadgeLabel = currentScheduledKey
-    ? currentScheduledKey === getTodayKey()
-      ? "Today"
-      : formatCompactDayHeading(currentScheduledKey)
-    : null;
+  const scheduledBadgeLabel =
+    freshEntry.scheduledAt && currentScheduledKey
+      ? `${
+          currentScheduledKey === getTodayKey()
+            ? "Today"
+            : formatCompactDayHeading(currentScheduledKey)
+        } · ${formatTime(freshEntry.scheduledAt, timeFormat)}`
+      : null;
 
-  const menuWidth = subPanel === "schedule" ? 296 : 244;
-  const menuHeight = subPanel === "schedule" ? 380 : isCompleted ? 260 : 445;
+  const menuWidth = 248;
+  const menuHeight = isCompleted ? 260 : 445;
   const safeX =
     typeof window !== "undefined"
       ? Math.min(Math.max(12, state.x), window.innerWidth - menuWidth - 12)
@@ -167,342 +159,312 @@ export const FocusAutofocusContextMenu: React.FC<
         </span>
       </div>
 
-      {subPanel === "none" && (
+      <button
+        type="button"
+        onClick={() => {
+          onOpenDetail({ mode: "task", id: freshEntry.id });
+          onClose();
+        }}
+        className={btnCls}
+        style={{ color: "var(--text-primary)" }}
+      >
+        <Edit3
+          className="w-3.5 h-3.5 shrink-0"
+          style={{ color: "var(--text-secondary)" }}
+        />
+        <span>Edit Details</span>
+      </button>
+
+      {isCompleted ? (
         <>
           <button
             type="button"
             onClick={() => {
-              onOpenDetail({ mode: "task", id: freshEntry.id });
+              onRestoreItem(freshEntry);
               onClose();
             }}
             className={btnCls}
             style={{ color: "var(--text-primary)" }}
           >
-            <Edit3
+            <RotateCcw
+              className="w-3.5 h-3.5 shrink-0"
+              style={{ color: "var(--accent)" }}
+            />
+            <span>Restore</span>
+          </button>
+
+          {promotedTarget && (
+            <button
+              type="button"
+              onClick={() => {
+                onJumpToTarget(promotedTarget);
+                onClose();
+              }}
+              className={btnCls}
+              style={{ color: "var(--text-primary)" }}
+            >
+              <ExternalLink
+                className="w-3.5 h-3.5 shrink-0"
+                style={{ color: "var(--accent)" }}
+              />
+              <span className="truncate">
+                Jump to{" "}
+                {promotedTarget.kind === "note"
+                  ? "Note"
+                  : promotedTarget.title}
+              </span>
+            </button>
+          )}
+
+          <div
+            className="my-1 border-t"
+            style={{ borderColor: "var(--border-subtle)" }}
+          />
+
+          <button
+            type="button"
+            onClick={() => {
+              onSendToBottom(freshEntry);
+              onClose();
+            }}
+            className={btnCls}
+            style={{ color: "var(--text-primary)" }}
+          >
+            <ArrowDownToLine
               className="w-3.5 h-3.5 shrink-0"
               style={{ color: "var(--text-secondary)" }}
             />
-            <span>Edit Details</span>
+            <span>Send to Bottom</span>
           </button>
 
-          {isCompleted ? (
-            <>
-              <button
-                type="button"
-                onClick={() => {
-                  onRestoreItem(freshEntry);
-                  onClose();
-                }}
-                className={btnCls}
-                style={{ color: "var(--text-primary)" }}
-              >
-                <RotateCcw
-                  className="w-3.5 h-3.5 shrink-0"
-                  style={{ color: "var(--accent)" }}
-                />
-                <span>Restore</span>
-              </button>
+          <div
+            className="my-1 border-t"
+            style={{ borderColor: "var(--border-subtle)" }}
+          />
 
-              {promotedTarget && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    onJumpToTarget(promotedTarget);
-                    onClose();
-                  }}
-                  className={btnCls}
-                  style={{ color: "var(--text-primary)" }}
-                >
-                  <ExternalLink
-                    className="w-3.5 h-3.5 shrink-0"
-                    style={{ color: "var(--accent)" }}
-                  />
-                  <span className="truncate">
-                    Jump to{" "}
-                    {promotedTarget.kind === "note"
-                      ? "Note"
-                      : promotedTarget.title}
-                  </span>
-                </button>
-              )}
-
-              <div
-                className="my-1 border-t"
-                style={{ borderColor: "var(--border-subtle)" }}
-              />
-
-              <button
-                type="button"
-                onClick={() => {
-                  onSendToBottom(freshEntry);
-                  onClose();
-                }}
-                className={btnCls}
-                style={{ color: "var(--text-primary)" }}
-              >
-                <ArrowDownToLine
-                  className="w-3.5 h-3.5 shrink-0"
-                  style={{ color: "var(--text-secondary)" }}
-                />
-                <span>Send to Bottom</span>
-              </button>
-
-              <div
-                className="my-1 border-t"
-                style={{ borderColor: "var(--border-subtle)" }}
-              />
-
-              <button
-                type="button"
-                onClick={() => {
-                  onDeleteWithUndo(freshEntry.id);
-                  onClose();
-                }}
-                className={btnCls}
-                style={{ color: "var(--danger)" }}
-              >
-                <Trash2 className="w-3.5 h-3.5 shrink-0" />
-                <span>Delete</span>
-              </button>
-            </>
-          ) : (
-            <>
-              <button
-                type="button"
-                onClick={() => {
-                  onCrossOutItem(freshEntry);
-                  onClose();
-                }}
-                className={btnCls}
-                style={{ color: "var(--text-primary)" }}
-              >
-                <CheckCircle2
-                  className="w-3.5 h-3.5 shrink-0"
-                  style={{ color: "var(--success)" }}
-                />
-                <span>Cross Out</span>
-              </button>
-
-              <button
-                type="button"
-                onClick={() => {
-                  onDismissItem(freshEntry);
-                  onClose();
-                }}
-                className={btnCls}
-                style={{ color: "var(--text-primary)" }}
-              >
-                <CircleSlash
-                  className="w-3.5 h-3.5 shrink-0"
-                  style={{ color: "var(--text-muted)" }}
-                />
-                <span>Dismiss</span>
-              </button>
-
-              {canSchedule && (
-                <button
-                  type="button"
-                  onClick={() => setSubPanel("schedule")}
-                  className={btnCls}
-                  style={{ color: "var(--text-primary)" }}
-                >
-                  <CalendarClock
-                    className="w-3.5 h-3.5 shrink-0"
-                    style={{ color: "var(--accent)" }}
-                  />
-                  <span>Schedule</span>
-                  {scheduledBadgeLabel && (
-                    <span
-                      className="ml-auto font-mono text-[10px] truncate max-w-[90px]"
-                      style={{ color: "var(--accent)" }}
-                    >
-                      {scheduledBadgeLabel}
-                    </span>
-                  )}
-                </button>
-              )}
-
-              {canReenter && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    onStartReentry(freshEntry.id);
-                    onClose();
-                  }}
-                  className={btnCls}
-                  style={{ color: "var(--text-primary)" }}
-                >
-                  <RotateCcw
-                    className="w-3.5 h-3.5 shrink-0"
-                    style={{ color: "var(--accent)" }}
-                  />
-                  <span>Re-enter</span>
-                </button>
-              )}
-
-              {canToList && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    onStartToList(freshEntry);
-                    onClose();
-                  }}
-                  className={btnCls}
-                  style={{ color: "var(--text-primary)" }}
-                >
-                  <ListPlus
-                    className="w-3.5 h-3.5 shrink-0"
-                    style={{ color: "var(--color-entity-blue)" }}
-                  />
-                  <span>To List</span>
-                </button>
-              )}
-
-              {canToCommonplacing && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    onPromoteToCommonplacing(freshEntry);
-                    onClose();
-                  }}
-                  className={btnCls}
-                  style={{ color: "var(--text-primary)" }}
-                >
-                  <BookOpen
-                    className="w-3.5 h-3.5 shrink-0"
-                    style={{ color: AUTOFOCUS_TYPE_META.c.accentCss }}
-                  />
-                  <span>To Commonplacing</span>
-                </button>
-              )}
-
-              {canToNote && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    onPromoteToNote(freshEntry);
-                    onClose();
-                  }}
-                  className={btnCls}
-                  style={{ color: "var(--text-primary)" }}
-                >
-                  <FileText
-                    className="w-3.5 h-3.5 shrink-0"
-                    style={{ color: "var(--success)" }}
-                  />
-                  <span>To Note</span>
-                </button>
-              )}
-
-              {promotedTarget && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    onJumpToTarget(promotedTarget);
-                    onClose();
-                  }}
-                  className={btnCls}
-                  style={{ color: "var(--text-primary)" }}
-                >
-                  <ExternalLink
-                    className="w-3.5 h-3.5 shrink-0"
-                    style={{ color: "var(--accent)" }}
-                  />
-                  <span className="truncate">
-                    Jump to{" "}
-                    {promotedTarget.kind === "note"
-                      ? "Note"
-                      : promotedTarget.title}
-                  </span>
-                </button>
-              )}
-
-              <div
-                className="my-1 border-t"
-                style={{ borderColor: "var(--border-subtle)" }}
-              />
-
-              <button
-                type="button"
-                onClick={() => {
-                  onSendToTop(freshEntry);
-                  onClose();
-                }}
-                className={btnCls}
-                style={{ color: "var(--text-primary)" }}
-              >
-                <ArrowUpToLine
-                  className="w-3.5 h-3.5 shrink-0"
-                  style={{ color: "var(--text-secondary)" }}
-                />
-                <span>Send to Top</span>
-              </button>
-
-              <button
-                type="button"
-                onClick={() => {
-                  onSendToBottom(freshEntry);
-                  onClose();
-                }}
-                className={btnCls}
-                style={{ color: "var(--text-primary)" }}
-              >
-                <ArrowDownToLine
-                  className="w-3.5 h-3.5 shrink-0"
-                  style={{ color: "var(--text-secondary)" }}
-                />
-                <span>Send to Bottom</span>
-              </button>
-
-              <div
-                className="my-1 border-t"
-                style={{ borderColor: "var(--border-subtle)" }}
-              />
-
-              <button
-                type="button"
-                onClick={() => {
-                  onDeleteWithUndo(freshEntry.id);
-                  onClose();
-                }}
-                className={btnCls}
-                style={{ color: "var(--danger)" }}
-              >
-                <Trash2 className="w-3.5 h-3.5 shrink-0" />
-                <span>Delete</span>
-              </button>
-            </>
-          )}
-        </>
-      )}
-
-      {subPanel === "schedule" && canSchedule && (
-        <div className="space-y-2 p-1.5">
-          <div className="flex items-center justify-between px-1">
-            <span
-              className="text-[11px] font-semibold"
-              style={{ color: "var(--text-secondary)" }}
-            >
-              Schedule Task
-            </span>
-            <button
-              type="button"
-              onClick={() => setSubPanel("none")}
-              className="text-[11px] cursor-pointer"
-              style={{ color: "var(--accent)" }}
-            >
-              Back
-            </button>
-          </div>
-          <KansoCalendarPanel
-            compact
-            value={currentScheduledKey}
-            onSelectDate={(dateKey) => {
-              onScheduleDate(freshEntry, dateKey);
+          <button
+            type="button"
+            onClick={() => {
+              onDeleteWithUndo(freshEntry.id);
               onClose();
             }}
+            className={btnCls}
+            style={{ color: "var(--danger)" }}
+          >
+            <Trash2 className="w-3.5 h-3.5 shrink-0" />
+            <span>Delete</span>
+          </button>
+        </>
+      ) : (
+        <>
+          <button
+            type="button"
+            onClick={() => {
+              onCrossOutItem(freshEntry);
+              onClose();
+            }}
+            className={btnCls}
+            style={{ color: "var(--text-primary)" }}
+          >
+            <CheckCircle2
+              className="w-3.5 h-3.5 shrink-0"
+              style={{ color: "var(--success)" }}
+            />
+            <span>Cross Out</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => {
+              onDismissItem(freshEntry);
+              onClose();
+            }}
+            className={btnCls}
+            style={{ color: "var(--text-primary)" }}
+          >
+            <CircleSlash
+              className="w-3.5 h-3.5 shrink-0"
+              style={{ color: "var(--text-muted)" }}
+            />
+            <span>Dismiss</span>
+          </button>
+
+          {canSchedule && (
+            <button
+              type="button"
+              onClick={() => {
+                onOpenSchedule(freshEntry);
+                onClose();
+              }}
+              className={btnCls}
+              style={{ color: "var(--text-primary)" }}
+            >
+              <CalendarClock
+                className="w-3.5 h-3.5 shrink-0"
+                style={{ color: "var(--accent)" }}
+              />
+              <span>Schedule</span>
+              {scheduledBadgeLabel && (
+                <span
+                  className="ml-auto font-mono text-[10px] truncate max-w-[110px]"
+                  style={{ color: "var(--accent)" }}
+                >
+                  {scheduledBadgeLabel}
+                </span>
+              )}
+            </button>
+          )}
+
+          {canReenter && (
+            <button
+              type="button"
+              onClick={() => {
+                onStartReentry(freshEntry.id);
+                onClose();
+              }}
+              className={btnCls}
+              style={{ color: "var(--text-primary)" }}
+            >
+              <RotateCcw
+                className="w-3.5 h-3.5 shrink-0"
+                style={{ color: "var(--accent)" }}
+              />
+              <span>Re-enter</span>
+            </button>
+          )}
+
+          {canToList && (
+            <button
+              type="button"
+              onClick={() => {
+                onStartToList(freshEntry);
+                onClose();
+              }}
+              className={btnCls}
+              style={{ color: "var(--text-primary)" }}
+            >
+              <ListPlus
+                className="w-3.5 h-3.5 shrink-0"
+                style={{ color: "var(--color-entity-blue)" }}
+              />
+              <span>To List</span>
+            </button>
+          )}
+
+          {canToCommonplacing && (
+            <button
+              type="button"
+              onClick={() => {
+                onPromoteToCommonplacing(freshEntry);
+                onClose();
+              }}
+              className={btnCls}
+              style={{ color: "var(--text-primary)" }}
+            >
+              <BookOpen
+                className="w-3.5 h-3.5 shrink-0"
+                style={{ color: AUTOFOCUS_TYPE_META.c.accentCss }}
+              />
+              <span>To Commonplacing</span>
+            </button>
+          )}
+
+          {canToNote && (
+            <button
+              type="button"
+              onClick={() => {
+                onPromoteToNote(freshEntry);
+                onClose();
+              }}
+              className={btnCls}
+              style={{ color: "var(--text-primary)" }}
+            >
+              <FileText
+                className="w-3.5 h-3.5 shrink-0"
+                style={{ color: "var(--success)" }}
+              />
+              <span>To Note</span>
+            </button>
+          )}
+
+          {promotedTarget && (
+            <button
+              type="button"
+              onClick={() => {
+                onJumpToTarget(promotedTarget);
+                onClose();
+              }}
+              className={btnCls}
+              style={{ color: "var(--text-primary)" }}
+            >
+              <ExternalLink
+                className="w-3.5 h-3.5 shrink-0"
+                style={{ color: "var(--accent)" }}
+              />
+              <span className="truncate">
+                Jump to{" "}
+                {promotedTarget.kind === "note"
+                  ? "Note"
+                  : promotedTarget.title}
+              </span>
+            </button>
+          )}
+
+          <div
+            className="my-1 border-t"
+            style={{ borderColor: "var(--border-subtle)" }}
           />
-        </div>
+
+          <button
+            type="button"
+            onClick={() => {
+              onSendToTop(freshEntry);
+              onClose();
+            }}
+            className={btnCls}
+            style={{ color: "var(--text-primary)" }}
+          >
+            <ArrowUpToLine
+              className="w-3.5 h-3.5 shrink-0"
+              style={{ color: "var(--text-secondary)" }}
+            />
+            <span>Send to Top</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => {
+              onSendToBottom(freshEntry);
+              onClose();
+            }}
+            className={btnCls}
+            style={{ color: "var(--text-primary)" }}
+          >
+            <ArrowDownToLine
+              className="w-3.5 h-3.5 shrink-0"
+              style={{ color: "var(--text-secondary)" }}
+            />
+            <span>Send to Bottom</span>
+          </button>
+
+          <div
+            className="my-1 border-t"
+            style={{ borderColor: "var(--border-subtle)" }}
+          />
+
+          <button
+            type="button"
+            onClick={() => {
+              onDeleteWithUndo(freshEntry.id);
+              onClose();
+            }}
+            className={btnCls}
+            style={{ color: "var(--danger)" }}
+          >
+            <Trash2 className="w-3.5 h-3.5 shrink-0" />
+            <span>Delete</span>
+          </button>
+        </>
       )}
     </div>
   );

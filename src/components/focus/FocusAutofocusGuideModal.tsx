@@ -260,7 +260,7 @@ export const FocusAutofocusGuideModal: React.FC<
                     {
                       step: "04",
                       title: "Turn Pages Cleanly",
-                      body: "When an older page loses momentum, use Dismiss open to cross out stale items without sending them to Timeline.",
+                      body: "Use Dismiss Page to retire stale open items without sending them to Timeline, and sweep resolved items into Crossed or Dismissed tabs via Page Actions.",
                     },
                   ].map((item) => (
                     <div
@@ -691,24 +691,32 @@ export const FocusAutofocusGuideModal: React.FC<
                     not
                   </span>{" "}
                   to do an item—without logging a false completion to your
-                  Timeline or permanently deleting it. Dismissed items stay in
-                  their slot (dimmed with a{" "}
-                  <span className="font-mono">Dismissed</span> label), keep any
-                  scheduled date cleared, and support 1-click{" "}
+                  Timeline or permanently deleting it. Dismissed items stay
+                  clean in their slot (showing{" "}
+                  <span className="font-mono">Dismissed</span> + timestamp inside
+                  Quick Edit), keep any scheduled date cleared, can be swept into
+                  the{" "}
                   <span
                     className="font-medium"
                     style={{ color: "var(--text-primary)" }}
                   >
-                    Undo
+                    Dismissed
                   </span>{" "}
-                  or later{" "}
+                  tab via{" "}
+                  <span
+                    className="font-medium"
+                    style={{ color: "var(--text-primary)" }}
+                  >
+                    Page Actions
+                  </span>
+                  , and support{" "}
                   <span
                     className="font-medium"
                     style={{ color: "var(--text-primary)" }}
                   >
                     Restore
-                  </span>
-                  .
+                  </span>{" "}
+                  anytime.
                 </p>
               </div>
             </div>
@@ -721,18 +729,18 @@ export const FocusAutofocusGuideModal: React.FC<
                   icon: MousePointerClick,
                   title: "Row Actions Without Clutter",
                   items: [
-                    "Tap any row to open Quick Edit (switch type, edit title/notes, or Cross Out / Dismiss / Restore).",
+                    "Tap any row to open Quick Edit (switch type, run Actions like Cross Out, Dismiss, Re-enter, or Schedule, drill down to full detail, or Delete).",
                     "Right-click on desktop or long-press on mobile to open the Context Menu.",
-                    "Open items show Cross Out, Dismiss, Schedule (t), Re-enter (t/m/i), To List (m/i), To Note (i/w/c), To Commonplacing (c), Send to Top/Bottom, and Delete.",
-                    "Crossed-out and dismissed items show Restore so you can reopen an item anytime.",
+                    "Open items show Cross Out, Dismiss, Schedule (t) with date & time picker, Re-enter (t/m/i), To List (m/i), To Note (i/w/c), To Commonplacing (c), Send to Top/Bottom, and Delete.",
+                    "Crossed-out and dismissed items show their status timestamp in Quick Edit and Restore anytime—even from Crossed or Dismissed archive tabs.",
                   ],
                 },
                 {
                   icon: Layers,
                   title: "Drag Reordering & Cross-Page Moves",
                   items: [
-                    "Grab the slot number (01, 02, …) on the left to drag a row up or down.",
-                    "When multiple pages exist, drag a slot number onto the top Page Pills to move it cleanly to another page.",
+                    "Grab the slot number (01, 02, …) on the left to drag a row up or down within your active filtered list.",
+                    "When multiple pages exist, drag a slot number onto the top Page Pills or tap Page 1/X to toggle All Pages.",
                   ],
                 },
                 {
@@ -741,7 +749,7 @@ export const FocusAutofocusGuideModal: React.FC<
                   items: [
                     "Start typing with t, m, i, w, or c followed by a space or colon to switch types inline.",
                     "Capital 'I ' without a colon stays ignored so sentences like 'I need to call Sam' keep your current type.",
-                    "Add #tags (with autocomplete) or natural dates like 'tomorrow 3pm' on tasks for automatic Timeline scheduling.",
+                    "Add #tags (with autocomplete) or natural dates like 'tomorrow 3pm' on tasks—or toggle Time/Date Parser Off in Page Actions while keeping #tags and prefixes.",
                     "Use ' — Author' or ' -- Source' on Media [m] or Commonplace [c] entries to auto-split attribution.",
                   ],
                 },
@@ -750,8 +758,8 @@ export const FocusAutofocusGuideModal: React.FC<
                   title: "Promotion & Page Hygiene",
                   items: [
                     "Promote Media [m] and Info [i] via To List, or send Info [i], Notes [w], and Quotes [c] via To Note (plus To Commonplacing for [c]).",
-                    "Promoted items link directly to their destination with a 'Jump to Target' shortcut.",
-                    "Use 'Hide crossed out' to scan open slots only, or 'Dismiss open' to retire stale pages without cluttering Timeline.",
+                    "Use the All | Crossed | Dismissed filter and type filter together, then use Dismiss Page when retiring open items on the current page.",
+                    "Open Page Actions to toggle Hide Crossed Out, Hide Dismissed, Time/Date Parser, or sweep items to the Crossed and Dismissed sub-tabs.",
                   ],
                 },
               ].map((section) => {

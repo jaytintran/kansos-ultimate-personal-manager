@@ -2,7 +2,9 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import {
   ArrowUpRight,
   Check,
+  CheckCircle2,
   Circle,
+  CircleSlash,
   GripVertical,
   HelpCircle,
   MoreVertical,
@@ -62,7 +64,10 @@ import {
   DOMAIN_JUMP_EVENT,
   type DomainJumpPayload,
 } from "../lib/crossViewBacklinks";
-import { clampAutofocusPageSize } from "../lib/autofocusUtils";
+import {
+  clampAutofocusPageSize,
+  getAutofocusBucket,
+} from "../lib/autofocusUtils";
 import { focusAndPulseSearchTarget } from "../lib/searchDomHighlight";
 import type { AudioPlaybackSummary } from "./AudioView";
 import type { StreamerPlaybackSummary } from "./StreamerView";
@@ -163,6 +168,12 @@ export const FocusView: React.FC<FocusViewProps> = ({
     bucket?: TodayCaptureBucket;
   } | null>(null);
   const [autofocusPage, setAutofocusPage] = useState<number | "all">(1);
+  const [autofocusCrossedPage, setAutofocusCrossedPage] = useState<
+    number | "all"
+  >(1);
+  const [autofocusDismissedPage, setAutofocusDismissedPage] = useState<
+    number | "all"
+  >(1);
   const [autofocusJumpId, setAutofocusJumpId] = useState<string | null>(null);
   const [autofocusGuideOpen, setAutofocusGuideOpen] = useState(false);
 
@@ -255,16 +266,25 @@ export const FocusView: React.FC<FocusViewProps> = ({
     [workspace.customTabs],
   );
 
-  // Reset to 'today' if current custom tab was deleted
+  // Reset to 'today' if current custom tab was deleted or if af sub-tabs are open outside Autofocus mode
   useEffect(() => {
+    if (
+      (activeTab === "af-crossed" || activeTab === "af-dismissed") &&
+      !isAutofocusMode
+    ) {
+      setActiveTab("today");
+      return;
+    }
     if (
       activeTab !== "today" &&
       activeTab !== "scratchpad" &&
+      activeTab !== "af-crossed" &&
+      activeTab !== "af-dismissed" &&
       !activeCustomTabs.some((t) => t.id === activeTab)
     ) {
       setActiveTab("today");
     }
-  }, [activeTab, activeCustomTabs]);
+  }, [activeTab, activeCustomTabs, isAutofocusMode]);
 
   // Deep-link jump from Global Search (highlight in place without opening modal)
   useEffect(() => {
@@ -288,7 +308,21 @@ export const FocusView: React.FC<FocusViewProps> = ({
       ) {
         setActiveTab(payload.tabId);
       } else {
-        setActiveTab("today");
+        const matchedEntry = workspace.entries.find(
+          (e) => e.id === payload.sourceId,
+        );
+        if (matchedEntry?.source === "autofocus" && isAutofocusMode) {
+          const targetBucket = getAutofocusBucket(matchedEntry);
+          setActiveTab(
+            targetBucket === "crossed"
+              ? "af-crossed"
+              : targetBucket === "dismissed"
+                ? "af-dismissed"
+                : "today",
+          );
+        } else {
+          setActiveTab("today");
+        }
         setMobileSection("all");
         setAutofocusJumpId(payload.sourceId);
       }
@@ -304,7 +338,7 @@ export const FocusView: React.FC<FocusViewProps> = ({
     };
     window.addEventListener(DOMAIN_JUMP_EVENT, onJump);
     return () => window.removeEventListener(DOMAIN_JUMP_EVENT, onJump);
-  }, [activeCustomTabs]);
+  }, [activeCustomTabs, workspace.entries, isAutofocusMode]);
 
   const activeEntries = useMemo(() => workspace.entries, [workspace.entries]);
 
@@ -312,10 +346,27 @@ export const FocusView: React.FC<FocusViewProps> = ({
     const items = activeEntries.filter(
       (e) => e.source === "autofocus" && !e.archived,
     );
-    const openCount = items.filter((e) => !e.completed).length;
-    const crossedCount = items.length - openCount;
-    const pageCount = Math.max(1, Math.ceil(items.length / autofocusPageSize));
-    return { total: items.length, openCount, crossedCount, pageCount };
+    const mainItems = items.filter((e) => getAutofocusBucket(e) === "main");
+    const crossedArchiveCount = items.filter(
+      (e) => getAutofocusBucket(e) === "crossed",
+    ).length;
+    const dismissedArchiveCount = items.filter(
+      (e) => getAutofocusBucket(e) === "dismissed",
+    ).length;
+    const openCount = mainItems.filter((e) => !e.completed).length;
+    const crossedCount = mainItems.length - openCount;
+    const pageCount = Math.max(
+      1,
+      Math.ceil(mainItems.length / autofocusPageSize),
+    );
+    return {
+      total: mainItems.length,
+      openCount,
+      crossedCount,
+      pageCount,
+      crossedArchiveCount,
+      dismissedArchiveCount,
+    };
   }, [activeEntries, autofocusPageSize]);
 
   const allTags = useMemo(() => {
@@ -891,6 +942,112 @@ export const FocusView: React.FC<FocusViewProps> = ({
                 </span>
               </button>
 
+              {/* Autofocus Dedicated Crossed & Dismissed Sub-View Tabs */}
+              {isAutofocusMode && (
+                <>
+                  <button
+                    type="button"
+                    onClick={() => setActiveTab("af-crossed")}
+                    className="h-8 px-3 rounded-full inline-flex items-center gap-1.5 text-xs font-medium shrink-0 transition-all duration-150 whitespace-nowrap cursor-pointer hover:bg-[var(--bg-surface-hover)]"
+                    style={{
+                      color:
+                        activeTab === "af-crossed"
+                          ? "var(--text-primary)"
+                          : "var(--text-secondary)",
+                      backgroundColor:
+                        activeTab === "af-crossed"
+                          ? "var(--bg-elevated)"
+                          : "transparent",
+                      boxShadow:
+                        activeTab === "af-crossed"
+                          ? "0 1px 3px rgba(0,0,0,0.08), 0 0 0 1px color-mix(in srgb, var(--success) 32%, transparent)"
+                          : undefined,
+                    }}
+                  >
+                    <CheckCircle2
+                      className="w-3.5 h-3.5 shrink-0"
+                      style={{
+                        color:
+                          activeTab === "af-crossed"
+                            ? "var(--success)"
+                            : "var(--text-muted)",
+                      }}
+                    />
+                    <span
+                      className={
+                        activeTab === "af-crossed" ? "font-semibold" : ""
+                      }
+                    >
+                      Crossed
+                    </span>
+                    <span
+                      className="px-1.5 py-0.5 rounded-full font-mono tabular-nums text-[10px] leading-none"
+                      style={{
+                        backgroundColor:
+                          activeTab === "af-crossed"
+                            ? "color-mix(in srgb, var(--success) 15%, transparent)"
+                            : "var(--bg-surface-subtle)",
+                        color:
+                          activeTab === "af-crossed"
+                            ? "var(--success)"
+                            : "var(--text-muted)",
+                      }}
+                    >
+                      {autofocusStats.crossedArchiveCount}
+                    </span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => setActiveTab("af-dismissed")}
+                    className="h-8 px-3 rounded-full inline-flex items-center gap-1.5 text-xs font-medium shrink-0 transition-all duration-150 whitespace-nowrap cursor-pointer hover:bg-[var(--bg-surface-hover)]"
+                    style={{
+                      color:
+                        activeTab === "af-dismissed"
+                          ? "var(--text-primary)"
+                          : "var(--text-secondary)",
+                      backgroundColor:
+                        activeTab === "af-dismissed"
+                          ? "var(--bg-elevated)"
+                          : "transparent",
+                      boxShadow:
+                        activeTab === "af-dismissed"
+                          ? "0 1px 3px rgba(0,0,0,0.08), 0 0 0 1px color-mix(in srgb, var(--accent) 28%, transparent)"
+                          : undefined,
+                    }}
+                  >
+                    <CircleSlash
+                      className="w-3.5 h-3.5 shrink-0"
+                      style={{
+                        color:
+                          activeTab === "af-dismissed"
+                            ? "var(--text-primary)"
+                            : "var(--text-muted)",
+                      }}
+                    />
+                    <span
+                      className={
+                        activeTab === "af-dismissed" ? "font-semibold" : ""
+                      }
+                    >
+                      Dismissed
+                    </span>
+                    <span
+                      className="px-1.5 py-0.5 rounded-full font-mono tabular-nums text-[10px] leading-none"
+                      style={{
+                        backgroundColor: "var(--bg-surface-subtle)",
+                        color:
+                          activeTab === "af-dismissed"
+                            ? "var(--text-primary)"
+                            : "var(--text-muted)",
+                      }}
+                    >
+                      {autofocusStats.dismissedArchiveCount}
+                    </span>
+                  </button>
+                </>
+              )}
+
               {/* Scratchpad */}
               <button
                 type="button"
@@ -1020,6 +1177,7 @@ export const FocusView: React.FC<FocusViewProps> = ({
           {/* ================= TODAY / AUTOFOCUS TAB ================= */}
           {activeTab === "today" && isAutofocusMode && (
             <FocusAutofocusWorkspace
+              bucket="main"
               onOpenDetail={onOpenDetail}
               onNavigateView={onNavigateView}
               onJumpToNote={onJumpToNote}
@@ -1028,6 +1186,34 @@ export const FocusView: React.FC<FocusViewProps> = ({
               onJumpTargetHandled={() => setAutofocusJumpId(null)}
               selectedPage={autofocusPage}
               onSelectedPageChange={setAutofocusPage}
+            />
+          )}
+
+          {activeTab === "af-crossed" && isAutofocusMode && (
+            <FocusAutofocusWorkspace
+              bucket="crossed"
+              onOpenDetail={onOpenDetail}
+              onNavigateView={onNavigateView}
+              onJumpToNote={onJumpToNote}
+              onJumpToListItem={onJumpToListItem}
+              jumpTargetId={autofocusJumpId}
+              onJumpTargetHandled={() => setAutofocusJumpId(null)}
+              selectedPage={autofocusCrossedPage}
+              onSelectedPageChange={setAutofocusCrossedPage}
+            />
+          )}
+
+          {activeTab === "af-dismissed" && isAutofocusMode && (
+            <FocusAutofocusWorkspace
+              bucket="dismissed"
+              onOpenDetail={onOpenDetail}
+              onNavigateView={onNavigateView}
+              onJumpToNote={onJumpToNote}
+              onJumpToListItem={onJumpToListItem}
+              jumpTargetId={autofocusJumpId}
+              onJumpTargetHandled={() => setAutofocusJumpId(null)}
+              selectedPage={autofocusDismissedPage}
+              onSelectedPageChange={setAutofocusDismissedPage}
             />
           )}
 

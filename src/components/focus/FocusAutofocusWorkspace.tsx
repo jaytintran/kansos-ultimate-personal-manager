@@ -3,6 +3,7 @@ import {
   ArrowDownToLine,
   ArrowRight,
   ArrowUpToLine,
+  Calendar,
   Check,
   CheckCircle2,
   ChevronDown,
@@ -12,12 +13,12 @@ import {
   Clock,
   CornerDownLeft,
   ExternalLink,
-  Eye,
-  EyeOff,
   History,
+  Maximize2,
   Plus,
   RotateCcw,
   Search,
+  SlidersHorizontal,
   Sparkles,
   Trash2,
   X,
@@ -38,6 +39,7 @@ import {
   resolveEntryContent,
 } from "../../lib/bodyStore";
 import {
+  AutofocusBucket,
   AutofocusEntryType,
   AutofocusPromotedTarget,
   DetailSheetTarget,
@@ -46,7 +48,6 @@ import {
 } from "../../types";
 import { BACK_PRIORITY, useBackHandler } from "../../utils/androidBackNav";
 import {
-  buildDateAtTime,
   formatCompactDayHeading,
   formatTime,
   getTodayKey,
@@ -58,7 +59,67 @@ import {
   AutofocusContextMenuState,
   FocusAutofocusContextMenu,
 } from "./FocusAutofocusContextMenu";
+import { FocusAutofocusScheduleModal } from "./FocusAutofocusScheduleModal";
 import { useRowTouchLongPress } from "./useRowLongPress";
+
+const HIDE_CROSSED_STORAGE_KEY = "kanso:autofocus-hide-crossed";
+const HIDE_DISMISSED_STORAGE_KEY = "kanso:autofocus-hide-dismissed";
+const STATUS_FILTER_STORAGE_KEY = "kanso:autofocus-status-filter";
+const TYPE_FILTER_STORAGE_KEY = "kanso:autofocus-type-filter";
+const DATETIME_PARSER_STORAGE_KEY = "kanso:autofocus-datetime-parser";
+const DATETIME_PARSER_CHANGE_EVENT = "kanso:autofocus-parser-change";
+
+export type AutofocusStatusFilter = "all" | "crossed" | "dismissed";
+
+export function isAutofocusDateTimeParserDisabled(): boolean {
+  try {
+    return localStorage.getItem(DATETIME_PARSER_STORAGE_KEY) === "0";
+  } catch {
+    return false;
+  }
+}
+
+export function setAutofocusDateTimeParserDisabled(disabled: boolean): void {
+  try {
+    localStorage.setItem(DATETIME_PARSER_STORAGE_KEY, disabled ? "0" : "1");
+  } catch {
+    // Ignore storage error
+  }
+  if (typeof window !== "undefined") {
+    window.dispatchEvent(
+      new CustomEvent(DATETIME_PARSER_CHANGE_EVENT, { detail: { disabled } }),
+    );
+  }
+}
+
+function readStoredStatusFilter(): AutofocusStatusFilter {
+  try {
+    const raw = localStorage.getItem(STATUS_FILTER_STORAGE_KEY);
+    if (raw === "all" || raw === "crossed" || raw === "dismissed") return raw;
+  } catch {
+    // Ignore storage error
+  }
+  return "all";
+}
+
+function readStoredTypeFilter(): AutofocusEntryType | "all" {
+  try {
+    const raw = localStorage.getItem(TYPE_FILTER_STORAGE_KEY);
+    if (
+      raw === "all" ||
+      raw === "t" ||
+      raw === "m" ||
+      raw === "i" ||
+      raw === "w" ||
+      raw === "c"
+    ) {
+      return raw;
+    }
+  } catch {
+    // Ignore storage error
+  }
+  return "all";
+}
 
 function htmlToEditablePlainText(html: string): string {
   if (!html) return "";
@@ -93,6 +154,24 @@ export const FocusAutofocusCaptureBar: React.FC<
   const [attribution, setAttribution] = useState("");
   const inputRef = useRef<HTMLInputElement | null>(null);
 
+  const [parserDisabled, setParserDisabled] = useState<boolean>(() =>
+    isAutofocusDateTimeParserDisabled(),
+  );
+
+  useEffect(() => {
+    const onParserChange = (ev: Event) => {
+      const detail = (ev as CustomEvent<{ disabled?: boolean }>).detail;
+      if (typeof detail?.disabled === "boolean") {
+        setParserDisabled(detail.disabled);
+      } else {
+        setParserDisabled(isAutofocusDateTimeParserDisabled());
+      }
+    };
+    window.addEventListener(DATETIME_PARSER_CHANGE_EVENT, onParserChange);
+    return () =>
+      window.removeEventListener(DATETIME_PARSER_CHANGE_EVENT, onParserChange);
+  }, []);
+
   const prefixInfo = useMemo(() => detectAutofocusPrefix(value), [value]);
   const effectiveType: AutofocusEntryType =
     prefixInfo.detectedType ?? selectedType;
@@ -104,8 +183,9 @@ export const FocusAutofocusCaptureBar: React.FC<
         prefixInfo.strippedText,
         getTodayKey(),
         workspace.settings.timeFormat,
+        { disableDateTime: parserDisabled },
       ),
-    [prefixInfo.strippedText, workspace.settings.timeFormat],
+    [prefixInfo.strippedText, workspace.settings.timeFormat, parserDisabled],
   );
 
   const tagSuggestions = useMemo(() => {
@@ -142,6 +222,7 @@ export const FocusAutofocusCaptureBar: React.FC<
         effectiveType === "c" || effectiveType === "m"
           ? attribution.trim()
           : undefined,
+      disableDateTimeParser: parserDisabled,
     });
     if (created) {
       setValue("");
@@ -284,7 +365,9 @@ export const FocusAutofocusCaptureBar: React.FC<
             className="hidden md:inline text-[11px] font-mono whitespace-nowrap shrink-0 pr-1.5"
             style={{ color: "var(--text-muted)" }}
           >
-            Prefix t/m/i/w/c · stays off Timeline until acted on
+            {parserDisabled
+              ? "Prefix t/m/i/w/c · date parser off"
+              : "Prefix t/m/i/w/c · stays off Timeline until acted on"}
           </span>
         </div>
 
@@ -300,6 +383,7 @@ export const FocusAutofocusCaptureBar: React.FC<
             <input
               ref={inputRef}
               type="text"
+              enterKeyHint="send"
               value={value}
               onChange={(e) => setValue(e.target.value)}
               placeholder={effectiveMeta.placeholder}
@@ -309,43 +393,50 @@ export const FocusAutofocusCaptureBar: React.FC<
             />
           </div>
 
-          <div className="flex items-center gap-1.5">
-            {showAttributionInput && (
-              <input
-                type="text"
-                value={attribution}
-                onChange={(e) => setAttribution(e.target.value)}
-                placeholder={
-                  effectiveType === "c"
-                    ? "Author / source (optional)"
-                    : "Creator / source (optional)"
-                }
-                className="flex-1 sm:w-44 h-9 px-2.5 rounded-xl border text-xs outline-none bg-transparent"
-                style={{
-                  borderColor: "var(--border-subtle)",
-                  color: "var(--text-primary)",
-                }}
-                aria-label="Attribution or source"
-              />
-            )}
-
-            <button
-              type="submit"
-              disabled={!prefixInfo.strippedText.trim()}
-              className="h-9 px-3 sm:px-3.5 rounded-xl text-xs font-semibold inline-flex items-center gap-1.5 transition-opacity whitespace-nowrap shrink-0 disabled:opacity-40 cursor-pointer"
-              style={{
-                backgroundColor: prefixInfo.strippedText.trim()
-                  ? "var(--accent)"
-                  : "var(--bg-surface-subtle)",
-                color: prefixInfo.strippedText.trim()
-                  ? "var(--accent-fg)"
-                  : "var(--text-muted)",
-              }}
+          {(showAttributionInput || Boolean(prefixInfo.strippedText.trim()) || true) && (
+            <div
+              className={`flex items-center gap-1.5 ${
+                showAttributionInput ? "" : "hidden sm:flex"
+              }`}
             >
-              <span className="hidden sm:inline">Add {effectiveMeta.label}</span>
-              <CornerDownLeft className="w-3.5 h-3.5" />
-            </button>
-          </div>
+              {showAttributionInput && (
+                <input
+                  type="text"
+                  enterKeyHint="send"
+                  value={attribution}
+                  onChange={(e) => setAttribution(e.target.value)}
+                  placeholder={
+                    effectiveType === "c"
+                      ? "Author / source (optional)"
+                      : "Creator / source (optional)"
+                  }
+                  className="flex-1 sm:w-44 h-9 px-2.5 rounded-xl border text-xs outline-none bg-transparent"
+                  style={{
+                    borderColor: "var(--border-subtle)",
+                    color: "var(--text-primary)",
+                  }}
+                  aria-label="Attribution or source"
+                />
+              )}
+
+              <button
+                type="submit"
+                disabled={!prefixInfo.strippedText.trim()}
+                className="hidden sm:inline-flex h-9 px-3.5 rounded-xl text-xs font-semibold items-center gap-1.5 transition-opacity whitespace-nowrap shrink-0 disabled:opacity-40 cursor-pointer"
+                style={{
+                  backgroundColor: prefixInfo.strippedText.trim()
+                    ? "var(--accent)"
+                    : "var(--bg-surface-subtle)",
+                  color: prefixInfo.strippedText.trim()
+                    ? "var(--accent-fg)"
+                    : "var(--text-muted)",
+                }}
+              >
+                <span>Add {effectiveMeta.label}</span>
+                <CornerDownLeft className="w-3.5 h-3.5" />
+              </button>
+            </div>
+          )}
         </div>
       </div>
     </form>
@@ -353,6 +444,7 @@ export const FocusAutofocusCaptureBar: React.FC<
 };
 
 interface FocusAutofocusWorkspaceProps {
+  bucket?: AutofocusBucket;
   onOpenDetail: (target: DetailSheetTarget) => void;
   onNavigateView?: (view: ViewId) => void;
   onJumpToNote?: (noteId: string) => void;
@@ -363,9 +455,8 @@ interface FocusAutofocusWorkspaceProps {
   onSelectedPageChange: (next: number | "all") => void;
 }
 
-const HIDE_CROSSED_STORAGE_KEY = "kanso:autofocus-hide-crossed";
-
 export const FocusAutofocusWorkspace: React.FC<FocusAutofocusWorkspaceProps> = ({
+  bucket = "main",
   onOpenDetail,
   onNavigateView,
   onJumpToNote,
@@ -377,13 +468,13 @@ export const FocusAutofocusWorkspace: React.FC<FocusAutofocusWorkspaceProps> = (
 }) => {
   const {
     workspace,
-    pushToast,
     updateEntry,
-    toggleEntryCompleted,
+    restoreAutofocusItem,
     reenterAutofocusItem,
     completeAutofocusItem,
     dismissAutofocusItem,
     dismissAutofocusPage,
+    moveAutofocusToBucket,
     promoteAutofocusItem,
     reorderAutofocusItem,
     moveAutofocusItemToTarget,
@@ -391,11 +482,15 @@ export const FocusAutofocusWorkspace: React.FC<FocusAutofocusWorkspaceProps> = (
     addList,
   } = useWorkspace();
 
+  const isMainBucket = bucket === "main";
   const timeFormat = workspace.settings.timeFormat;
   const pageSize = clampAutofocusPageSize(workspace.settings.autofocusPageSize);
 
-  const [typeFilter, setTypeFilter] = useState<AutofocusEntryType | "all">(
-    "all",
+  const [statusFilter, setStatusFilter] = useState<AutofocusStatusFilter>(() =>
+    readStoredStatusFilter(),
+  );
+  const [typeFilter, setTypeFilter] = useState<AutofocusEntryType | "all">(() =>
+    readStoredTypeFilter(),
   );
   const [hideCrossed, setHideCrossed] = useState<boolean>(() => {
     try {
@@ -404,13 +499,34 @@ export const FocusAutofocusWorkspace: React.FC<FocusAutofocusWorkspaceProps> = (
       return false;
     }
   });
+  const [hideDismissed, setHideDismissed] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem(HIDE_DISMISSED_STORAGE_KEY) === "1";
+    } catch {
+      return false;
+    }
+  });
+  const [dateTimeParserDisabled, setDateTimeParserDisabled] = useState<boolean>(
+    () => isAutofocusDateTimeParserDisabled(),
+  );
+
+  const [mobileTypeDropdownOpen, setMobileTypeDropdownOpen] = useState(false);
+  const [pageActionsOpen, setPageActionsOpen] = useState(false);
+  const [dismissPageModalOpen, setDismissPageModalOpen] = useState(false);
+  const [scheduleModalEntry, setScheduleModalEntry] = useState<Entry | null>(
+    null,
+  );
+
+  const mobileTypeDropdownRef = useRef<HTMLDivElement | null>(null);
+  const pageActionsRef = useRef<HTMLDivElement | null>(null);
+  const lastNumericPageRef = useRef<number>(
+    typeof selectedPage === "number" ? selectedPage : 1,
+  );
+
   const [reenteringId, setReenteringId] = useState<string | null>(null);
   const [reentryNote, setReentryNote] = useState("");
   const [expandedLogsIds, setExpandedLogsIds] = useState<Set<string>>(
     () => new Set(),
-  );
-  const [confirmDismissPage, setConfirmDismissPage] = useState<number | null>(
-    null,
   );
   const [mediaPromoteEntry, setMediaPromoteEntry] = useState<Entry | null>(null);
   const [listSearch, setListSearch] = useState("");
@@ -431,7 +547,7 @@ export const FocusAutofocusWorkspace: React.FC<FocusAutofocusWorkspaceProps> = (
   const quickEditContentDirtyRef = useRef(false);
   const quickEditTitleInputRef = useRef<HTMLInputElement | null>(null);
 
-  // Send-to-top / Send-to-bottom dialog (when multiple pages exist)
+  // Send-to-top / Send-to-bottom dialog (when multiple filtered pages exist)
   const [sendPositionDialog, setSendPositionDialog] = useState<{
     direction: "top" | "bottom";
     entry: Entry;
@@ -466,6 +582,28 @@ export const FocusAutofocusWorkspace: React.FC<FocusAutofocusWorkspaceProps> = (
   const initializedPageRef = useRef(false);
 
   useEffect(() => {
+    if (typeof selectedPage === "number") {
+      lastNumericPageRef.current = selectedPage;
+    }
+  }, [selectedPage]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(STATUS_FILTER_STORAGE_KEY, statusFilter);
+    } catch {
+      // Ignore storage error
+    }
+  }, [statusFilter]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(TYPE_FILTER_STORAGE_KEY, typeFilter);
+    } catch {
+      // Ignore storage error
+    }
+  }, [typeFilter]);
+
+  useEffect(() => {
     try {
       localStorage.setItem(HIDE_CROSSED_STORAGE_KEY, hideCrossed ? "1" : "0");
     } catch {
@@ -473,9 +611,74 @@ export const FocusAutofocusWorkspace: React.FC<FocusAutofocusWorkspaceProps> = (
     }
   }, [hideCrossed]);
 
+  useEffect(() => {
+    try {
+      localStorage.setItem(
+        HIDE_DISMISSED_STORAGE_KEY,
+        hideDismissed ? "1" : "0",
+      );
+    } catch {
+      // Ignore storage error
+    }
+  }, [hideDismissed]);
+
+  useEffect(() => {
+    const onParserChange = (ev: Event) => {
+      const detail = (ev as CustomEvent<{ disabled?: boolean }>).detail;
+      if (typeof detail?.disabled === "boolean") {
+        setDateTimeParserDisabled(detail.disabled);
+      } else {
+        setDateTimeParserDisabled(isAutofocusDateTimeParserDisabled());
+      }
+    };
+    window.addEventListener(DATETIME_PARSER_CHANGE_EVENT, onParserChange);
+    return () =>
+      window.removeEventListener(DATETIME_PARSER_CHANGE_EVENT, onParserChange);
+  }, []);
+
+  // Close popovers on outside click / Escape
+  useEffect(() => {
+    if (!mobileTypeDropdownOpen && !pageActionsOpen) return;
+    const onPointerDown = (ev: PointerEvent) => {
+      const target = ev.target as Node | null;
+      if (
+        mobileTypeDropdownOpen &&
+        mobileTypeDropdownRef.current &&
+        target &&
+        !mobileTypeDropdownRef.current.contains(target)
+      ) {
+        setMobileTypeDropdownOpen(false);
+      }
+      if (
+        pageActionsOpen &&
+        pageActionsRef.current &&
+        target &&
+        !pageActionsRef.current.contains(target)
+      ) {
+        setPageActionsOpen(false);
+      }
+    };
+    const onKeyDown = (ev: KeyboardEvent) => {
+      if (ev.key === "Escape") {
+        setMobileTypeDropdownOpen(false);
+        setPageActionsOpen(false);
+      }
+    };
+    window.addEventListener("pointerdown", onPointerDown);
+    window.addEventListener("keydown", onKeyDown);
+    return () => {
+      window.removeEventListener("pointerdown", onPointerDown);
+      window.removeEventListener("keydown", onKeyDown);
+    };
+  }, [mobileTypeDropdownOpen, pageActionsOpen]);
+
   useBackHandler(Boolean(quickEditSession), BACK_PRIORITY.MODAL, () => {
     quickEditEntryIdRef.current = null;
     setQuickEditSession(null);
+  });
+
+  useBackHandler(Boolean(dismissPageModalOpen), BACK_PRIORITY.MODAL, () => {
+    setDismissPageModalOpen(false);
   });
 
   useBackHandler(Boolean(sendPositionDialog), BACK_PRIORITY.MODAL, () => {
@@ -496,13 +699,42 @@ export const FocusAutofocusWorkspace: React.FC<FocusAutofocusWorkspaceProps> = (
   });
 
   const sortedEntries = useMemo(
-    () => getSortedAutofocusEntries(workspace.entries),
-    [workspace.entries],
+    () => getSortedAutofocusEntries(workspace.entries, bucket),
+    [workspace.entries, bucket],
   );
 
-  const virtualPages = useMemo(
-    () => computeAutofocusVirtualPages(sortedEntries, pageSize),
-    [sortedEntries, pageSize],
+  const statusFilteredEntries = useMemo(() => {
+    if (!isMainBucket) return sortedEntries;
+    return sortedEntries.filter((entry) => {
+      const isDismissed = Boolean(
+        entry.completed && entry.autofocusResolution === "dismissed",
+      );
+      const isCrossed = Boolean(entry.completed && !isDismissed);
+
+      if (statusFilter === "crossed") return isCrossed;
+      if (statusFilter === "dismissed") return isDismissed;
+
+      if (hideCrossed && isCrossed) return false;
+      if (hideDismissed && isDismissed) return false;
+      return true;
+    });
+  }, [sortedEntries, isMainBucket, statusFilter, hideCrossed, hideDismissed]);
+
+  const filteredEntries = useMemo(() => {
+    if (typeFilter === "all") return statusFilteredEntries;
+    return statusFilteredEntries.filter(
+      (entry) => getAutofocusEntryType(entry) === typeFilter,
+    );
+  }, [statusFilteredEntries, typeFilter]);
+
+  const filteredIds = useMemo(
+    () => filteredEntries.map((e) => e.id),
+    [filteredEntries],
+  );
+
+  const filteredVirtualPages = useMemo(
+    () => computeAutofocusVirtualPages(filteredEntries, pageSize),
+    [filteredEntries, pageSize],
   );
 
   // Land on the first page that still has open items on initial mount
@@ -510,30 +742,37 @@ export const FocusAutofocusWorkspace: React.FC<FocusAutofocusWorkspaceProps> = (
     if (initializedPageRef.current) return;
     initializedPageRef.current = true;
     const firstActivePage =
-      virtualPages.find((p) => p.activeCount > 0)?.pageNumber ??
-      virtualPages[virtualPages.length - 1]?.pageNumber ??
+      filteredVirtualPages.find((p) => p.activeCount > 0)?.pageNumber ??
+      filteredVirtualPages[filteredVirtualPages.length - 1]?.pageNumber ??
       1;
     onSelectedPageChange(firstActivePage);
-  }, [virtualPages, onSelectedPageChange]);
+  }, [filteredVirtualPages, onSelectedPageChange]);
 
-  // Clamp selectedPage if page count shrinks
+  // Clamp selectedPage if filtered page count shrinks
   useEffect(() => {
-    if (selectedPage === "all") return;
-    if (selectedPage > virtualPages.length) {
-      onSelectedPageChange(virtualPages.length);
+    if (selectedPage === "all") {
+      if (filteredVirtualPages.length <= 1) {
+        onSelectedPageChange(1);
+      }
+      return;
+    }
+    if (selectedPage > filteredVirtualPages.length) {
+      onSelectedPageChange(Math.max(1, filteredVirtualPages.length));
     } else if (selectedPage < 1) {
       onSelectedPageChange(1);
     }
-  }, [selectedPage, virtualPages.length, onSelectedPageChange]);
+  }, [selectedPage, filteredVirtualPages.length, onSelectedPageChange]);
 
-  // Jump cleanly to page containing a Global Search target
+  // Jump cleanly to page containing a Global Search target (clearing filters first)
   useEffect(() => {
     if (!jumpTargetId) return;
     const idx = sortedEntries.findIndex((e) => e.id === jumpTargetId);
     if (idx >= 0) {
       const targetPage = Math.floor(idx / pageSize) + 1;
+      setStatusFilter("all");
       setTypeFilter("all");
       setHideCrossed(false);
+      setHideDismissed(false);
       onSelectedPageChange(targetPage);
     }
     onJumpTargetHandled?.();
@@ -551,7 +790,7 @@ export const FocusAutofocusWorkspace: React.FC<FocusAutofocusWorkspaceProps> = (
     }
   }, [reenteringId]);
 
-  const activeStats = useMemo(() => {
+  const typeCounts = useMemo(() => {
     const counts: Record<AutofocusEntryType, number> = {
       t: 0,
       m: 0,
@@ -559,56 +798,52 @@ export const FocusAutofocusWorkspace: React.FC<FocusAutofocusWorkspaceProps> = (
       w: 0,
       c: 0,
     };
-    let activeTotal = 0;
-    let crossedTotal = 0;
-    for (const e of sortedEntries) {
-      if (e.completed) {
-        crossedTotal += 1;
-      } else {
-        activeTotal += 1;
-        counts[getAutofocusEntryType(e)] += 1;
-      }
+    for (const e of statusFilteredEntries) {
+      counts[getAutofocusEntryType(e)] += 1;
     }
-    return { counts, activeTotal, crossedTotal, total: sortedEntries.length };
-  }, [sortedEntries]);
+    return { counts, total: statusFilteredEntries.length };
+  }, [statusFilteredEntries]);
+
+  const mainSweepCounts = useMemo(() => {
+    if (!isMainBucket) return { crossed: 0, dismissed: 0 };
+    let crossed = 0;
+    let dismissed = 0;
+    for (const e of sortedEntries) {
+      if (!e.completed) continue;
+      if (e.autofocusResolution === "dismissed") dismissed += 1;
+      else crossed += 1;
+    }
+    return { crossed, dismissed };
+  }, [isMainBucket, sortedEntries]);
 
   const currentPageObj = useMemo(() => {
     if (selectedPage === "all") return null;
     return (
-      virtualPages.find((p) => p.pageNumber === selectedPage) ??
-      virtualPages[0]
+      filteredVirtualPages.find((p) => p.pageNumber === selectedPage) ??
+      filteredVirtualPages[0]
     );
-  }, [selectedPage, virtualPages]);
+  }, [selectedPage, filteredVirtualPages]);
 
   const visibleRows = useMemo(() => {
-    const baseEntries =
-      selectedPage === "all"
-        ? sortedEntries.map((entry, idx) => ({
-            entry,
-            slotIndex: idx + 1,
-            pageNum: Math.floor(idx / pageSize) + 1,
-          }))
-        : (currentPageObj?.items ?? []).map((entry, idx) => ({
-            entry,
-            slotIndex: ((currentPageObj?.pageNumber ?? 1) - 1) * pageSize + idx + 1,
-            pageNum: currentPageObj?.pageNumber ?? 1,
-          }));
+    if (selectedPage === "all") {
+      return filteredEntries.map((entry, idx) => ({
+        entry,
+        slotIndex: idx + 1,
+        pageNum: Math.floor(idx / pageSize) + 1,
+      }));
+    }
+    const pageNum = currentPageObj?.pageNumber ?? 1;
+    return (currentPageObj?.items ?? []).map((entry, idx) => ({
+      entry,
+      slotIndex: (pageNum - 1) * pageSize + idx + 1,
+      pageNum,
+    }));
+  }, [selectedPage, filteredEntries, currentPageObj, pageSize]);
 
-    return baseEntries.filter(({ entry }) => {
-      if (hideCrossed && entry.completed) return false;
-      if (typeFilter !== "all" && getAutofocusEntryType(entry) !== typeFilter) {
-        return false;
-      }
-      return true;
-    });
-  }, [
-    selectedPage,
-    sortedEntries,
-    currentPageObj,
-    pageSize,
-    hideCrossed,
-    typeFilter,
-  ]);
+  const visibleOpenItemsOnPage = useMemo(
+    () => visibleRows.map((r) => r.entry).filter((e) => !e.completed),
+    [visibleRows],
+  );
 
   const handleRowLongPress = (
     entry: Entry,
@@ -649,17 +884,34 @@ export const FocusAutofocusWorkspace: React.FC<FocusAutofocusWorkspaceProps> = (
     requestAnimationFrame(() => quickEditTitleInputRef.current?.focus());
   };
 
+  const commitQuickEditDraft = (): Entry | null => {
+    if (!quickEditSession) return null;
+    const existing = workspace.entries.find(
+      (e) => e.id === quickEditSession.entryId,
+    );
+    const trimmedTitle = quickEditSession.title.trim();
+    const nextHtml = textToAutofocusHtml(quickEditSession.contentText);
+    if (trimmedTitle) {
+      updateEntry(quickEditSession.entryId, {
+        title: trimmedTitle,
+        autofocusType: quickEditSession.autofocusType,
+        content: nextHtml,
+      });
+    }
+    if (!existing) return null;
+    return {
+      ...existing,
+      title: trimmedTitle || existing.title,
+      autofocusType: quickEditSession.autofocusType,
+      content: nextHtml,
+    };
+  };
+
   const handleSaveQuickEdit = (e: React.FormEvent) => {
     e.preventDefault();
     if (!quickEditSession) return;
-    const trimmedTitle = quickEditSession.title.trim();
-    if (!trimmedTitle) return;
-    const nextHtml = textToAutofocusHtml(quickEditSession.contentText);
-    updateEntry(quickEditSession.entryId, {
-      title: trimmedTitle,
-      autofocusType: quickEditSession.autofocusType,
-      content: nextHtml,
-    });
+    if (!quickEditSession.title.trim()) return;
+    commitQuickEditDraft();
     quickEditEntryIdRef.current = null;
     setQuickEditSession(null);
   };
@@ -668,13 +920,17 @@ export const FocusAutofocusWorkspace: React.FC<FocusAutofocusWorkspaceProps> = (
     entry: Entry,
     direction: "top" | "bottom",
   ) => {
-    if (virtualPages.length <= 1) {
-      moveAutofocusItemToTarget(entry.id, {
-        kind: direction === "top" ? "list-top" : "list-bottom",
-      });
+    if (filteredVirtualPages.length <= 1) {
+      moveAutofocusItemToTarget(
+        entry.id,
+        {
+          kind: direction === "top" ? "list-top" : "list-bottom",
+        },
+        filteredIds,
+      );
       return;
     }
-    const idx = sortedEntries.findIndex((e) => e.id === entry.id);
+    const idx = filteredEntries.findIndex((e) => e.id === entry.id);
     const currentPageNumber = idx >= 0 ? Math.floor(idx / pageSize) + 1 : 1;
     setSendPositionDialog({ direction, entry, currentPageNumber });
   };
@@ -691,40 +947,6 @@ export const FocusAutofocusWorkspace: React.FC<FocusAutofocusWorkspaceProps> = (
     } else {
       onNavigateView?.("lists");
     }
-  };
-
-  const handleScheduleDate = (entry: Entry, dateKey: string | null) => {
-    if (!dateKey) {
-      updateEntry(entry.id, { scheduledAt: null, endAt: null });
-      pushToast("Schedule cleared", "neutral");
-      return;
-    }
-    let nextScheduledAt: string;
-    let nextEndAt: string | null | undefined;
-    if (entry.scheduledAt) {
-      const oldDate = new Date(entry.scheduledAt);
-      nextScheduledAt = Number.isNaN(oldDate.getTime())
-        ? buildDateAtTime(dateKey, 9, 0)
-        : buildDateAtTime(dateKey, oldDate.getHours(), oldDate.getMinutes());
-      if (entry.endAt) {
-        const duration =
-          new Date(entry.endAt).getTime() - oldDate.getTime();
-        if (duration > 0) {
-          nextEndAt = new Date(
-            new Date(nextScheduledAt).getTime() + duration,
-          ).toISOString();
-        }
-      }
-    } else {
-      nextScheduledAt = buildDateAtTime(dateKey, 9, 0);
-    }
-    updateEntry(entry.id, {
-      scheduledAt: nextScheduledAt,
-      ...(nextEndAt !== undefined ? { endAt: nextEndAt } : {}),
-    });
-    const label =
-      dateKey === getTodayKey() ? "Today" : formatCompactDayHeading(dateKey);
-    pushToast(`Scheduled for ${label}`, "success");
   };
 
   const handlePromoteAndPrompt = (
@@ -749,7 +971,7 @@ export const FocusAutofocusWorkspace: React.FC<FocusAutofocusWorkspaceProps> = (
     | { kind: "row"; entryId: string; position: "before" | "after" }
     | { kind: "page"; pageNumber: number }
     | null => {
-    if (virtualPages.length > 1) {
+    if (filteredVirtualPages.length > 1) {
       for (const [pageNum, btn] of pageDropRefs.current.entries()) {
         const rect = btn.getBoundingClientRect();
         if (
@@ -827,10 +1049,9 @@ export const FocusAutofocusWorkspace: React.FC<FocusAutofocusWorkspaceProps> = (
     setReenteringId(null);
     setReentryNote("");
     if (res && selectedPage !== "all") {
-      // If re-entered item overflowed to a newer page while user was already on last page, keep viewing nicely
-      const totalAfter = sortedEntries.length + 1;
+      const totalAfter = filteredEntries.length + 1;
       const lastPage = Math.max(1, Math.ceil(totalAfter / pageSize));
-      if (selectedPage === virtualPages.length && lastPage > selectedPage) {
+      if (selectedPage === filteredVirtualPages.length && lastPage > selectedPage) {
         onSelectedPageChange(lastPage);
       }
     }
@@ -857,331 +1078,632 @@ export const FocusAutofocusWorkspace: React.FC<FocusAutofocusWorkspaceProps> = (
   };
 
   const renderResolutionLabel = (entry: Entry): string | null => {
-    if (!entry.completed) {
-      if (entry.scheduledAt) {
-        const dayKey = toLocalDateKey(entry.scheduledAt);
-        const dayLabel =
-          dayKey === getTodayKey() ? "Today" : formatCompactDayHeading(dayKey);
-        return `Scheduled · ${dayLabel} ${formatTime(entry.scheduledAt, timeFormat)}`;
-      }
-      return null;
-    }
-    const res = entry.autofocusResolution;
-    if (res === "reentered") {
-      return entry.completedAt
-        ? `Re-entered · ${formatTime(entry.completedAt, timeFormat)}`
-        : "Re-entered";
-    }
-    if (res === "promoted" && entry.autofocusPromotedTarget) {
+    if (!entry.completed) return null;
+    if (
+      entry.autofocusResolution === "promoted" &&
+      entry.autofocusPromotedTarget
+    ) {
       return `Sent to ${entry.autofocusPromotedTarget.title}`;
     }
-    if (res === "dismissed") {
-      return entry.completedAt
-        ? `Dismissed · ${formatTime(entry.completedAt, timeFormat)}`
-        : "Dismissed";
-    }
-    return entry.completedAt
-      ? `Done · ${formatTime(entry.completedAt, timeFormat)}`
-      : "Done";
+    return null;
   };
 
-  const openCountOnCurrentPage = currentPageObj?.activeCount ?? 0;
+  const formatQuickEditStatus = (
+    entry: Entry,
+  ): {
+    label: string;
+    timestamp: string | null;
+    tone: "crossed" | "dismissed" | "promoted";
+  } | null => {
+    if (!entry.completed) return null;
+    const ts = entry.completedAt
+      ? `${formatCompactDayHeading(toLocalDateKey(entry.completedAt))} · ${formatTime(entry.completedAt, timeFormat)}`
+      : null;
+    if (entry.autofocusResolution === "dismissed") {
+      return { label: "Dismissed", timestamp: ts, tone: "dismissed" };
+    }
+    if (entry.autofocusResolution === "reentered") {
+      return { label: "Re-entered", timestamp: ts, tone: "crossed" };
+    }
+    if (entry.autofocusResolution === "promoted") {
+      return {
+        label: entry.autofocusPromotedTarget
+          ? `Promoted to ${entry.autofocusPromotedTarget.title}`
+          : "Promoted",
+        timestamp: ts,
+        tone: "promoted",
+      };
+    }
+    return { label: "Crossed Out", timestamp: ts, tone: "crossed" };
+  };
+
+  const formatScheduledBadgeLabel = (scheduledAt: string): string => {
+    const dayKey = toLocalDateKey(scheduledAt);
+    const dayLabel =
+      dayKey === getTodayKey() ? "Today" : formatCompactDayHeading(dayKey);
+    return `${dayLabel} · ${formatTime(scheduledAt, timeFormat)}`;
+  };
+
+  const totalPages = filteredVirtualPages.length;
+  const activeTypeMeta =
+    typeFilter === "all" ? null : AUTOFOCUS_TYPE_META[typeFilter];
 
   return (
     <div className="space-y-4">
-      {/* Toolbar: Type Filters + Hide Crossed-Out + Page Size Info */}
+      {/* Toolbar: Status Segmented Group | Vertical Divider | Desktop Type Pills / Mobile Custom Dropdown */}
       <div className="flex flex-col gap-2.5">
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          {/* Type filter strip */}
-          <div
-            className="flex items-center gap-1 overflow-x-auto no-scrollbar py-0.5"
-            role="tablist"
-            aria-label="Filter Autofocus entry types"
-          >
-            <button
-              type="button"
-              role="tab"
-              aria-selected={typeFilter === "all"}
-              onClick={() => setTypeFilter("all")}
-              className="h-8 px-2.5 rounded-lg border text-xs font-medium whitespace-nowrap shrink-0 transition-colors cursor-pointer"
-              style={{
-                backgroundColor:
-                  typeFilter === "all"
-                    ? "var(--accent-soft)"
-                    : "var(--bg-surface)",
-                borderColor:
-                  typeFilter === "all"
-                    ? "var(--accent)"
-                    : "var(--border-subtle)",
-                color:
-                  typeFilter === "all"
-                    ? "var(--accent)"
-                    : "var(--text-secondary)",
-              }}
-            >
-              All · {activeStats.activeTotal}
-            </button>
-
-            {AUTOFOCUS_TYPE_ORDER.map((code) => {
-              const meta = AUTOFOCUS_TYPE_META[code];
-              const selected = typeFilter === code;
-              const openCnt = activeStats.counts[code];
-              return (
-                <button
-                  key={code}
-                  type="button"
-                  role="tab"
-                  aria-selected={selected}
-                  onClick={() => setTypeFilter(code)}
-                  className="h-8 px-2.5 rounded-lg border text-xs font-medium inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 transition-colors cursor-pointer"
-                  style={{
-                    backgroundColor: selected
-                      ? "var(--bg-elevated)"
-                      : "var(--bg-surface)",
-                    borderColor: selected
-                      ? meta.accentCss
-                      : "var(--border-subtle)",
-                    color: selected
-                      ? "var(--text-primary)"
-                      : "var(--text-secondary)",
-                  }}
-                >
-                  <span
-                    className="font-mono font-bold text-[11px]"
-                    style={{ color: meta.accentCss }}
-                  >
-                    [{code}]
-                  </span>
-                  <span>{meta.label}</span>
-                  {openCnt > 0 && (
-                    <span
-                      className="font-mono tabular-nums text-[11px]"
-                      style={{ color: "var(--text-muted)" }}
-                    >
-                      {openCnt}
-                    </span>
-                  )}
-                </button>
-              );
-            })}
-          </div>
-
-          {/* Hide crossed out toggle */}
-          <div className="flex items-center gap-2 shrink-0">
-            <button
-              type="button"
-              onClick={() => setHideCrossed((v) => !v)}
-              className="h-8 px-2.5 rounded-lg border text-xs font-medium inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 transition-colors cursor-pointer hover:bg-[var(--bg-surface-subtle)]"
-              style={{
-                backgroundColor: hideCrossed
-                  ? "var(--accent-soft)"
-                  : "var(--bg-surface)",
-                borderColor: hideCrossed
-                  ? "var(--accent)"
-                  : "var(--border-subtle)",
-                color: hideCrossed ? "var(--accent)" : "var(--text-secondary)",
-              }}
-            >
-              {hideCrossed ? (
-                <EyeOff className="w-3.5 h-3.5 shrink-0" />
-              ) : (
-                <Eye className="w-3.5 h-3.5 shrink-0" />
-              )}
-              <span>{hideCrossed ? "Showing open only" : "Hide crossed out"}</span>
-            </button>
-          </div>
-        </div>
-
-        {/* Virtual Page Navigation Bar */}
-        <div
-          className="flex flex-wrap items-center justify-between gap-2 pb-1 border-b"
-          style={{ borderColor: "var(--border-subtle)" }}
-        >
-          <div className="flex items-center gap-1 overflow-x-auto no-scrollbar py-0.5">
-            <button
-              type="button"
-              disabled={selectedPage === "all" || selectedPage <= 1}
-              onClick={() => {
-                if (typeof selectedPage === "number" && selectedPage > 1) {
-                  onSelectedPageChange(selectedPage - 1);
-                }
-              }}
-              className="h-8 w-8 rounded-lg border inline-flex items-center justify-center shrink-0 disabled:opacity-35 cursor-pointer hover:bg-[var(--bg-surface-subtle)]"
-              style={{
-                backgroundColor: "var(--bg-surface)",
-                borderColor: "var(--border-subtle)",
-                color: "var(--text-secondary)",
-              }}
-              aria-label="Previous virtual page"
-            >
-              <ChevronLeft className="w-3.5 h-3.5" />
-            </button>
-
-            {virtualPages.map((pg) => {
-              const selected = selectedPage === pg.pageNumber;
-              return (
-                <button
-                  key={pg.pageNumber}
-                  type="button"
-                  onClick={() => {
-                    setConfirmDismissPage(null);
-                    onSelectedPageChange(pg.pageNumber);
-                  }}
-                  className="h-8 px-2.5 rounded-lg border text-xs font-medium inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 transition-colors cursor-pointer"
-                  style={{
-                    backgroundColor: selected
-                      ? "var(--bg-elevated)"
-                      : "var(--bg-surface)",
-                    borderColor: selected
-                      ? "var(--accent)"
-                      : "var(--border-subtle)",
-                    color: selected
-                      ? "var(--text-primary)"
-                      : "var(--text-secondary)",
-                  }}
-                >
-                  <span className={selected ? "font-semibold" : ""}>
-                    Page {pg.pageNumber}
-                  </span>
-                  <span
-                    className="font-mono tabular-nums text-[11px]"
-                    style={{
-                      color:
-                        pg.activeCount > 0
-                          ? selected
-                            ? "var(--accent)"
-                            : "var(--text-muted)"
-                          : "var(--success)",
-                    }}
-                  >
-                    {pg.activeCount}/{pg.totalCount}
-                  </span>
-                </button>
-              );
-            })}
-
-            {virtualPages.length > 1 && (
-              <button
-                type="button"
-                onClick={() => {
-                  setConfirmDismissPage(null);
-                  onSelectedPageChange("all");
-                }}
-                className="h-8 px-2.5 rounded-lg border text-xs font-medium whitespace-nowrap shrink-0 transition-colors cursor-pointer"
-                style={{
-                  backgroundColor:
-                    selectedPage === "all"
-                      ? "var(--bg-elevated)"
-                      : "var(--bg-surface)",
-                  borderColor:
-                    selectedPage === "all"
-                      ? "var(--accent)"
-                      : "var(--border-subtle)",
-                  color:
-                    selectedPage === "all"
-                      ? "var(--text-primary)"
-                      : "var(--text-secondary)",
-                }}
-              >
-                All Pages
-              </button>
-            )}
-
-            <button
-              type="button"
-              disabled={
-                selectedPage === "all" || selectedPage >= virtualPages.length
-              }
-              onClick={() => {
-                if (
-                  typeof selectedPage === "number" &&
-                  selectedPage < virtualPages.length
-                ) {
-                  onSelectedPageChange(selectedPage + 1);
-                }
-              }}
-              className="h-8 w-8 rounded-lg border inline-flex items-center justify-center shrink-0 disabled:opacity-35 cursor-pointer hover:bg-[var(--bg-surface-subtle)]"
-              style={{
-                backgroundColor: "var(--bg-surface)",
-                borderColor: "var(--border-subtle)",
-                color: "var(--text-secondary)",
-              }}
-              aria-label="Next virtual page"
-            >
-              <ChevronRight className="w-3.5 h-3.5" />
-            </button>
-          </div>
-
-          {/* Stale page dismiss helper + page capacity indicator */}
-          <div className="flex items-center gap-2 shrink-0 text-xs">
-            {currentPageObj && openCountOnCurrentPage > 0 && (
+        <div className="flex items-center justify-between gap-2">
+          <div className="flex items-center gap-2 min-w-0 flex-1">
+            {isMainBucket && (
               <>
-                {confirmDismissPage === currentPageObj.pageNumber ? (
-                  <div className="inline-flex items-center gap-1.5">
-                    <span
-                      className="text-[11px]"
-                      style={{ color: "var(--text-muted)" }}
-                    >
-                      Dismiss {openCountOnCurrentPage} open?
-                    </span>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        dismissAutofocusPage(
-                          currentPageObj.items
-                            .filter((i) => !i.completed)
-                            .map((i) => i.id),
-                        );
-                        setConfirmDismissPage(null);
-                      }}
-                      className="h-7 px-2 rounded-md text-[11px] font-semibold cursor-pointer"
-                      style={{
-                        backgroundColor: "var(--warning)",
-                        color: "#fff",
-                      }}
-                    >
-                      Confirm
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setConfirmDismissPage(null)}
-                      className="h-7 px-2 rounded-md border text-[11px] cursor-pointer"
-                      style={{
-                        borderColor: "var(--border-subtle)",
-                        color: "var(--text-secondary)",
-                      }}
-                    >
-                      Cancel
-                    </button>
-                  </div>
-                ) : (
-                  <button
-                    type="button"
-                    onClick={() =>
-                      setConfirmDismissPage(currentPageObj.pageNumber)
-                    }
-                    className="h-7 px-2 rounded-md text-[11px] font-medium transition-colors hover:bg-[var(--bg-surface-subtle)] cursor-pointer whitespace-nowrap"
-                    style={{ color: "var(--text-muted)" }}
-                    title="Cross out remaining unacted items on this page without adding them to Timeline"
-                  >
-                    Dismiss open ({openCountOnCurrentPage})
-                  </button>
-                )}
+                {/* All | Crossed | Dismissed Segmented Control */}
+                <div
+                  className="inline-flex items-center p-0.5 rounded-xl border shrink-0"
+                  style={{
+                    backgroundColor: "var(--bg-surface-subtle)",
+                    borderColor: "var(--border-subtle)",
+                  }}
+                  role="tablist"
+                  aria-label="Filter Autofocus item status"
+                >
+                  {(
+                    [
+                      { id: "all", label: "All" },
+                      { id: "crossed", label: "Crossed" },
+                      { id: "dismissed", label: "Dismissed" },
+                    ] as const
+                  ).map((item) => {
+                    const active = statusFilter === item.id;
+                    return (
+                      <button
+                        key={item.id}
+                        type="button"
+                        role="tab"
+                        aria-selected={active}
+                        onClick={() => setStatusFilter(item.id)}
+                        className="h-7 px-2.5 rounded-lg text-xs font-medium whitespace-nowrap shrink-0 transition-colors cursor-pointer"
+                        style={{
+                          backgroundColor: active
+                            ? "var(--bg-surface)"
+                            : "transparent",
+                          color: active
+                            ? "var(--text-primary)"
+                            : "var(--text-muted)",
+                          fontWeight: active ? 600 : 500,
+                          boxShadow: active
+                            ? "0 1px 2px rgba(0,0,0,0.06)"
+                            : "none",
+                        }}
+                      >
+                        {item.label}
+                      </button>
+                    );
+                  })}
+                </div>
+
+                {/* Vertical Divider */}
+                <div
+                  className="w-px h-5 shrink-0"
+                  style={{ backgroundColor: "var(--border-subtle)" }}
+                  aria-hidden="true"
+                />
               </>
             )}
 
-            <span
-              className="font-mono tabular-nums text-[11px]"
-              style={{ color: "var(--text-muted)" }}
+            {/* Desktop Horizontal Type Pills */}
+            <div
+              className="hidden sm:flex items-center gap-1 overflow-x-auto no-scrollbar py-0.5 min-w-0"
+              role="tablist"
+              aria-label="Filter Autofocus entry types"
             >
-              {pageSize}/pg
-            </span>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={typeFilter === "all"}
+                onClick={() => setTypeFilter("all")}
+                className="h-8 px-2.5 rounded-lg border text-xs font-medium whitespace-nowrap shrink-0 transition-colors cursor-pointer"
+                style={{
+                  backgroundColor:
+                    typeFilter === "all"
+                      ? "var(--accent-soft)"
+                      : "var(--bg-surface)",
+                  borderColor:
+                    typeFilter === "all"
+                      ? "var(--accent)"
+                      : "var(--border-subtle)",
+                  color:
+                    typeFilter === "all"
+                      ? "var(--accent)"
+                      : "var(--text-secondary)",
+                }}
+              >
+                All · {typeCounts.total}
+              </button>
+
+              {AUTOFOCUS_TYPE_ORDER.map((code) => {
+                const meta = AUTOFOCUS_TYPE_META[code];
+                const selected = typeFilter === code;
+                const cnt = typeCounts.counts[code];
+                return (
+                  <button
+                    key={code}
+                    type="button"
+                    role="tab"
+                    aria-selected={selected}
+                    onClick={() => setTypeFilter(code)}
+                    className="h-8 px-2.5 rounded-lg border text-xs font-medium inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 transition-colors cursor-pointer"
+                    style={{
+                      backgroundColor: selected
+                        ? "var(--bg-elevated)"
+                        : "var(--bg-surface)",
+                      borderColor: selected
+                        ? meta.accentCss
+                        : "var(--border-subtle)",
+                      color: selected
+                        ? "var(--text-primary)"
+                        : "var(--text-secondary)",
+                    }}
+                  >
+                    <span
+                      className="font-mono font-bold text-[11px]"
+                      style={{ color: meta.accentCss }}
+                    >
+                      [{code}]
+                    </span>
+                    <span>{meta.label}</span>
+                    {cnt > 0 && (
+                      <span
+                        className="font-mono tabular-nums text-[11px]"
+                        style={{ color: "var(--text-muted)" }}
+                      >
+                        {cnt}
+                      </span>
+                    )}
+                  </button>
+                );
+              })}
+            </div>
+
+            {/* Mobile Custom Compact Type Dropdown on the same toolbar row */}
+            <div ref={mobileTypeDropdownRef} className="relative sm:hidden shrink-0">
+              <button
+                type="button"
+                aria-haspopup="listbox"
+                aria-expanded={mobileTypeDropdownOpen}
+                onClick={() => setMobileTypeDropdownOpen((o) => !o)}
+                className="h-8 px-2.5 rounded-xl border text-xs font-medium inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer"
+                style={{
+                  backgroundColor:
+                    typeFilter !== "all"
+                      ? "var(--bg-elevated)"
+                      : "var(--bg-surface)",
+                  borderColor:
+                    activeTypeMeta?.accentCss ?? "var(--border-subtle)",
+                  color: "var(--text-primary)",
+                }}
+              >
+                {activeTypeMeta ? (
+                  <>
+                    <span
+                      className="font-mono font-bold text-[11px]"
+                      style={{ color: activeTypeMeta.accentCss }}
+                    >
+                      [{typeFilter}]
+                    </span>
+                    <span>{activeTypeMeta.label}</span>
+                  </>
+                ) : (
+                  <span>All Types</span>
+                )}
+                <ChevronDown
+                  className={`w-3.5 h-3.5 transition-transform duration-150 ${
+                    mobileTypeDropdownOpen ? "rotate-180" : ""
+                  }`}
+                  style={{ color: "var(--text-muted)" }}
+                />
+              </button>
+
+              {mobileTypeDropdownOpen && (
+                <div
+                  role="listbox"
+                  aria-label="Filter Autofocus entry type"
+                  className={`absolute ${
+                    isMainBucket ? "right-0" : "left-0"
+                  } top-full mt-1.5 w-48 rounded-xl border p-1 z-40 space-y-0.5 animate-in fade-in zoom-in-95 duration-150`}
+                  style={{
+                    backgroundColor: "var(--bg-elevated)",
+                    borderColor: "var(--border-strong)",
+                    boxShadow: "var(--shadow-popover)",
+                  }}
+                >
+                  <button
+                    type="button"
+                    role="option"
+                    aria-selected={typeFilter === "all"}
+                    onClick={() => {
+                      setTypeFilter("all");
+                      setMobileTypeDropdownOpen(false);
+                    }}
+                    className="w-full h-9 px-2.5 rounded-lg flex items-center justify-between gap-2 text-xs font-medium cursor-pointer hover:bg-[var(--bg-surface-subtle)]"
+                    style={{
+                      backgroundColor:
+                        typeFilter === "all"
+                          ? "var(--accent-soft)"
+                          : "transparent",
+                      color:
+                        typeFilter === "all"
+                          ? "var(--accent)"
+                          : "var(--text-primary)",
+                    }}
+                  >
+                    <span>All Types</span>
+                    <span className="font-mono tabular-nums text-[11px] opacity-75">
+                      {typeCounts.total}
+                    </span>
+                  </button>
+
+                  {AUTOFOCUS_TYPE_ORDER.map((code) => {
+                    const meta = AUTOFOCUS_TYPE_META[code];
+                    const selected = typeFilter === code;
+                    return (
+                      <button
+                        key={code}
+                        type="button"
+                        role="option"
+                        aria-selected={selected}
+                        onClick={() => {
+                          setTypeFilter(code);
+                          setMobileTypeDropdownOpen(false);
+                        }}
+                        className="w-full h-9 px-2.5 rounded-lg flex items-center justify-between gap-2 text-xs font-medium cursor-pointer hover:bg-[var(--bg-surface-subtle)]"
+                        style={{
+                          backgroundColor: selected
+                            ? "var(--bg-surface-subtle)"
+                            : "transparent",
+                          color: "var(--text-primary)",
+                        }}
+                      >
+                        <span className="inline-flex items-center gap-1.5 min-w-0">
+                          <span
+                            className="font-mono font-bold text-[11px]"
+                            style={{ color: meta.accentCss }}
+                          >
+                            [{code}]
+                          </span>
+                          <span className="truncate">{meta.label}</span>
+                        </span>
+                        <span
+                          className="font-mono tabular-nums text-[11px]"
+                          style={{ color: "var(--text-muted)" }}
+                        >
+                          {typeCounts.counts[code]}
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
           </div>
         </div>
+
+        {/* List Header Bar: Cohesive < Page 1/X > Pill (only when >1 page) + Dismiss Page + Page Actions */}
+        {(totalPages > 1 || isMainBucket) && (
+          <div
+            className="flex flex-wrap items-center justify-between gap-2 pb-1.5 border-b"
+            style={{ borderColor: "var(--border-subtle)" }}
+          >
+            {totalPages > 1 ? (
+              <div
+                className="inline-flex items-stretch rounded-full border divide-x overflow-hidden shrink-0"
+                style={{
+                  backgroundColor: "var(--bg-surface)",
+                  borderColor: "var(--border-subtle)",
+                }}
+              >
+                <button
+                  type="button"
+                  disabled={selectedPage === "all" || selectedPage <= 1}
+                  onClick={() => {
+                    if (typeof selectedPage === "number" && selectedPage > 1) {
+                      onSelectedPageChange(selectedPage - 1);
+                    }
+                  }}
+                  className="min-w-[44px] sm:min-w-[34px] min-h-[40px] sm:min-h-[32px] inline-flex items-center justify-center disabled:opacity-35 cursor-pointer hover:bg-[var(--bg-surface-subtle)] transition-colors"
+                  style={{
+                    color: "var(--text-secondary)",
+                    borderColor: "var(--border-subtle)",
+                  }}
+                  aria-label="Previous page"
+                >
+                  <ChevronLeft className="w-4 h-4 sm:w-3.5 sm:h-3.5" />
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (selectedPage === "all") {
+                      const fallback = Math.min(
+                        Math.max(1, lastNumericPageRef.current),
+                        totalPages,
+                      );
+                      onSelectedPageChange(fallback);
+                    } else {
+                      onSelectedPageChange("all");
+                    }
+                  }}
+                  title={
+                    selectedPage === "all"
+                      ? "Return to paginated view"
+                      : "Tap to view All Pages"
+                  }
+                  className="px-3.5 sm:px-3 min-h-[40px] sm:min-h-[32px] inline-flex items-center justify-center font-mono tabular-nums text-xs font-semibold whitespace-nowrap cursor-pointer transition-colors hover:bg-[var(--bg-surface-subtle)]"
+                  style={{
+                    backgroundColor:
+                      selectedPage === "all"
+                        ? "var(--accent-soft)"
+                        : "transparent",
+                    color:
+                      selectedPage === "all"
+                        ? "var(--accent)"
+                        : "var(--text-primary)",
+                    borderColor: "var(--border-subtle)",
+                  }}
+                >
+                  {selectedPage === "all"
+                    ? `All Pages (${totalPages})`
+                    : `Page ${selectedPage}/${totalPages}`}
+                </button>
+
+                <button
+                  type="button"
+                  disabled={
+                    selectedPage === "all" || selectedPage >= totalPages
+                  }
+                  onClick={() => {
+                    if (
+                      typeof selectedPage === "number" &&
+                      selectedPage < totalPages
+                    ) {
+                      onSelectedPageChange(selectedPage + 1);
+                    }
+                  }}
+                  className="min-w-[44px] sm:min-w-[34px] min-h-[40px] sm:min-h-[32px] inline-flex items-center justify-center disabled:opacity-35 cursor-pointer hover:bg-[var(--bg-surface-subtle)] transition-colors"
+                  style={{
+                    color: "var(--text-secondary)",
+                    borderColor: "var(--border-subtle)",
+                  }}
+                  aria-label="Next page"
+                >
+                  <ChevronRight className="w-4 h-4 sm:w-3.5 sm:h-3.5" />
+                </button>
+              </div>
+            ) : (
+              <div />
+            )}
+
+            {isMainBucket && (
+              <div className="flex items-center gap-2 shrink-0 ml-auto">
+                <button
+                  type="button"
+                  disabled={visibleOpenItemsOnPage.length === 0}
+                  onClick={() => setDismissPageModalOpen(true)}
+                  className="h-8 px-2.5 rounded-lg border text-xs font-medium inline-flex items-center gap-1.5 whitespace-nowrap transition-colors hover:bg-[var(--bg-surface-subtle)] cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
+                  style={{
+                    backgroundColor: "var(--bg-surface)",
+                    borderColor: "var(--border-subtle)",
+                    color: "var(--text-secondary)",
+                  }}
+                  title="Dismiss visible open items on this page without adding them to Timeline"
+                >
+                  <CircleSlash className="w-3.5 h-3.5 shrink-0" />
+                  <span>Dismiss Page</span>
+                </button>
+
+                <div ref={pageActionsRef} className="relative">
+                  <button
+                    type="button"
+                    aria-haspopup="menu"
+                    aria-expanded={pageActionsOpen}
+                    onClick={() => setPageActionsOpen((o) => !o)}
+                    className="h-8 px-2.5 rounded-lg border text-xs font-medium inline-flex items-center gap-1.5 whitespace-nowrap transition-colors hover:bg-[var(--bg-surface-subtle)] cursor-pointer"
+                    style={{
+                      backgroundColor: pageActionsOpen
+                        ? "var(--bg-elevated)"
+                        : "var(--bg-surface)",
+                      borderColor: pageActionsOpen
+                        ? "var(--accent)"
+                        : "var(--border-subtle)",
+                      color: "var(--text-primary)",
+                    }}
+                  >
+                    <SlidersHorizontal
+                      className="w-3.5 h-3.5 shrink-0"
+                      style={{ color: "var(--accent)" }}
+                    />
+                    <span>Page Actions</span>
+                    <ChevronDown
+                      className={`w-3.5 h-3.5 transition-transform duration-150 ${
+                        pageActionsOpen ? "rotate-180" : ""
+                      }`}
+                      style={{ color: "var(--text-muted)" }}
+                    />
+                  </button>
+
+                  {pageActionsOpen && (
+                    <div
+                      role="menu"
+                      aria-label="Page Actions"
+                      className="absolute right-0 top-full mt-1.5 w-64 rounded-xl border p-1.5 z-40 space-y-1 animate-in fade-in zoom-in-95 duration-150"
+                      style={{
+                        backgroundColor: "var(--bg-elevated)",
+                        borderColor: "var(--border-strong)",
+                        boxShadow: "var(--shadow-popover)",
+                      }}
+                    >
+                      <div
+                        className="px-2.5 pt-1 pb-0.5 text-[10px] font-mono uppercase tracking-wider"
+                        style={{ color: "var(--text-muted)" }}
+                      >
+                        Visibility &amp; Capture
+                      </div>
+
+                      {statusFilter !== "crossed" && (
+                        <button
+                          type="button"
+                          role="menuitemcheckbox"
+                          aria-checked={hideCrossed}
+                          onClick={() => setHideCrossed((v) => !v)}
+                          className="w-full h-9 px-2.5 rounded-lg flex items-center justify-between gap-2 text-xs font-medium cursor-pointer hover:bg-[var(--bg-surface-subtle)]"
+                          style={{ color: "var(--text-primary)" }}
+                        >
+                          <span>Hide Crossed Out</span>
+                          <span
+                            className="w-4 h-4 rounded border inline-flex items-center justify-center shrink-0"
+                            style={{
+                              backgroundColor: hideCrossed
+                                ? "var(--accent)"
+                                : "transparent",
+                              borderColor: hideCrossed
+                                ? "var(--accent)"
+                                : "var(--border-strong)",
+                              color: "var(--accent-fg)",
+                            }}
+                          >
+                            {hideCrossed && <Check className="w-3 h-3" />}
+                          </span>
+                        </button>
+                      )}
+
+                      {statusFilter !== "dismissed" && (
+                        <button
+                          type="button"
+                          role="menuitemcheckbox"
+                          aria-checked={hideDismissed}
+                          onClick={() => setHideDismissed((v) => !v)}
+                          className="w-full h-9 px-2.5 rounded-lg flex items-center justify-between gap-2 text-xs font-medium cursor-pointer hover:bg-[var(--bg-surface-subtle)]"
+                          style={{ color: "var(--text-primary)" }}
+                        >
+                          <span>Hide Dismissed</span>
+                          <span
+                            className="w-4 h-4 rounded border inline-flex items-center justify-center shrink-0"
+                            style={{
+                              backgroundColor: hideDismissed
+                                ? "var(--accent)"
+                                : "transparent",
+                              borderColor: hideDismissed
+                                ? "var(--accent)"
+                                : "var(--border-strong)",
+                              color: "var(--accent-fg)",
+                            }}
+                          >
+                            {hideDismissed && <Check className="w-3 h-3" />}
+                          </span>
+                        </button>
+                      )}
+
+                      <button
+                        type="button"
+                        role="menuitemcheckbox"
+                        aria-checked={!dateTimeParserDisabled}
+                        onClick={() =>
+                          setAutofocusDateTimeParserDisabled(
+                            !dateTimeParserDisabled,
+                          )
+                        }
+                        className="w-full h-9 px-2.5 rounded-lg flex items-center justify-between gap-2 text-xs font-medium cursor-pointer hover:bg-[var(--bg-surface-subtle)]"
+                        style={{ color: "var(--text-primary)" }}
+                      >
+                        <span>Time/Date Parser</span>
+                        <span
+                          className="px-1.5 py-0.5 rounded font-mono text-[10px] font-semibold"
+                          style={{
+                            backgroundColor: !dateTimeParserDisabled
+                              ? "var(--accent-soft)"
+                              : "var(--bg-surface-subtle)",
+                            color: !dateTimeParserDisabled
+                              ? "var(--accent)"
+                              : "var(--text-muted)",
+                          }}
+                        >
+                          {!dateTimeParserDisabled ? "ON" : "OFF"}
+                        </span>
+                      </button>
+
+                      <div
+                        className="my-1 border-t"
+                        style={{ borderColor: "var(--border-subtle)" }}
+                      />
+
+                      <div
+                        className="px-2.5 pt-0.5 pb-0.5 text-[10px] font-mono uppercase tracking-wider"
+                        style={{ color: "var(--text-muted)" }}
+                      >
+                        Archive to Dedicated Tabs
+                      </div>
+
+                      <button
+                        type="button"
+                        role="menuitem"
+                        disabled={mainSweepCounts.crossed === 0}
+                        onClick={() => {
+                          moveAutofocusToBucket("crossed");
+                          setPageActionsOpen(false);
+                        }}
+                        className="w-full h-9 px-2.5 rounded-lg flex items-center justify-between gap-2 text-xs font-medium cursor-pointer hover:bg-[var(--bg-surface-subtle)] disabled:opacity-40 disabled:cursor-not-allowed"
+                        style={{ color: "var(--text-primary)" }}
+                      >
+                        <span className="inline-flex items-center gap-1.5">
+                          <CheckCircle2
+                            className="w-3.5 h-3.5 shrink-0"
+                            style={{ color: "var(--success)" }}
+                          />
+                          <span>Send All Crossed</span>
+                        </span>
+                        <span
+                          className="font-mono tabular-nums text-[11px]"
+                          style={{ color: "var(--text-muted)" }}
+                        >
+                          {mainSweepCounts.crossed}
+                        </span>
+                      </button>
+
+                      <button
+                        type="button"
+                        role="menuitem"
+                        disabled={mainSweepCounts.dismissed === 0}
+                        onClick={() => {
+                          moveAutofocusToBucket("dismissed");
+                          setPageActionsOpen(false);
+                        }}
+                        className="w-full h-9 px-2.5 rounded-lg flex items-center justify-between gap-2 text-xs font-medium cursor-pointer hover:bg-[var(--bg-surface-subtle)] disabled:opacity-40 disabled:cursor-not-allowed"
+                        style={{ color: "var(--text-primary)" }}
+                      >
+                        <span className="inline-flex items-center gap-1.5">
+                          <CircleSlash
+                            className="w-3.5 h-3.5 shrink-0"
+                            style={{ color: "var(--text-muted)" }}
+                          />
+                          <span>Send All Dismissed</span>
+                        </span>
+                        <span
+                          className="font-mono tabular-nums text-[11px]"
+                          style={{ color: "var(--text-muted)" }}
+                        >
+                          {mainSweepCounts.dismissed}
+                        </span>
+                      </button>
+                    </div>
+                  )}
+                </div>
+              </div>
+            )}
+          </div>
+        )}
       </div>
 
       {/* Docked Temporary Page Drop-Zone Overlay while dragging across multiple pages */}
-      {draggingEntryId && virtualPages.length > 1 && (
+      {draggingEntryId && filteredVirtualPages.length > 1 && (
         <div
           className="fixed top-3 left-1/2 -translate-x-1/2 z-50 max-w-[94vw] rounded-2xl border px-3 py-2 flex items-center gap-1.5 overflow-x-auto no-scrollbar animate-in fade-in duration-150"
           style={{
@@ -1196,7 +1718,7 @@ export const FocusAutofocusWorkspace: React.FC<FocusAutofocusWorkspaceProps> = (
           >
             Move to page
           </span>
-          {virtualPages.map((pg) => {
+          {filteredVirtualPages.map((pg) => {
             const isHovered =
               dropTarget?.kind === "page" &&
               dropTarget.pageNumber === pg.pageNumber;
@@ -1384,10 +1906,14 @@ export const FocusAutofocusWorkspace: React.FC<FocusAutofocusWorkspaceProps> = (
                           ) ?? dropTarget;
                         clearDragState();
                         if (finalDrop?.kind === "page") {
-                          moveAutofocusItemToTarget(entry.id, {
-                            kind: "page-bottom",
-                            pageNumber: finalDrop.pageNumber,
-                          });
+                          moveAutofocusItemToTarget(
+                            entry.id,
+                            {
+                              kind: "page-bottom",
+                              pageNumber: finalDrop.pageNumber,
+                            },
+                            filteredIds,
+                          );
                         } else if (
                           finalDrop?.kind === "row" &&
                           finalDrop.entryId !== entry.id
@@ -1396,6 +1922,7 @@ export const FocusAutofocusWorkspace: React.FC<FocusAutofocusWorkspaceProps> = (
                             entry.id,
                             finalDrop.entryId,
                             finalDrop.position,
+                            filteredIds,
                           );
                         }
                         window.setTimeout(() => {
@@ -1462,7 +1989,7 @@ export const FocusAutofocusWorkspace: React.FC<FocusAutofocusWorkspaceProps> = (
                           </span>
                         )}
 
-                        {selectedPage === "all" && (
+                        {selectedPage === "all" && totalPages > 1 && (
                           <span className="font-mono tabular-nums text-[11px]">
                             p.{pageNum}
                           </span>
@@ -1471,14 +1998,7 @@ export const FocusAutofocusWorkspace: React.FC<FocusAutofocusWorkspaceProps> = (
                         {resolutionLabel && (
                           <span
                             className="font-mono tabular-nums text-[11px]"
-                            style={{
-                              color:
-                                entry.autofocusResolution === "reentered"
-                                  ? "var(--accent)"
-                                  : entry.scheduledAt && !entry.completed
-                                    ? "var(--accent)"
-                                    : "var(--text-muted)",
-                            }}
+                            style={{ color: "var(--text-muted)" }}
                           >
                             {resolutionLabel}
                           </span>
@@ -1519,20 +2039,37 @@ export const FocusAutofocusWorkspace: React.FC<FocusAutofocusWorkspaceProps> = (
                     )}
                   </div>
 
-                  {/* Far-right entry type icon */}
-                  <span
-                    className="shrink-0 pt-0.5 sm:pt-0 flex items-center justify-center"
-                    style={{
-                      color: entry.completed
-                        ? "var(--text-muted)"
-                        : meta.accentCss,
-                      opacity: entry.completed ? 0.55 : 0.9,
-                    }}
-                    title={`${meta.label} ([${afType}])`}
-                    aria-label={meta.label}
-                  >
-                    <AutofocusTypeIcon type={afType} className="w-4 h-4" />
-                  </span>
+                  {/* Right-side compact Scheduled Date & Time badge (left of type icon on desktop, standalone on mobile) + desktop Type Icon */}
+                  <div className="flex items-center gap-2 shrink-0 self-center">
+                    {!entry.completed && entry.scheduledAt && (
+                      <span
+                        className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[11px] font-mono tabular-nums font-medium whitespace-nowrap"
+                        style={{
+                          backgroundColor:
+                            "color-mix(in srgb, var(--accent) 12%, transparent)",
+                          color: "var(--accent)",
+                        }}
+                        title="Scheduled for Timeline"
+                      >
+                        <Calendar className="w-3 h-3 shrink-0" />
+                        <span>{formatScheduledBadgeLabel(entry.scheduledAt)}</span>
+                      </span>
+                    )}
+
+                    <span
+                      className="hidden sm:flex shrink-0 items-center justify-center"
+                      style={{
+                        color: entry.completed
+                          ? "var(--text-muted)"
+                          : meta.accentCss,
+                        opacity: entry.completed ? 0.55 : 0.9,
+                      }}
+                      title={`${meta.label} ([${afType}])`}
+                      aria-label={meta.label}
+                    >
+                      <AutofocusTypeIcon type={afType} className="w-4 h-4" />
+                    </span>
+                  </div>
                 </div>
 
                 {/* Inline Re-entry Log Prompt */}
@@ -1695,7 +2232,11 @@ export const FocusAutofocusWorkspace: React.FC<FocusAutofocusWorkspaceProps> = (
           />
           <div className="text-sm font-semibold">
             {sortedEntries.length === 0
-              ? "Your Autofocus notebook is clean"
+              ? bucket === "crossed"
+                ? "No crossed-out items archived here yet"
+                : bucket === "dismissed"
+                  ? "No dismissed items archived here yet"
+                  : "Your Autofocus notebook is clean"
               : "No items match this filter on the current page"}
           </div>
           <p
@@ -1703,8 +2244,12 @@ export const FocusAutofocusWorkspace: React.FC<FocusAutofocusWorkspaceProps> = (
             style={{ color: "var(--text-muted)" }}
           >
             {sortedEntries.length === 0
-              ? "Capture tasks [t], media [m], info [i], notes [w], or commonplacing quotes [c] below. Scan the page slowly and act on what stands out—nothing reaches Timeline until you log a session, cross it out, or schedule it."
-              : "Switch page or adjust your type / crossed-out filter above."}
+              ? bucket === "crossed"
+                ? "Use Page Actions → Send All Crossed in the main Autofocus view to move resolved items here."
+                : bucket === "dismissed"
+                  ? "Use Page Actions → Send All Dismissed in the main Autofocus view to move dismissed items here."
+                  : "Capture tasks [t], media [m], info [i], notes [w], or commonplacing quotes [c] below. Scan the page slowly and act on what stands out—nothing reaches Timeline until you log a session, cross it out, or schedule it."
+              : "Switch page or adjust your filters above."}
           </p>
         </div>
       )}
@@ -1850,271 +2395,423 @@ export const FocusAutofocusWorkspace: React.FC<FocusAutofocusWorkspaceProps> = (
       )}
 
       {/* Quick Edit Modal (Desktop) / Bottom Slide-up Sheet (Mobile) */}
-      {quickEditSession && (
-        <div
-          className="fixed inset-0 z-50 flex items-end sm:items-center justify-center p-0 sm:p-4"
-          role="dialog"
-          aria-modal="true"
-          aria-label="Quick edit Autofocus item"
-        >
-          <div
-            className="fixed inset-0 bg-black/45 backdrop-blur-[2px]"
-            onClick={() => {
-              quickEditEntryIdRef.current = null;
-              setQuickEditSession(null);
-            }}
-          />
-          <form
-            onSubmit={handleSaveQuickEdit}
-            className="relative z-10 w-full sm:max-w-md rounded-t-2xl sm:rounded-2xl border p-5 pb-[calc(1.25rem+env(safe-area-inset-bottom,0px))] sm:pb-5 space-y-4 animate-in slide-in-from-bottom-4 sm:fade-in sm:zoom-in-95 duration-200"
-            style={{
-              backgroundColor: "var(--bg-elevated)",
-              borderColor: "var(--border-strong)",
-              boxShadow: "var(--shadow-popover)",
-            }}
-          >
-            <div className="sm:hidden flex justify-center -mt-2 mb-1">
-              <div
-                className="w-10 h-1 rounded-full"
-                style={{ backgroundColor: "var(--border-strong)" }}
-              />
-            </div>
+      {quickEditSession &&
+        (() => {
+          const quickEditEntry = workspace.entries.find(
+            (e) => e.id === quickEditSession.entryId,
+          );
+          const isEntryCompleted = Boolean(quickEditEntry?.completed);
+          const statusInfo = quickEditEntry
+            ? formatQuickEditStatus(quickEditEntry)
+            : null;
+          const editType = quickEditSession.autofocusType;
+          const canReenter =
+            !isEntryCompleted &&
+            (editType === "t" || editType === "m" || editType === "i");
+          const canSchedule = !isEntryCompleted && editType === "t";
 
-            <div className="flex items-center justify-between gap-2">
-              <h3 className="font-display text-sm font-bold">Quick Edit</h3>
-              <button
-                type="button"
+          return (
+            <div
+              className="fixed inset-0 z-50 flex items-end sm:items-center justify-center p-0 sm:p-4"
+              role="dialog"
+              aria-modal="true"
+              aria-label="Quick edit Autofocus item"
+            >
+              <div
+                className="fixed inset-0 bg-black/45 backdrop-blur-[2px]"
                 onClick={() => {
                   quickEditEntryIdRef.current = null;
                   setQuickEditSession(null);
                 }}
-                className="h-9 w-9 sm:h-7 sm:w-7 flex items-center justify-center rounded-lg cursor-pointer"
-                style={{ color: "var(--text-muted)" }}
-                aria-label="Close"
-              >
-                <X className="w-4 h-4" />
-              </button>
-            </div>
-
-            {/* Entry Type Switcher */}
-            <div className="space-y-1.5">
-              <label
-                className="text-xs font-medium"
-                style={{ color: "var(--text-secondary)" }}
-              >
-                Entry Type
-              </label>
-              <div
-                className="flex items-center gap-1 p-1 rounded-xl border overflow-x-auto no-scrollbar"
+              />
+              <form
+                onSubmit={handleSaveQuickEdit}
+                className="relative z-10 w-full sm:max-w-md max-h-[90dvh] overflow-y-auto rounded-t-2xl sm:rounded-2xl border p-5 pb-[calc(1.25rem+env(safe-area-inset-bottom,0px))] sm:pb-5 space-y-4 animate-in slide-in-from-bottom-4 sm:fade-in sm:zoom-in-95 duration-200"
                 style={{
-                  backgroundColor: "var(--bg-surface-subtle)",
-                  borderColor: "var(--border-subtle)",
+                  backgroundColor: "var(--bg-elevated)",
+                  borderColor: "var(--border-strong)",
+                  boxShadow: "var(--shadow-popover)",
                 }}
-                role="radiogroup"
-                aria-label="Autofocus entry type"
               >
-                {AUTOFOCUS_TYPE_ORDER.map((code) => {
-                  const meta = AUTOFOCUS_TYPE_META[code];
-                  const selected = quickEditSession.autofocusType === code;
-                  return (
-                    <button
-                      key={code}
-                      type="button"
-                      role="radio"
-                      aria-checked={selected}
-                      onClick={() =>
-                        setQuickEditSession((prev) =>
-                          prev ? { ...prev, autofocusType: code } : prev,
-                        )
-                      }
-                      className="h-8 sm:h-7 px-2.5 rounded-lg text-xs font-medium inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 transition-colors cursor-pointer"
-                      style={{
-                        backgroundColor: selected
-                          ? "var(--bg-surface)"
-                          : "transparent",
-                        color: selected
-                          ? "var(--text-primary)"
-                          : "var(--text-muted)",
-                        boxShadow: selected
-                          ? "0 1px 2px rgba(0,0,0,0.06)"
-                          : "none",
-                      }}
-                    >
+                <div className="sm:hidden flex justify-center -mt-2 mb-1">
+                  <div
+                    className="w-10 h-1 rounded-full"
+                    style={{ backgroundColor: "var(--border-strong)" }}
+                  />
+                </div>
+
+                <div className="flex items-center justify-between gap-2">
+                  <h3 className="font-display text-sm font-bold">Quick Edit</h3>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      quickEditEntryIdRef.current = null;
+                      setQuickEditSession(null);
+                    }}
+                    className="h-9 w-9 sm:h-7 sm:w-7 flex items-center justify-center rounded-lg cursor-pointer"
+                    style={{ color: "var(--text-muted)" }}
+                    aria-label="Close"
+                  >
+                    <X className="w-4 h-4" />
+                  </button>
+                </div>
+
+                {/* Status Strip under header for crossed-out or dismissed items */}
+                {statusInfo && (
+                  <div
+                    className="px-3 py-2 rounded-xl border flex items-center justify-between gap-2 text-xs"
+                    style={{
+                      backgroundColor: "var(--bg-surface-subtle)",
+                      borderColor: "var(--border-subtle)",
+                    }}
+                  >
+                    <span className="inline-flex items-center gap-1.5 font-medium min-w-0">
+                      {statusInfo.tone === "dismissed" ? (
+                        <CircleSlash
+                          className="w-3.5 h-3.5 shrink-0"
+                          style={{ color: "var(--text-muted)" }}
+                        />
+                      ) : (
+                        <CheckCircle2
+                          className="w-3.5 h-3.5 shrink-0"
+                          style={{
+                            color:
+                              statusInfo.tone === "promoted"
+                                ? "var(--accent)"
+                                : "var(--success)",
+                          }}
+                        />
+                      )}
                       <span
-                        className="font-mono font-bold text-[11px]"
-                        style={{
-                          color: selected
-                            ? meta.accentCss
-                            : "var(--text-muted)",
-                        }}
+                        className="truncate"
+                        style={{ color: "var(--text-primary)" }}
                       >
-                        {code}
+                        {statusInfo.label}
                       </span>
-                      <span>{meta.label}</span>
-                    </button>
-                  );
-                })}
-              </div>
-            </div>
+                    </span>
+                    {statusInfo.timestamp && (
+                      <span
+                        className="font-mono tabular-nums text-[11px] shrink-0"
+                        style={{ color: "var(--text-muted)" }}
+                      >
+                        {statusInfo.timestamp}
+                      </span>
+                    )}
+                  </div>
+                )}
 
-            {/* Title Input */}
-            <div className="space-y-1.5">
-              <label
-                htmlFor="af-quick-edit-title"
-                className="text-xs font-medium"
-                style={{ color: "var(--text-secondary)" }}
-              >
-                Title
-              </label>
-              <input
-                id="af-quick-edit-title"
-                ref={quickEditTitleInputRef}
-                type="text"
-                value={quickEditSession.title}
-                onChange={(e) =>
-                  setQuickEditSession((prev) =>
-                    prev ? { ...prev, title: e.target.value } : prev,
-                  )
-                }
-                placeholder="Item title..."
-                className="w-full h-11 sm:h-9 px-3 rounded-xl border text-sm outline-none"
-                style={{
-                  backgroundColor: "var(--bg-surface)",
-                  borderColor: "var(--border-subtle)",
-                  color: "var(--text-primary)",
-                }}
-              />
-            </div>
+                {/* Entry Type Switcher */}
+                <div className="space-y-1.5">
+                  <label
+                    className="text-xs font-medium"
+                    style={{ color: "var(--text-secondary)" }}
+                  >
+                    Entry Type
+                  </label>
+                  <div
+                    className="flex items-center gap-1 p-1 rounded-xl border overflow-x-auto no-scrollbar"
+                    style={{
+                      backgroundColor: "var(--bg-surface-subtle)",
+                      borderColor: "var(--border-subtle)",
+                    }}
+                    role="radiogroup"
+                    aria-label="Autofocus entry type"
+                  >
+                    {AUTOFOCUS_TYPE_ORDER.map((code) => {
+                      const meta = AUTOFOCUS_TYPE_META[code];
+                      const selected = quickEditSession.autofocusType === code;
+                      return (
+                        <button
+                          key={code}
+                          type="button"
+                          role="radio"
+                          aria-checked={selected}
+                          onClick={() =>
+                            setQuickEditSession((prev) =>
+                              prev ? { ...prev, autofocusType: code } : prev,
+                            )
+                          }
+                          className="h-8 sm:h-7 px-2.5 rounded-lg text-xs font-medium inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 transition-colors cursor-pointer"
+                          style={{
+                            backgroundColor: selected
+                              ? "var(--bg-surface)"
+                              : "transparent",
+                            color: selected
+                              ? "var(--text-primary)"
+                              : "var(--text-muted)",
+                            boxShadow: selected
+                              ? "0 1px 2px rgba(0,0,0,0.06)"
+                              : "none",
+                          }}
+                        >
+                          <span
+                            className="font-mono font-bold text-[11px]"
+                            style={{
+                              color: selected
+                                ? meta.accentCss
+                                : "var(--text-muted)",
+                            }}
+                          >
+                            {code}
+                          </span>
+                          <span>{meta.label}</span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
 
-            {/* Optional Content Box */}
-            <div className="space-y-1.5">
-              <label
-                htmlFor="af-quick-edit-content"
-                className="text-xs font-medium"
-                style={{ color: "var(--text-secondary)" }}
-              >
-                Notes / Content{" "}
-                <span style={{ color: "var(--text-muted)" }}>(optional)</span>
-              </label>
-              <textarea
-                id="af-quick-edit-content"
-                rows={4}
-                value={quickEditSession.contentText}
-                onChange={(e) => {
-                  quickEditContentDirtyRef.current = true;
-                  setQuickEditSession((prev) =>
-                    prev ? { ...prev, contentText: e.target.value } : prev,
-                  );
-                }}
-                placeholder="Add details, links, or context..."
-                className="w-full p-3 rounded-xl border text-sm outline-none resize-y min-h-[96px]"
-                style={{
-                  backgroundColor: "var(--bg-surface)",
-                  borderColor: "var(--border-subtle)",
-                  color: "var(--text-primary)",
-                }}
-              />
-            </div>
-
-            {(() => {
-              const quickEditEntry = workspace.entries.find(
-                (e) => e.id === quickEditSession.entryId,
-              );
-              const isEntryCompleted = Boolean(quickEditEntry?.completed);
-              return (
-                <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
-                  <div className="flex flex-wrap items-center gap-1.5">
-                    <button
-                      type="button"
-                      onClick={() => {
-                        const trimmedTitle = quickEditSession.title.trim();
-                        if (trimmedTitle) {
-                          updateEntry(quickEditSession.entryId, {
-                            title: trimmedTitle,
-                            autofocusType: quickEditSession.autofocusType,
-                            content: textToAutofocusHtml(
-                              quickEditSession.contentText,
-                            ),
-                          });
-                        }
-                        if (isEntryCompleted) {
-                          toggleEntryCompleted(quickEditSession.entryId);
-                        } else {
-                          completeAutofocusItem(quickEditSession.entryId);
-                        }
-                        quickEditEntryIdRef.current = null;
-                        setQuickEditSession(null);
-                      }}
-                      className="h-10 sm:h-9 px-3 rounded-xl border text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer hover:bg-[var(--bg-surface-subtle)]"
-                      style={{
-                        borderColor: "var(--border-subtle)",
-                        color: isEntryCompleted
-                          ? "var(--accent)"
-                          : "var(--success)",
-                      }}
-                    >
-                      {isEntryCompleted ? (
-                        <>
+                {/* Actions Section (cohesive inline action group) */}
+                <div className="space-y-1.5">
+                  <span
+                    className="block text-xs font-medium"
+                    style={{ color: "var(--text-secondary)" }}
+                  >
+                    Actions
+                  </span>
+                  <div
+                    className="grid grid-cols-2 sm:flex sm:flex-wrap gap-1.5 p-1 rounded-xl border"
+                    style={{
+                      backgroundColor: "var(--bg-surface-subtle)",
+                      borderColor: "var(--border-subtle)",
+                    }}
+                  >
+                    {isEntryCompleted ? (
+                      <>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            commitQuickEditDraft();
+                            restoreAutofocusItem(quickEditSession.entryId);
+                            quickEditEntryIdRef.current = null;
+                            setQuickEditSession(null);
+                          }}
+                          className="h-9 sm:h-8 px-3 rounded-lg text-xs font-medium inline-flex items-center justify-center gap-1.5 whitespace-nowrap cursor-pointer transition-colors hover:opacity-90"
+                          style={{
+                            backgroundColor: "var(--bg-surface)",
+                            color: "var(--accent)",
+                            boxShadow: "0 1px 2px rgba(0,0,0,0.05)",
+                          }}
+                        >
                           <RotateCcw className="w-3.5 h-3.5 shrink-0" />
                           <span>Restore</span>
-                        </>
-                      ) : (
-                        <>
+                        </button>
+
+                        {quickEditEntry?.autofocusPromotedTarget && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              const target =
+                                quickEditEntry.autofocusPromotedTarget!;
+                              quickEditEntryIdRef.current = null;
+                              setQuickEditSession(null);
+                              handleJumpToTarget(target);
+                            }}
+                            className="h-9 sm:h-8 px-3 rounded-lg text-xs font-medium inline-flex items-center justify-center gap-1.5 whitespace-nowrap cursor-pointer transition-colors hover:opacity-90"
+                            style={{
+                              backgroundColor: "var(--bg-surface)",
+                              color: "var(--text-primary)",
+                              boxShadow: "0 1px 2px rgba(0,0,0,0.05)",
+                            }}
+                          >
+                            <ExternalLink className="w-3.5 h-3.5 shrink-0" />
+                            <span>Jump to Target</span>
+                          </button>
+                        )}
+                      </>
+                    ) : (
+                      <>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            commitQuickEditDraft();
+                            completeAutofocusItem(quickEditSession.entryId);
+                            quickEditEntryIdRef.current = null;
+                            setQuickEditSession(null);
+                          }}
+                          className="h-9 sm:h-8 px-2.5 rounded-lg text-xs font-medium inline-flex items-center justify-center gap-1.5 whitespace-nowrap cursor-pointer transition-colors hover:opacity-90"
+                          style={{
+                            backgroundColor: "var(--bg-surface)",
+                            color: "var(--success)",
+                            boxShadow: "0 1px 2px rgba(0,0,0,0.05)",
+                          }}
+                        >
                           <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
                           <span>Cross Out</span>
-                        </>
-                      )}
-                    </button>
+                        </button>
 
-                    {!isEntryCompleted && (
-                      <button
-                        type="button"
-                        onClick={() => {
-                          const trimmedTitle = quickEditSession.title.trim();
-                          if (trimmedTitle) {
-                            updateEntry(quickEditSession.entryId, {
-                              title: trimmedTitle,
-                              autofocusType: quickEditSession.autofocusType,
-                              content: textToAutofocusHtml(
-                                quickEditSession.contentText,
-                              ),
-                            });
-                          }
-                          dismissAutofocusItem(quickEditSession.entryId);
-                          quickEditEntryIdRef.current = null;
-                          setQuickEditSession(null);
-                        }}
-                        className="h-10 sm:h-9 px-3 rounded-xl border text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer hover:bg-[var(--bg-surface-subtle)]"
-                        style={{
-                          borderColor: "var(--border-subtle)",
-                          color: "var(--text-secondary)",
-                        }}
-                        title="Drop without logging to Timeline"
-                      >
-                        <CircleSlash className="w-3.5 h-3.5 shrink-0" />
-                        <span>Dismiss</span>
-                      </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            commitQuickEditDraft();
+                            dismissAutofocusItem(quickEditSession.entryId);
+                            quickEditEntryIdRef.current = null;
+                            setQuickEditSession(null);
+                          }}
+                          className="h-9 sm:h-8 px-2.5 rounded-lg text-xs font-medium inline-flex items-center justify-center gap-1.5 whitespace-nowrap cursor-pointer transition-colors hover:opacity-90"
+                          style={{
+                            backgroundColor: "var(--bg-surface)",
+                            color: "var(--text-secondary)",
+                            boxShadow: "0 1px 2px rgba(0,0,0,0.05)",
+                          }}
+                          title="Drop without logging to Timeline"
+                        >
+                          <CircleSlash className="w-3.5 h-3.5 shrink-0" />
+                          <span>Dismiss</span>
+                        </button>
+
+                        {canReenter && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              const targetId = quickEditSession.entryId;
+                              commitQuickEditDraft();
+                              quickEditEntryIdRef.current = null;
+                              setQuickEditSession(null);
+                              openReentryPrompt(targetId);
+                            }}
+                            className="h-9 sm:h-8 px-2.5 rounded-lg text-xs font-medium inline-flex items-center justify-center gap-1.5 whitespace-nowrap cursor-pointer transition-colors hover:opacity-90"
+                            style={{
+                              backgroundColor: "var(--bg-surface)",
+                              color: "var(--accent)",
+                              boxShadow: "0 1px 2px rgba(0,0,0,0.05)",
+                            }}
+                          >
+                            <RotateCcw className="w-3.5 h-3.5 shrink-0" />
+                            <span>Re-enter</span>
+                          </button>
+                        )}
+
+                        {canSchedule && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              const updated = commitQuickEditDraft();
+                              quickEditEntryIdRef.current = null;
+                              setQuickEditSession(null);
+                              if (updated) setScheduleModalEntry(updated);
+                            }}
+                            className="h-9 sm:h-8 px-2.5 rounded-lg text-xs font-medium inline-flex items-center justify-center gap-1.5 whitespace-nowrap cursor-pointer transition-colors hover:opacity-90"
+                            style={{
+                              backgroundColor: "var(--bg-surface)",
+                              color: quickEditEntry?.scheduledAt
+                                ? "var(--accent)"
+                                : "var(--text-primary)",
+                              boxShadow: "0 1px 2px rgba(0,0,0,0.05)",
+                            }}
+                          >
+                            <Calendar className="w-3.5 h-3.5 shrink-0" />
+                            <span>Schedule</span>
+                          </button>
+                        )}
+                      </>
                     )}
+                  </div>
+                </div>
 
+                {/* Title Input */}
+                <div className="space-y-1.5">
+                  <label
+                    htmlFor="af-quick-edit-title"
+                    className="text-xs font-medium"
+                    style={{ color: "var(--text-secondary)" }}
+                  >
+                    Title
+                  </label>
+                  <input
+                    id="af-quick-edit-title"
+                    ref={quickEditTitleInputRef}
+                    type="text"
+                    value={quickEditSession.title}
+                    onChange={(e) =>
+                      setQuickEditSession((prev) =>
+                        prev ? { ...prev, title: e.target.value } : prev,
+                      )
+                    }
+                    placeholder="Item title..."
+                    className="w-full h-11 sm:h-9 px-3 rounded-xl border text-sm outline-none"
+                    style={{
+                      backgroundColor: "var(--bg-surface)",
+                      borderColor: "var(--border-subtle)",
+                      color: "var(--text-primary)",
+                    }}
+                  />
+                </div>
+
+                {/* Optional Content Box with Full-Detail Drill-Down Button */}
+                <div className="space-y-1.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <label
+                      htmlFor="af-quick-edit-content"
+                      className="text-xs font-medium"
+                      style={{ color: "var(--text-secondary)" }}
+                    >
+                      Notes / Content{" "}
+                      <span style={{ color: "var(--text-muted)" }}>
+                        (optional)
+                      </span>
+                    </label>
                     <button
                       type="button"
                       onClick={() => {
                         const targetId = quickEditSession.entryId;
+                        commitQuickEditDraft();
                         quickEditEntryIdRef.current = null;
                         setQuickEditSession(null);
-                        deleteAutofocusItemWithUndo(targetId);
+                        onOpenDetail({ mode: "task", id: targetId });
                       }}
-                      className="h-10 sm:h-9 px-3 rounded-xl border text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer hover:bg-[var(--bg-surface-subtle)]"
+                      title="Save and open full detail editor"
+                      aria-label="Save and open full detail editor"
+                      className="h-7 w-7 rounded-lg border inline-flex items-center justify-center transition-colors hover:bg-[var(--bg-surface-subtle)] cursor-pointer shrink-0"
                       style={{
+                        backgroundColor: "var(--bg-surface)",
                         borderColor: "var(--border-subtle)",
-                        color: "var(--danger)",
+                        color: "var(--text-secondary)",
                       }}
-                      title="Delete item (with Undo)"
                     >
-                      <Trash2 className="w-3.5 h-3.5 shrink-0" />
-                      <span>Delete</span>
+                      <Maximize2 className="w-3.5 h-3.5" />
                     </button>
                   </div>
+                  <textarea
+                    id="af-quick-edit-content"
+                    rows={4}
+                    value={quickEditSession.contentText}
+                    onChange={(e) => {
+                      quickEditContentDirtyRef.current = true;
+                      setQuickEditSession((prev) =>
+                        prev ? { ...prev, contentText: e.target.value } : prev,
+                      );
+                    }}
+                    placeholder="Add details, links, or context..."
+                    className="w-full p-3 rounded-xl border text-sm outline-none resize-y min-h-[96px]"
+                    style={{
+                      backgroundColor: "var(--bg-surface)",
+                      borderColor: "var(--border-subtle)",
+                      color: "var(--text-primary)",
+                    }}
+                  />
+                </div>
+
+                {/* Footer: Delete on far left, Cancel & Save Changes on right */}
+                <div className="flex items-center justify-between gap-2 pt-1">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const targetId = quickEditSession.entryId;
+                      quickEditEntryIdRef.current = null;
+                      setQuickEditSession(null);
+                      deleteAutofocusItemWithUndo(targetId);
+                    }}
+                    className="h-10 sm:h-9 px-3 rounded-xl border text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer hover:bg-[var(--bg-surface-subtle)] shrink-0"
+                    style={{
+                      borderColor: "var(--border-subtle)",
+                      color: "var(--danger)",
+                    }}
+                    title="Delete item immediately"
+                  >
+                    <Trash2 className="w-3.5 h-3.5 shrink-0" />
+                    <span>Delete</span>
+                  </button>
 
                   <div className="flex items-center gap-2 ml-auto">
                     <button
@@ -2144,18 +2841,17 @@ export const FocusAutofocusWorkspace: React.FC<FocusAutofocusWorkspaceProps> = (
                     </button>
                   </div>
                 </div>
-              );
-            })()}
-          </form>
-        </div>
-      )}
+              </form>
+            </div>
+          );
+        })()}
 
       {/* Custom Autofocus Context Menu (Desktop Popover + Mobile Long-Press Sheet) */}
       <FocusAutofocusContextMenu
         state={afContextMenu}
         onClose={() => setAfContextMenu(null)}
         onOpenDetail={onOpenDetail}
-        onScheduleDate={handleScheduleDate}
+        onOpenSchedule={(entry) => setScheduleModalEntry(entry)}
         onStartReentry={openReentryPrompt}
         onStartToList={(entry) => {
           setListSearch("");
@@ -2181,13 +2877,114 @@ export const FocusAutofocusWorkspace: React.FC<FocusAutofocusWorkspaceProps> = (
         }}
         onRestoreItem={(entry) => {
           if (entry.completed) {
-            toggleEntryCompleted(entry.id);
+            restoreAutofocusItem(entry.id);
           }
         }}
         onSendToTop={(entry) => handleSendPositionRequest(entry, "top")}
         onSendToBottom={(entry) => handleSendPositionRequest(entry, "bottom")}
         onDeleteWithUndo={deleteAutofocusItemWithUndo}
       />
+
+      {/* Centered Schedule Modal with Date & Time Controls */}
+      <FocusAutofocusScheduleModal
+        entry={scheduleModalEntry}
+        timeFormat={timeFormat}
+        onClose={() => setScheduleModalEntry(null)}
+        onSaveSchedule={(targetEntry, patch) => {
+          updateEntry(targetEntry.id, patch);
+        }}
+      />
+
+      {/* Dismiss Page Confirmation Dialog (Centered Modal Desktop / Sheet Mobile) */}
+      {dismissPageModalOpen && (
+        <div
+          className="fixed inset-0 z-50 flex items-end sm:items-center justify-center p-0 sm:p-4"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Confirm dismiss page"
+        >
+          <div
+            className="fixed inset-0 bg-black/45 backdrop-blur-[2px]"
+            onClick={() => setDismissPageModalOpen(false)}
+          />
+          <div
+            className="relative z-10 w-full sm:max-w-sm rounded-t-2xl sm:rounded-2xl border p-5 pb-[calc(1.25rem+env(safe-area-inset-bottom,0px))] sm:pb-5 space-y-4 animate-in slide-in-from-bottom-4 sm:fade-in sm:zoom-in-95 duration-200"
+            style={{
+              backgroundColor: "var(--bg-elevated)",
+              borderColor: "var(--border-strong)",
+              boxShadow: "var(--shadow-popover)",
+            }}
+          >
+            <div className="sm:hidden flex justify-center -mt-2 mb-1">
+              <div
+                className="w-10 h-1 rounded-full"
+                style={{ backgroundColor: "var(--border-strong)" }}
+              />
+            </div>
+
+            <div className="flex items-start justify-between gap-3">
+              <div className="min-w-0">
+                <h3 className="font-display text-sm font-bold">
+                  {selectedPage === "all"
+                    ? "Dismiss all visible open items?"
+                    : `Dismiss Page ${selectedPage}?`}
+                </h3>
+                <p
+                  className="text-xs mt-1 leading-relaxed"
+                  style={{ color: "var(--text-secondary)" }}
+                >
+                  This will mark{" "}
+                  <span className="font-semibold">
+                    {visibleOpenItemsOnPage.length}{" "}
+                    {visibleOpenItemsOnPage.length === 1 ? "item" : "items"}
+                  </span>{" "}
+                  as dismissed quietly without logging them to your Timeline. You
+                  can restore any item later.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setDismissPageModalOpen(false)}
+                className="h-9 w-9 sm:h-7 sm:w-7 flex items-center justify-center rounded-lg cursor-pointer shrink-0"
+                style={{ color: "var(--text-muted)" }}
+                aria-label="Close"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="flex items-center justify-end gap-2 pt-1">
+              <button
+                type="button"
+                onClick={() => setDismissPageModalOpen(false)}
+                className="h-10 sm:h-9 px-3.5 rounded-xl border text-xs font-medium cursor-pointer hover:bg-[var(--bg-surface-subtle)]"
+                style={{
+                  borderColor: "var(--border-subtle)",
+                  color: "var(--text-secondary)",
+                }}
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  dismissAutofocusPage(
+                    visibleOpenItemsOnPage.map((i) => i.id),
+                  );
+                  setDismissPageModalOpen(false);
+                }}
+                className="h-10 sm:h-9 px-4 rounded-xl text-xs font-semibold cursor-pointer"
+                style={{
+                  backgroundColor: "var(--warning)",
+                  color: "#fff",
+                }}
+              >
+                Dismiss {visibleOpenItemsOnPage.length} Open
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* Multi-page Send-to-Top / Send-to-Bottom Dialog */}
       {sendPositionDialog && (
@@ -2249,13 +3046,17 @@ export const FocusAutofocusWorkspace: React.FC<FocusAutofocusWorkspaceProps> = (
               <button
                 type="button"
                 onClick={() => {
-                  moveAutofocusItemToTarget(sendPositionDialog.entry.id, {
-                    kind:
-                      sendPositionDialog.direction === "top"
-                        ? "page-top"
-                        : "page-bottom",
-                    pageNumber: sendPositionDialog.currentPageNumber,
-                  });
+                  moveAutofocusItemToTarget(
+                    sendPositionDialog.entry.id,
+                    {
+                      kind:
+                        sendPositionDialog.direction === "top"
+                          ? "page-top"
+                          : "page-bottom",
+                      pageNumber: sendPositionDialog.currentPageNumber,
+                    },
+                    filteredIds,
+                  );
                   setSendPositionDialog(null);
                 }}
                 className="w-full px-3.5 py-3 rounded-xl border text-left transition-colors hover:bg-[var(--bg-surface-subtle)] cursor-pointer flex items-center justify-between gap-2"
@@ -2295,12 +3096,16 @@ export const FocusAutofocusWorkspace: React.FC<FocusAutofocusWorkspaceProps> = (
               <button
                 type="button"
                 onClick={() => {
-                  moveAutofocusItemToTarget(sendPositionDialog.entry.id, {
-                    kind:
-                      sendPositionDialog.direction === "top"
-                        ? "list-top"
-                        : "list-bottom",
-                  });
+                  moveAutofocusItemToTarget(
+                    sendPositionDialog.entry.id,
+                    {
+                      kind:
+                        sendPositionDialog.direction === "top"
+                          ? "list-top"
+                          : "list-bottom",
+                    },
+                    filteredIds,
+                  );
                   setSendPositionDialog(null);
                 }}
                 className="w-full px-3.5 py-3 rounded-xl border text-left transition-colors hover:bg-[var(--bg-surface-subtle)] cursor-pointer flex items-center justify-between gap-2"
@@ -2313,15 +3118,15 @@ export const FocusAutofocusWorkspace: React.FC<FocusAutofocusWorkspaceProps> = (
                   <div className="text-xs font-semibold">
                     {sendPositionDialog.direction === "top"
                       ? "Top of entire list (Page 1)"
-                      : `Bottom of entire list (Page ${virtualPages.length})`}
+                      : `Bottom of entire list (Page ${totalPages})`}
                   </div>
                   <div
                     className="text-[11px]"
                     style={{ color: "var(--text-muted)" }}
                   >
                     {sendPositionDialog.direction === "top"
-                      ? "Move to the very start of the queue"
-                      : "Move to the very end of the queue"}
+                      ? "Move to the very start of the list"
+                      : "Move to the very end of the list"}
                   </div>
                 </div>
                 <ArrowRight

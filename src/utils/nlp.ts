@@ -187,7 +187,8 @@ export function extractUrlFromListInput(input: string): {
 export function parseNlpInput(
   input: string,
   baseDateKey?: string,
-  timeFormat: '12h' | '24h' = '12h'
+  timeFormat: '12h' | '24h' = '12h',
+  options?: { disableDateTime?: boolean }
 ): NlpParseResult {
   const raw = input;
   if (!input.trim()) {
@@ -240,7 +241,9 @@ export function parseNlpInput(
   });
 
   // 0c. Unwrap bracket time-block syntax: <from 1pm to 3pm>
-  working = working.replace(/<\s*(from\s+[^>]+)\s*>/gi, ' $1 ');
+  if (!options?.disableDateTime) {
+    working = working.replace(/<\s*(from\s+[^>]+)\s*>/gi, ' $1 ');
+  }
 
   const now = new Date();
   const todayMidnight = new Date(now.getFullYear(), now.getMonth(), now.getDate(), 0, 0, 0, 0);
@@ -250,6 +253,8 @@ export function parseNlpInput(
   let startClock: { hours: number; minutes: number } | null = null;
   let endClock: { hours: number; minutes: number } | null = null;
   let durationMinutes: number | null = null;
+
+  if (!options?.disableDateTime) {
 
   // 1. Relative time offset: "in 30m", "in 2h", "in 45 mins", "in 1.5 hours"
   const relativeTimeRe =
@@ -508,6 +513,7 @@ export function parseNlpInput(
       matchedPhrases.push(durMatch[0]);
       working = working.replace(durMatch[0], ' ');
     }
+  }
   }
 
   let scheduledAt: string | null = null;

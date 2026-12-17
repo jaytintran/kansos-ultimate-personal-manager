@@ -53,6 +53,8 @@ export type AutofocusResolution =
   | "promoted"
   | "dismissed";
 
+export type AutofocusBucket = "main" | "crossed" | "dismissed";
+
 export interface AutofocusLogEntry {
   id: string;
   text: string;
@@ -229,6 +231,7 @@ export interface Entry {
   autofocusSeq?: number;
   autofocusLineageId?: string;
   autofocusResolution?: AutofocusResolution;
+  autofocusBucket?: AutofocusBucket;
   autofocusLogs?: AutofocusLogEntry[];
   autofocusAttribution?: string;
   autofocusPromotedTarget?: AutofocusPromotedTarget | null;
@@ -1134,6 +1137,6 @@ export interface ToastMessage {
   text: string;
   title?: string;
   tone?: "neutral" | "success" | "error" | "warning";
-  kind?: "default" | "offline" | "sync-error";
+  kind?: "default" | "offline" | "sync-error" | "sync";
   action?: ToastAction;
 }

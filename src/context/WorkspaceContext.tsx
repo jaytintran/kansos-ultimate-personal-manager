@@ -21,6 +21,7 @@ import {
   AiChatFolder,
   AiChatRecord,
   AudioEqPreset,
+  AutofocusBucket,
   AutofocusEntryType,
   AutofocusLogEntry,
   AutofocusPromotedTarget,
@@ -174,6 +175,7 @@ import {
   clampAutofocusPageSize,
   detectAutofocusPrefix,
   formatAutofocusPromotionHtml,
+  getAutofocusBucket,
   getSortedAutofocusEntries,
   splitAutofocusAttribution,
   textToAutofocusHtml,
@@ -1665,6 +1667,7 @@ interface WorkspaceContextValue {
   updateR2SyncConfig: (patch: Partial<R2WorkspaceSyncConfig>) => void;
   isR2WorkspaceConfigured: boolean;
   gistConfig: GistSyncConfig;
+  setSuppressFocusActionToasts: (suppress: boolean) => void;
   pushToast: (
     text: string,
     tone?: ToastMessage["tone"],
@@ -1684,7 +1687,11 @@ interface WorkspaceContextValue {
   ) => boolean;
   addAutofocusItem: (
     rawText: string,
-    options?: { typeOverride?: AutofocusEntryType; attribution?: string },
+    options?: {
+      typeOverride?: AutofocusEntryType;
+      attribution?: string;
+      disableDateTimeParser?: boolean;
+    },
   ) => Entry | null;
   reenterAutofocusItem: (
     entryId: string,
@@ -1693,6 +1700,8 @@ interface WorkspaceContextValue {
   completeAutofocusItem: (entryId: string, noteText?: string) => void;
   dismissAutofocusItem: (entryId: string) => void;
   dismissAutofocusPage: (entryIds: string[]) => number;
+  restoreAutofocusItem: (entryId: string) => void;
+  moveAutofocusToBucket: (targetBucket: "crossed" | "dismissed") => number;
   promoteAutofocusItem: (
     entryId: string,
     options: { target: "list" | "note" | "commonplacing"; listId?: string },
@@ -1701,6 +1710,7 @@ interface WorkspaceContextValue {
     draggedId: string,
     targetId: string,
     position: "before" | "after",
+    filteredIds?: string[],
   ) => void;
   moveAutofocusItemToTarget: (
     entryId: string,
@@ -1709,6 +1719,7 @@ interface WorkspaceContextValue {
       | { kind: "list-bottom" }
       | { kind: "page-top"; pageNumber?: number }
       | { kind: "list-top" },
+    filteredIds?: string[],
   ) => void;
   deleteAutofocusItemWithUndo: (entryId: string) => void;
   moveFocusItem: (
@@ -2372,6 +2383,7 @@ interface WorkspaceContextValue {
     options?: {
       preserveLocalLibrary?: boolean;
       pulledBodies?: PulledBodiesPayload;
+      toastKind?: ToastMessage["kind"];
     },
   ) => void;
   purgeWorkspaceSection: (
@@ -2503,6 +2515,11 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
   const initialAutoPullCheckedRef = useRef(false);
 
   const toastTimersRef = useRef<Map<string, number>>(new Map());
+  const suppressFocusActionToastsRef = useRef(false);
+
+  const setSuppressFocusActionToasts = useCallback((suppress: boolean) => {
+    suppressFocusActionToastsRef.current = suppress;
+  }, []);
 
   const dismissToast = useCallback((id: string) => {
     const timer = toastTimersRef.current.get(id);
@@ -2524,6 +2541,15 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
         durationMs?: number;
       },
     ) => {
+      const isSyncOrError =
+        tone === "error" ||
+        tone === "warning" ||
+        options?.kind === "offline" ||
+        options?.kind === "sync-error" ||
+        options?.kind === "sync";
+      if (suppressFocusActionToastsRef.current && !isSyncOrError) {
+        return;
+      }
       const id = uid("toast");
       const durationMs =
         options?.durationMs ??
@@ -4033,7 +4059,11 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
   const addAutofocusItem = useCallback(
     (
       rawText: string,
-      options?: { typeOverride?: AutofocusEntryType; attribution?: string },
+      options?: {
+        typeOverride?: AutofocusEntryType;
+        attribution?: string;
+        disableDateTimeParser?: boolean;
+      },
     ): Entry | null => {
       const { detectedType, strippedText } = detectAutofocusPrefix(rawText);
       const effectiveText = strippedText.trim();
@@ -4046,6 +4076,7 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
         effectiveText,
         getTodayKey(),
         currentWs.settings.timeFormat,
+        { disableDateTime: Boolean(options?.disableDateTimeParser) },
       );
       const { cleanBody, attribution } = splitAutofocusAttribution(
         parsed.cleanTitle || effectiveText,
@@ -4084,6 +4115,7 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
           autofocusType: afType,
           autofocusSeq: maxSeq + 1,
           autofocusLineageId: uid("af"),
+          autofocusBucket: "main",
           autofocusLogs: [],
           ...(attribution ? { autofocusAttribution: attribution } : {}),
         };
@@ -4391,6 +4423,64 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
     [mutateWorkspace, pushToast],
   );
 
+  const restoreAutofocusItem = useCallback(
+    (entryId: string) => {
+      const nowIso = new Date().toISOString();
+      mutateWorkspace((prev) => ({
+        ...prev,
+        entries: prev.entries.map((e) =>
+          e.id === entryId && e.source === "autofocus"
+            ? {
+                ...e,
+                completed: false,
+                completedAt: null,
+                isAchievement: false,
+                autofocusResolution: undefined,
+                autofocusBucket: "main" as AutofocusBucket,
+                updatedAt: nowIso,
+              }
+            : e,
+        ),
+      }));
+    },
+    [mutateWorkspace],
+  );
+
+  const moveAutofocusToBucket = useCallback(
+    (targetBucket: "crossed" | "dismissed"): number => {
+      const currentWs = latestWorkspaceRef.current;
+      const matchingIds = new Set(
+        currentWs.entries
+          .filter((e) => {
+            if (e.source !== "autofocus" || e.archived || !e.completed) {
+              return false;
+            }
+            if (getAutofocusBucket(e) !== "main") return false;
+            return targetBucket === "dismissed"
+              ? e.autofocusResolution === "dismissed"
+              : e.autofocusResolution !== "dismissed";
+          })
+          .map((e) => e.id),
+      );
+      if (matchingIds.size === 0) return 0;
+      const nowIso = new Date().toISOString();
+      mutateWorkspace((prev) => ({
+        ...prev,
+        entries: prev.entries.map((e) =>
+          matchingIds.has(e.id)
+            ? {
+                ...e,
+                autofocusBucket: targetBucket,
+                updatedAt: nowIso,
+              }
+            : e,
+        ),
+      }));
+      return matchingIds.size;
+    },
+    [mutateWorkspace],
+  );
+
   const promoteAutofocusItem = useCallback(
     (
       entryId: string,
@@ -4576,25 +4666,55 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
   );
 
   const reorderAutofocusItem = useCallback(
-    (draggedId: string, targetId: string, position: "before" | "after") => {
+    (
+      draggedId: string,
+      targetId: string,
+      position: "before" | "after",
+      filteredIds?: string[],
+    ) => {
       if (!draggedId || !targetId || draggedId === targetId) return;
       const nowIso = new Date().toISOString();
       mutateWorkspace((prev) => {
-        const sorted = getSortedAutofocusEntries(prev.entries);
-        const dragged = sorted.find((e) => e.id === draggedId);
-        if (!dragged || !sorted.some((e) => e.id === targetId)) return prev;
-        const remaining = sorted.filter((e) => e.id !== draggedId);
+        const allSorted = getSortedAutofocusEntries(prev.entries);
+        const draggedEntry = allSorted.find((e) => e.id === draggedId);
+        if (!draggedEntry) return prev;
+
+        const targetBucket = getAutofocusBucket(draggedEntry);
+        const filterSet =
+          filteredIds && filteredIds.length > 0 ? new Set(filteredIds) : null;
+
+        const slotIndices: number[] = [];
+        const subset: Entry[] = [];
+        allSorted.forEach((entry, idx) => {
+          const matches = filterSet
+            ? filterSet.has(entry.id)
+            : getAutofocusBucket(entry) === targetBucket;
+          if (matches) {
+            slotIndices.push(idx);
+            subset.push(entry);
+          }
+        });
+
+        const dragged = subset.find((e) => e.id === draggedId);
+        if (!dragged || !subset.some((e) => e.id === targetId)) return prev;
+        const remaining = subset.filter((e) => e.id !== draggedId);
         const targetIdx = remaining.findIndex((e) => e.id === targetId);
         if (targetIdx === -1) return prev;
         const insertIdx = position === "before" ? targetIdx : targetIdx + 1;
-        const nextOrder = [
+        const nextSubset = [
           ...remaining.slice(0, insertIdx),
           dragged,
           ...remaining.slice(insertIdx),
         ];
-        if (nextOrder.every((e, i) => e.id === sorted[i]?.id)) return prev;
+        if (nextSubset.every((e, i) => e.id === subset[i]?.id)) return prev;
+
+        const nextMaster = [...allSorted];
+        slotIndices.forEach((slotIdx, j) => {
+          nextMaster[slotIdx] = nextSubset[j];
+        });
+
         const seqMap = new Map<string, number>();
-        nextOrder.forEach((e, idx) => seqMap.set(e.id, idx + 1));
+        nextMaster.forEach((e, idx) => seqMap.set(e.id, idx + 1));
         return {
           ...prev,
           entries: prev.entries.map((e) => {
@@ -4620,33 +4740,53 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
         | { kind: "list-bottom" }
         | { kind: "page-top"; pageNumber?: number }
         | { kind: "list-top" },
+      filteredIds?: string[],
     ) => {
       if (!entryId) return;
       const nowIso = new Date().toISOString();
       let toastMessage: string | null = null;
       mutateWorkspace((prev) => {
-        const sorted = getSortedAutofocusEntries(prev.entries);
-        const draggedIdx = sorted.findIndex((e) => e.id === entryId);
+        const allSorted = getSortedAutofocusEntries(prev.entries);
+        const draggedEntry = allSorted.find((e) => e.id === entryId);
+        if (!draggedEntry) return prev;
+
+        const targetBucket = getAutofocusBucket(draggedEntry);
+        const filterSet =
+          filteredIds && filteredIds.length > 0 ? new Set(filteredIds) : null;
+
+        const slotIndices: number[] = [];
+        const subset: Entry[] = [];
+        allSorted.forEach((entry, idx) => {
+          const matches = filterSet
+            ? filterSet.has(entry.id)
+            : getAutofocusBucket(entry) === targetBucket;
+          if (matches) {
+            slotIndices.push(idx);
+            subset.push(entry);
+          }
+        });
+
+        const draggedIdx = subset.findIndex((e) => e.id === entryId);
         if (draggedIdx === -1) return prev;
-        const dragged = sorted[draggedIdx];
-        const remaining = sorted.filter((e) => e.id !== entryId);
+        const dragged = subset[draggedIdx];
+        const remaining = subset.filter((e) => e.id !== entryId);
         const pageSize = clampAutofocusPageSize(
           prev.settings.autofocusPageSize,
         );
 
-        let nextOrder: Entry[];
+        let nextSubset: Entry[];
         const isTop =
           destination.kind === "list-top" || destination.kind === "page-top";
 
         if (destination.kind === "list-bottom") {
-          nextOrder = [...remaining, dragged];
-          const destPage = Math.max(1, Math.ceil(nextOrder.length / pageSize));
+          nextSubset = [...remaining, dragged];
+          const destPage = Math.max(1, Math.ceil(nextSubset.length / pageSize));
           toastMessage =
             destPage > 1
               ? `Moved to bottom of list (Page ${destPage})`
               : "Moved to bottom of list";
         } else if (destination.kind === "list-top") {
-          nextOrder = [dragged, ...remaining];
+          nextSubset = [dragged, ...remaining];
           toastMessage = "Moved to top of list";
         } else if (destination.kind === "page-top") {
           const targetPage =
@@ -4655,7 +4795,7 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
             0,
             Math.min((targetPage - 1) * pageSize, remaining.length),
           );
-          nextOrder = [
+          nextSubset = [
             ...remaining.slice(0, insertIdx),
             dragged,
             ...remaining.slice(insertIdx),
@@ -4668,7 +4808,7 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
             0,
             Math.min(targetPage * pageSize - 1, remaining.length),
           );
-          nextOrder = [
+          nextSubset = [
             ...remaining.slice(0, insertIdx),
             dragged,
             ...remaining.slice(insertIdx),
@@ -4676,12 +4816,18 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
           toastMessage = `Moved to bottom of Page ${targetPage}`;
         }
 
-        if (nextOrder.every((e, i) => e.id === sorted[i]?.id)) {
+        if (nextSubset.every((e, i) => e.id === subset[i]?.id)) {
           toastMessage = isTop ? "Already at top" : "Already at bottom";
           return prev;
         }
+
+        const nextMaster = [...allSorted];
+        slotIndices.forEach((slotIdx, j) => {
+          nextMaster[slotIdx] = nextSubset[j];
+        });
+
         const seqMap = new Map<string, number>();
-        nextOrder.forEach((e, idx) => seqMap.set(e.id, idx + 1));
+        nextMaster.forEach((e, idx) => seqMap.set(e.id, idx + 1));
         return {
           ...prev,
           entries: prev.entries.map((e) => {
@@ -5253,6 +5399,9 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
                       autofocusResolution: nextCompleted
                         ? e.autofocusResolution ?? ("completed" as const)
                         : undefined,
+                      autofocusBucket: nextCompleted
+                        ? e.autofocusBucket ?? "main"
+                        : ("main" as AutofocusBucket),
                     }
                   : {}),
                 updatedAt: nowIso,
@@ -13051,6 +13200,7 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
       options?: {
         preserveLocalLibrary?: boolean;
         pulledBodies?: PulledBodiesPayload;
+        toastKind?: ToastMessage["kind"];
       },
     ) => {
       const preserveLocalLibrary = options?.preserveLocalLibrary ?? false;
@@ -13469,7 +13619,13 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
         })();
       }
 
-      if (toastMessage) pushToast(toastMessage, "success");
+      if (toastMessage) {
+        pushToast(
+          toastMessage,
+          "success",
+          options?.toastKind ? { kind: options.toastKind } : undefined,
+        );
+      }
     },
     [pushToast],
   );
@@ -13587,6 +13743,7 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
             ? "Already up to date with GitHub Gist"
             : `Pushed ${changedFilesCount} updated file${changedFilesCount === 1 ? "" : "s"} to GitHub Gist`,
         "success",
+        { kind: "sync" },
       );
       return true;
     } catch (err) {
@@ -13655,6 +13812,7 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
           ? `Rebuilt & compacted shards (removed ${result.deletedShardCount} obsolete)`
           : "Rebuilt & compacted Gist shards",
         "success",
+        { kind: "sync" },
       );
       return true;
     } catch (err) {
@@ -13728,6 +13886,7 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
             : "Pulled workspace from GitHub Gist",
         {
           preserveLocalLibrary: true,
+          toastKind: "sync",
           pulledBodies: {
             noteBodies: preview.noteBodies,
             listItemBodies: preview.listItemBodies,
@@ -13830,6 +13989,7 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
             ? `Force-synced ${changedParts} part${changedParts === 1 ? "" : "s"} to Cloudflare R2`
             : `Pushed ${summaryParts.join(" · ")} to Cloudflare R2`,
         "success",
+        { kind: "sync" },
       );
       return true;
     },
@@ -13874,6 +14034,7 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
             : `Pulled ${fetchedParts}/${totalParts} updated part${fetchedParts === 1 ? "" : "s"} from Cloudflare R2`,
         {
           preserveLocalLibrary: true,
+          toastKind: "sync",
           pulledBodies: {
             noteBodies: preview.noteBodies,
             listItemBodies: preview.listItemBodies,
@@ -14020,7 +14181,9 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
           lastRemoteUpdatedAt: pushRes.updatedAt,
           lastDirection: activePrompt.forceFull ? "full" : "push",
         });
-        pushToast("Pulled, merged & pushed to Cloudflare R2", "success");
+        pushToast("Pulled, merged & pushed to Cloudflare R2", "success", {
+          kind: "sync",
+        });
 
         r2ConflictModalOpenRef.current = false;
         setR2PushConflictPrompt(null);
@@ -14207,7 +14370,11 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
             }
           : prev,
       );
-      pushToast("Cloudflare R2 is now up to date — no conflict found.", "success");
+      pushToast(
+        "Cloudflare R2 is now up to date — no conflict found.",
+        "success",
+        { kind: "sync" },
+      );
       return true;
     } catch (err) {
       const formatted = formatSyncFailure({
@@ -14431,6 +14598,7 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
       updateR2SyncConfig,
       isR2WorkspaceConfigured: r2WorkerConfigured,
       gistConfig,
+      setSuppressFocusActionToasts,
       pushToast,
       addFocusItem,
       addAutofocusItem,
@@ -14438,6 +14606,8 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
       completeAutofocusItem,
       dismissAutofocusItem,
       dismissAutofocusPage,
+      restoreAutofocusItem,
+      moveAutofocusToBucket,
       promoteAutofocusItem,
       reorderAutofocusItem,
       moveAutofocusItemToTarget,
@@ -14684,6 +14854,7 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
       updateR2SyncConfig,
       r2WorkerConfigured,
       gistConfig,
+      setSuppressFocusActionToasts,
       pushToast,
       addFocusItem,
       addAutofocusItem,
@@ -14691,6 +14862,8 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
       completeAutofocusItem,
       dismissAutofocusItem,
       dismissAutofocusPage,
+      restoreAutofocusItem,
+      moveAutofocusToBucket,
       promoteAutofocusItem,
       reorderAutofocusItem,
       moveAutofocusItemToTarget,

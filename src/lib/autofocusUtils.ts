@@ -1,4 +1,5 @@
 import type {
+  AutofocusBucket,
   AutofocusEntryType,
   AutofocusLogEntry,
   Entry,
@@ -189,9 +190,23 @@ export interface AutofocusVirtualPage {
   totalCount: number;
 }
 
-export function getSortedAutofocusEntries(entries: Entry[]): Entry[] {
+export function getAutofocusBucket(entry: Entry): AutofocusBucket {
+  if (entry.autofocusBucket === "crossed") return "crossed";
+  if (entry.autofocusBucket === "dismissed") return "dismissed";
+  return "main";
+}
+
+export function getSortedAutofocusEntries(
+  entries: Entry[],
+  bucket?: AutofocusBucket,
+): Entry[] {
   return entries
-    .filter((e) => e.source === "autofocus" && !e.archived)
+    .filter(
+      (e) =>
+        e.source === "autofocus" &&
+        !e.archived &&
+        (!bucket || getAutofocusBucket(e) === bucket),
+    )
     .sort((a, b) => {
       const seqA =
         typeof a.autofocusSeq === "number" && Number.isFinite(a.autofocusSeq)

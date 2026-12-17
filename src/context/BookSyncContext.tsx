@@ -325,12 +325,12 @@ export const BookSyncProvider: React.FC<{ children: React.ReactNode }> = ({
             : "Pull complete: Library is up to date";
 
         setLastSyncSummary(summary);
-        pushToast(summary, "success");
+        pushToast(summary, "success", { kind: "sync" });
         return true;
       } catch (err) {
         if (err instanceof DOMException && err.name === "AbortError") {
           setLastSyncSummary("Pull cancelled");
-          pushToast("Book pull cancelled", "neutral");
+          pushToast("Book pull cancelled", "neutral", { kind: "sync" });
           return false;
         }
         const formatted = formatSyncFailure({
@@ -532,12 +532,12 @@ export const BookSyncProvider: React.FC<{ children: React.ReactNode }> = ({
                 : "Pull & Push complete: library is up to date";
 
             setLastSyncSummary(summary);
-            pushToast(summary, "success");
+            pushToast(summary, "success", { kind: "sync" });
             return true;
           } catch (err) {
             if (err instanceof DOMException && err.name === "AbortError") {
               setLastSyncSummary("Sync cancelled");
-              pushToast("Book sync cancelled", "neutral");
+              pushToast("Book sync cancelled", "neutral", { kind: "sync" });
               return false;
             }
             const formatted = formatSyncFailure({
@@ -613,12 +613,12 @@ export const BookSyncProvider: React.FC<{ children: React.ReactNode }> = ({
           : "Push complete: everything already up to date";
 
       setLastSyncSummary(summary);
-      pushToast(summary, "success");
+      pushToast(summary, "success", { kind: "sync" });
       return true;
     } catch (err) {
       if (err instanceof DOMException && err.name === "AbortError") {
         setLastSyncSummary("Push cancelled");
-        pushToast("Book push cancelled", "neutral");
+        pushToast("Book push cancelled", "neutral", { kind: "sync" });
         return false;
       }
       const formatted = formatSyncFailure({
@@ -721,11 +721,13 @@ export const BookSyncProvider: React.FC<{ children: React.ReactNode }> = ({
         updateBook(book.id, patch);
         const summary = `Downloaded "${book.title}"`;
         setLastSyncSummary(summary);
-        pushToast(summary, "success");
+        pushToast(summary, "success", { kind: "sync" });
         return true;
       } catch (err) {
         if (err instanceof DOMException && err.name === "AbortError") {
-          pushToast(`Cancelled download for "${book.title}"`, "neutral");
+          pushToast(`Cancelled download for "${book.title}"`, "neutral", {
+            kind: "sync",
+          });
           return false;
         }
         const formatted = formatSyncFailure({

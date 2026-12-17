@@ -320,6 +320,7 @@ const KansoShell: React.FC = () => {
     quickPushWorkspace,
     quickPullWorkspace,
     openWorkspaceR2PushConflictPrompt,
+    setSuppressFocusActionToasts,
     pushToast,
     updateSettings,
     addNotePage,
@@ -539,6 +540,11 @@ const KansoShell: React.FC = () => {
       mainRef.current.scrollTop = 0;
     }
   }, [activeView]);
+
+  useEffect(() => {
+    setSuppressFocusActionToasts(activeView === "focus");
+    return () => setSuppressFocusActionToasts(false);
+  }, [activeView, setSuppressFocusActionToasts]);
 
   const handleOpenContextMenu = useCallback(
     (
