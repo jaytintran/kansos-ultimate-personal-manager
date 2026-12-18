@@ -16,6 +16,7 @@ import {
   Clock,
   CornerDownLeft,
   ExternalLink,
+  GripVertical,
   History,
   ListFilter,
   Loader,
@@ -23,6 +24,7 @@ import {
   Plus,
   RotateCcw,
   Search,
+  Send,
   Sparkles,
   Trash2,
   Trophy,
@@ -174,7 +176,7 @@ export const FocusAutofocusCaptureBar: React.FC<
   const [selectedType, setSelectedType] = useState<AutofocusEntryType>("t");
   const [value, setValue] = useState("");
   const [attribution, setAttribution] = useState("");
-  const inputRef = useRef<HTMLInputElement | null>(null);
+  const inputRef = useRef<HTMLTextAreaElement | null>(null);
 
   const [parserDisabled, setParserDisabled] = useState<boolean>(() =>
     isAutofocusDateTimeParserDisabled(),
@@ -235,8 +237,14 @@ export const FocusAutofocusCaptureBar: React.FC<
     requestAnimationFrame(() => inputRef.current?.focus());
   };
 
-  const handleSubmit = (e: React.FormEvent) => {
-    e.preventDefault();
+  useEffect(() => {
+    const el = inputRef.current;
+    if (!el) return;
+    el.style.height = "auto";
+    el.style.height = `${Math.min(el.scrollHeight, 92)}px`;
+  }, [value]);
+
+  const submitCapture = () => {
     if (!prefixInfo.strippedText.trim()) return;
     const created = addAutofocusItem(value, {
       typeOverride: selectedType,
@@ -251,6 +259,11 @@ export const FocusAutofocusCaptureBar: React.FC<
       setAttribution("");
       onAddedEntry?.(created);
     }
+  };
+
+  const handleSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    submitCapture();
   };
 
   const showAttributionInput =
@@ -337,51 +350,71 @@ export const FocusAutofocusCaptureBar: React.FC<
           boxShadow: elevated ? "var(--shadow-popover)" : "none",
         }}
       >
-        {/* Entry type selector bar */}
-        <div className="flex items-center justify-between gap-2 overflow-x-auto no-scrollbar">
-          <div
-            className="inline-flex items-center gap-0.5 p-0.5 rounded-lg"
-            style={{ backgroundColor: "var(--bg-surface-subtle)" }}
-            role="tablist"
-            aria-label="Autofocus entry type"
-          >
-            {AUTOFOCUS_TYPE_ORDER.map((code) => {
-              const meta = AUTOFOCUS_TYPE_META[code];
-              const isSelected = effectiveType === code;
-              return (
-                <button
-                  key={code}
-                  type="button"
-                  role="tab"
-                  aria-selected={isSelected}
-                  onClick={() => handleSelectType(code)}
-                  title={`${meta.label}: ${meta.shortHint}`}
-                  className="h-7 px-2.5 rounded-md text-xs font-medium inline-flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-                  style={{
-                    backgroundColor: isSelected
-                      ? "var(--bg-surface)"
-                      : "transparent",
-                    color: isSelected
-                      ? "var(--text-primary)"
-                      : "var(--text-muted)",
-                    boxShadow: isSelected
-                      ? "0 1px 2px rgba(0,0,0,0.06)"
-                      : "none",
-                  }}
-                >
-                  <span
-                    className="font-mono font-bold text-[11px]"
+        {/* Entry type selector bar + Mobile Send icon button */}
+        <div className="flex items-center justify-between gap-1.5">
+          <div className="flex-1 min-w-0 overflow-x-auto no-scrollbar">
+            <div
+              className="inline-flex items-center gap-0.5 p-0.5 rounded-lg"
+              style={{ backgroundColor: "var(--bg-surface-subtle)" }}
+              role="tablist"
+              aria-label="Autofocus entry type"
+            >
+              {AUTOFOCUS_TYPE_ORDER.map((code) => {
+                const meta = AUTOFOCUS_TYPE_META[code];
+                const isSelected = effectiveType === code;
+                return (
+                  <button
+                    key={code}
+                    type="button"
+                    role="tab"
+                    aria-selected={isSelected}
+                    onClick={() => handleSelectType(code)}
+                    title={`${meta.label}: ${meta.shortHint}`}
+                    className="h-7 px-2.5 rounded-md text-xs font-medium inline-flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
                     style={{
-                      color: isSelected ? meta.accentCss : "var(--text-muted)",
+                      backgroundColor: isSelected
+                        ? "var(--bg-surface)"
+                        : "transparent",
+                      color: isSelected
+                        ? "var(--text-primary)"
+                        : "var(--text-muted)",
+                      boxShadow: isSelected
+                        ? "0 1px 2px rgba(0,0,0,0.06)"
+                        : "none",
                     }}
                   >
-                    {code}
-                  </span>
-                  <span>{meta.label}</span>
-                </button>
-              );
-            })}
+                    <span
+                      className="font-mono font-bold text-[11px]"
+                      style={{
+                        color: isSelected ? meta.accentCss : "var(--text-muted)",
+                      }}
+                    >
+                      {code}
+                    </span>
+                    <span>{meta.label}</span>
+                  </button>
+                );
+              })}
+            </div>
           </div>
+
+          <button
+            type="submit"
+            disabled={!prefixInfo.strippedText.trim()}
+            aria-label={`Add ${effectiveMeta.label}`}
+            title={`Add ${effectiveMeta.label}`}
+            className="sm:hidden h-8 w-8 rounded-lg inline-flex items-center justify-center shrink-0 transition-all disabled:opacity-35 cursor-pointer active:scale-95"
+            style={{
+              backgroundColor: prefixInfo.strippedText.trim()
+                ? "var(--accent)"
+                : "var(--bg-surface-subtle)",
+              color: prefixInfo.strippedText.trim()
+                ? "var(--accent-fg)"
+                : "var(--text-muted)",
+            }}
+          >
+            <Send className="w-3.5 h-3.5" />
+          </button>
 
           <span
             className="hidden md:inline text-[11px] font-mono whitespace-nowrap shrink-0 pr-1.5"
@@ -393,23 +426,33 @@ export const FocusAutofocusCaptureBar: React.FC<
           </span>
         </div>
 
-        {/* Input row + optional attribution */}
-        <div className="flex flex-col sm:flex-row sm:items-center gap-1.5">
-          <div className="flex items-center gap-2 flex-1 min-w-0">
+        {/* Multi-line auto-expanding input row + optional attribution */}
+        <div className="flex flex-col sm:flex-row sm:items-end gap-1.5">
+          <div className="flex items-start gap-1.5 sm:gap-2 flex-1 min-w-0">
             <span
-              className="font-mono text-xs font-bold pl-2 shrink-0 select-none"
+              className="font-mono text-xs font-bold pl-2 pt-2 shrink-0 select-none"
               style={{ color: effectiveMeta.accentCss }}
             >
               [{effectiveType}]
             </span>
-            <input
+            <textarea
               ref={inputRef}
-              type="text"
+              rows={1}
               enterKeyHint="send"
               value={value}
               onChange={(e) => setValue(e.target.value)}
+              onKeyDown={(e) => {
+                if (
+                  e.key === "Enter" &&
+                  !e.shiftKey &&
+                  !e.nativeEvent.isComposing
+                ) {
+                  e.preventDefault();
+                  submitCapture();
+                }
+              }}
               placeholder={effectiveMeta.placeholder}
-              className="flex-1 min-w-0 bg-transparent text-sm outline-none placeholder:opacity-60 min-h-[36px] px-1"
+              className="flex-1 min-w-0 bg-transparent text-sm leading-5 outline-none placeholder:opacity-60 min-h-[36px] max-h-[92px] py-2 px-1 resize-none overflow-y-auto"
               style={{ color: "var(--text-primary)" }}
               aria-label="Add Autofocus entry"
             />
@@ -592,7 +635,7 @@ export const FocusAutofocusWorkspace: React.FC<FocusAutofocusWorkspaceProps> = (
   } | null>(null);
   const quickEditEntryIdRef = useRef<string | null>(null);
   const quickEditContentDirtyRef = useRef(false);
-  const quickEditTitleInputRef = useRef<HTMLInputElement | null>(null);
+  const quickEditTitleInputRef = useRef<HTMLTextAreaElement | null>(null);
 
   // Send-to-top / Send-to-bottom dialog (when multiple filtered pages exist)
   const [sendPositionDialog, setSendPositionDialog] = useState<{
@@ -1053,6 +1096,13 @@ export const FocusAutofocusWorkspace: React.FC<FocusAutofocusWorkspaceProps> = (
       content: nextHtml,
     };
   };
+
+  useEffect(() => {
+    const el = quickEditTitleInputRef.current;
+    if (!el) return;
+    el.style.height = "auto";
+    el.style.height = `${Math.min(el.scrollHeight, 144)}px`;
+  }, [quickEditSession?.entryId, quickEditSession?.title]);
 
   const handleSaveQuickEdit = (e: React.FormEvent) => {
     e.preventDefault();
@@ -2541,7 +2591,7 @@ export const FocusAutofocusWorkspace: React.FC<FocusAutofocusWorkspaceProps> = (
               }}
             >
               <div
-                className={`flex items-start sm:items-center gap-1.5 sm:gap-2 px-2 sm:px-3 ${rowVerticalPaddingClass}`}
+                className={`flex items-start sm:items-center gap-1.5 sm:gap-2 pl-1 pr-2 sm:px-3 ${rowVerticalPaddingClass}`}
               >
                 {selectionMode ? (
                   <span
@@ -2565,8 +2615,8 @@ export const FocusAutofocusWorkspace: React.FC<FocusAutofocusWorkspaceProps> = (
                       {isSelected && <Check className="w-3 h-3 stroke-[2.75]" />}
                     </span>
                   </span>
-                ) : (
-                  /* Draggable Slot # (Mobile + Desktop) */
+                ) : activeDisplayProfile.leftHandleMode !== "hidden" ? (
+                  /* Draggable Slot # or Vertical Handgrip (Mobile + Desktop) */
                   <span
                     role="button"
                     tabIndex={0}
@@ -2654,21 +2704,33 @@ export const FocusAutofocusWorkspace: React.FC<FocusAutofocusWorkspaceProps> = (
                       clearDragState();
                       suppressDragClickRef.current = false;
                     }}
-                    className="relative before:content-[''] before:absolute before:-inset-2.5 before:-inset-x-2 sm:before:inset-0 inline-block w-5 sm:w-6 pt-0.5 sm:pt-0 text-right font-mono tabular-nums text-[11px] shrink-0 select-none touch-none cursor-grab active:cursor-grabbing opacity-70 hover:opacity-100"
+                    className={`relative before:content-[''] before:absolute before:-inset-2.5 before:-inset-x-2 sm:before:inset-0 inline-flex items-center justify-end shrink-0 select-none touch-none cursor-grab active:cursor-grabbing opacity-65 hover:opacity-100 ${
+                      activeDisplayProfile.leftHandleMode === "grip"
+                        ? "w-4 sm:w-5 pt-0.5 sm:pt-0 justify-center"
+                        : "w-4 sm:w-6 pt-0.5 sm:pt-0 font-mono tabular-nums text-[11px]"
+                    }`}
                     style={{
                       color: "var(--text-muted)",
                       WebkitTouchCallout: "none",
                       WebkitUserSelect: "none",
                     }}
                   >
-                    {String(slotIndex).padStart(2, "0")}
+                    {activeDisplayProfile.leftHandleMode === "grip" ? (
+                      <GripVertical className="w-3.5 h-3.5 shrink-0" />
+                    ) : (
+                      String(slotIndex).padStart(2, "0")
+                    )}
                   </span>
-                )}
+                ) : null}
 
                 {/* Monospaced unboxed type marker (toggleable) */}
                 {activeDisplayProfile.showTypeTags && (
                   <span
-                    className="font-mono text-xs font-bold shrink-0 pt-0.5 sm:pt-0 select-none"
+                    className={`font-mono font-bold shrink-0 pt-0.5 sm:pt-0 select-none ${
+                      activeDisplayProfile.rowTextSize === "xs"
+                        ? "text-[11px]"
+                        : "text-xs"
+                    }`}
                     style={{
                       color: entry.completed
                         ? "var(--text-muted)"
@@ -2683,7 +2745,15 @@ export const FocusAutofocusWorkspace: React.FC<FocusAutofocusWorkspaceProps> = (
                 {/* Main title + optional metadata line */}
                 <div className="flex-1 min-w-0 space-y-0.5">
                   <div
-                    className={`text-sm font-medium break-words ${
+                    className={`font-medium break-words ${
+                      activeDisplayProfile.rowTextSize === "xs"
+                        ? "text-xs leading-[1.35]"
+                        : activeDisplayProfile.rowTextSize === "sm"
+                          ? "text-[13px] leading-[1.4]"
+                          : activeDisplayProfile.rowTextSize === "lg"
+                            ? "text-[15px] sm:text-base leading-[1.45]"
+                            : "text-sm"
+                    } ${
                       entry.completed
                         ? isDismissed
                           ? "line-through opacity-50"
@@ -3328,20 +3398,120 @@ export const FocusAutofocusWorkspace: React.FC<FocusAutofocusWorkspaceProps> = (
                     </div>
                   )}
 
-                  {/* Entry Type Switcher */}
+                  {/* Auto-expanding Multi-line Title Input (Top) */}
                   <div className="space-y-1.5">
                     <label
+                      htmlFor="af-quick-edit-title"
                       className="text-xs font-medium"
                       style={{ color: "var(--text-secondary)" }}
                     >
-                      Entry Type
+                      Title
                     </label>
-                    <div
-                      className="flex items-center gap-1 p-1 rounded-xl border overflow-x-auto no-scrollbar"
-                      style={{
-                        backgroundColor: "var(--bg-surface-subtle)",
-                        borderColor: "var(--border-subtle)",
+                    <textarea
+                      id="af-quick-edit-title"
+                      ref={quickEditTitleInputRef}
+                      rows={1}
+                      value={quickEditSession.title}
+                      onChange={(e) =>
+                        setQuickEditSession((prev) =>
+                          prev ? { ...prev, title: e.target.value } : prev,
+                        )
+                      }
+                      onKeyDown={(e) => {
+                        if (
+                          e.key === "Enter" &&
+                          !e.shiftKey &&
+                          !e.nativeEvent.isComposing
+                        ) {
+                          e.preventDefault();
+                          if (!quickEditSession.title.trim()) return;
+                          commitQuickEditDraft();
+                          quickEditEntryIdRef.current = null;
+                          setQuickEditSession(null);
+                        }
                       }}
+                      placeholder="Item title..."
+                      className="w-full px-3 py-2.5 sm:py-2 rounded-xl border text-sm leading-5 outline-none resize-none overflow-y-auto min-h-[42px] sm:min-h-[38px] max-h-[144px]"
+                      style={{
+                        backgroundColor: "var(--bg-surface)",
+                        borderColor: "var(--border-subtle)",
+                        color: "var(--text-primary)",
+                      }}
+                    />
+                  </div>
+
+                  {/* Optional Content Box with Full-Detail Drill-Down Button */}
+                  <div className="space-y-1.5">
+                    <div className="flex items-center justify-between gap-2">
+                      <label
+                        htmlFor="af-quick-edit-content"
+                        className="text-xs font-medium"
+                        style={{ color: "var(--text-secondary)" }}
+                      >
+                        Notes / Content{" "}
+                        <span style={{ color: "var(--text-muted)" }}>
+                          (optional)
+                        </span>
+                      </label>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const targetId = quickEditSession.entryId;
+                          commitQuickEditDraft();
+                          quickEditEntryIdRef.current = null;
+                          setQuickEditSession(null);
+                          onOpenDetail({ mode: "task", id: targetId });
+                        }}
+                        title="Save and open full detail editor"
+                        aria-label="Save and open full detail editor"
+                        className="h-8 w-8 sm:h-7 sm:w-7 rounded-lg border inline-flex items-center justify-center transition-colors hover:bg-[var(--bg-surface-subtle)] cursor-pointer shrink-0"
+                        style={{
+                          backgroundColor: "var(--bg-surface)",
+                          borderColor: "var(--border-subtle)",
+                          color: "var(--text-secondary)",
+                        }}
+                      >
+                        <Maximize2 className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+                    <textarea
+                      id="af-quick-edit-content"
+                      rows={5}
+                      value={quickEditSession.contentText}
+                      onChange={(e) => {
+                        quickEditContentDirtyRef.current = true;
+                        setQuickEditSession((prev) =>
+                          prev ? { ...prev, contentText: e.target.value } : prev,
+                        );
+                      }}
+                      placeholder="Add details, links, or context..."
+                      className="w-full p-3 rounded-xl border text-sm outline-none resize-y min-h-[120px] sm:min-h-[96px]"
+                      style={{
+                        backgroundColor: "var(--bg-surface)",
+                        borderColor: "var(--border-subtle)",
+                        color: "var(--text-primary)",
+                      }}
+                    />
+                  </div>
+
+                  {/* Restyled Entry Type Selector */}
+                  <div className="space-y-1.5">
+                    <div className="flex items-center justify-between gap-2">
+                      <span
+                        className="text-xs font-medium"
+                        style={{ color: "var(--text-secondary)" }}
+                      >
+                        Entry Type
+                      </span>
+                      <span
+                        className="text-[11px]"
+                        style={{ color: "var(--text-muted)" }}
+                      >
+                        {AUTOFOCUS_TYPE_META[editType].shortHint}
+                      </span>
+                    </div>
+                    <div
+                      className="grid grid-cols-3 sm:grid-cols-5 gap-1.5"
                       role="radiogroup"
                       aria-label="Autofocus entry type"
                     >
@@ -3360,37 +3530,39 @@ export const FocusAutofocusWorkspace: React.FC<FocusAutofocusWorkspaceProps> = (
                                 prev ? { ...prev, autofocusType: code } : prev,
                               )
                             }
-                            className="h-9 sm:h-7 px-2.5 rounded-lg text-xs font-medium inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 transition-colors cursor-pointer"
+                            className="h-10 sm:h-9 px-2 rounded-xl border text-xs font-medium inline-flex items-center justify-center gap-1.5 transition-all cursor-pointer"
                             style={{
                               backgroundColor: selected
-                                ? "var(--bg-surface)"
-                                : "transparent",
+                                ? `color-mix(in srgb, ${meta.accentCss} 12%, var(--bg-surface))`
+                                : "var(--bg-surface)",
+                              borderColor: selected
+                                ? `color-mix(in srgb, ${meta.accentCss} 45%, var(--border-subtle))`
+                                : "var(--border-subtle)",
                               color: selected
                                 ? "var(--text-primary)"
                                 : "var(--text-muted)",
                               boxShadow: selected
-                                ? "0 1px 2px rgba(0,0,0,0.06)"
+                                ? "0 1px 3px rgba(0,0,0,0.06)"
                                 : "none",
                             }}
                           >
-                            <span
-                              className="font-mono font-bold text-[11px]"
+                            <AutofocusTypeIcon
+                              type={code}
+                              className="w-3.5 h-3.5 shrink-0"
                               style={{
                                 color: selected
                                   ? meta.accentCss
                                   : "var(--text-muted)",
                               }}
-                            >
-                              {code}
-                            </span>
-                            <span>{meta.label}</span>
+                            />
+                            <span className="truncate">{meta.label}</span>
                           </button>
                         );
                       })}
                     </div>
                   </div>
 
-                  {/* Actions Section (cohesive inline action group) */}
+                  {/* Actions Section */}
                   <div className="space-y-1.5">
                     <span
                       className="block text-xs font-medium"
@@ -3634,89 +3806,6 @@ export const FocusAutofocusWorkspace: React.FC<FocusAutofocusWorkspaceProps> = (
                         </button>
                       )}
                     </div>
-                  </div>
-
-                  {/* Title Input */}
-                  <div className="space-y-1.5">
-                    <label
-                      htmlFor="af-quick-edit-title"
-                      className="text-xs font-medium"
-                      style={{ color: "var(--text-secondary)" }}
-                    >
-                      Title
-                    </label>
-                    <input
-                      id="af-quick-edit-title"
-                      ref={quickEditTitleInputRef}
-                      type="text"
-                      value={quickEditSession.title}
-                      onChange={(e) =>
-                        setQuickEditSession((prev) =>
-                          prev ? { ...prev, title: e.target.value } : prev,
-                        )
-                      }
-                      placeholder="Item title..."
-                      className="w-full h-11 sm:h-9 px-3 rounded-xl border text-sm outline-none"
-                      style={{
-                        backgroundColor: "var(--bg-surface)",
-                        borderColor: "var(--border-subtle)",
-                        color: "var(--text-primary)",
-                      }}
-                    />
-                  </div>
-
-                  {/* Optional Content Box with Full-Detail Drill-Down Button */}
-                  <div className="space-y-1.5">
-                    <div className="flex items-center justify-between gap-2">
-                      <label
-                        htmlFor="af-quick-edit-content"
-                        className="text-xs font-medium"
-                        style={{ color: "var(--text-secondary)" }}
-                      >
-                        Notes / Content{" "}
-                        <span style={{ color: "var(--text-muted)" }}>
-                          (optional)
-                        </span>
-                      </label>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          const targetId = quickEditSession.entryId;
-                          commitQuickEditDraft();
-                          quickEditEntryIdRef.current = null;
-                          setQuickEditSession(null);
-                          onOpenDetail({ mode: "task", id: targetId });
-                        }}
-                        title="Save and open full detail editor"
-                        aria-label="Save and open full detail editor"
-                        className="h-8 w-8 sm:h-7 sm:w-7 rounded-lg border inline-flex items-center justify-center transition-colors hover:bg-[var(--bg-surface-subtle)] cursor-pointer shrink-0"
-                        style={{
-                          backgroundColor: "var(--bg-surface)",
-                          borderColor: "var(--border-subtle)",
-                          color: "var(--text-secondary)",
-                        }}
-                      >
-                        <Maximize2 className="w-3.5 h-3.5" />
-                      </button>
-                    </div>
-                    <textarea
-                      id="af-quick-edit-content"
-                      rows={6}
-                      value={quickEditSession.contentText}
-                      onChange={(e) => {
-                        quickEditContentDirtyRef.current = true;
-                        setQuickEditSession((prev) =>
-                          prev ? { ...prev, contentText: e.target.value } : prev,
-                        );
-                      }}
-                      placeholder="Add details, links, or context..."
-                      className="w-full p-3 rounded-xl border text-sm outline-none resize-y min-h-[140px] sm:min-h-[104px]"
-                      style={{
-                        backgroundColor: "var(--bg-surface)",
-                        borderColor: "var(--border-subtle)",
-                        color: "var(--text-primary)",
-                      }}
-                    />
                   </div>
                 </div>
 

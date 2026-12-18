@@ -18,7 +18,9 @@ import {
   AutofocusDisplayScope,
   AutofocusDisplaySettings,
   AutofocusDisplayZone,
+  AutofocusLeftHandleMode,
   AutofocusRowDensity,
+  AutofocusRowTextSize,
   AutofocusTabDisplayProfile,
   AutofocusZoneFields,
   createDefaultTabDisplayProfile,
@@ -559,6 +561,125 @@ export const FocusAutofocusToolbarMenu: React.FC<
                     }))
                   }
                   className="h-7 px-1.5 rounded-md text-[11px] whitespace-nowrap transition-colors cursor-pointer"
+                  style={{
+                    backgroundColor: active
+                      ? "var(--bg-elevated)"
+                      : "transparent",
+                    color: active
+                      ? "var(--text-primary)"
+                      : "var(--text-muted)",
+                    fontWeight: active ? 600 : 500,
+                    boxShadow: active ? "0 1px 2px rgba(0,0,0,0.08)" : "none",
+                  }}
+                >
+                  {opt.label}
+                </button>
+              );
+            })}
+          </div>
+        </div>
+
+        {/* Left Handle Mode (Numbers / Handgrip / Hidden) */}
+        <div
+          className="p-2.5 space-y-1.5"
+          style={{ borderColor: "var(--border-subtle)" }}
+        >
+          <div
+            className="text-[11px] font-medium"
+            style={{ color: "var(--text-secondary)" }}
+          >
+            Left Handle
+          </div>
+          <div
+            className="grid grid-cols-3 p-0.5 rounded-lg border"
+            style={{
+              backgroundColor: "var(--bg-surface-subtle)",
+              borderColor: "var(--border-subtle)",
+            }}
+            role="radiogroup"
+            aria-label="Left drag handle style"
+          >
+            {(
+              [
+                { id: "numbers", label: "Numbers" },
+                { id: "grip", label: "Handgrip" },
+                { id: "hidden", label: "Hidden" },
+              ] as { id: AutofocusLeftHandleMode; label: string }[]
+            ).map((opt) => {
+              const active = profile.leftHandleMode === opt.id;
+              return (
+                <button
+                  key={opt.id}
+                  type="button"
+                  role="radio"
+                  aria-checked={active}
+                  onClick={() =>
+                    updateProfile((prev) => ({
+                      ...prev,
+                      leftHandleMode: opt.id,
+                    }))
+                  }
+                  className="h-7 px-1.5 rounded-md text-[11px] whitespace-nowrap transition-colors cursor-pointer"
+                  style={{
+                    backgroundColor: active
+                      ? "var(--bg-elevated)"
+                      : "transparent",
+                    color: active
+                      ? "var(--text-primary)"
+                      : "var(--text-muted)",
+                    fontWeight: active ? 600 : 500,
+                    boxShadow: active ? "0 1px 2px rgba(0,0,0,0.08)" : "none",
+                  }}
+                >
+                  {opt.label}
+                </button>
+              );
+            })}
+          </div>
+        </div>
+
+        {/* Row Title Text Size (XS / Small / Default / Large) */}
+        <div
+          className="p-2.5 space-y-1.5"
+          style={{ borderColor: "var(--border-subtle)" }}
+        >
+          <div
+            className="text-[11px] font-medium"
+            style={{ color: "var(--text-secondary)" }}
+          >
+            Text Size
+          </div>
+          <div
+            className="grid grid-cols-4 p-0.5 rounded-lg border"
+            style={{
+              backgroundColor: "var(--bg-surface-subtle)",
+              borderColor: "var(--border-subtle)",
+            }}
+            role="radiogroup"
+            aria-label="Row title font size"
+          >
+            {(
+              [
+                { id: "xs", label: "XS" },
+                { id: "sm", label: "Small" },
+                { id: "default", label: "Default" },
+                { id: "lg", label: "Large" },
+              ] as { id: AutofocusRowTextSize; label: string }[]
+            ).map((opt) => {
+              const active = profile.rowTextSize === opt.id;
+              return (
+                <button
+                  key={opt.id}
+                  type="button"
+                  role="radio"
+                  aria-checked={active}
+                  onClick={() =>
+                    updateProfile((prev) => ({
+                      ...prev,
+                      rowTextSize: opt.id,
+                    }))
+                  }
+                  className="h-7 px-1 rounded-md text-[11px] whitespace-nowrap transition-colors cursor-pointer"
                   style={{
                     backgroundColor: active
                       ? "var(--bg-elevated)"

@@ -83,21 +83,21 @@ export function detectAutofocusPrefix(rawInput: string): {
   strippedText: string;
 } {
   const trimmedStart = rawInput.trimStart();
-  const colonMatch = trimmedStart.match(/^([tmiwc]):\s*(.*)$/i);
+  const colonMatch = trimmedStart.match(/^([tmiwc]):\s*([\s\S]*)$/i);
   if (colonMatch) {
     return {
       detectedType: colonMatch[1].toLowerCase() as AutofocusEntryType,
       strippedText: colonMatch[2],
     };
   }
-  const spaceMatch = trimmedStart.match(/^([tmiwc])\s+(.*)$/);
+  const spaceMatch = trimmedStart.match(/^([tmiwc])[ \t]+([\s\S]*)$/);
   if (spaceMatch) {
     return {
       detectedType: spaceMatch[1].toLowerCase() as AutofocusEntryType,
       strippedText: spaceMatch[2],
     };
   }
-  const upperNonIMatch = trimmedStart.match(/^([TMWC])\s+(.*)$/);
+  const upperNonIMatch = trimmedStart.match(/^([TMWC])[ \t]+([\s\S]*)$/);
   if (upperNonIMatch) {
     return {
       detectedType: upperNonIMatch[1].toLowerCase() as AutofocusEntryType,
@@ -270,6 +270,8 @@ export function getAutofocusEntryType(entry: Entry): AutofocusEntryType {
 
 export type AutofocusTimestampPlacement = "hidden" | "right" | "below";
 export type AutofocusRowDensity = "compact" | "comfortable" | "spacious";
+export type AutofocusLeftHandleMode = "numbers" | "grip" | "hidden";
+export type AutofocusRowTextSize = "xs" | "sm" | "default" | "lg";
 export type AutofocusDisplayScope = "main" | "archive";
 export type AutofocusDisplayZone = "right" | "below";
 
@@ -286,6 +288,8 @@ export interface AutofocusZoneFields {
 
 export interface AutofocusTabDisplayProfile {
   rowDensity: AutofocusRowDensity;
+  leftHandleMode: AutofocusLeftHandleMode;
+  rowTextSize: AutofocusRowTextSize;
   showTypeTags: boolean;
   showRightIcons: boolean;
   uniformBelowHeight: boolean;
@@ -342,6 +346,8 @@ export function createDefaultTabDisplayProfile(
   }
   return {
     rowDensity: "comfortable",
+    leftHandleMode: "numbers",
+    rowTextSize: "default",
     showTypeTags: true,
     showRightIcons: !isNarrow,
     uniformBelowHeight: false,
@@ -411,6 +417,19 @@ function sanitizeTabDisplayProfile(
       obj.rowDensity === "spacious"
         ? obj.rowDensity
         : fallback.rowDensity,
+    leftHandleMode:
+      obj.leftHandleMode === "numbers" ||
+      obj.leftHandleMode === "grip" ||
+      obj.leftHandleMode === "hidden"
+        ? obj.leftHandleMode
+        : fallback.leftHandleMode,
+    rowTextSize:
+      obj.rowTextSize === "xs" ||
+      obj.rowTextSize === "sm" ||
+      obj.rowTextSize === "default" ||
+      obj.rowTextSize === "lg"
+        ? obj.rowTextSize
+        : fallback.rowTextSize,
     showTypeTags:
       typeof obj.showTypeTags === "boolean"
         ? obj.showTypeTags
@@ -507,6 +526,8 @@ export function readAutofocusDisplaySettings(): AutofocusDisplaySettings {
             : base.showRightIcons,
         uniformBelowHeight: placement === "below",
         swipeRowsEnabled: base.swipeRowsEnabled,
+        leftHandleMode: base.leftHandleMode,
+        rowTextSize: base.rowTextSize,
         right,
         below,
       };
