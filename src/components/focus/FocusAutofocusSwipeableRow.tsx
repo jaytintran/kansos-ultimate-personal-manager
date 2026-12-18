@@ -353,6 +353,7 @@ export const FocusAutofocusSwipeableRow: React.FC<
   }, [enabled, selectionMode, isDragging]);
 
   const swipeActive = enabled && !selectionMode && !isDragging;
+  const allowLeftToRightSwipe = isMainBucket;
   const currentOffset = dragOffset !== null ? dragOffset : snappedOffset;
   const isActivelyDraggingX = dragOffset !== null;
 
@@ -360,7 +361,7 @@ export const FocusAutofocusSwipeableRow: React.FC<
     ? RESTORE_THRESHOLD
     : LEFT_OPEN_THRESHOLD;
   const leftProgress =
-    currentOffset > 0
+    allowLeftToRightSwipe && currentOffset > 0
       ? Math.min(1, currentOffset / leftProgressThreshold)
       : 0;
 
@@ -413,7 +414,8 @@ export const FocusAutofocusSwipeableRow: React.FC<
       startY: touch.clientY,
       baseOffset,
       lockedAxis: null,
-      crossedRightThreshold: baseOffset >= leftProgressThreshold,
+      crossedRightThreshold:
+        allowLeftToRightSwipe && baseOffset >= leftProgressThreshold,
       lastOffset: baseOffset,
     };
   };
@@ -444,23 +446,27 @@ export const FocusAutofocusSwipeableRow: React.FC<
     const maxRight = rightTrayWidth + 20;
 
     let clamped = raw;
-    if (raw > maxLeft) {
+    if (!allowLeftToRightSwipe && raw > 0) {
+      clamped = 0;
+    } else if (raw > maxLeft) {
       clamped = maxLeft + (raw - maxLeft) * 0.25;
     } else if (raw < -maxRight) {
       clamped = -maxRight + (raw + maxRight) * 0.25;
     }
 
-    if (
-      !state.crossedRightThreshold &&
-      clamped >= leftProgressThreshold
-    ) {
-      state.crossedRightThreshold = true;
-      triggerPop();
-    } else if (
-      state.crossedRightThreshold &&
-      clamped < leftProgressThreshold - 8
-    ) {
-      state.crossedRightThreshold = false;
+    if (allowLeftToRightSwipe) {
+      if (
+        !state.crossedRightThreshold &&
+        clamped >= leftProgressThreshold
+      ) {
+        state.crossedRightThreshold = true;
+        triggerPop();
+      } else if (
+        state.crossedRightThreshold &&
+        clamped < leftProgressThreshold - 8
+      ) {
+        state.crossedRightThreshold = false;
+      }
     }
 
     state.lastOffset = clamped;
@@ -484,7 +490,7 @@ export const FocusAutofocusSwipeableRow: React.FC<
     setDragOffset(null);
 
     if (isCompleted) {
-      if (finalOffset >= RESTORE_THRESHOLD) {
+      if (allowLeftToRightSwipe && finalOffset >= RESTORE_THRESHOLD) {
         onOpenTrayChange(null);
         onRestoreItem(entry);
       } else if (finalOffset <= -RIGHT_OPEN_THRESHOLD) {
@@ -495,7 +501,7 @@ export const FocusAutofocusSwipeableRow: React.FC<
       return;
     }
 
-    if (finalOffset >= LEFT_OPEN_THRESHOLD) {
+    if (allowLeftToRightSwipe && finalOffset >= LEFT_OPEN_THRESHOLD) {
       onOpenTrayChange({ entryId: entry.id, side: "left" });
     } else if (finalOffset <= -RIGHT_OPEN_THRESHOLD) {
       onOpenTrayChange({ entryId: entry.id, side: "right" });
@@ -510,7 +516,7 @@ export const FocusAutofocusSwipeableRow: React.FC<
       ? "color-mix(in srgb, var(--accent) 12%, var(--bg-surface))"
       : "var(--bg-surface)";
 
-  const showLeftTray = currentOffset > 0;
+  const showLeftTray = allowLeftToRightSwipe && currentOffset > 0;
   const showRightTray = currentOffset < 0;
 
   return (
