@@ -57,7 +57,6 @@ interface SwipeActionItem {
   label: string;
   icon: React.ReactNode;
   color: string;
-  bgColor: string;
   onTrigger: (e: React.MouseEvent<HTMLButtonElement>) => void;
 }
 
@@ -109,7 +108,7 @@ export const FocusAutofocusSwipeableRow: React.FC<
   const canToNote =
     !isCompleted && (afType === "w" || afType === "i") && !promotedTarget;
 
-  const leftTrayWidth = isCompleted ? 64 : canReenter ? 90 : 50;
+  const leftTrayWidth = isCompleted ? 60 : canReenter ? 102 : 60;
 
   const rightActions = useMemo<SwipeActionItem[]>(() => {
     const items: SwipeActionItem[] = [];
@@ -127,7 +126,6 @@ export const FocusAutofocusSwipeableRow: React.FC<
           label: "Schedule",
           icon: <CalendarClock className="w-4 h-4 shrink-0" />,
           color: "var(--accent)",
-          bgColor: "color-mix(in srgb, var(--accent) 14%, transparent)",
           onTrigger: () => {
             onOpenTrayChange(null);
             onOpenSchedule(entry);
@@ -141,8 +139,6 @@ export const FocusAutofocusSwipeableRow: React.FC<
           label: "To List",
           icon: <ListPlus className="w-4 h-4 shrink-0" />,
           color: "var(--color-entity-blue)",
-          bgColor:
-            "color-mix(in srgb, var(--color-entity-blue) 14%, transparent)",
           onTrigger: () => {
             onOpenTrayChange(null);
             onStartToList(entry);
@@ -154,7 +150,6 @@ export const FocusAutofocusSwipeableRow: React.FC<
           label: "To Commonplacing",
           icon: <BookOpen className="w-4 h-4 shrink-0" />,
           color: AUTOFOCUS_TYPE_META.c.accentCss,
-          bgColor: `color-mix(in srgb, ${AUTOFOCUS_TYPE_META.c.accentCss} 14%, transparent)`,
           onTrigger: () => {
             onOpenTrayChange(null);
             onPromoteToCommonplacing(entry);
@@ -166,7 +161,6 @@ export const FocusAutofocusSwipeableRow: React.FC<
           label: "To Note",
           icon: <FileText className="w-4 h-4 shrink-0" />,
           color: "var(--success)",
-          bgColor: "color-mix(in srgb, var(--success) 14%, transparent)",
           onTrigger: () => {
             onOpenTrayChange(null);
             onPromoteToNote(entry);
@@ -179,7 +173,6 @@ export const FocusAutofocusSwipeableRow: React.FC<
         label: "Dismiss",
         icon: <CircleSlash className="w-4 h-4 shrink-0" />,
         color: "var(--text-secondary)",
-        bgColor: "color-mix(in srgb, var(--text-muted) 14%, transparent)",
         onTrigger: () => {
           onOpenTrayChange(null);
           onDismissItem(entry);
@@ -191,7 +184,6 @@ export const FocusAutofocusSwipeableRow: React.FC<
         label: "Delete",
         icon: <Trash2 className="w-4 h-4 shrink-0" />,
         color: "var(--danger)",
-        bgColor: "color-mix(in srgb, var(--danger) 14%, transparent)",
         onTrigger: () => {
           onOpenTrayChange(null);
           onRequestDelete(entry);
@@ -203,7 +195,6 @@ export const FocusAutofocusSwipeableRow: React.FC<
         label: "More actions",
         icon: <MoreHorizontal className="w-4 h-4 shrink-0" />,
         color: "var(--text-secondary)",
-        bgColor: "var(--bg-surface)",
         onTrigger: openMore,
       });
 
@@ -216,7 +207,6 @@ export const FocusAutofocusSwipeableRow: React.FC<
       label: "Restore to open",
       icon: <RotateCcw className="w-4 h-4 shrink-0" />,
       color: "var(--accent)",
-      bgColor: "color-mix(in srgb, var(--accent) 14%, transparent)",
       onTrigger: () => {
         onOpenTrayChange(null);
         onRestoreItem(entry);
@@ -229,9 +219,6 @@ export const FocusAutofocusSwipeableRow: React.FC<
         label: isCrossed ? "Send to Crossed" : "Send to Dismissed",
         icon: <Archive className="w-4 h-4 shrink-0" />,
         color: isCrossed ? "var(--success)" : "var(--text-muted)",
-        bgColor: isCrossed
-          ? "color-mix(in srgb, var(--success) 14%, transparent)"
-          : "color-mix(in srgb, var(--text-muted) 14%, transparent)",
         onTrigger: () => {
           onOpenTrayChange(null);
           if (isCrossed) onSendToCrossedBucket(entry);
@@ -246,11 +233,12 @@ export const FocusAutofocusSwipeableRow: React.FC<
         label: entry.isAchievement
           ? "Remove Achievement"
           : "Mark as Achievement",
-        icon: <Trophy className="w-4 h-4 shrink-0" />,
+        icon: (
+          <Trophy
+            className={`w-4 h-4 shrink-0 ${entry.isAchievement ? "fill-current" : ""}`}
+          />
+        ),
         color: "var(--warning)",
-        bgColor: entry.isAchievement
-          ? "color-mix(in srgb, var(--warning) 24%, transparent)"
-          : "color-mix(in srgb, var(--warning) 12%, transparent)",
         onTrigger: () => {
           onOpenTrayChange(null);
           onToggleAchievement(entry);
@@ -264,7 +252,6 @@ export const FocusAutofocusSwipeableRow: React.FC<
         label: "Session Logs History",
         icon: <History className="w-4 h-4 shrink-0" />,
         color: "var(--accent)",
-        bgColor: "color-mix(in srgb, var(--accent) 14%, transparent)",
         onTrigger: () => {
           onOpenTrayChange(null);
           onOpenLogsHistory(entry);
@@ -277,7 +264,6 @@ export const FocusAutofocusSwipeableRow: React.FC<
       label: "Delete",
       icon: <Trash2 className="w-4 h-4 shrink-0" />,
       color: "var(--danger)",
-      bgColor: "color-mix(in srgb, var(--danger) 14%, transparent)",
       onTrigger: () => {
         onOpenTrayChange(null);
         onRequestDelete(entry);
@@ -289,7 +275,6 @@ export const FocusAutofocusSwipeableRow: React.FC<
       label: "More actions",
       icon: <MoreHorizontal className="w-4 h-4 shrink-0" />,
       color: "var(--text-secondary)",
-      bgColor: "var(--bg-surface)",
       onTrigger: openMore,
     });
 
@@ -321,7 +306,10 @@ export const FocusAutofocusSwipeableRow: React.FC<
   ]);
 
   const compactActionSize = rightActions.length >= 5 ? 32 : 36;
-  const rightTrayWidth = rightActions.length * (compactActionSize + 4) + 12;
+  const rightTrayWidth =
+    rightActions.length * compactActionSize +
+    Math.max(0, rightActions.length - 1) * 4 +
+    24;
 
   const isThisRowOpen = openTray?.entryId === entry.id;
   const snappedOffset = isThisRowOpen
@@ -542,12 +530,10 @@ export const FocusAutofocusSwipeableRow: React.FC<
       {showLeftTray && (
         <div
           data-af-swipe-tray="left"
-          className="absolute inset-y-0 left-0 flex items-center gap-1.5 pl-2.5 pr-2 select-none"
+          className="absolute inset-y-0 left-0 flex items-center gap-1.5 pl-2.5 pr-3.5 select-none"
           style={{
             width: Math.max(leftTrayWidth, currentOffset),
-            backgroundColor: isCompleted
-              ? "color-mix(in srgb, var(--accent) 10%, var(--bg-surface-subtle))"
-              : "color-mix(in srgb, var(--success) 10%, var(--bg-surface-subtle))",
+            backgroundColor: "var(--bg-surface-subtle)",
           }}
           aria-hidden={!isThisRowOpen && !isActivelyDraggingX}
         >
@@ -555,10 +541,6 @@ export const FocusAutofocusSwipeableRow: React.FC<
             <div
               className="w-9 h-9 rounded-lg flex items-center justify-center transition-transform duration-150"
               style={{
-                backgroundColor:
-                  leftProgress >= 1
-                    ? "color-mix(in srgb, var(--accent) 24%, transparent)"
-                    : "color-mix(in srgb, var(--accent) 14%, transparent)",
                 color: "var(--accent)",
                 opacity: 0.35 + leftProgress * 0.65,
                 transform: `scale(${
@@ -578,12 +560,8 @@ export const FocusAutofocusSwipeableRow: React.FC<
                   onOpenTrayChange(null);
                   onCrossOutItem(entry);
                 }}
-                className="w-9 h-9 rounded-lg flex items-center justify-center cursor-pointer transition-transform duration-150 shrink-0"
+                className="w-9 h-9 rounded-lg flex items-center justify-center cursor-pointer transition-all duration-150 shrink-0 hover:bg-[var(--bg-surface-hover)] active:bg-[var(--bg-surface-hover)] active:scale-90"
                 style={{
-                  backgroundColor:
-                    leftProgress >= 1
-                      ? "color-mix(in srgb, var(--success) 24%, transparent)"
-                      : "color-mix(in srgb, var(--success) 14%, transparent)",
                   color: "var(--success)",
                   opacity: 0.3 + leftProgress * 0.7,
                   transform: `scale(${
@@ -604,10 +582,8 @@ export const FocusAutofocusSwipeableRow: React.FC<
                     onOpenTrayChange(null);
                     onStartReentry(entry.id);
                   }}
-                  className="w-9 h-9 rounded-lg flex items-center justify-center cursor-pointer transition-opacity duration-150 shrink-0"
+                  className="w-9 h-9 rounded-lg flex items-center justify-center cursor-pointer transition-all duration-150 shrink-0 hover:bg-[var(--bg-surface-hover)] active:bg-[var(--bg-surface-hover)] active:scale-90"
                   style={{
-                    backgroundColor:
-                      "color-mix(in srgb, var(--accent) 15%, transparent)",
                     color: "var(--accent)",
                     opacity: Math.max(0, (leftProgress - 0.25) / 0.75),
                   }}
@@ -626,7 +602,7 @@ export const FocusAutofocusSwipeableRow: React.FC<
       {showRightTray && (
         <div
           data-af-swipe-tray="right"
-          className="absolute inset-y-0 right-0 flex items-center justify-end gap-1 pl-2 pr-2 select-none"
+          className="absolute inset-y-0 right-0 flex items-center justify-end gap-1 pl-3.5 pr-2.5 select-none"
           style={{
             width: Math.max(rightTrayWidth, Math.abs(currentOffset)),
             backgroundColor: "var(--bg-surface-subtle)",
@@ -643,9 +619,8 @@ export const FocusAutofocusSwipeableRow: React.FC<
               }}
               className={`${
                 compactActionSize === 32 ? "w-8 h-8" : "w-9 h-9"
-              } rounded-lg flex items-center justify-center cursor-pointer shrink-0 transition-transform active:scale-95`}
+              } rounded-lg flex items-center justify-center cursor-pointer shrink-0 transition-all duration-150 hover:bg-[var(--bg-surface-hover)] active:bg-[var(--bg-surface-hover)] active:scale-90`}
               style={{
-                backgroundColor: act.bgColor,
                 color: act.color,
               }}
               title={act.label}
