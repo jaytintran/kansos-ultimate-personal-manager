@@ -44,6 +44,7 @@ import {
   ContextMenuTriggerEvent,
   useRowTouchLongPress,
 } from "../components/focus/useRowLongPress";
+import type { TimestampFieldFocus } from "../components/TimestampsModal";
 import { useWorkspace } from "../context/WorkspaceContext";
 import {
   ContextMenuRecord,
@@ -104,6 +105,7 @@ interface FocusViewProps {
   onNavigateView?: (view: ViewId) => void;
   onJumpToNote?: (noteId: string) => void;
   onJumpToListItem?: (listItemId: string) => void;
+  onOpenTimestamps?: (entryId: string, focus?: TimestampFieldFocus) => void;
 }
 
 function formatPrefillHour(hour24: number, timeFormat: "12h" | "24h"): string {
@@ -127,6 +129,7 @@ export const FocusView: React.FC<FocusViewProps> = ({
   onNavigateView,
   onJumpToNote,
   onJumpToListItem,
+  onOpenTimestamps,
 }) => {
   const {
     workspace,
@@ -1214,6 +1217,7 @@ export const FocusView: React.FC<FocusViewProps> = ({
             <FocusAutofocusWorkspace
               bucket="main"
               onOpenDetail={onOpenDetail}
+              onOpenTimestamps={onOpenTimestamps}
               onNavigateView={onNavigateView}
               onJumpToNote={onJumpToNote}
               onJumpToListItem={onJumpToListItem}
@@ -1231,6 +1235,7 @@ export const FocusView: React.FC<FocusViewProps> = ({
             <FocusAutofocusWorkspace
               bucket="crossed"
               onOpenDetail={onOpenDetail}
+              onOpenTimestamps={onOpenTimestamps}
               onNavigateView={onNavigateView}
               onJumpToNote={onJumpToNote}
               onJumpToListItem={onJumpToListItem}
@@ -1248,6 +1253,7 @@ export const FocusView: React.FC<FocusViewProps> = ({
             <FocusAutofocusWorkspace
               bucket="dismissed"
               onOpenDetail={onOpenDetail}
+              onOpenTimestamps={onOpenTimestamps}
               onNavigateView={onNavigateView}
               onJumpToNote={onJumpToNote}
               onJumpToListItem={onJumpToListItem}

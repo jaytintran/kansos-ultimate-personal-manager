@@ -2609,6 +2609,7 @@ const KansoShell: React.FC = () => {
               <FocusView
                 onOpenDetail={handleOpenDetail}
                 onOpenContextMenu={handleOpenContextMenu}
+                onOpenTimestamps={handleOpenTimestamps}
                 focusedEntryId={focusSpotlightEntryId}
                 onFocusedEntryIdChange={setFocusSpotlightEntryId}
                 audioPlayback={audioPlayback}

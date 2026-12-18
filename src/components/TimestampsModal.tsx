@@ -13,6 +13,7 @@ import {
 } from "lucide-react";
 import { DayPicker } from "react-day-picker";
 import { useWorkspace } from "../context/WorkspaceContext";
+import { BACK_PRIORITY, useBackHandler } from "../utils/androidBackNav";
 import {
   addDaysToKey,
   addMinutesToIso,
@@ -120,18 +121,22 @@ export const TimestampsModal: React.FC<TimestampsModalProps> = ({
     );
   }, [entry?.id, initialFocus, isLogCreatedOnly, logCreatedOnly]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  // Close cleanly on Escape
+  useBackHandler(Boolean(entry), BACK_PRIORITY.CONFIRM, onClose);
+
+  // Close cleanly on Escape without dismissing underlying Quick Edit modal
   useEffect(() => {
     if (!entry) return;
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === "Escape") {
         e.preventDefault();
         e.stopPropagation();
+        e.stopImmediatePropagation();
         onClose();
       }
     };
-    window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
+    window.addEventListener("keydown", onKeyDown, { capture: true });
+    return () =>
+      window.removeEventListener("keydown", onKeyDown, { capture: true });
   }, [entry, onClose]);
 
   const showScheduledTab = Boolean(entry && !isLogCreatedOnly);

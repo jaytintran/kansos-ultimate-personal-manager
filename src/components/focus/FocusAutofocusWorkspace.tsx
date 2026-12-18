@@ -70,6 +70,7 @@ import {
   toLocalDateKey,
 } from "../../utils/date";
 import { parseNlpInput } from "../../utils/nlp";
+import type { TimestampFieldFocus } from "../TimestampsModal";
 import { AutofocusTypeIcon } from "./AutofocusTypeIcon";
 import {
   AutofocusContextMenuState,
@@ -547,6 +548,7 @@ export const FocusAutofocusCaptureBar: React.FC<
 interface FocusAutofocusWorkspaceProps {
   bucket?: AutofocusBucket;
   onOpenDetail: (target: DetailSheetTarget) => void;
+  onOpenTimestamps?: (entryId: string, focus?: TimestampFieldFocus) => void;
   onNavigateView?: (view: ViewId) => void;
   onJumpToNote?: (noteId: string) => void;
   onJumpToListItem?: (listItemId: string) => void;
@@ -562,6 +564,7 @@ interface FocusAutofocusWorkspaceProps {
 export const FocusAutofocusWorkspace: React.FC<FocusAutofocusWorkspaceProps> = ({
   bucket = "main",
   onOpenDetail,
+  onOpenTimestamps,
   onNavigateView,
   onJumpToNote,
   onJumpToListItem,
@@ -3408,7 +3411,7 @@ export const FocusAutofocusWorkspace: React.FC<FocusAutofocusWorkspaceProps> = (
               />
               <form
                 onSubmit={handleSaveQuickEdit}
-                className="relative z-10 w-full h-[100dvh] sm:h-auto sm:max-w-md sm:max-h-[90dvh] rounded-none sm:rounded-2xl border-0 sm:border flex flex-col overflow-hidden animate-in fade-in sm:zoom-in-95 duration-150"
+                className="relative z-10 w-full h-[100dvh] sm:h-auto sm:max-w-lg md:max-w-3xl sm:max-h-[90dvh] rounded-none sm:rounded-2xl border-0 sm:border flex flex-col overflow-hidden animate-in fade-in sm:zoom-in-95 duration-150"
                 style={{
                   backgroundColor: "var(--bg-elevated)",
                   borderColor: "var(--border-strong)",
@@ -3445,9 +3448,9 @@ export const FocusAutofocusWorkspace: React.FC<FocusAutofocusWorkspaceProps> = (
                   </button>
                 </div>
 
-                {/* Scrollable Body */}
+                {/* Scrollable Body (Single column on Mobile, Balanced 2-Column Split on Desktop) */}
                 <div className="flex-1 min-h-0 overflow-y-auto px-5 py-4 space-y-4">
-                  {/* Status Strip under header for crossed-out or dismissed items */}
+                  {/* Status Strip under header for crossed-out, dismissed, or scheduled items */}
                   {statusInfo && (
                     <div
                       className="px-3 py-2 rounded-xl border flex items-center justify-between gap-2 text-xs"
@@ -3491,535 +3494,659 @@ export const FocusAutofocusWorkspace: React.FC<FocusAutofocusWorkspaceProps> = (
                     </div>
                   )}
 
-                  {/* Auto-expanding Multi-line Title Input (Top) */}
-                  <div className="space-y-1.5">
-                    <label
-                      htmlFor="af-quick-edit-title"
-                      className="text-xs font-medium"
-                      style={{ color: "var(--text-secondary)" }}
-                    >
-                      Title
-                    </label>
-                    <textarea
-                      id="af-quick-edit-title"
-                      ref={quickEditTitleInputRef}
-                      rows={1}
-                      value={quickEditSession.title}
-                      onChange={(e) =>
-                        setQuickEditSession((prev) =>
-                          prev ? { ...prev, title: e.target.value } : prev,
-                        )
-                      }
-                      onKeyDown={(e) => {
-                        if (
-                          e.key === "Enter" &&
-                          !e.shiftKey &&
-                          !e.nativeEvent.isComposing
-                        ) {
-                          e.preventDefault();
-                          if (!quickEditSession.title.trim()) return;
-                          commitQuickEditDraft();
-                          quickEditEntryIdRef.current = null;
-                          setQuickEditSession(null);
-                        }
-                      }}
-                      placeholder="Item title..."
-                      className="w-full px-3 py-2.5 sm:py-2 rounded-xl border text-sm leading-5 outline-none resize-none overflow-y-auto min-h-[42px] sm:min-h-[38px] max-h-[144px]"
-                      style={{
-                        backgroundColor: "var(--bg-surface)",
-                        borderColor: "var(--border-subtle)",
-                        color: "var(--text-primary)",
-                      }}
-                    />
-                  </div>
-
-                  {/* Optional Content Box with Full-Detail Drill-Down Button */}
-                  <div className="space-y-1.5">
-                    <div className="flex items-center justify-between gap-2">
-                      <label
-                        htmlFor="af-quick-edit-content"
-                        className="text-xs font-medium"
-                        style={{ color: "var(--text-secondary)" }}
-                      >
-                        Notes / Content{" "}
-                        <span style={{ color: "var(--text-muted)" }}>
-                          (optional)
-                        </span>
-                      </label>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          const targetId = quickEditSession.entryId;
-                          commitQuickEditDraft();
-                          quickEditEntryIdRef.current = null;
-                          setQuickEditSession(null);
-                          onOpenDetail({ mode: "task", id: targetId });
-                        }}
-                        title="Save and open full detail editor"
-                        aria-label="Save and open full detail editor"
-                        className="h-8 w-8 sm:h-7 sm:w-7 rounded-lg border inline-flex items-center justify-center transition-colors hover:bg-[var(--bg-surface-subtle)] cursor-pointer shrink-0"
-                        style={{
-                          backgroundColor: "var(--bg-surface)",
-                          borderColor: "var(--border-subtle)",
-                          color: "var(--text-secondary)",
-                        }}
-                      >
-                        <Maximize2 className="w-3.5 h-3.5" />
-                      </button>
-                    </div>
-                    <textarea
-                      id="af-quick-edit-content"
-                      rows={5}
-                      value={quickEditSession.contentText}
-                      onChange={(e) => {
-                        quickEditContentDirtyRef.current = true;
-                        setQuickEditSession((prev) =>
-                          prev ? { ...prev, contentText: e.target.value } : prev,
-                        );
-                      }}
-                      placeholder="Add details, links, or context..."
-                      className="w-full p-3 rounded-xl border text-sm outline-none resize-y min-h-[120px] sm:min-h-[96px]"
-                      style={{
-                        backgroundColor: "var(--bg-surface)",
-                        borderColor: "var(--border-subtle)",
-                        color: "var(--text-primary)",
-                      }}
-                    />
-                  </div>
-
-                  {/* Restyled Entry Type Selector */}
-                  <div className="space-y-1.5">
-                    <div className="flex items-center justify-between gap-2">
-                      <span
-                        className="text-xs font-medium"
-                        style={{ color: "var(--text-secondary)" }}
-                      >
-                        Entry Type
-                      </span>
-                      <span
-                        className="text-[11px]"
-                        style={{ color: "var(--text-muted)" }}
-                      >
-                        {AUTOFOCUS_TYPE_META[editType].shortHint}
-                      </span>
-                    </div>
-                    <div
-                      className="grid grid-cols-3 sm:grid-cols-5 gap-1.5"
-                      role="radiogroup"
-                      aria-label="Autofocus entry type"
-                    >
-                      {AUTOFOCUS_TYPE_ORDER.map((code) => {
-                        const meta = AUTOFOCUS_TYPE_META[code];
-                        const selected =
-                          quickEditSession.autofocusType === code;
-                        return (
-                          <button
-                            key={code}
-                            type="button"
-                            role="radio"
-                            aria-checked={selected}
-                            onClick={() =>
-                              setQuickEditSession((prev) =>
-                                prev ? { ...prev, autofocusType: code } : prev,
-                              )
+                  <div className="grid grid-cols-1 md:grid-cols-[minmax(0,1.25fr)_minmax(0,1fr)] gap-4 md:gap-6 items-start">
+                    {/* Left Column: Title + Notes/Content */}
+                    <div className="space-y-4 min-w-0">
+                      {/* Auto-expanding Multi-line Title Input */}
+                      <div className="space-y-1.5">
+                        <label
+                          htmlFor="af-quick-edit-title"
+                          className="text-xs font-medium"
+                          style={{ color: "var(--text-secondary)" }}
+                        >
+                          Title
+                        </label>
+                        <textarea
+                          id="af-quick-edit-title"
+                          ref={quickEditTitleInputRef}
+                          rows={1}
+                          value={quickEditSession.title}
+                          onChange={(e) =>
+                            setQuickEditSession((prev) =>
+                              prev ? { ...prev, title: e.target.value } : prev,
+                            )
+                          }
+                          onKeyDown={(e) => {
+                            if (
+                              e.key === "Enter" &&
+                              !e.shiftKey &&
+                              !e.nativeEvent.isComposing
+                            ) {
+                              e.preventDefault();
+                              if (!quickEditSession.title.trim()) return;
+                              commitQuickEditDraft();
+                              quickEditEntryIdRef.current = null;
+                              setQuickEditSession(null);
                             }
-                            className="h-10 sm:h-9 px-2 rounded-xl border text-xs font-medium inline-flex items-center justify-center gap-1.5 transition-all cursor-pointer"
+                          }}
+                          placeholder="Item title..."
+                          className="w-full px-3 py-2.5 sm:py-2 rounded-xl border text-sm leading-5 outline-none resize-none overflow-y-auto min-h-[42px] sm:min-h-[38px] max-h-[144px]"
+                          style={{
+                            backgroundColor: "var(--bg-surface)",
+                            borderColor: "var(--border-subtle)",
+                            color: "var(--text-primary)",
+                          }}
+                        />
+                      </div>
+
+                      {/* Optional Content Box with Full-Detail Drill-Down Button */}
+                      <div className="space-y-1.5">
+                        <div className="flex items-center justify-between gap-2">
+                          <label
+                            htmlFor="af-quick-edit-content"
+                            className="text-xs font-medium"
+                            style={{ color: "var(--text-secondary)" }}
+                          >
+                            Notes / Content{" "}
+                            <span style={{ color: "var(--text-muted)" }}>
+                              (optional)
+                            </span>
+                          </label>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              const targetId = quickEditSession.entryId;
+                              commitQuickEditDraft();
+                              quickEditEntryIdRef.current = null;
+                              setQuickEditSession(null);
+                              onOpenDetail({ mode: "task", id: targetId });
+                            }}
+                            title="Save and open full detail editor"
+                            aria-label="Save and open full detail editor"
+                            className="h-8 sm:h-7 px-2 rounded-lg border inline-flex items-center justify-center gap-1.5 text-[11px] font-medium transition-colors hover:bg-[var(--bg-surface-subtle)] cursor-pointer shrink-0"
                             style={{
-                              backgroundColor: selected
-                                ? `color-mix(in srgb, ${meta.accentCss} 12%, var(--bg-surface))`
-                                : "var(--bg-surface)",
-                              borderColor: selected
-                                ? `color-mix(in srgb, ${meta.accentCss} 45%, var(--border-subtle))`
-                                : "var(--border-subtle)",
-                              color: selected
-                                ? "var(--text-primary)"
-                                : "var(--text-muted)",
-                              boxShadow: selected
-                                ? "0 1px 3px rgba(0,0,0,0.06)"
-                                : "none",
+                              backgroundColor: "var(--bg-surface)",
+                              borderColor: "var(--border-subtle)",
+                              color: "var(--text-secondary)",
                             }}
                           >
-                            <AutofocusTypeIcon
-                              type={code}
-                              className="w-3.5 h-3.5 shrink-0"
-                              style={{
-                                color: selected
-                                  ? meta.accentCss
-                                  : "var(--text-muted)",
-                              }}
-                            />
-                            <span className="truncate">{meta.label}</span>
+                            <Maximize2 className="w-3 h-3 shrink-0" />
+                            <span>Full Editor</span>
                           </button>
-                        );
-                      })}
+                        </div>
+                        <textarea
+                          id="af-quick-edit-content"
+                          rows={5}
+                          value={quickEditSession.contentText}
+                          onChange={(e) => {
+                            quickEditContentDirtyRef.current = true;
+                            setQuickEditSession((prev) =>
+                              prev
+                                ? { ...prev, contentText: e.target.value }
+                                : prev,
+                            );
+                          }}
+                          placeholder="Add details, links, or context..."
+                          className="w-full p-3 rounded-xl border text-sm outline-none resize-y min-h-[120px] md:min-h-[212px]"
+                          style={{
+                            backgroundColor: "var(--bg-surface)",
+                            borderColor: "var(--border-subtle)",
+                            color: "var(--text-primary)",
+                          }}
+                        />
+                      </div>
                     </div>
-                  </div>
 
-                  {/* Duration Cap Controls (Task, Media, Info only) */}
-                  {isAutofocusDurationEligibleType(editType) &&
-                    (() => {
-                      const trimmedDraft =
-                        quickEditSession.durationDraft.trim();
-                      const parsedDraft = parseDurationTextInput(trimmedDraft);
-                      const effectiveQuickEditDuration =
-                        trimmedDraft === ""
-                          ? null
-                          : parsedDraft ?? quickEditSession.durationMinutes;
-                      const isDraftInvalid =
-                        trimmedDraft !== "" && parsedDraft === null;
-                      const formattedEffective = formatDurationMinutesCompact(
-                        effectiveQuickEditDuration,
-                      );
-                      const capPreview =
-                        effectiveQuickEditDuration &&
-                        quickEditEntry &&
-                        !isEntryCompleted
-                          ? resolveAutofocusCompletedAt(
-                              {
-                                autofocusType: editType,
-                                durationMinutes: effectiveQuickEditDuration,
-                                scheduledAt: quickEditEntry.scheduledAt,
-                                createdAt: quickEditEntry.createdAt,
-                              },
-                              new Date(Date.now() + 365 * 86400_000),
-                            )
-                          : null;
-
-                      const presets: Array<{
-                        label: string;
-                        minutes: number | null;
-                      }> = [
-                        { label: "Off", minutes: null },
-                        { label: "15m", minutes: 15 },
-                        { label: "30m", minutes: 30 },
-                        { label: "45m", minutes: 45 },
-                        { label: "1h", minutes: 60 },
-                        { label: "1h 30m", minutes: 90 },
-                        { label: "2h", minutes: 120 },
-                      ];
-
-                      return (
-                        <div className="space-y-2">
-                          <div className="flex items-center justify-between gap-2">
-                            <span
-                              className="inline-flex items-center gap-1.5 text-xs font-medium"
-                              style={{ color: "var(--text-secondary)" }}
-                            >
-                              <Timer className="w-3.5 h-3.5 opacity-80" />
-                              <span>Duration</span>
-                              <span style={{ color: "var(--text-muted)" }}>
-                                (optional)
-                              </span>
-                            </span>
-                            {formattedEffective && (
-                              <span
-                                className="font-mono tabular-nums text-[11px] font-medium"
-                                style={{ color: "var(--accent)" }}
-                              >
-                                {formattedEffective}
-                              </span>
-                            )}
-                          </div>
-
-                          <div className="flex flex-wrap items-center gap-1.5">
-                            {presets.map((preset) => {
-                              const active =
-                                effectiveQuickEditDuration === preset.minutes;
-                              return (
-                                <button
-                                  key={preset.label}
-                                  type="button"
-                                  onClick={() =>
-                                    setQuickEditSession((prev) =>
-                                      prev
-                                        ? {
-                                            ...prev,
-                                            durationMinutes: preset.minutes,
-                                            durationDraft:
-                                              preset.minutes === null
-                                                ? ""
-                                                : formatDurationMinutesCompact(
-                                                    preset.minutes,
-                                                  ) ?? "",
-                                          }
-                                        : prev,
-                                    )
-                                  }
-                                  className="h-8 sm:h-7 px-2.5 rounded-lg border text-xs font-mono tabular-nums transition-colors cursor-pointer"
-                                  style={{
-                                    backgroundColor: active
-                                      ? "var(--accent-soft)"
-                                      : "var(--bg-surface)",
-                                    borderColor: active
-                                      ? "color-mix(in srgb, var(--accent) 45%, var(--border-subtle))"
-                                      : "var(--border-subtle)",
-                                    color: active
-                                      ? "var(--accent)"
-                                      : "var(--text-secondary)",
-                                  }}
-                                >
-                                  {preset.label}
-                                </button>
-                              );
-                            })}
-                          </div>
-
-                          <div className="flex items-center gap-2">
-                            <input
-                              type="text"
-                              value={quickEditSession.durationDraft}
-                              onChange={(e) => {
-                                const raw = e.target.value;
-                                const parsedVal = parseDurationTextInput(raw);
-                                setQuickEditSession((prev) => {
-                                  if (!prev) return prev;
-                                  return {
-                                    ...prev,
-                                    durationDraft: raw,
-                                    durationMinutes:
-                                      raw.trim() === ""
-                                        ? null
-                                        : parsedVal ?? prev.durationMinutes,
-                                  };
-                                });
-                              }}
-                              placeholder="Custom (e.g. 25m, 1h 30m, 2h)"
-                              aria-label="Custom duration"
-                              className="flex-1 h-9 sm:h-8 px-3 rounded-xl border text-xs font-mono outline-none"
-                              style={{
-                                backgroundColor: "var(--bg-surface)",
-                                borderColor: isDraftInvalid
-                                  ? "var(--danger)"
-                                  : "var(--border-subtle)",
-                                color: "var(--text-primary)",
-                              }}
-                            />
-                            {quickEditSession.durationDraft && (
+                    {/* Right Column: Entry Type, Duration Dropdown + Custom, Actions */}
+                    <div className="space-y-4 min-w-0">
+                      {/* Entry Type Selector */}
+                      <div className="space-y-1.5">
+                        <div className="flex items-center justify-between gap-2">
+                          <span
+                            className="text-xs font-medium"
+                            style={{ color: "var(--text-secondary)" }}
+                          >
+                            Entry Type
+                          </span>
+                          <span
+                            className="text-[11px] truncate"
+                            style={{ color: "var(--text-muted)" }}
+                          >
+                            {AUTOFOCUS_TYPE_META[editType].shortHint}
+                          </span>
+                        </div>
+                        <div
+                          className="grid grid-cols-3 sm:grid-cols-5 md:grid-cols-3 gap-1.5"
+                          role="radiogroup"
+                          aria-label="Autofocus entry type"
+                        >
+                          {AUTOFOCUS_TYPE_ORDER.map((code) => {
+                            const meta = AUTOFOCUS_TYPE_META[code];
+                            const selected =
+                              quickEditSession.autofocusType === code;
+                            return (
                               <button
+                                key={code}
                                 type="button"
+                                role="radio"
+                                aria-checked={selected}
                                 onClick={() =>
                                   setQuickEditSession((prev) =>
                                     prev
-                                      ? {
-                                          ...prev,
-                                          durationMinutes: null,
-                                          durationDraft: "",
-                                        }
+                                      ? { ...prev, autofocusType: code }
                                       : prev,
                                   )
                                 }
-                                className="h-9 sm:h-8 px-2.5 rounded-xl border text-xs cursor-pointer hover:bg-[var(--bg-surface-subtle)]"
+                                className="h-10 sm:h-9 px-2 rounded-xl border text-xs font-medium inline-flex items-center justify-center gap-1.5 transition-all cursor-pointer"
                                 style={{
-                                  borderColor: "var(--border-subtle)",
-                                  color: "var(--text-muted)",
+                                  backgroundColor: selected
+                                    ? `color-mix(in srgb, ${meta.accentCss} 12%, var(--bg-surface))`
+                                    : "var(--bg-surface)",
+                                  borderColor: selected
+                                    ? `color-mix(in srgb, ${meta.accentCss} 45%, var(--border-subtle))`
+                                    : "var(--border-subtle)",
+                                  color: selected
+                                    ? "var(--text-primary)"
+                                    : "var(--text-muted)",
+                                  boxShadow: selected
+                                    ? "0 1px 3px rgba(0,0,0,0.06)"
+                                    : "none",
                                 }}
                               >
-                                Clear
+                                <AutofocusTypeIcon
+                                  type={code}
+                                  className="w-3.5 h-3.5 shrink-0"
+                                  style={{
+                                    color: selected
+                                      ? meta.accentCss
+                                      : "var(--text-muted)",
+                                  }}
+                                />
+                                <span className="truncate">{meta.label}</span>
                               </button>
-                            )}
-                          </div>
-
-                          {isDraftInvalid ? (
-                            <p
-                              className="text-[11px]"
-                              style={{ color: "var(--danger)" }}
-                            >
-                              Try formats like 30m, 1h 30m, or 2h (max 24h).
-                            </p>
-                          ) : capPreview?.usedDurationCap &&
-                            capPreview.anchorIso &&
-                            formattedEffective ? (
-                            <p
-                              className="text-[11px] font-mono tabular-nums"
-                              style={{ color: "var(--text-muted)" }}
-                            >
-                              Caps cross-out at{" "}
-                              {formatTime(capPreview.completedAtIso, timeFormat)}{" "}
-                              ({capPreview.anchorKind}{" "}
-                              {formatTime(capPreview.anchorIso, timeFormat)} +{" "}
-                              {formattedEffective})
-                            </p>
-                          ) : null}
+                            );
+                          })}
                         </div>
-                      );
-                    })()}
+                      </div>
 
-                  {/* Actions Section */}
-                  <div className="space-y-1.5">
-                    <span
-                      className="block text-xs font-medium"
-                      style={{ color: "var(--text-secondary)" }}
-                    >
-                      Actions
-                    </span>
-                    <div
-                      className="grid grid-cols-2 sm:flex sm:flex-wrap gap-1.5 p-1 rounded-xl border"
-                      style={{
-                        backgroundColor: "var(--bg-surface-subtle)",
-                        borderColor: "var(--border-subtle)",
-                      }}
-                    >
-                      {isEntryCompleted ? (
-                        <>
-                          <button
-                            type="button"
-                            onClick={() => {
-                              commitQuickEditDraft();
-                              restoreAutofocusItem(quickEditSession.entryId);
-                              quickEditEntryIdRef.current = null;
-                              setQuickEditSession(null);
-                            }}
-                            className="h-10 sm:h-8 px-3 rounded-lg text-xs font-medium inline-flex items-center justify-center gap-1.5 whitespace-nowrap cursor-pointer transition-colors hover:opacity-90"
-                            style={{
-                              backgroundColor: "var(--bg-surface)",
-                              color: "var(--accent)",
-                              boxShadow: "0 1px 2px rgba(0,0,0,0.05)",
-                            }}
-                          >
-                            <RotateCcw className="w-3.5 h-3.5 shrink-0" />
-                            <span>Restore</span>
-                          </button>
+                      {/* Duration Dropdown + Inline Custom Input (Task, Media, Info only) */}
+                      {isAutofocusDurationEligibleType(editType) &&
+                        (() => {
+                          const trimmedDraft =
+                            quickEditSession.durationDraft.trim();
+                          const parsedDraft =
+                            parseDurationTextInput(trimmedDraft);
+                          const effectiveQuickEditDuration =
+                            trimmedDraft === ""
+                              ? null
+                              : parsedDraft ?? quickEditSession.durationMinutes;
+                          const isDraftInvalid =
+                            trimmedDraft !== "" && parsedDraft === null;
+                          const formattedEffective =
+                            formatDurationMinutesCompact(
+                              effectiveQuickEditDuration,
+                            );
+                          const capPreview =
+                            effectiveQuickEditDuration &&
+                            quickEditEntry &&
+                            !isEntryCompleted
+                              ? resolveAutofocusCompletedAt(
+                                  {
+                                    autofocusType: editType,
+                                    durationMinutes: effectiveQuickEditDuration,
+                                    scheduledAt: quickEditEntry.scheduledAt,
+                                    createdAt: quickEditEntry.createdAt,
+                                  },
+                                  new Date(Date.now() + 365 * 86400_000),
+                                )
+                              : null;
 
-                          {isCrossedEntry && bucket === "main" && (
+                          const presetOptions: Array<{
+                            label: string;
+                            minutes: number;
+                          }> = [
+                            { label: "15m", minutes: 15 },
+                            { label: "30m", minutes: 30 },
+                            { label: "45m", minutes: 45 },
+                            { label: "1h", minutes: 60 },
+                            { label: "1h 30m", minutes: 90 },
+                            { label: "2h", minutes: 120 },
+                          ];
+                          const isPresetValue =
+                            effectiveQuickEditDuration !== null &&
+                            presetOptions.some(
+                              (p) => p.minutes === effectiveQuickEditDuration,
+                            );
+                          const selectValue =
+                            effectiveQuickEditDuration === null
+                              ? "off"
+                              : isPresetValue
+                                ? String(effectiveQuickEditDuration)
+                                : "custom";
+
+                          return (
+                            <div className="space-y-1.5">
+                              <div className="flex items-center justify-between gap-2">
+                                <span
+                                  className="inline-flex items-center gap-1.5 text-xs font-medium"
+                                  style={{ color: "var(--text-secondary)" }}
+                                >
+                                  <Timer className="w-3.5 h-3.5 opacity-80" />
+                                  <span>Duration</span>
+                                  <span style={{ color: "var(--text-muted)" }}>
+                                    (optional)
+                                  </span>
+                                </span>
+                                {formattedEffective && (
+                                  <span
+                                    className="font-mono tabular-nums text-[11px] font-medium"
+                                    style={{ color: "var(--accent)" }}
+                                  >
+                                    {formattedEffective}
+                                  </span>
+                                )}
+                              </div>
+
+                              <div className="flex items-center gap-2">
+                                <select
+                                  value={selectValue}
+                                  onChange={(e) => {
+                                    const val = e.target.value;
+                                    if (val === "off") {
+                                      setQuickEditSession((prev) =>
+                                        prev
+                                          ? {
+                                              ...prev,
+                                              durationMinutes: null,
+                                              durationDraft: "",
+                                            }
+                                          : prev,
+                                      );
+                                    } else if (val !== "custom") {
+                                      const mins = parseInt(val, 10);
+                                      if (Number.isFinite(mins)) {
+                                        setQuickEditSession((prev) =>
+                                          prev
+                                            ? {
+                                                ...prev,
+                                                durationMinutes: mins,
+                                                durationDraft:
+                                                  formatDurationMinutesCompact(
+                                                    mins,
+                                                  ) ?? "",
+                                              }
+                                            : prev,
+                                        );
+                                      }
+                                    }
+                                  }}
+                                  aria-label="Duration preset"
+                                  className="w-28 shrink-0 h-9 sm:h-8 px-2.5 rounded-xl border text-xs font-mono tabular-nums outline-none cursor-pointer"
+                                  style={{
+                                    backgroundColor: "var(--bg-surface)",
+                                    borderColor: "var(--border-subtle)",
+                                    color:
+                                      selectValue === "off"
+                                        ? "var(--text-muted)"
+                                        : "var(--text-primary)",
+                                  }}
+                                >
+                                  <option value="off">Off</option>
+                                  {presetOptions.map((preset) => (
+                                    <option
+                                      key={preset.minutes}
+                                      value={String(preset.minutes)}
+                                    >
+                                      {preset.label}
+                                    </option>
+                                  ))}
+                                  <option
+                                    value="custom"
+                                    disabled={selectValue !== "custom"}
+                                  >
+                                    Custom
+                                  </option>
+                                </select>
+
+                                <div className="relative flex-1 min-w-0">
+                                  <input
+                                    type="text"
+                                    value={quickEditSession.durationDraft}
+                                    onChange={(e) => {
+                                      const raw = e.target.value;
+                                      const parsedVal =
+                                        parseDurationTextInput(raw);
+                                      setQuickEditSession((prev) => {
+                                        if (!prev) return prev;
+                                        return {
+                                          ...prev,
+                                          durationDraft: raw,
+                                          durationMinutes:
+                                            raw.trim() === ""
+                                              ? null
+                                              : parsedVal ??
+                                                prev.durationMinutes,
+                                        };
+                                      });
+                                    }}
+                                    placeholder="Custom (e.g. 25m)"
+                                    aria-label="Custom duration"
+                                    className="w-full h-9 sm:h-8 pl-2.5 pr-7 rounded-xl border text-xs font-mono outline-none"
+                                    style={{
+                                      backgroundColor: "var(--bg-surface)",
+                                      borderColor: isDraftInvalid
+                                        ? "var(--danger)"
+                                        : "var(--border-subtle)",
+                                      color: "var(--text-primary)",
+                                    }}
+                                  />
+                                  {quickEditSession.durationDraft && (
+                                    <button
+                                      type="button"
+                                      onClick={() =>
+                                        setQuickEditSession((prev) =>
+                                          prev
+                                            ? {
+                                                ...prev,
+                                                durationMinutes: null,
+                                                durationDraft: "",
+                                              }
+                                            : prev,
+                                        )
+                                      }
+                                      aria-label="Clear duration"
+                                      title="Clear duration"
+                                      className="absolute right-1.5 top-1/2 -translate-y-1/2 h-5 w-5 rounded flex items-center justify-center cursor-pointer hover:bg-[var(--bg-surface-subtle)]"
+                                      style={{ color: "var(--text-muted)" }}
+                                    >
+                                      <X className="w-3 h-3" />
+                                    </button>
+                                  )}
+                                </div>
+                              </div>
+
+                              {isDraftInvalid ? (
+                                <p
+                                  className="text-[11px]"
+                                  style={{ color: "var(--danger)" }}
+                                >
+                                  Try formats like 30m, 1h 30m, or 2h (max 24h).
+                                </p>
+                              ) : capPreview?.usedDurationCap &&
+                                capPreview.anchorIso &&
+                                formattedEffective ? (
+                                <p
+                                  className="text-[11px] font-mono tabular-nums"
+                                  style={{ color: "var(--text-muted)" }}
+                                >
+                                  Caps cross-out at{" "}
+                                  {formatTime(
+                                    capPreview.completedAtIso,
+                                    timeFormat,
+                                  )}{" "}
+                                  ({capPreview.anchorKind}{" "}
+                                  {formatTime(capPreview.anchorIso, timeFormat)}{" "}
+                                  + {formattedEffective})
+                                </p>
+                              ) : null}
+                            </div>
+                          );
+                        })()}
+
+                      {/* Actions Section */}
+                      <div className="space-y-1.5">
+                        <span
+                          className="block text-xs font-medium"
+                          style={{ color: "var(--text-secondary)" }}
+                        >
+                          Actions
+                        </span>
+                        <div
+                          className="grid grid-cols-2 gap-1.5 p-1.5 rounded-xl border"
+                          style={{
+                            backgroundColor: "var(--bg-surface-subtle)",
+                            borderColor: "var(--border-subtle)",
+                          }}
+                        >
+                          {isEntryCompleted ? (
+                            <>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  commitQuickEditDraft();
+                                  restoreAutofocusItem(quickEditSession.entryId);
+                                  quickEditEntryIdRef.current = null;
+                                  setQuickEditSession(null);
+                                }}
+                                className="h-10 sm:h-8 px-2.5 rounded-lg text-xs font-medium inline-flex items-center justify-center gap-1.5 whitespace-nowrap cursor-pointer transition-colors hover:opacity-90"
+                                style={{
+                                  backgroundColor: "var(--bg-surface)",
+                                  color: "var(--accent)",
+                                  boxShadow: "0 1px 2px rgba(0,0,0,0.05)",
+                                }}
+                              >
+                                <RotateCcw className="w-3.5 h-3.5 shrink-0" />
+                                <span>Restore</span>
+                              </button>
+
+                              {isCrossedEntry && bucket === "main" && (
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    commitQuickEditDraft();
+                                    moveAutofocusItemToBucket(
+                                      quickEditSession.entryId,
+                                      "crossed",
+                                    );
+                                    quickEditEntryIdRef.current = null;
+                                    setQuickEditSession(null);
+                                  }}
+                                  className="h-10 sm:h-8 px-2.5 rounded-lg text-xs font-medium inline-flex items-center justify-center gap-1.5 whitespace-nowrap cursor-pointer transition-colors hover:opacity-90"
+                                  style={{
+                                    backgroundColor: "var(--bg-surface)",
+                                    color: "var(--success)",
+                                    boxShadow: "0 1px 2px rgba(0,0,0,0.05)",
+                                  }}
+                                >
+                                  <Archive className="w-3.5 h-3.5 shrink-0" />
+                                  <span>Send to Crossed</span>
+                                </button>
+                              )}
+
+                              {isDismissedEntry && bucket === "main" && (
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    commitQuickEditDraft();
+                                    moveAutofocusItemToBucket(
+                                      quickEditSession.entryId,
+                                      "dismissed",
+                                    );
+                                    quickEditEntryIdRef.current = null;
+                                    setQuickEditSession(null);
+                                  }}
+                                  className="h-10 sm:h-8 px-2.5 rounded-lg text-xs font-medium inline-flex items-center justify-center gap-1.5 whitespace-nowrap cursor-pointer transition-colors hover:opacity-90"
+                                  style={{
+                                    backgroundColor: "var(--bg-surface)",
+                                    color: "var(--text-secondary)",
+                                    boxShadow: "0 1px 2px rgba(0,0,0,0.05)",
+                                  }}
+                                >
+                                  <Archive className="w-3.5 h-3.5 shrink-0" />
+                                  <span>Send to Dismissed</span>
+                                </button>
+                              )}
+
+                              {isCrossedEntry && quickEditEntry && (
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    commitQuickEditDraft();
+                                    toggleEntryAchievement(quickEditEntry.id);
+                                  }}
+                                  className="h-10 sm:h-8 px-2.5 rounded-lg text-xs font-medium inline-flex items-center justify-center gap-1.5 whitespace-nowrap cursor-pointer transition-colors hover:opacity-90"
+                                  style={{
+                                    backgroundColor: "var(--bg-surface)",
+                                    color: quickEditEntry.isAchievement
+                                      ? "var(--warning)"
+                                      : "var(--text-primary)",
+                                    boxShadow: "0 1px 2px rgba(0,0,0,0.05)",
+                                  }}
+                                >
+                                  <Trophy
+                                    className="w-3.5 h-3.5 shrink-0"
+                                    style={{ color: "var(--warning)" }}
+                                  />
+                                  <span className="truncate">
+                                    {quickEditEntry.isAchievement
+                                      ? "Unmark Star"
+                                      : "Achievement"}
+                                  </span>
+                                </button>
+                              )}
+
+                              {quickEditEntry?.autofocusPromotedTarget && (
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    const target =
+                                      quickEditEntry.autofocusPromotedTarget!;
+                                    quickEditEntryIdRef.current = null;
+                                    setQuickEditSession(null);
+                                    handleJumpToTarget(target);
+                                  }}
+                                  className="h-10 sm:h-8 px-2.5 rounded-lg text-xs font-medium inline-flex items-center justify-center gap-1.5 whitespace-nowrap cursor-pointer transition-colors hover:opacity-90"
+                                  style={{
+                                    backgroundColor: "var(--bg-surface)",
+                                    color: "var(--text-primary)",
+                                    boxShadow: "0 1px 2px rgba(0,0,0,0.05)",
+                                  }}
+                                >
+                                  <ExternalLink className="w-3.5 h-3.5 shrink-0" />
+                                  <span>Jump to Target</span>
+                                </button>
+                              )}
+                            </>
+                          ) : (
+                            <>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  commitQuickEditDraft();
+                                  completeAutofocusItem(
+                                    quickEditSession.entryId,
+                                  );
+                                  quickEditEntryIdRef.current = null;
+                                  setQuickEditSession(null);
+                                }}
+                                className="h-10 sm:h-8 px-2.5 rounded-lg text-xs font-medium inline-flex items-center justify-center gap-1.5 whitespace-nowrap cursor-pointer transition-colors hover:opacity-90"
+                                style={{
+                                  backgroundColor: "var(--bg-surface)",
+                                  color: "var(--success)",
+                                  boxShadow: "0 1px 2px rgba(0,0,0,0.05)",
+                                }}
+                              >
+                                <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
+                                <span>Cross Out</span>
+                              </button>
+
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  commitQuickEditDraft();
+                                  dismissAutofocusItem(
+                                    quickEditSession.entryId,
+                                  );
+                                  quickEditEntryIdRef.current = null;
+                                  setQuickEditSession(null);
+                                }}
+                                className="h-10 sm:h-8 px-2.5 rounded-lg text-xs font-medium inline-flex items-center justify-center gap-1.5 whitespace-nowrap cursor-pointer transition-colors hover:opacity-90"
+                                style={{
+                                  backgroundColor: "var(--bg-surface)",
+                                  color: "var(--text-secondary)",
+                                  boxShadow: "0 1px 2px rgba(0,0,0,0.05)",
+                                }}
+                                title="Drop without logging to Timeline"
+                              >
+                                <CircleSlash className="w-3.5 h-3.5 shrink-0" />
+                                <span>Dismiss</span>
+                              </button>
+
+                              {canReenter && (
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    const targetId = quickEditSession.entryId;
+                                    commitQuickEditDraft();
+                                    quickEditEntryIdRef.current = null;
+                                    setQuickEditSession(null);
+                                    openReentryPrompt(targetId);
+                                  }}
+                                  className="h-10 sm:h-8 px-2.5 rounded-lg text-xs font-medium inline-flex items-center justify-center gap-1.5 whitespace-nowrap cursor-pointer transition-colors hover:opacity-90"
+                                  style={{
+                                    backgroundColor: "var(--bg-surface)",
+                                    color: "var(--accent)",
+                                    boxShadow: "0 1px 2px rgba(0,0,0,0.05)",
+                                  }}
+                                >
+                                  <RotateCcw className="w-3.5 h-3.5 shrink-0" />
+                                  <span>Re-enter</span>
+                                </button>
+                              )}
+
+                              {canSchedule && (
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    const updated = commitQuickEditDraft();
+                                    quickEditEntryIdRef.current = null;
+                                    setQuickEditSession(null);
+                                    if (updated) setScheduleModalEntry(updated);
+                                  }}
+                                  className="h-10 sm:h-8 px-2.5 rounded-lg text-xs font-medium inline-flex items-center justify-center gap-1.5 whitespace-nowrap cursor-pointer transition-colors hover:opacity-90"
+                                  style={{
+                                    backgroundColor: "var(--bg-surface)",
+                                    color: quickEditEntry?.scheduledAt
+                                      ? "var(--accent)"
+                                      : "var(--text-primary)",
+                                    boxShadow: "0 1px 2px rgba(0,0,0,0.05)",
+                                  }}
+                                >
+                                  <Calendar className="w-3.5 h-3.5 shrink-0" />
+                                  <span>Schedule</span>
+                                </button>
+                              )}
+                            </>
+                          )}
+
+                          {onOpenTimestamps && (
                             <button
                               type="button"
                               onClick={() => {
                                 commitQuickEditDraft();
-                                moveAutofocusItemToBucket(
+                                onOpenTimestamps(
                                   quickEditSession.entryId,
-                                  "crossed",
+                                  isEntryCompleted
+                                    ? "completed"
+                                    : quickEditEntry?.scheduledAt
+                                      ? "scheduled"
+                                      : "date",
                                 );
-                                quickEditEntryIdRef.current = null;
-                                setQuickEditSession(null);
                               }}
-                              className="h-10 sm:h-8 px-3 rounded-lg text-xs font-medium inline-flex items-center justify-center gap-1.5 whitespace-nowrap cursor-pointer transition-colors hover:opacity-90"
-                              style={{
-                                backgroundColor: "var(--bg-surface)",
-                                color: "var(--success)",
-                                boxShadow: "0 1px 2px rgba(0,0,0,0.05)",
-                              }}
-                            >
-                              <Archive className="w-3.5 h-3.5 shrink-0" />
-                              <span>Send to Crossed</span>
-                            </button>
-                          )}
-
-                          {isDismissedEntry && bucket === "main" && (
-                            <button
-                              type="button"
-                              onClick={() => {
-                                commitQuickEditDraft();
-                                moveAutofocusItemToBucket(
-                                  quickEditSession.entryId,
-                                  "dismissed",
-                                );
-                                quickEditEntryIdRef.current = null;
-                                setQuickEditSession(null);
-                              }}
-                              className="h-10 sm:h-8 px-3 rounded-lg text-xs font-medium inline-flex items-center justify-center gap-1.5 whitespace-nowrap cursor-pointer transition-colors hover:opacity-90"
-                              style={{
-                                backgroundColor: "var(--bg-surface)",
-                                color: "var(--text-secondary)",
-                                boxShadow: "0 1px 2px rgba(0,0,0,0.05)",
-                              }}
-                            >
-                              <Archive className="w-3.5 h-3.5 shrink-0" />
-                              <span>Send to Dismissed</span>
-                            </button>
-                          )}
-
-                          {isCrossedEntry && quickEditEntry && (
-                            <button
-                              type="button"
-                              onClick={() => {
-                                commitQuickEditDraft();
-                                toggleEntryAchievement(quickEditEntry.id);
-                              }}
-                              className="h-10 sm:h-8 px-3 rounded-lg text-xs font-medium inline-flex items-center justify-center gap-1.5 whitespace-nowrap cursor-pointer transition-colors hover:opacity-90"
-                              style={{
-                                backgroundColor: "var(--bg-surface)",
-                                color: quickEditEntry.isAchievement
-                                  ? "var(--warning)"
-                                  : "var(--text-primary)",
-                                boxShadow: "0 1px 2px rgba(0,0,0,0.05)",
-                              }}
-                            >
-                              <Trophy
-                                className="w-3.5 h-3.5 shrink-0"
-                                style={{ color: "var(--warning)" }}
-                              />
-                              <span>
-                                {quickEditEntry.isAchievement
-                                  ? "Remove Achievement"
-                                  : "Mark Achievement"}
-                              </span>
-                            </button>
-                          )}
-
-                          {quickEditEntry?.autofocusPromotedTarget && (
-                            <button
-                              type="button"
-                              onClick={() => {
-                                const target =
-                                  quickEditEntry.autofocusPromotedTarget!;
-                                quickEditEntryIdRef.current = null;
-                                setQuickEditSession(null);
-                                handleJumpToTarget(target);
-                              }}
-                              className="h-10 sm:h-8 px-3 rounded-lg text-xs font-medium inline-flex items-center justify-center gap-1.5 whitespace-nowrap cursor-pointer transition-colors hover:opacity-90"
+                              className="h-10 sm:h-8 px-2.5 rounded-lg text-xs font-medium inline-flex items-center justify-center gap-1.5 whitespace-nowrap cursor-pointer transition-colors hover:opacity-90"
                               style={{
                                 backgroundColor: "var(--bg-surface)",
                                 color: "var(--text-primary)",
                                 boxShadow: "0 1px 2px rgba(0,0,0,0.05)",
                               }}
+                              title="Edit date, created, scheduled, and completed timestamps"
                             >
-                              <ExternalLink className="w-3.5 h-3.5 shrink-0" />
-                              <span>Jump to Target</span>
+                              <Clock className="w-3.5 h-3.5 shrink-0" />
+                              <span>Timestamps</span>
                             </button>
                           )}
-                        </>
-                      ) : (
-                        <>
-                          <button
-                            type="button"
-                            onClick={() => {
-                              commitQuickEditDraft();
-                              completeAutofocusItem(quickEditSession.entryId);
-                              quickEditEntryIdRef.current = null;
-                              setQuickEditSession(null);
-                            }}
-                            className="h-10 sm:h-8 px-2.5 rounded-lg text-xs font-medium inline-flex items-center justify-center gap-1.5 whitespace-nowrap cursor-pointer transition-colors hover:opacity-90"
-                            style={{
-                              backgroundColor: "var(--bg-surface)",
-                              color: "var(--success)",
-                              boxShadow: "0 1px 2px rgba(0,0,0,0.05)",
-                            }}
-                          >
-                            <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
-                            <span>Cross Out</span>
-                          </button>
 
-                          <button
-                            type="button"
-                            onClick={() => {
-                              commitQuickEditDraft();
-                              dismissAutofocusItem(quickEditSession.entryId);
-                              quickEditEntryIdRef.current = null;
-                              setQuickEditSession(null);
-                            }}
-                            className="h-10 sm:h-8 px-2.5 rounded-lg text-xs font-medium inline-flex items-center justify-center gap-1.5 whitespace-nowrap cursor-pointer transition-colors hover:opacity-90"
-                            style={{
-                              backgroundColor: "var(--bg-surface)",
-                              color: "var(--text-secondary)",
-                              boxShadow: "0 1px 2px rgba(0,0,0,0.05)",
-                            }}
-                            title="Drop without logging to Timeline"
-                          >
-                            <CircleSlash className="w-3.5 h-3.5 shrink-0" />
-                            <span>Dismiss</span>
-                          </button>
-
-                          {canReenter && (
+                          {quickEditLogsCount > 0 && (
                             <button
                               type="button"
                               onClick={() => {
@@ -4027,7 +4154,10 @@ export const FocusAutofocusWorkspace: React.FC<FocusAutofocusWorkspaceProps> = (
                                 commitQuickEditDraft();
                                 quickEditEntryIdRef.current = null;
                                 setQuickEditSession(null);
-                                openReentryPrompt(targetId);
+                                setLogsModal({
+                                  entryId: targetId,
+                                  mode: "history",
+                                });
                               }}
                               className="h-10 sm:h-8 px-2.5 rounded-lg text-xs font-medium inline-flex items-center justify-center gap-1.5 whitespace-nowrap cursor-pointer transition-colors hover:opacity-90"
                               style={{
@@ -4036,57 +4166,12 @@ export const FocusAutofocusWorkspace: React.FC<FocusAutofocusWorkspaceProps> = (
                                 boxShadow: "0 1px 2px rgba(0,0,0,0.05)",
                               }}
                             >
-                              <RotateCcw className="w-3.5 h-3.5 shrink-0" />
-                              <span>Re-enter</span>
+                              <History className="w-3.5 h-3.5 shrink-0" />
+                              <span>Logs ({quickEditLogsCount})</span>
                             </button>
                           )}
-
-                          {canSchedule && (
-                            <button
-                              type="button"
-                              onClick={() => {
-                                const updated = commitQuickEditDraft();
-                                quickEditEntryIdRef.current = null;
-                                setQuickEditSession(null);
-                                if (updated) setScheduleModalEntry(updated);
-                              }}
-                              className="h-10 sm:h-8 px-2.5 rounded-lg text-xs font-medium inline-flex items-center justify-center gap-1.5 whitespace-nowrap cursor-pointer transition-colors hover:opacity-90"
-                              style={{
-                                backgroundColor: "var(--bg-surface)",
-                                color: quickEditEntry?.scheduledAt
-                                  ? "var(--accent)"
-                                  : "var(--text-primary)",
-                                boxShadow: "0 1px 2px rgba(0,0,0,0.05)",
-                              }}
-                            >
-                              <Calendar className="w-3.5 h-3.5 shrink-0" />
-                              <span>Schedule</span>
-                            </button>
-                          )}
-                        </>
-                      )}
-
-                      {quickEditLogsCount > 0 && (
-                        <button
-                          type="button"
-                          onClick={() => {
-                            const targetId = quickEditSession.entryId;
-                            commitQuickEditDraft();
-                            quickEditEntryIdRef.current = null;
-                            setQuickEditSession(null);
-                            setLogsModal({ entryId: targetId, mode: "history" });
-                          }}
-                          className="h-10 sm:h-8 px-2.5 rounded-lg text-xs font-medium inline-flex items-center justify-center gap-1.5 whitespace-nowrap cursor-pointer transition-colors hover:opacity-90"
-                          style={{
-                            backgroundColor: "var(--bg-surface)",
-                            color: "var(--accent)",
-                            boxShadow: "0 1px 2px rgba(0,0,0,0.05)",
-                          }}
-                        >
-                          <History className="w-3.5 h-3.5 shrink-0" />
-                          <span>Logs ({quickEditLogsCount})</span>
-                        </button>
-                      )}
+                        </div>
+                      </div>
                     </div>
                   </div>
                 </div>

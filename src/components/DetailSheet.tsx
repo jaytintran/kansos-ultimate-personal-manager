@@ -37,6 +37,7 @@ import {
   Maximize2,
   Minimize2,
   Palette,
+  Pencil,
   Pin,
   Plus,
   Repeat,
@@ -97,6 +98,7 @@ import {
 } from "../types";
 import {
   addDaysToKey,
+  buildDateAtTime,
   formatCompactDayHeading,
   formatTime,
   getDayAbbrev,
@@ -1144,8 +1146,6 @@ const DetailSheetInner: React.FC<DetailSheetInnerProps> = ({
     [allActiveNotes, activeId, descendantIds],
   );
 
-  if (!target) return null;
-
   const liveEntry =
     isEntryMode && activeId
       ? workspace.entries.find((e) => e.id === activeId) || existingEntry
@@ -1154,11 +1154,29 @@ const DetailSheetInner: React.FC<DetailSheetInnerProps> = ({
   const [durationDraft, setDurationDraft] = useState<string>(
     () => formatDurationMinutesCompact(liveEntry?.durationMinutes) ?? "",
   );
+  const [editingLogId, setEditingLogId] = useState<string | null>(null);
+  const [editLogText, setEditLogText] = useState("");
+  const [editLogDateKey, setEditLogDateKey] = useState("");
+  const [editLogTimeStr, setEditLogTimeStr] = useState("");
+  const [inlineAddLogOpen, setInlineAddLogOpen] = useState(false);
+  const [inlineNewLogText, setInlineNewLogText] = useState("");
+
   useEffect(() => {
     setDurationDraft(
       formatDurationMinutesCompact(liveEntry?.durationMinutes) ?? "",
     );
   }, [liveEntry?.id, liveEntry?.durationMinutes]);
+
+  useEffect(() => {
+    setEditingLogId(null);
+    setEditLogText("");
+    setEditLogDateKey("");
+    setEditLogTimeStr("");
+    setInlineAddLogOpen(false);
+    setInlineNewLogText("");
+  }, [liveEntry?.id]);
+
+  if (!target) return null;
 
   const isCreateMode = !activeId;
   const modeLabel: Record<DetailSheetTarget["mode"], string> = {
@@ -1772,15 +1790,11 @@ const DetailSheetInner: React.FC<DetailSheetInnerProps> = ({
               const formattedCurrent = formatDurationMinutesCompact(
                 liveEntry.durationMinutes,
               );
-              const capPreview =
-                liveEntry.durationMinutes && !liveEntry.completed
-                  ? resolveEntryCompletedAt(
-                      liveEntry,
-                      new Date(Date.now() + 365 * 86400_000),
-                    )
-                  : null;
-              const presets: Array<{ label: string; minutes: number | null }> = [
-                { label: "Off", minutes: null },
+              const parsedDraft = parseDurationTextInput(durationDraft);
+              const isDraftInvalid =
+                durationDraft.trim().length > 0 && parsedDraft === null;
+              const currentMinutes = liveEntry.durationMinutes ?? null;
+              const presetOptions: Array<{ label: string; minutes: number }> = [
                 { label: "15m", minutes: 15 },
                 { label: "30m", minutes: 30 },
                 { label: "45m", minutes: 45 },
@@ -1788,6 +1802,24 @@ const DetailSheetInner: React.FC<DetailSheetInnerProps> = ({
                 { label: "1h 30m", minutes: 90 },
                 { label: "2h", minutes: 120 },
               ];
+              const isPresetValue =
+                currentMinutes !== null &&
+                presetOptions.some((p) => p.minutes === currentMinutes);
+              const selectValue =
+                currentMinutes === null
+                  ? "off"
+                  : isPresetValue
+                    ? String(currentMinutes)
+                    : "custom";
+
+              const capPreview =
+                liveEntry.durationMinutes && !liveEntry.completed
+                  ? resolveEntryCompletedAt(
+                      liveEntry,
+                      new Date(Date.now() + 365 * 86400_000),
+                    )
+                  : null;
+
               const commitDetailDurationDraft = () => {
                 const trimmed = durationDraft.trim();
                 if (!trimmed) {
@@ -1813,71 +1845,140 @@ const DetailSheetInner: React.FC<DetailSheetInnerProps> = ({
                   label="Duration"
                   alignTop
                 >
-                  <div className="space-y-1.5 -mx-1">
-                    <div className="flex flex-wrap items-center gap-1">
-                      {presets.map((preset) => {
-                        const active =
-                          (liveEntry.durationMinutes ?? null) ===
-                          preset.minutes;
-                        return (
-                          <button
-                            key={preset.label}
-                            type="button"
-                            onClick={() => {
+                  <div className="space-y-1.5 -mx-1 px-1">
+                    <div className="flex items-center gap-1.5">
+                      <select
+                        value={selectValue}
+                        onChange={(e) => {
+                          const val = e.target.value;
+                          if (val === "off") {
+                            setDurationDraft("");
+                            if (liveEntry.durationMinutes != null) {
+                              updateEntry(liveEntry.id, { durationMinutes: null });
+                            }
+                          } else if (val !== "custom") {
+                            const mins = parseInt(val, 10);
+                            if (Number.isFinite(mins)) {
                               setDurationDraft(
-                                formatDurationMinutesCompact(preset.minutes) ??
-                                  "",
+                                formatDurationMinutesCompact(mins) ?? "",
                               );
                               updateEntry(liveEntry.id, {
-                                durationMinutes: preset.minutes,
+                                durationMinutes: mins,
                               });
-                            }}
-                            className="px-2 py-0.5 rounded-md text-xs font-mono tabular-nums transition-colors cursor-pointer"
-                            style={{
-                              backgroundColor: active
-                                ? "var(--accent-soft)"
-                                : "transparent",
-                              color: active
-                                ? "var(--accent)"
-                                : "var(--text-secondary)",
-                            }}
-                          >
-                            {preset.label}
-                          </button>
-                        );
-                      })}
-                    </div>
-                    <div className="flex items-center gap-1.5 px-1">
-                      <input
-                        type="text"
-                        value={durationDraft}
-                        onChange={(e) => setDurationDraft(e.target.value)}
-                        onBlur={commitDetailDurationDraft}
-                        onKeyDown={(e) => {
-                          if (e.key === "Enter") {
-                            e.preventDefault();
-                            commitDetailDurationDraft();
-                            (e.currentTarget as HTMLInputElement).blur();
-                          } else if (e.key === "Escape") {
-                            setDurationDraft(formattedCurrent ?? "");
-                            (e.currentTarget as HTMLInputElement).blur();
+                            }
                           }
                         }}
-                        placeholder="Custom (e.g. 25m, 1h 30m)"
-                        aria-label="Custom task duration"
-                        className="w-44 rounded-md border px-2 py-1 text-xs font-mono tabular-nums outline-none"
+                        aria-label="Task duration preset"
+                        className="w-24 shrink-0 h-7 px-2 rounded-md border text-xs font-mono tabular-nums outline-none cursor-pointer"
                         style={{
                           backgroundColor: "var(--bg-surface)",
                           borderColor: "var(--border-subtle)",
-                          color: "var(--text-primary)",
+                          color:
+                            selectValue === "off"
+                              ? "var(--text-muted)"
+                              : "var(--text-primary)",
                         }}
-                      />
+                      >
+                        <option value="off">Off</option>
+                        {presetOptions.map((preset) => (
+                          <option
+                            key={preset.minutes}
+                            value={String(preset.minutes)}
+                          >
+                            {preset.label}
+                          </option>
+                        ))}
+                        <option
+                          value="custom"
+                          disabled={selectValue !== "custom"}
+                        >
+                          Custom
+                        </option>
+                      </select>
+
+                      <div className="relative flex-1 min-w-0">
+                        <input
+                          type="text"
+                          value={durationDraft}
+                          onChange={(e) => {
+                            const raw = e.target.value;
+                            setDurationDraft(raw);
+                            if (raw.trim() === "") {
+                              if (liveEntry.durationMinutes != null) {
+                                updateEntry(liveEntry.id, {
+                                  durationMinutes: null,
+                                });
+                              }
+                            } else {
+                              const parsed = parseDurationTextInput(raw);
+                              if (
+                                parsed !== null &&
+                                parsed !== liveEntry.durationMinutes
+                              ) {
+                                updateEntry(liveEntry.id, {
+                                  durationMinutes: parsed,
+                                });
+                              }
+                            }
+                          }}
+                          onBlur={commitDetailDurationDraft}
+                          onKeyDown={(e) => {
+                            if (e.key === "Enter") {
+                              e.preventDefault();
+                              commitDetailDurationDraft();
+                              (e.currentTarget as HTMLInputElement).blur();
+                            } else if (e.key === "Escape") {
+                              setDurationDraft(formattedCurrent ?? "");
+                              (e.currentTarget as HTMLInputElement).blur();
+                            }
+                          }}
+                          placeholder="Custom (e.g. 25m)"
+                          aria-label="Custom task duration"
+                          className="w-full h-7 rounded-md border pl-2 pr-6 text-xs font-mono tabular-nums outline-none"
+                          style={{
+                            backgroundColor: "var(--bg-surface)",
+                            borderColor: isDraftInvalid
+                              ? "var(--danger)"
+                              : "var(--border-subtle)",
+                            color: "var(--text-primary)",
+                          }}
+                        />
+                        {durationDraft && (
+                          <button
+                            type="button"
+                            onMouseDown={(e) => e.preventDefault()}
+                            onClick={() => {
+                              setDurationDraft("");
+                              if (liveEntry.durationMinutes != null) {
+                                updateEntry(liveEntry.id, {
+                                  durationMinutes: null,
+                                });
+                              }
+                            }}
+                            aria-label="Clear duration"
+                            title="Clear duration"
+                            className="absolute right-1 top-1/2 -translate-y-1/2 h-5 w-5 rounded flex items-center justify-center cursor-pointer hover:bg-[var(--bg-surface-subtle)]"
+                            style={{ color: "var(--text-muted)" }}
+                          >
+                            <X className="w-3 h-3" />
+                          </button>
+                        )}
+                      </div>
                     </div>
-                    {capPreview?.usedDurationCap &&
+
+                    {isDraftInvalid ? (
+                      <p
+                        className="text-[11px]"
+                        style={{ color: "var(--danger)" }}
+                      >
+                        Try formats like 30m, 1h 30m, or 2h (max 24h).
+                      </p>
+                    ) : (
+                      capPreview?.usedDurationCap &&
                       capPreview.anchorIso &&
                       formattedCurrent && (
                         <p
-                          className="px-1 text-[11px] font-mono tabular-nums"
+                          className="text-[11px] font-mono tabular-nums"
                           style={{ color: "var(--text-muted)" }}
                         >
                           Caps completion at{" "}
@@ -1886,7 +1987,8 @@ const DetailSheetInner: React.FC<DetailSheetInnerProps> = ({
                           {formatTime(capPreview.anchorIso, timeFormat)} +{" "}
                           {formattedCurrent})
                         </p>
-                      )}
+                      )
+                    )}
                   </div>
                 </PropertyRow>
               );
@@ -3231,40 +3333,6 @@ const DetailSheetInner: React.FC<DetailSheetInnerProps> = ({
                 </nav>
               )}
 
-              {/* Autofocus Lineage / Location Breadcrumb */}
-              {isAutofocusEntry && liveEntry && (
-                <div
-                  className="flex flex-wrap items-center gap-1.5 text-xs -mb-2"
-                  style={{ color: "var(--text-muted)" }}
-                >
-                  <span>Autofocus</span>
-                  <span aria-hidden="true">·</span>
-                  <span>
-                    {afBucket === "crossed"
-                      ? "Crossed Archive"
-                      : afBucket === "dismissed"
-                        ? "Dismissed Archive"
-                        : "Main Ledger"}
-                  </span>
-                  {typeof liveEntry.autofocusSeq === "number" && (
-                    <>
-                      <span aria-hidden="true">·</span>
-                      <span className="font-mono tabular-nums">
-                        #{liveEntry.autofocusSeq}
-                      </span>
-                    </>
-                  )}
-                  {afAttribution.trim() && (
-                    <>
-                      <span aria-hidden="true">·</span>
-                      <span className="italic truncate max-w-[240px]">
-                        — {afAttribution.trim()}
-                      </span>
-                    </>
-                  )}
-                </div>
-              )}
-
               {/* Borderless Auto-Growing Display Title (+ Page / Event Icon Picker) */}
               {target.mode === "note" || target.mode === "event" ? (
                 <div className="flex items-start gap-2.5 sm:gap-3">
@@ -3448,104 +3516,408 @@ const DetailSheetInner: React.FC<DetailSheetInnerProps> = ({
                 </div>
               )}
 
-              {/* Autofocus Session History Block inside Main Canvas */}
-              {isAutofocusEntry && liveEntry && (afLogs.length > 0 || afCanReenter) && (
-                <section
-                  className="pt-4 border-t space-y-2.5"
-                  style={{ borderColor: "var(--border-subtle)" }}
-                >
-                  <div className="flex items-center justify-between gap-2">
-                    <div className="inline-flex items-center gap-1.5 text-xs font-semibold">
-                      <History
-                        className="w-3.5 h-3.5"
-                        style={{ color: "var(--accent)" }}
-                      />
-                      <span>Session History</span>
-                      <span
-                        className="font-mono tabular-nums text-[11px]"
-                        style={{ color: "var(--text-muted)" }}
-                      >
-                        {afLogs.length}
-                      </span>
-                    </div>
+              {/* Autofocus Session History Timeline Cards inside Main Canvas */}
+              {isAutofocusEntry && liveEntry && (afLogs.length > 0 || afCanReenter) && (() => {
+                const startInlineEditLog = (
+                  logId: string,
+                  text: string,
+                  loggedAt: string,
+                ) => {
+                  const d = new Date(loggedAt);
+                  const hh = Number.isNaN(d.getTime())
+                    ? "09"
+                    : String(d.getHours()).padStart(2, "0");
+                  const mm = Number.isNaN(d.getTime())
+                    ? "00"
+                    : String(d.getMinutes()).padStart(2, "0");
+                  setEditingLogId(logId);
+                  setEditLogText(text);
+                  setEditLogDateKey(toLocalDateKey(loggedAt));
+                  setEditLogTimeStr(`${hh}:${mm}`);
+                };
 
-                    <div className="flex items-center gap-2">
-                      {afCanReenter && (
+                const commitInlineEditLog = (logId: string) => {
+                  const trimmed = editLogText.trim();
+                  if (!trimmed) return;
+                  let nextIso: string | undefined;
+                  if (
+                    editLogDateKey &&
+                    /^\d{4}-\d{2}-\d{2}$/.test(editLogDateKey)
+                  ) {
+                    const [hhRaw, mmRaw] = (editLogTimeStr || "09:00").split(
+                      ":",
+                    );
+                    const hh = Number(hhRaw);
+                    const mm = Number(mmRaw);
+                    if (Number.isFinite(hh) && Number.isFinite(mm)) {
+                      nextIso = buildDateAtTime(editLogDateKey, hh, mm);
+                    }
+                  }
+                  updateAutofocusLog(liveEntry.id, logId, {
+                    text: trimmed,
+                    ...(nextIso ? { loggedAt: nextIso } : {}),
+                  });
+                  setEditingLogId(null);
+                };
+
+                const commitInlineAddLog = (e: React.FormEvent) => {
+                  e.preventDefault();
+                  const trimmed = inlineNewLogText.trim();
+                  if (!trimmed) return;
+                  addAutofocusLogNote(liveEntry.id, trimmed);
+                  setInlineNewLogText("");
+                  setInlineAddLogOpen(false);
+                };
+
+                return (
+                  <section
+                    className="pt-5 border-t space-y-3.5"
+                    style={{ borderColor: "var(--border-subtle)" }}
+                  >
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="inline-flex items-center gap-2 text-xs font-semibold">
+                        <History
+                          className="w-3.5 h-3.5"
+                          style={{ color: "var(--accent)" }}
+                        />
+                        <span>Session History</span>
+                        <span
+                          className="px-1.5 py-0.5 rounded-md font-mono tabular-nums text-[10.5px]"
+                          style={{
+                            backgroundColor: "var(--bg-surface-subtle)",
+                            color: "var(--text-muted)",
+                          }}
+                        >
+                          {afLogs.length}
+                        </span>
+                      </div>
+
+                      <div className="flex items-center gap-2">
+                        {afCanReenter && (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setAfLogsModal({
+                                entryId: liveEntry.id,
+                                mode: "reenter",
+                              })
+                            }
+                            className="h-7 px-2.5 rounded-lg border text-xs font-medium inline-flex items-center gap-1.5 transition-colors hover:bg-[var(--bg-surface-hover)] cursor-pointer"
+                            style={{
+                              backgroundColor: "var(--bg-surface)",
+                              borderColor: "var(--border-subtle)",
+                              color: "var(--accent)",
+                            }}
+                          >
+                            <RotateCcw className="w-3 h-3" />
+                            <span>Log &amp; Re-enter</span>
+                          </button>
+                        )}
                         <button
                           type="button"
-                          onClick={() =>
-                            setAfLogsModal({
-                              entryId: liveEntry.id,
-                              mode: "reenter",
-                            })
-                          }
-                          className="inline-flex items-center gap-1 text-xs font-medium hover:underline cursor-pointer"
-                          style={{ color: "var(--accent)" }}
+                          onClick={() => {
+                            setInlineAddLogOpen((prev) => !prev);
+                            setEditingLogId(null);
+                          }}
+                          className="h-7 px-2.5 rounded-lg border text-xs font-medium inline-flex items-center gap-1 transition-colors hover:bg-[var(--bg-surface-hover)] cursor-pointer"
+                          style={{
+                            backgroundColor: inlineAddLogOpen
+                              ? "var(--accent-soft)"
+                              : "var(--bg-surface)",
+                            borderColor: inlineAddLogOpen
+                              ? "var(--accent)"
+                              : "var(--border-subtle)",
+                            color: inlineAddLogOpen
+                              ? "var(--accent)"
+                              : "var(--text-secondary)",
+                          }}
                         >
-                          <RotateCcw className="w-3 h-3" />
-                          <span>Log &amp; Re-enter</span>
+                          <Plus className="w-3 h-3" />
+                          <span>Add note</span>
                         </button>
-                      )}
-                      <button
-                        type="button"
-                        onClick={() =>
-                          setAfLogsModal({
-                            entryId: liveEntry.id,
-                            mode: "history",
-                          })
-                        }
-                        className="text-xs font-medium hover:underline cursor-pointer"
-                        style={{ color: "var(--text-secondary)" }}
-                      >
-                        {afLogs.length > 0 ? "Edit logs" : "Add log note"}
-                      </button>
+                      </div>
                     </div>
-                  </div>
 
-                  {afLogs.length > 0 ? (
-                    <div
-                      className="rounded-xl border divide-y overflow-hidden"
-                      style={{
-                        backgroundColor: "var(--bg-surface)",
-                        borderColor: "var(--border-subtle)",
-                      }}
-                    >
-                      {afLogs.map((log, idx) => (
+                    {afLogs.length > 0 ? (
+                      <div className="relative pl-6 space-y-2.5">
+                        {/* Vertical Timeline Spine */}
                         <div
-                          key={log.id}
-                          className="px-3 py-2 flex flex-col sm:flex-row sm:items-baseline gap-1 sm:gap-2.5 text-xs"
-                          style={{ borderColor: "var(--border-subtle)" }}
+                          aria-hidden="true"
+                          className="absolute left-[9px] top-3 bottom-3 w-px"
+                          style={{ backgroundColor: "var(--border-subtle)" }}
+                        />
+
+                        {afLogs.map((log, idx) => {
+                          const isEditing = editingLogId === log.id;
+                          return (
+                            <div key={log.id} className="relative">
+                              {/* Timeline Node */}
+                              <span
+                                aria-hidden="true"
+                                className="absolute -left-6 top-3 w-[19px] h-[19px] rounded-full border flex items-center justify-center font-mono tabular-nums text-[10px] font-semibold"
+                                style={{
+                                  backgroundColor: isEditing
+                                    ? "var(--accent)"
+                                    : "var(--bg-elevated)",
+                                  borderColor: isEditing
+                                    ? "var(--accent)"
+                                    : "var(--border-strong)",
+                                  color: isEditing
+                                    ? "var(--accent-fg)"
+                                    : "var(--text-secondary)",
+                                }}
+                              >
+                                {idx + 1}
+                              </span>
+
+                              <div
+                                className="group rounded-xl border px-3.5 py-2.5 transition-colors"
+                                style={{
+                                  backgroundColor: isEditing
+                                    ? "var(--bg-elevated)"
+                                    : "var(--bg-surface)",
+                                  borderColor: isEditing
+                                    ? "var(--accent)"
+                                    : "var(--border-subtle)",
+                                }}
+                              >
+                                {isEditing ? (
+                                  <div className="space-y-2">
+                                    <textarea
+                                      rows={2}
+                                      value={editLogText}
+                                      onChange={(e) =>
+                                        setEditLogText(e.target.value)
+                                      }
+                                      onKeyDown={(e) => {
+                                        if (
+                                          e.key === "Enter" &&
+                                          (e.metaKey || e.ctrlKey)
+                                        ) {
+                                          e.preventDefault();
+                                          commitInlineEditLog(log.id);
+                                        } else if (e.key === "Escape") {
+                                          e.preventDefault();
+                                          setEditingLogId(null);
+                                        }
+                                      }}
+                                      autoFocus
+                                      placeholder="Session note..."
+                                      className="w-full rounded-lg border px-2.5 py-1.5 text-xs outline-none resize-y"
+                                      style={{
+                                        backgroundColor:
+                                          "var(--bg-surface-subtle)",
+                                        borderColor: "var(--border-subtle)",
+                                        color: "var(--text-primary)",
+                                      }}
+                                    />
+                                    <div className="flex flex-wrap items-center justify-between gap-2">
+                                      <div className="flex items-center gap-1.5">
+                                        <input
+                                          type="date"
+                                          value={editLogDateKey}
+                                          onChange={(e) =>
+                                            setEditLogDateKey(e.target.value)
+                                          }
+                                          aria-label="Log date"
+                                          className="h-7 px-2 rounded-md border text-[11px] font-mono tabular-nums outline-none"
+                                          style={{
+                                            backgroundColor:
+                                              "var(--bg-surface-subtle)",
+                                            borderColor: "var(--border-subtle)",
+                                            color: "var(--text-primary)",
+                                          }}
+                                        />
+                                        <input
+                                          type="time"
+                                          value={editLogTimeStr}
+                                          onChange={(e) =>
+                                            setEditLogTimeStr(e.target.value)
+                                          }
+                                          aria-label="Log time"
+                                          className="h-7 px-2 rounded-md border text-[11px] font-mono tabular-nums outline-none"
+                                          style={{
+                                            backgroundColor:
+                                              "var(--bg-surface-subtle)",
+                                            borderColor: "var(--border-subtle)",
+                                            color: "var(--text-primary)",
+                                          }}
+                                        />
+                                      </div>
+
+                                      <div className="flex items-center gap-1.5 ml-auto">
+                                        <button
+                                          type="button"
+                                          onClick={() => setEditingLogId(null)}
+                                          className="h-7 px-2.5 rounded-md border text-[11px] font-medium cursor-pointer hover:bg-[var(--bg-surface-subtle)]"
+                                          style={{
+                                            borderColor: "var(--border-subtle)",
+                                            color: "var(--text-secondary)",
+                                          }}
+                                        >
+                                          Cancel
+                                        </button>
+                                        <button
+                                          type="button"
+                                          disabled={!editLogText.trim()}
+                                          onClick={() =>
+                                            commitInlineEditLog(log.id)
+                                          }
+                                          className="h-7 px-2.5 rounded-md text-[11px] font-semibold inline-flex items-center gap-1 disabled:opacity-40 cursor-pointer"
+                                          style={{
+                                            backgroundColor: "var(--accent)",
+                                            color: "var(--accent-fg)",
+                                          }}
+                                        >
+                                          <Check className="w-3 h-3" />
+                                          <span>Save</span>
+                                        </button>
+                                      </div>
+                                    </div>
+                                  </div>
+                                ) : (
+                                  <>
+                                    <div className="flex items-center justify-between gap-2">
+                                      <span
+                                        className="font-mono tabular-nums text-[11px]"
+                                        style={{ color: "var(--text-muted)" }}
+                                      >
+                                        {formatCompactDayHeading(
+                                          toLocalDateKey(log.loggedAt),
+                                        )}{" "}
+                                        · {formatTime(log.loggedAt, timeFormat)}
+                                      </span>
+
+                                      <div className="flex items-center gap-1 sm:opacity-75 sm:group-hover:opacity-100 transition-opacity">
+                                        <button
+                                          type="button"
+                                          onClick={() =>
+                                            startInlineEditLog(
+                                              log.id,
+                                              log.text,
+                                              log.loggedAt,
+                                            )
+                                          }
+                                          className="h-6 px-1.5 rounded-md text-[11px] font-medium inline-flex items-center gap-1 hover:bg-[var(--bg-surface-hover)] cursor-pointer"
+                                          style={{ color: "var(--text-secondary)" }}
+                                          title="Edit log entry"
+                                        >
+                                          <Pencil className="w-3 h-3" />
+                                          <span className="hidden sm:inline">
+                                            Edit
+                                          </span>
+                                        </button>
+                                        <button
+                                          type="button"
+                                          onClick={() =>
+                                            deleteAutofocusLog(
+                                              liveEntry.id,
+                                              log.id,
+                                            )
+                                          }
+                                          className="h-6 px-1.5 rounded-md text-[11px] font-medium inline-flex items-center gap-1 hover:bg-[var(--bg-surface-hover)] cursor-pointer"
+                                          style={{ color: "var(--danger)" }}
+                                          title="Delete log entry"
+                                        >
+                                          <Trash2 className="w-3 h-3" />
+                                        </button>
+                                      </div>
+                                    </div>
+
+                                    <p
+                                      className="mt-1 text-[13px] leading-relaxed break-words whitespace-pre-wrap"
+                                      style={{ color: "var(--text-primary)" }}
+                                    >
+                                      {log.text}
+                                    </p>
+                                  </>
+                                )}
+                              </div>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    ) : (
+                      !inlineAddLogOpen && (
+                        <div
+                          className="rounded-xl border border-dashed px-3.5 py-3 flex items-center justify-between gap-3"
+                          style={{
+                            borderColor: "var(--border-subtle)",
+                            backgroundColor: "var(--bg-surface-subtle)",
+                          }}
                         >
-                          <span
-                            className="font-mono tabular-nums text-[11px] shrink-0"
+                          <p
+                            className="text-xs"
                             style={{ color: "var(--text-muted)" }}
                           >
-                            #{idx + 1} ·{" "}
-                            {formatCompactDayHeading(
-                              toLocalDateKey(log.loggedAt),
-                            )}{" "}
-                            · {formatTime(log.loggedAt, timeFormat)}
-                          </span>
-                          <span
-                            className="break-words"
-                            style={{ color: "var(--text-primary)" }}
-                          >
-                            {log.text}
-                          </span>
+                            No session logs yet. Track progress notes here or use
+                            Log &amp; Re-enter for the next session.
+                          </p>
                         </div>
-                      ))}
-                    </div>
-                  ) : (
-                    <p
-                      className="text-xs"
-                      style={{ color: "var(--text-muted)" }}
-                    >
-                      No session logs yet. Use Log &amp; Re-enter to record
-                      progress and queue the next session.
-                    </p>
-                  )}
-                </section>
-              )}
+                      )
+                    )}
+
+                    {inlineAddLogOpen && (
+                      <form
+                        onSubmit={commitInlineAddLog}
+                        className="rounded-xl border p-2.5 flex items-center gap-2"
+                        style={{
+                          backgroundColor: "var(--bg-surface)",
+                          borderColor: "var(--accent)",
+                        }}
+                      >
+                        <input
+                          type="text"
+                          value={inlineNewLogText}
+                          onChange={(e) => setInlineNewLogText(e.target.value)}
+                          onKeyDown={(e) => {
+                            if (e.key === "Escape") {
+                              e.preventDefault();
+                              setInlineAddLogOpen(false);
+                              setInlineNewLogText("");
+                            }
+                          }}
+                          autoFocus
+                          placeholder="Add a quick session note..."
+                          className="flex-1 min-w-0 h-8 px-2.5 rounded-lg border text-xs outline-none"
+                          style={{
+                            backgroundColor: "var(--bg-surface-subtle)",
+                            borderColor: "var(--border-subtle)",
+                            color: "var(--text-primary)",
+                          }}
+                        />
+                        <button
+                          type="submit"
+                          disabled={!inlineNewLogText.trim()}
+                          className="h-8 px-3 rounded-lg text-xs font-semibold inline-flex items-center gap-1 disabled:opacity-40 cursor-pointer shrink-0"
+                          style={{
+                            backgroundColor: "var(--accent)",
+                            color: "var(--accent-fg)",
+                          }}
+                        >
+                          <Plus className="w-3.5 h-3.5" />
+                          <span>Save</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setInlineAddLogOpen(false);
+                            setInlineNewLogText("");
+                          }}
+                          className="h-8 w-8 rounded-lg border flex items-center justify-center cursor-pointer shrink-0 hover:bg-[var(--bg-surface-subtle)]"
+                          style={{
+                            borderColor: "var(--border-subtle)",
+                            color: "var(--text-muted)",
+                          }}
+                          aria-label="Cancel adding log note"
+                        >
+                          <X className="w-3.5 h-3.5" />
+                        </button>
+                      </form>
+                    )}
+                  </section>
+                );
+              })()}
 
               {/* Linked Notes Section inside List Item Canvas */}
               {target.mode === "list_item" && (() => {
@@ -3856,39 +4228,6 @@ const DetailSheetInner: React.FC<DetailSheetInnerProps> = ({
               </div>
 
               {renderPropertyRows()}
-
-            {/* Quick Actions Footer inside Desktop Rail */}
-            {liveEntry && (
-              <div
-                className="mt-auto pt-5 border-t space-y-1"
-                style={{ borderColor: "var(--border-subtle)" }}
-              >
-                <div
-                  className="text-[10.5px] font-semibold uppercase tracking-wider mb-2 px-1"
-                  style={{ color: "var(--text-muted)" }}
-                >
-                  Quick Actions
-                </div>
-                <button
-                  type="button"
-                  onClick={() => onOpenTimestamps(liveEntry.id, "date")}
-                  className="w-full flex items-center gap-2 px-2 py-1.5 rounded-lg text-xs font-medium transition-colors hover:bg-[var(--bg-surface-hover)] text-left"
-                  style={{ color: "var(--text-secondary)" }}
-                >
-                  <Clock className="w-3.5 h-3.5 opacity-75" />
-                  <span>Edit all timestamps</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={handleDeleteCurrent}
-                  className="w-full flex items-center gap-2 px-2 py-1.5 rounded-lg text-xs font-medium transition-colors hover:bg-[var(--bg-surface-hover)] text-left"
-                  style={{ color: "var(--danger)" }}
-                >
-                  <Trash2 className="w-3.5 h-3.5 opacity-80" />
-                  <span>Delete {modeLabel[target.mode].toLowerCase()}</span>
-                </button>
-              </div>
-            )}
             </aside>
           )}
         </div>
