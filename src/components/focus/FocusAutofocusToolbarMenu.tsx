@@ -617,6 +617,34 @@ export const FocusAutofocusToolbarMenu: React.FC<
           <ToggleSwitch checked={profile.showRightIcons} />
         </button>
 
+        <button
+          type="button"
+          role="switch"
+          aria-checked={profile.swipeRowsEnabled}
+          onClick={() =>
+            updateProfile((prev) => ({
+              ...prev,
+              swipeRowsEnabled: !prev.swipeRowsEnabled,
+            }))
+          }
+          className="w-full min-h-[42px] sm:min-h-[36px] px-3 flex items-center justify-between gap-2 text-xs font-medium cursor-pointer hover:bg-[var(--bg-surface-subtle)] transition-colors"
+          style={{
+            color: "var(--text-primary)",
+            borderColor: "var(--border-subtle)",
+          }}
+        >
+          <div className="text-left">
+            <div>Swipeable Rows</div>
+            <div
+              className="text-[10px] font-normal"
+              style={{ color: "var(--text-muted)" }}
+            >
+              Touch swipe left or right for row actions
+            </div>
+          </div>
+          <ToggleSwitch checked={profile.swipeRowsEnabled} />
+        </button>
+
         {!isMainBucket && (
           <button
             type="button"

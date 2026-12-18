@@ -289,6 +289,7 @@ export interface AutofocusTabDisplayProfile {
   showTypeTags: boolean;
   showRightIcons: boolean;
   uniformBelowHeight: boolean;
+  swipeRowsEnabled: boolean;
   right: AutofocusZoneFields;
   below: AutofocusZoneFields;
 }
@@ -344,6 +345,7 @@ export function createDefaultTabDisplayProfile(
     showTypeTags: true,
     showRightIcons: !isNarrow,
     uniformBelowHeight: false,
+    swipeRowsEnabled: true,
     right,
     below,
   };
@@ -421,6 +423,10 @@ function sanitizeTabDisplayProfile(
       typeof obj.uniformBelowHeight === "boolean"
         ? obj.uniformBelowHeight
         : fallback.uniformBelowHeight,
+    swipeRowsEnabled:
+      typeof obj.swipeRowsEnabled === "boolean"
+        ? obj.swipeRowsEnabled
+        : fallback.swipeRowsEnabled,
     right: sanitizeZoneFields(obj.right, fallback.right),
     below: sanitizeZoneFields(obj.below, fallback.below),
   };
@@ -500,6 +506,7 @@ export function readAutofocusDisplaySettings(): AutofocusDisplaySettings {
             ? legacy.showRightIcons
             : base.showRightIcons,
         uniformBelowHeight: placement === "below",
+        swipeRowsEnabled: base.swipeRowsEnabled,
         right,
         below,
       };

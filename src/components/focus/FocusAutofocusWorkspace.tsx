@@ -77,6 +77,10 @@ import {
   FocusAutofocusLogsModal,
 } from "./FocusAutofocusLogsModal";
 import { FocusAutofocusScheduleModal } from "./FocusAutofocusScheduleModal";
+import {
+  AutofocusOpenSwipeTray,
+  FocusAutofocusSwipeableRow,
+} from "./FocusAutofocusSwipeableRow";
 import { FocusAutofocusToolbarMenu } from "./FocusAutofocusToolbarMenu";
 import { useRowTouchLongPress } from "./useRowLongPress";
 
@@ -576,6 +580,8 @@ export const FocusAutofocusWorkspace: React.FC<FocusAutofocusWorkspaceProps> = (
   // Custom Autofocus context menu (desktop popover + mobile long-press sheet)
   const [afContextMenu, setAfContextMenu] =
     useState<AutofocusContextMenuState | null>(null);
+  const [openSwipeTray, setOpenSwipeTray] =
+    useState<AutofocusOpenSwipeTray | null>(null);
 
   // Quick Edit modal (Desktop) / full-screen editor (Mobile)
   const [quickEditSession, setQuickEditSession] = useState<{
@@ -745,6 +751,42 @@ export const FocusAutofocusWorkspace: React.FC<FocusAutofocusWorkspaceProps> = (
   useEffect(() => {
     clearSelection();
   }, [bucket]);
+
+  useEffect(() => {
+    setOpenSwipeTray(null);
+  }, [
+    bucket,
+    selectedPage,
+    statusFilter,
+    typeFilter,
+    selectionMode,
+    displaySettings.main.swipeRowsEnabled,
+    displaySettings.archive.swipeRowsEnabled,
+  ]);
+
+  useEffect(() => {
+    if (!openSwipeTray) return;
+    const close = () => setOpenSwipeTray(null);
+    const onPointerDown = (ev: PointerEvent) => {
+      const target = ev.target as HTMLElement | null;
+      if (!target) return;
+      if (target.closest("[data-af-swipe-tray]")) return;
+      if (target.closest(`[data-af-swipe-row="${openSwipeTray.entryId}"]`)) {
+        return;
+      }
+      setOpenSwipeTray(null);
+    };
+    window.addEventListener("scroll", close, { capture: true, passive: true });
+    window.addEventListener("pointerdown", onPointerDown);
+    return () => {
+      window.removeEventListener("scroll", close, { capture: true });
+      window.removeEventListener("pointerdown", onPointerDown);
+    };
+  }, [openSwipeTray]);
+
+  useBackHandler(Boolean(openSwipeTray), BACK_PRIORITY.POPOVER, () => {
+    setOpenSwipeTray(null);
+  });
 
   useBackHandler(selectionMode, BACK_PRIORITY.SUBSCREEN, clearSelection);
 
@@ -2364,12 +2406,67 @@ export const FocusAutofocusWorkspace: React.FC<FocusAutofocusWorkspaceProps> = (
           const isSelected = selectionMode && selectedIds.has(entry.id);
 
           return (
-            <div
+            <FocusAutofocusSwipeableRow
               key={entry.id}
-              ref={(el) => {
-                if (el) rowRefs.current.set(entry.id, el);
-                else rowRefs.current.delete(entry.id);
+              entry={entry}
+              enabled={activeDisplayProfile.swipeRowsEnabled}
+              selectionMode={selectionMode}
+              isDragging={isBeingDragged}
+              isSelected={isSelected}
+              isMainBucket={isMainBucket}
+              openTray={openSwipeTray}
+              onOpenTrayChange={setOpenSwipeTray}
+              onSwipeActive={() => rowLongPress.onPointerCancel()}
+              onCrossOutItem={(targetEntry) => {
+                if (!targetEntry.completed) {
+                  completeAutofocusItem(targetEntry.id);
+                }
               }}
+              onStartReentry={openReentryPrompt}
+              onRestoreItem={(targetEntry) => {
+                if (targetEntry.completed) {
+                  restoreAutofocusItem(targetEntry.id);
+                }
+              }}
+              onDismissItem={(targetEntry) => {
+                if (!targetEntry.completed) {
+                  dismissAutofocusItem(targetEntry.id);
+                }
+              }}
+              onOpenSchedule={(targetEntry) => setScheduleModalEntry(targetEntry)}
+              onStartToList={(targetEntry) => {
+                setListSearch("");
+                setNewListTitle("");
+                setMediaPromoteEntry(targetEntry);
+              }}
+              onPromoteToNote={(targetEntry) =>
+                handlePromoteAndPrompt(targetEntry, { target: "note" })
+              }
+              onPromoteToCommonplacing={(targetEntry) =>
+                handlePromoteAndPrompt(targetEntry, { target: "commonplacing" })
+              }
+              onSendToCrossedBucket={(targetEntry) => {
+                moveAutofocusItemToBucket(targetEntry.id, "crossed");
+              }}
+              onSendToDismissedBucket={(targetEntry) => {
+                moveAutofocusItemToBucket(targetEntry.id, "dismissed");
+              }}
+              onToggleAchievement={(targetEntry) => {
+                toggleEntryAchievement(targetEntry.id);
+              }}
+              onOpenLogsHistory={(targetEntry) =>
+                setLogsModal({ entryId: targetEntry.id, mode: "history" })
+              }
+              onRequestDelete={requestDeleteSingleEntry}
+              onOpenContextMenu={(targetEntry, x, y) =>
+                setAfContextMenu({ entry: targetEntry, x, y })
+              }
+            >
+              <div
+                ref={(el) => {
+                  if (el) rowRefs.current.set(entry.id, el);
+                  else rowRefs.current.delete(entry.id);
+                }}
               data-af-row-id={entry.id}
               data-search-target-id={entry.id}
               onPointerDown={(e) => {
@@ -2853,6 +2950,7 @@ export const FocusAutofocusWorkspace: React.FC<FocusAutofocusWorkspaceProps> = (
                 </div>
               </div>
             </div>
+            </FocusAutofocusSwipeableRow>
           );
         };
 
