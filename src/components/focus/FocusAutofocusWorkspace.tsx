@@ -18,11 +18,11 @@ import {
   ExternalLink,
   History,
   ListFilter,
+  Loader,
   Maximize2,
   Plus,
   RotateCcw,
   Search,
-  SlidersHorizontal,
   Sparkles,
   Trash2,
   Trophy,
@@ -33,8 +33,6 @@ import {
   AUTOFOCUS_TYPE_META,
   AUTOFOCUS_TYPE_ORDER,
   AutofocusDisplaySettings,
-  AutofocusRowDensity,
-  AutofocusTimestampPlacement,
   clampAutofocusPageSize,
   computeAutofocusVirtualPages,
   detectAutofocusPrefix,
@@ -79,6 +77,7 @@ import {
   FocusAutofocusLogsModal,
 } from "./FocusAutofocusLogsModal";
 import { FocusAutofocusScheduleModal } from "./FocusAutofocusScheduleModal";
+import { FocusAutofocusToolbarMenu } from "./FocusAutofocusToolbarMenu";
 import { useRowTouchLongPress } from "./useRowLongPress";
 
 const HIDE_CROSSED_STORAGE_KEY = "kanso:autofocus-hide-crossed";
@@ -561,7 +560,6 @@ export const FocusAutofocusWorkspace: React.FC<FocusAutofocusWorkspaceProps> = (
 
   const desktopStatusDropdownRef = useRef<HTMLDivElement | null>(null);
   const mobileFiltersRef = useRef<HTMLDivElement | null>(null);
-  const pageActionsRef = useRef<HTMLDivElement | null>(null);
   const lastNumericPageRef = useRef<number>(
     typeof selectedPage === "number" ? selectedPage : 1,
   );
@@ -689,13 +687,9 @@ export const FocusAutofocusWorkspace: React.FC<FocusAutofocusWorkspaceProps> = (
     saveAutofocusDisplaySettings(displaySettings);
   }, [displaySettings]);
 
-  // Close popovers on outside click / Escape
+  // Close filter popovers on outside click / Escape
   useEffect(() => {
-    if (
-      !desktopStatusDropdownOpen &&
-      !mobileFiltersOpen &&
-      !pageActionsOpen
-    ) {
+    if (!desktopStatusDropdownOpen && !mobileFiltersOpen) {
       return;
     }
     const onPointerDown = (ev: PointerEvent) => {
@@ -716,20 +710,11 @@ export const FocusAutofocusWorkspace: React.FC<FocusAutofocusWorkspaceProps> = (
       ) {
         setMobileFiltersOpen(false);
       }
-      if (
-        pageActionsOpen &&
-        pageActionsRef.current &&
-        target &&
-        !pageActionsRef.current.contains(target)
-      ) {
-        setPageActionsOpen(false);
-      }
     };
     const onKeyDown = (ev: KeyboardEvent) => {
       if (ev.key === "Escape") {
         setDesktopStatusDropdownOpen(false);
         setMobileFiltersOpen(false);
-        setPageActionsOpen(false);
       }
     };
     window.addEventListener("pointerdown", onPointerDown);
@@ -738,7 +723,7 @@ export const FocusAutofocusWorkspace: React.FC<FocusAutofocusWorkspaceProps> = (
       window.removeEventListener("pointerdown", onPointerDown);
       window.removeEventListener("keydown", onKeyDown);
     };
-  }, [desktopStatusDropdownOpen, mobileFiltersOpen, pageActionsOpen]);
+  }, [desktopStatusDropdownOpen, mobileFiltersOpen]);
 
   const clearSelection = () => {
     setSelectionMode(false);
@@ -1657,478 +1642,28 @@ export const FocusAutofocusWorkspace: React.FC<FocusAutofocusWorkspaceProps> = (
         </div>
       )}
 
-      {/* Actions / Page Actions / Display Popover (all 3 tabs) */}
-      <div
-        ref={pageActionsRef}
-        className="order-3 sm:order-2 relative shrink-0"
-      >
-        <button
-          type="button"
-          aria-haspopup="menu"
-          aria-expanded={pageActionsOpen}
-          onClick={() => setPageActionsOpen((o) => !o)}
-          className="h-[34px] sm:h-8 px-2 sm:px-2.5 rounded-xl border text-xs font-medium inline-flex items-center gap-1.5 whitespace-nowrap transition-colors hover:bg-[var(--bg-surface-subtle)] cursor-pointer"
-          style={{
-            backgroundColor: pageActionsOpen
-              ? "var(--bg-elevated)"
-              : "var(--bg-surface)",
-            borderColor: pageActionsOpen
-              ? "var(--accent)"
-              : "var(--border-subtle)",
-            color: "var(--text-primary)",
-          }}
-        >
-          <SlidersHorizontal
-            className="w-3.5 h-3.5 shrink-0"
-            style={{ color: "var(--accent)" }}
-          />
-          {isMainBucket ? (
-            <>
-              <span className="sm:hidden">Actions</span>
-              <span className="hidden sm:inline">Page Actions</span>
-            </>
-          ) : (
-            <span>Display</span>
-          )}
-          <ChevronDown
-            className={`w-3.5 h-3.5 transition-transform duration-150 ${
-              pageActionsOpen ? "rotate-180" : ""
-            }`}
-            style={{ color: "var(--text-muted)" }}
-          />
-        </button>
-
-        {pageActionsOpen && (
-          <div
-            role="menu"
-            aria-label={isMainBucket ? "Page Actions" : "Display Controls"}
-            className="absolute right-0 sm:right-auto sm:left-0 top-full mt-1.5 w-72 rounded-xl border p-2 z-40 space-y-1.5 max-h-[75vh] overflow-y-auto animate-in fade-in zoom-in-95 duration-150"
-            style={{
-              backgroundColor: "var(--bg-elevated)",
-              borderColor: "var(--border-strong)",
-              boxShadow: "var(--shadow-popover)",
-            }}
-          >
-            {isMainBucket && (
-              <>
-                <div
-                  className="px-2 pt-0.5 text-[10px] font-mono uppercase tracking-wider"
-                  style={{ color: "var(--text-muted)" }}
-                >
-                  Visibility &amp; Capture
-                </div>
-
-                {statusFilter !== "crossed" && (
-                  <button
-                    type="button"
-                    role="menuitemcheckbox"
-                    aria-checked={hideCrossed}
-                    onClick={() => setHideCrossed((v) => !v)}
-                    className="w-full h-9 px-2 rounded-lg flex items-center justify-between gap-2 text-xs font-medium cursor-pointer hover:bg-[var(--bg-surface-subtle)]"
-                    style={{ color: "var(--text-primary)" }}
-                  >
-                    <span>Hide Crossed Out</span>
-                    <span
-                      className="w-4 h-4 rounded border inline-flex items-center justify-center shrink-0"
-                      style={{
-                        backgroundColor: hideCrossed
-                          ? "var(--accent)"
-                          : "transparent",
-                        borderColor: hideCrossed
-                          ? "var(--accent)"
-                          : "var(--border-strong)",
-                        color: "var(--accent-fg)",
-                      }}
-                    >
-                      {hideCrossed && <Check className="w-3 h-3" />}
-                    </span>
-                  </button>
-                )}
-
-                {statusFilter !== "dismissed" && (
-                  <button
-                    type="button"
-                    role="menuitemcheckbox"
-                    aria-checked={hideDismissed}
-                    onClick={() => setHideDismissed((v) => !v)}
-                    className="w-full h-9 px-2 rounded-lg flex items-center justify-between gap-2 text-xs font-medium cursor-pointer hover:bg-[var(--bg-surface-subtle)]"
-                    style={{ color: "var(--text-primary)" }}
-                  >
-                    <span>Hide Dismissed</span>
-                    <span
-                      className="w-4 h-4 rounded border inline-flex items-center justify-center shrink-0"
-                      style={{
-                        backgroundColor: hideDismissed
-                          ? "var(--accent)"
-                          : "transparent",
-                        borderColor: hideDismissed
-                          ? "var(--accent)"
-                          : "var(--border-strong)",
-                        color: "var(--accent-fg)",
-                      }}
-                    >
-                      {hideDismissed && <Check className="w-3 h-3" />}
-                    </span>
-                  </button>
-                )}
-
-                <button
-                  type="button"
-                  role="menuitemcheckbox"
-                  aria-checked={!dateTimeParserDisabled}
-                  onClick={() =>
-                    setAutofocusDateTimeParserDisabled(!dateTimeParserDisabled)
-                  }
-                  className="w-full h-9 px-2 rounded-lg flex items-center justify-between gap-2 text-xs font-medium cursor-pointer hover:bg-[var(--bg-surface-subtle)]"
-                  style={{ color: "var(--text-primary)" }}
-                >
-                  <span>Time/Date Parser</span>
-                  <span
-                    className="px-1.5 py-0.5 rounded font-mono text-[10px] font-semibold"
-                    style={{
-                      backgroundColor: !dateTimeParserDisabled
-                        ? "var(--accent-soft)"
-                        : "var(--bg-surface-subtle)",
-                      color: !dateTimeParserDisabled
-                        ? "var(--accent)"
-                        : "var(--text-muted)",
-                    }}
-                  >
-                    {!dateTimeParserDisabled ? "ON" : "OFF"}
-                  </span>
-                </button>
-
-                <div
-                  className="my-1 border-t"
-                  style={{ borderColor: "var(--border-subtle)" }}
-                />
-
-                <div
-                  className="px-2 pt-0.5 text-[10px] font-mono uppercase tracking-wider"
-                  style={{ color: "var(--text-muted)" }}
-                >
-                  Page &amp; Archive
-                </div>
-
-                <button
-                  type="button"
-                  role="menuitem"
-                  disabled={visibleOpenItemsOnPage.length === 0}
-                  onClick={() => {
-                    setPageActionsOpen(false);
-                    setDismissPageModalOpen(true);
-                  }}
-                  className="w-full h-9 px-2 rounded-lg flex items-center justify-between gap-2 text-xs font-medium cursor-pointer hover:bg-[var(--bg-surface-subtle)] disabled:opacity-40 disabled:cursor-not-allowed"
-                  style={{ color: "var(--text-primary)" }}
-                  title="Dismiss visible open items on this page without adding them to Timeline"
-                >
-                  <span className="inline-flex items-center gap-1.5">
-                    <CircleSlash
-                      className="w-3.5 h-3.5 shrink-0"
-                      style={{ color: "var(--warning)" }}
-                    />
-                    <span>Dismiss Page</span>
-                  </span>
-                  <span
-                    className="font-mono tabular-nums text-[11px]"
-                    style={{ color: "var(--text-muted)" }}
-                  >
-                    {visibleOpenItemsOnPage.length}
-                  </span>
-                </button>
-
-                <button
-                  type="button"
-                  role="menuitem"
-                  disabled={mainSweepCounts.crossed === 0}
-                  onClick={() => {
-                    moveAutofocusToBucket("crossed");
-                    setPageActionsOpen(false);
-                  }}
-                  className="w-full h-9 px-2 rounded-lg flex items-center justify-between gap-2 text-xs font-medium cursor-pointer hover:bg-[var(--bg-surface-subtle)] disabled:opacity-40 disabled:cursor-not-allowed"
-                  style={{ color: "var(--text-primary)" }}
-                >
-                  <span className="inline-flex items-center gap-1.5">
-                    <CheckCircle2
-                      className="w-3.5 h-3.5 shrink-0"
-                      style={{ color: "var(--success)" }}
-                    />
-                    <span>Send All Crossed</span>
-                  </span>
-                  <span
-                    className="font-mono tabular-nums text-[11px]"
-                    style={{ color: "var(--text-muted)" }}
-                  >
-                    {mainSweepCounts.crossed}
-                  </span>
-                </button>
-
-                <button
-                  type="button"
-                  role="menuitem"
-                  disabled={mainSweepCounts.dismissed === 0}
-                  onClick={() => {
-                    moveAutofocusToBucket("dismissed");
-                    setPageActionsOpen(false);
-                  }}
-                  className="w-full h-9 px-2 rounded-lg flex items-center justify-between gap-2 text-xs font-medium cursor-pointer hover:bg-[var(--bg-surface-subtle)] disabled:opacity-40 disabled:cursor-not-allowed"
-                  style={{ color: "var(--text-primary)" }}
-                >
-                  <span className="inline-flex items-center gap-1.5">
-                    <CircleSlash
-                      className="w-3.5 h-3.5 shrink-0"
-                      style={{ color: "var(--text-muted)" }}
-                    />
-                    <span>Send All Dismissed</span>
-                  </span>
-                  <span
-                    className="font-mono tabular-nums text-[11px]"
-                    style={{ color: "var(--text-muted)" }}
-                  >
-                    {mainSweepCounts.dismissed}
-                  </span>
-                </button>
-
-                <div
-                  className="my-1 border-t"
-                  style={{ borderColor: "var(--border-subtle)" }}
-                />
-              </>
-            )}
-
-            <div
-              className="px-2 pt-0.5 text-[10px] font-mono uppercase tracking-wider"
-              style={{ color: "var(--text-muted)" }}
-            >
-              Row Display
-            </div>
-
-            {/* Timestamp Placement */}
-            <div className="px-2 py-1 space-y-1">
-              <div
-                className="text-[11px] font-medium"
-                style={{ color: "var(--text-secondary)" }}
-              >
-                Timestamps
-              </div>
-              <div
-                className="grid grid-cols-3 p-0.5 rounded-lg border"
-                style={{
-                  backgroundColor: "var(--bg-surface-subtle)",
-                  borderColor: "var(--border-subtle)",
-                }}
-                role="radiogroup"
-                aria-label="Timestamp placement"
-              >
-                {(
-                  [
-                    { id: "hidden", label: "Hidden" },
-                    { id: "right", label: "Right" },
-                    { id: "below", label: "Below" },
-                  ] as { id: AutofocusTimestampPlacement; label: string }[]
-                ).map((opt) => {
-                  const active = displaySettings.timestampPlacement === opt.id;
-                  return (
-                    <button
-                      key={opt.id}
-                      type="button"
-                      role="radio"
-                      aria-checked={active}
-                      onClick={() =>
-                        setDisplaySettings((prev) => ({
-                          ...prev,
-                          timestampPlacement: opt.id,
-                        }))
-                      }
-                      className="h-7 px-1.5 rounded-md text-[11px] font-medium whitespace-nowrap transition-colors cursor-pointer"
-                      style={{
-                        backgroundColor: active
-                          ? "var(--bg-surface)"
-                          : "transparent",
-                        color: active
-                          ? "var(--text-primary)"
-                          : "var(--text-muted)",
-                        fontWeight: active ? 600 : 500,
-                        boxShadow: active
-                          ? "0 1px 2px rgba(0,0,0,0.06)"
-                          : "none",
-                      }}
-                    >
-                      {opt.label}
-                    </button>
-                  );
-                })}
-              </div>
-            </div>
-
-            {/* Row Vertical Density */}
-            <div className="px-2 py-1 space-y-1">
-              <div
-                className="text-[11px] font-medium"
-                style={{ color: "var(--text-secondary)" }}
-              >
-                Row Spacing
-              </div>
-              <div
-                className="grid grid-cols-3 p-0.5 rounded-lg border"
-                style={{
-                  backgroundColor: "var(--bg-surface-subtle)",
-                  borderColor: "var(--border-subtle)",
-                }}
-                role="radiogroup"
-                aria-label="Row vertical spacing"
-              >
-                {(
-                  [
-                    { id: "compact", label: "Compact" },
-                    { id: "comfortable", label: "Default" },
-                    { id: "spacious", label: "Spacious" },
-                  ] as { id: AutofocusRowDensity; label: string }[]
-                ).map((opt) => {
-                  const active = displaySettings.rowDensity === opt.id;
-                  return (
-                    <button
-                      key={opt.id}
-                      type="button"
-                      role="radio"
-                      aria-checked={active}
-                      onClick={() =>
-                        setDisplaySettings((prev) => ({
-                          ...prev,
-                          rowDensity: opt.id,
-                        }))
-                      }
-                      className="h-7 px-1.5 rounded-md text-[11px] font-medium whitespace-nowrap transition-colors cursor-pointer"
-                      style={{
-                        backgroundColor: active
-                          ? "var(--bg-surface)"
-                          : "transparent",
-                        color: active
-                          ? "var(--text-primary)"
-                          : "var(--text-muted)",
-                        fontWeight: active ? 600 : 500,
-                        boxShadow: active
-                          ? "0 1px 2px rgba(0,0,0,0.06)"
-                          : "none",
-                      }}
-                    >
-                      {opt.label}
-                    </button>
-                  );
-                })}
-              </div>
-            </div>
-
-            <button
-              type="button"
-              role="menuitemcheckbox"
-              aria-checked={displaySettings.showTypeTags}
-              onClick={() =>
-                setDisplaySettings((prev) => ({
-                  ...prev,
-                  showTypeTags: !prev.showTypeTags,
-                }))
-              }
-              className="w-full h-9 px-2 rounded-lg flex items-center justify-between gap-2 text-xs font-medium cursor-pointer hover:bg-[var(--bg-surface-subtle)]"
-              style={{ color: "var(--text-primary)" }}
-            >
-              <span>Left Type Tags [t]</span>
-              <span
-                className="w-4 h-4 rounded border inline-flex items-center justify-center shrink-0"
-                style={{
-                  backgroundColor: displaySettings.showTypeTags
-                    ? "var(--accent)"
-                    : "transparent",
-                  borderColor: displaySettings.showTypeTags
-                    ? "var(--accent)"
-                    : "var(--border-strong)",
-                  color: "var(--accent-fg)",
-                }}
-              >
-                {displaySettings.showTypeTags && <Check className="w-3 h-3" />}
-              </span>
-            </button>
-
-            <button
-              type="button"
-              role="menuitemcheckbox"
-              aria-checked={displaySettings.showRightIcons}
-              onClick={() =>
-                setDisplaySettings((prev) => ({
-                  ...prev,
-                  showRightIcons: !prev.showRightIcons,
-                }))
-              }
-              className="w-full h-9 px-2 rounded-lg flex items-center justify-between gap-2 text-xs font-medium cursor-pointer hover:bg-[var(--bg-surface-subtle)]"
-              style={{ color: "var(--text-primary)" }}
-            >
-              <span>Right Type Icons</span>
-              <span
-                className="w-4 h-4 rounded border inline-flex items-center justify-center shrink-0"
-                style={{
-                  backgroundColor: displaySettings.showRightIcons
-                    ? "var(--accent)"
-                    : "transparent",
-                  borderColor: displaySettings.showRightIcons
-                    ? "var(--accent)"
-                    : "var(--border-strong)",
-                  color: "var(--accent-fg)",
-                }}
-              >
-                {displaySettings.showRightIcons && (
-                  <Check className="w-3 h-3" />
-                )}
-              </span>
-            </button>
-
-            {!isMainBucket && (
-              <>
-                <div
-                  className="my-1 border-t"
-                  style={{ borderColor: "var(--border-subtle)" }}
-                />
-                <div
-                  className="px-2 pt-0.5 text-[10px] font-mono uppercase tracking-wider"
-                  style={{ color: "var(--text-muted)" }}
-                >
-                  Grouping
-                </div>
-                <button
-                  type="button"
-                  role="menuitemcheckbox"
-                  aria-checked={displaySettings.groupArchiveByDate}
-                  onClick={() =>
-                    setDisplaySettings((prev) => ({
-                      ...prev,
-                      groupArchiveByDate: !prev.groupArchiveByDate,
-                    }))
-                  }
-                  className="w-full h-9 px-2 rounded-lg flex items-center justify-between gap-2 text-xs font-medium cursor-pointer hover:bg-[var(--bg-surface-subtle)]"
-                  style={{ color: "var(--text-primary)" }}
-                >
-                  <span>Group by Date</span>
-                  <span
-                    className="w-4 h-4 rounded border inline-flex items-center justify-center shrink-0"
-                    style={{
-                      backgroundColor: displaySettings.groupArchiveByDate
-                        ? "var(--accent)"
-                        : "transparent",
-                      borderColor: displaySettings.groupArchiveByDate
-                        ? "var(--accent)"
-                        : "var(--border-strong)",
-                      color: "var(--accent-fg)",
-                    }}
-                  >
-                    {displaySettings.groupArchiveByDate && (
-                      <Check className="w-3 h-3" />
-                    )}
-                  </span>
-                </button>
-              </>
-            )}
-          </div>
-        )}
-      </div>
+      <FocusAutofocusToolbarMenu
+        open={pageActionsOpen}
+        onToggleOpen={() => setPageActionsOpen((o) => !o)}
+        onClose={() => setPageActionsOpen(false)}
+        isMainBucket={isMainBucket}
+        bucket={bucket}
+        statusFilter={statusFilter}
+        hideCrossed={hideCrossed}
+        onToggleHideCrossed={() => setHideCrossed((v) => !v)}
+        hideDismissed={hideDismissed}
+        onToggleHideDismissed={() => setHideDismissed((v) => !v)}
+        dateTimeParserDisabled={dateTimeParserDisabled}
+        onToggleDateTimeParser={() =>
+          setAutofocusDateTimeParserDisabled(!dateTimeParserDisabled)
+        }
+        visibleOpenCount={visibleOpenItemsOnPage.length}
+        mainSweepCounts={mainSweepCounts}
+        onOpenDismissPageModal={() => setDismissPageModalOpen(true)}
+        onSweepToBucket={(target) => moveAutofocusToBucket(target)}
+        displaySettings={displaySettings}
+        onUpdateDisplaySettings={setDisplaySettings}
+      />
 
       {/* Filters Zone:
           - Desktop: Status Dropdown | Horizontal Type Pills on the right
@@ -2729,10 +2264,13 @@ export const FocusAutofocusWorkspace: React.FC<FocusAutofocusWorkspaceProps> = (
 
       {/* Main Single-Surface Hairline Ledger or Continuous Date-Grouped Archive */}
       {(() => {
+        const activeDisplayProfile = isMainBucket
+          ? displaySettings.main
+          : displaySettings.archive;
         const rowVerticalPaddingClass =
-          displaySettings.rowDensity === "compact"
+          activeDisplayProfile.rowDensity === "compact"
             ? "py-1.5"
-            : displaySettings.rowDensity === "spacious"
+            : activeDisplayProfile.rowDensity === "spacious"
               ? "py-3.5 sm:py-3"
               : "py-2.5";
 
@@ -2755,41 +2293,74 @@ export const FocusAutofocusWorkspace: React.FC<FocusAutofocusWorkspaceProps> = (
           const resolutionLabel = renderResolutionLabel(entry);
           const isDismissed =
             entry.completed && entry.autofocusResolution === "dismissed";
+          const isCrossed = entry.completed && !isDismissed;
 
-          const rowTimestamp: {
-            kind: "scheduled" | "crossed" | "dismissed";
-            label: string;
-          } | null =
-            displaySettings.timestampPlacement === "hidden"
-              ? null
-              : !entry.completed && entry.scheduledAt
-                ? {
-                    kind: "scheduled",
-                    label: formatRowTimestampLabel(entry.scheduledAt),
-                  }
-                : entry.completed && entry.completedAt
-                  ? {
-                      kind: isDismissed ? "dismissed" : "crossed",
-                      label: formatRowTimestampLabel(entry.completedAt),
-                    }
-                  : null;
+          const createdLabel = entry.createdAt
+            ? formatRowTimestampLabel(entry.createdAt)
+            : null;
+          const scheduledLabel =
+            !entry.completed && entry.scheduledAt
+              ? formatRowTimestampLabel(entry.scheduledAt)
+              : null;
+          const crossedLabel =
+            isCrossed && entry.completedAt
+              ? formatRowTimestampLabel(entry.completedAt)
+              : null;
+          const dismissedLabel =
+            isDismissed && entry.completedAt
+              ? formatRowTimestampLabel(entry.completedAt)
+              : null;
 
-          const showRightTimestamp =
-            displaySettings.timestampPlacement === "right" &&
-            Boolean(rowTimestamp);
-          const showBelowTimestamp =
-            displaySettings.timestampPlacement === "below" &&
-            Boolean(rowTimestamp);
+          const rightFields = activeDisplayProfile.right;
+          const belowFields = activeDisplayProfile.below;
 
-          const hasConcreteMeta =
-            Boolean(entry.autofocusAttribution) ||
+          const showBelowCreated =
+            belowFields.createdAt && Boolean(createdLabel);
+          const showBelowScheduled =
+            belowFields.scheduledAt && Boolean(scheduledLabel);
+          const showBelowCrossed =
+            belowFields.crossedAt && Boolean(crossedLabel);
+          const showBelowDismissed =
+            belowFields.dismissedAt && Boolean(dismissedLabel);
+          const showBelowAttribution =
+            belowFields.attribution && Boolean(entry.autofocusAttribution);
+          const showBelowPromoted =
+            belowFields.promoted && Boolean(resolutionLabel);
+          const showBelowTags = belowFields.tags && entry.tags.length > 0;
+          const showBelowAchievement =
+            belowFields.achievement && Boolean(entry.isAchievement);
+
+          const hasConcreteBelow =
+            showBelowAttribution ||
             (showPageNumInMeta && totalPages > 1) ||
-            Boolean(resolutionLabel) ||
-            showBelowTimestamp ||
-            entry.tags.length > 0;
+            showBelowPromoted ||
+            showBelowCreated ||
+            showBelowScheduled ||
+            showBelowCrossed ||
+            showBelowDismissed ||
+            showBelowTags ||
+            showBelowAchievement;
+
           const enforceBelowRowHeight =
-            displaySettings.timestampPlacement === "below";
-          const hasMetaLine = hasConcreteMeta || enforceBelowRowHeight;
+            activeDisplayProfile.uniformBelowHeight;
+          const hasMetaLine = hasConcreteBelow || enforceBelowRowHeight;
+
+          const showRightCreated =
+            rightFields.createdAt && Boolean(createdLabel);
+          const showRightScheduled =
+            rightFields.scheduledAt && Boolean(scheduledLabel);
+          const showRightCrossed =
+            rightFields.crossedAt && Boolean(crossedLabel);
+          const showRightDismissed =
+            rightFields.dismissedAt && Boolean(dismissedLabel);
+          const showRightAttribution =
+            rightFields.attribution && Boolean(entry.autofocusAttribution);
+          const showRightPromoted =
+            rightFields.promoted && Boolean(resolutionLabel);
+          const showRightTags = rightFields.tags && entry.tags.length > 0;
+          const showRightAchievement =
+            rightFields.achievement && Boolean(entry.isAchievement);
+
           const isSelected = selectionMode && selectedIds.has(entry.id);
 
           return (
@@ -2998,7 +2569,7 @@ export const FocusAutofocusWorkspace: React.FC<FocusAutofocusWorkspaceProps> = (
                 )}
 
                 {/* Monospaced unboxed type marker (toggleable) */}
-                {displaySettings.showTypeTags && (
+                {activeDisplayProfile.showTypeTags && (
                   <span
                     className="font-mono text-xs font-bold shrink-0 pt-0.5 sm:pt-0 select-none"
                     style={{
@@ -3036,9 +2607,20 @@ export const FocusAutofocusWorkspace: React.FC<FocusAutofocusWorkspaceProps> = (
                       className="min-h-[16px] flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs leading-4"
                       style={{ color: "var(--text-muted)" }}
                     >
-                      {hasConcreteMeta ? (
+                      {hasConcreteBelow ? (
                         <>
-                          {entry.autofocusAttribution && (
+                          {showBelowAchievement && (
+                            <span
+                              className="inline-flex items-center justify-center shrink-0"
+                              style={{ color: "var(--warning)" }}
+                              title="Marked as Achievement"
+                              aria-label="Marked as Achievement"
+                            >
+                              <Trophy className="w-3 h-3 shrink-0" />
+                            </span>
+                          )}
+
+                          {showBelowAttribution && (
                             <span className="italic">
                               — {entry.autofocusAttribution}
                             </span>
@@ -3050,7 +2632,7 @@ export const FocusAutofocusWorkspace: React.FC<FocusAutofocusWorkspaceProps> = (
                             </span>
                           )}
 
-                          {resolutionLabel && (
+                          {showBelowPromoted && resolutionLabel && (
                             <span
                               className="font-mono tabular-nums text-[11px] leading-4"
                               style={{ color: "var(--text-muted)" }}
@@ -3059,34 +2641,63 @@ export const FocusAutofocusWorkspace: React.FC<FocusAutofocusWorkspaceProps> = (
                             </span>
                           )}
 
-                          {showBelowTimestamp && rowTimestamp && (
+                          {showBelowCreated && createdLabel && (
                             <span
                               className="inline-flex items-center gap-1 font-mono tabular-nums text-[11px] leading-4"
-                              style={{
-                                color:
-                                  rowTimestamp.kind === "scheduled"
-                                    ? "var(--accent)"
-                                    : "var(--text-muted)",
-                              }}
+                              style={{ color: "var(--text-muted)" }}
+                              title="Created time"
                             >
-                              {rowTimestamp.kind === "scheduled" ? (
-                                <Calendar className="w-3 h-3 shrink-0" />
-                              ) : (
-                                <Clock className="w-3 h-3 shrink-0 opacity-75" />
-                              )}
-                              <span>{rowTimestamp.label}</span>
+                              <Loader className="w-3 h-3 shrink-0 opacity-75" />
+                              <span>{createdLabel}</span>
                             </span>
                           )}
 
-                          {entry.tags.map((t) => (
+                          {showBelowScheduled && scheduledLabel && (
                             <span
-                              key={t}
-                              className="font-mono text-[11px] leading-4"
-                              style={{ color: "var(--text-muted)" }}
+                              className="inline-flex items-center gap-1 font-mono tabular-nums text-[11px] leading-4"
+                              style={{ color: "var(--accent)" }}
+                              title="Scheduled for Timeline"
                             >
-                              #{t}
+                              <Calendar className="w-3 h-3 shrink-0" />
+                              <span>{scheduledLabel}</span>
                             </span>
-                          ))}
+                          )}
+
+                          {showBelowCrossed && crossedLabel && (
+                            <span
+                              className="inline-flex items-center gap-1 font-mono tabular-nums text-[11px] leading-4"
+                              style={{ color: "var(--text-muted)" }}
+                              title="Crossed out time"
+                            >
+                              <CheckCircle2
+                                className="w-3 h-3 shrink-0"
+                                style={{ color: "var(--success)" }}
+                              />
+                              <span>{crossedLabel}</span>
+                            </span>
+                          )}
+
+                          {showBelowDismissed && dismissedLabel && (
+                            <span
+                              className="inline-flex items-center gap-1 font-mono tabular-nums text-[11px] leading-4"
+                              style={{ color: "var(--text-muted)" }}
+                              title="Dismissed time"
+                            >
+                              <CircleSlash className="w-3 h-3 shrink-0 opacity-75" />
+                              <span>{dismissedLabel}</span>
+                            </span>
+                          )}
+
+                          {showBelowTags &&
+                            entry.tags.map((t) => (
+                              <span
+                                key={t}
+                                className="font-mono text-[11px] leading-4"
+                                style={{ color: "var(--text-muted)" }}
+                              >
+                                #{t}
+                              </span>
+                            ))}
                         </>
                       ) : (
                         <span
@@ -3100,9 +2711,9 @@ export const FocusAutofocusWorkspace: React.FC<FocusAutofocusWorkspaceProps> = (
                   )}
                 </div>
 
-                {/* Right accessory cluster: Achievement badge, compact logs chip, timestamp badge, optional type icon */}
-                <div className="flex items-center gap-1.5 sm:gap-2 shrink-0 self-center">
-                  {entry.isAchievement && (
+                {/* Right accessory cluster: configurable metadata, compact logs chip, timestamps, optional type icon */}
+                <div className="flex flex-wrap items-center justify-end gap-1.5 sm:gap-2 shrink-0 max-w-[55%] sm:max-w-[60%] self-center">
+                  {showRightAchievement && (
                     <span
                       className="inline-flex items-center justify-center shrink-0"
                       style={{ color: "var(--warning)" }}
@@ -3112,6 +2723,35 @@ export const FocusAutofocusWorkspace: React.FC<FocusAutofocusWorkspaceProps> = (
                       <Trophy className="w-3.5 h-3.5" />
                     </span>
                   )}
+
+                  {showRightAttribution && (
+                    <span
+                      className="text-[11px] italic truncate max-w-[140px]"
+                      style={{ color: "var(--text-muted)" }}
+                    >
+                      — {entry.autofocusAttribution}
+                    </span>
+                  )}
+
+                  {showRightPromoted && resolutionLabel && (
+                    <span
+                      className="font-mono tabular-nums text-[11px] truncate max-w-[150px]"
+                      style={{ color: "var(--text-muted)" }}
+                    >
+                      {resolutionLabel}
+                    </span>
+                  )}
+
+                  {showRightTags &&
+                    entry.tags.map((t) => (
+                      <span
+                        key={t}
+                        className="font-mono text-[11px]"
+                        style={{ color: "var(--text-muted)" }}
+                      >
+                        #{t}
+                      </span>
+                    ))}
 
                   {logs.length > 0 && (
                     <button
@@ -3135,39 +2775,67 @@ export const FocusAutofocusWorkspace: React.FC<FocusAutofocusWorkspaceProps> = (
                     </button>
                   )}
 
-                  {showRightTimestamp && rowTimestamp && (
+                  {showRightCreated && createdLabel && (
                     <span
-                      className={`inline-flex items-center gap-1 rounded-md text-[11px] font-mono tabular-nums whitespace-nowrap ${
-                        rowTimestamp.kind === "scheduled"
-                          ? "px-2 py-0.5 font-medium"
-                          : "px-1.5 py-0.5"
-                      }`}
+                      className="inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[11px] font-mono tabular-nums whitespace-nowrap"
                       style={{
-                        backgroundColor:
-                          rowTimestamp.kind === "scheduled"
-                            ? "color-mix(in srgb, var(--accent) 12%, transparent)"
-                            : "var(--bg-surface-subtle)",
-                        color:
-                          rowTimestamp.kind === "scheduled"
-                            ? "var(--accent)"
-                            : "var(--text-muted)",
+                        backgroundColor: "var(--bg-surface-subtle)",
+                        color: "var(--text-muted)",
                       }}
-                      title={
-                        rowTimestamp.kind === "scheduled"
-                          ? "Scheduled for Timeline"
-                          : rowTimestamp.kind === "dismissed"
-                            ? "Dismissed time"
-                            : "Crossed out time"
-                      }
+                      title="Created time"
                     >
-                      {rowTimestamp.kind === "scheduled" && (
-                        <Calendar className="w-3 h-3 shrink-0" />
-                      )}
-                      <span>{rowTimestamp.label}</span>
+                      <Loader className="w-3 h-3 shrink-0 opacity-75" />
+                      <span>{createdLabel}</span>
                     </span>
                   )}
 
-                  {displaySettings.showRightIcons && (
+                  {showRightScheduled && scheduledLabel && (
+                    <span
+                      className="inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-[11px] font-mono tabular-nums font-medium whitespace-nowrap"
+                      style={{
+                        backgroundColor:
+                          "color-mix(in srgb, var(--accent) 12%, transparent)",
+                        color: "var(--accent)",
+                      }}
+                      title="Scheduled for Timeline"
+                    >
+                      <Calendar className="w-3 h-3 shrink-0" />
+                      <span>{scheduledLabel}</span>
+                    </span>
+                  )}
+
+                  {showRightCrossed && crossedLabel && (
+                    <span
+                      className="inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[11px] font-mono tabular-nums whitespace-nowrap"
+                      style={{
+                        backgroundColor: "var(--bg-surface-subtle)",
+                        color: "var(--text-muted)",
+                      }}
+                      title="Crossed out time"
+                    >
+                      <CheckCircle2
+                        className="w-3 h-3 shrink-0"
+                        style={{ color: "var(--success)" }}
+                      />
+                      <span>{crossedLabel}</span>
+                    </span>
+                  )}
+
+                  {showRightDismissed && dismissedLabel && (
+                    <span
+                      className="inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[11px] font-mono tabular-nums whitespace-nowrap"
+                      style={{
+                        backgroundColor: "var(--bg-surface-subtle)",
+                        color: "var(--text-muted)",
+                      }}
+                      title="Dismissed time"
+                    >
+                      <CircleSlash className="w-3 h-3 shrink-0 opacity-75" />
+                      <span>{dismissedLabel}</span>
+                    </span>
+                  )}
+
+                  {activeDisplayProfile.showRightIcons && (
                     <span
                       className="flex shrink-0 items-center justify-center"
                       style={{

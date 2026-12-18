@@ -270,60 +270,247 @@ export function getAutofocusEntryType(entry: Entry): AutofocusEntryType {
 
 export type AutofocusTimestampPlacement = "hidden" | "right" | "below";
 export type AutofocusRowDensity = "compact" | "comfortable" | "spacious";
+export type AutofocusDisplayScope = "main" | "archive";
+export type AutofocusDisplayZone = "right" | "below";
 
-export interface AutofocusDisplaySettings {
-  timestampPlacement: AutofocusTimestampPlacement;
+export interface AutofocusZoneFields {
+  createdAt: boolean;
+  scheduledAt: boolean;
+  crossedAt: boolean;
+  dismissedAt: boolean;
+  promoted: boolean;
+  attribution: boolean;
+  tags: boolean;
+  achievement: boolean;
+}
+
+export interface AutofocusTabDisplayProfile {
+  rowDensity: AutofocusRowDensity;
   showTypeTags: boolean;
   showRightIcons: boolean;
-  rowDensity: AutofocusRowDensity;
+  uniformBelowHeight: boolean;
+  right: AutofocusZoneFields;
+  below: AutofocusZoneFields;
+}
+
+export interface AutofocusDisplaySettings {
+  main: AutofocusTabDisplayProfile;
+  archive: AutofocusTabDisplayProfile;
   groupArchiveByDate: boolean;
 }
 
-const AUTOFOCUS_DISPLAY_SETTINGS_KEY = "kanso.autofocus.displaySettings.v1";
+const AUTOFOCUS_DISPLAY_SETTINGS_V1_KEY = "kanso.autofocus.displaySettings.v1";
+const AUTOFOCUS_DISPLAY_SETTINGS_KEY = "kanso.autofocus.displaySettings.v2";
 
-export function getDefaultAutofocusDisplaySettings(): AutofocusDisplaySettings {
+export function createDefaultZoneFields(
+  zone: AutofocusDisplayZone,
+): AutofocusZoneFields {
+  if (zone === "right") {
+    return {
+      createdAt: false,
+      scheduledAt: true,
+      crossedAt: true,
+      dismissedAt: true,
+      promoted: false,
+      attribution: false,
+      tags: false,
+      achievement: true,
+    };
+  }
+  return {
+    createdAt: false,
+    scheduledAt: false,
+    crossedAt: false,
+    dismissedAt: false,
+    promoted: true,
+    attribution: true,
+    tags: true,
+    achievement: false,
+  };
+}
+
+export function createDefaultTabDisplayProfile(
+  scope: AutofocusDisplayScope,
+): AutofocusTabDisplayProfile {
   const isNarrow =
     typeof window !== "undefined" ? window.innerWidth < 640 : false;
+  const right = createDefaultZoneFields("right");
+  const below = createDefaultZoneFields("below");
+  if (scope === "archive") {
+    right.scheduledAt = false;
+  }
   return {
-    timestampPlacement: "right",
+    rowDensity: "comfortable",
     showTypeTags: true,
     showRightIcons: !isNarrow,
-    rowDensity: "comfortable",
+    uniformBelowHeight: false,
+    right,
+    below,
+  };
+}
+
+export function getDefaultAutofocusDisplaySettings(): AutofocusDisplaySettings {
+  return {
+    main: createDefaultTabDisplayProfile("main"),
+    archive: createDefaultTabDisplayProfile("archive"),
     groupArchiveByDate: false,
   };
+}
+
+function sanitizeZoneFields(
+  raw: unknown,
+  fallback: AutofocusZoneFields,
+): AutofocusZoneFields {
+  if (!raw || typeof raw !== "object") return { ...fallback };
+  const obj = raw as Partial<AutofocusZoneFields>;
+  return {
+    createdAt:
+      typeof obj.createdAt === "boolean" ? obj.createdAt : fallback.createdAt,
+    scheduledAt:
+      typeof obj.scheduledAt === "boolean"
+        ? obj.scheduledAt
+        : fallback.scheduledAt,
+    crossedAt:
+      typeof obj.crossedAt === "boolean" ? obj.crossedAt : fallback.crossedAt,
+    dismissedAt:
+      typeof obj.dismissedAt === "boolean"
+        ? obj.dismissedAt
+        : fallback.dismissedAt,
+    promoted:
+      typeof obj.promoted === "boolean" ? obj.promoted : fallback.promoted,
+    attribution:
+      typeof obj.attribution === "boolean"
+        ? obj.attribution
+        : fallback.attribution,
+    tags: typeof obj.tags === "boolean" ? obj.tags : fallback.tags,
+    achievement:
+      typeof obj.achievement === "boolean"
+        ? obj.achievement
+        : fallback.achievement,
+  };
+}
+
+function sanitizeTabDisplayProfile(
+  raw: unknown,
+  fallback: AutofocusTabDisplayProfile,
+): AutofocusTabDisplayProfile {
+  if (!raw || typeof raw !== "object") {
+    return {
+      ...fallback,
+      right: { ...fallback.right },
+      below: { ...fallback.below },
+    };
+  }
+  const obj = raw as Partial<AutofocusTabDisplayProfile>;
+  return {
+    rowDensity:
+      obj.rowDensity === "compact" ||
+      obj.rowDensity === "comfortable" ||
+      obj.rowDensity === "spacious"
+        ? obj.rowDensity
+        : fallback.rowDensity,
+    showTypeTags:
+      typeof obj.showTypeTags === "boolean"
+        ? obj.showTypeTags
+        : fallback.showTypeTags,
+    showRightIcons:
+      typeof obj.showRightIcons === "boolean"
+        ? obj.showRightIcons
+        : fallback.showRightIcons,
+    uniformBelowHeight:
+      typeof obj.uniformBelowHeight === "boolean"
+        ? obj.uniformBelowHeight
+        : fallback.uniformBelowHeight,
+    right: sanitizeZoneFields(obj.right, fallback.right),
+    below: sanitizeZoneFields(obj.below, fallback.below),
+  };
+}
+
+export function hasAnyTimestampEnabled(fields: AutofocusZoneFields): boolean {
+  return (
+    fields.createdAt ||
+    fields.scheduledAt ||
+    fields.crossedAt ||
+    fields.dismissedAt
+  );
 }
 
 export function readAutofocusDisplaySettings(): AutofocusDisplaySettings {
   const defaults = getDefaultAutofocusDisplaySettings();
   try {
-    const raw = localStorage.getItem(AUTOFOCUS_DISPLAY_SETTINGS_KEY);
-    if (!raw) return defaults;
-    const parsed = JSON.parse(raw) as Partial<AutofocusDisplaySettings> | null;
-    if (!parsed || typeof parsed !== "object") return defaults;
+    const rawV2 = localStorage.getItem(AUTOFOCUS_DISPLAY_SETTINGS_KEY);
+    if (rawV2) {
+      const parsed = JSON.parse(rawV2) as Partial<AutofocusDisplaySettings> | null;
+      if (parsed && typeof parsed === "object") {
+        return {
+          main: sanitizeTabDisplayProfile(parsed.main, defaults.main),
+          archive: sanitizeTabDisplayProfile(parsed.archive, defaults.archive),
+          groupArchiveByDate:
+            typeof parsed.groupArchiveByDate === "boolean"
+              ? parsed.groupArchiveByDate
+              : defaults.groupArchiveByDate,
+        };
+      }
+    }
+
+    // Migrate legacy v1 settings if present
+    const rawV1 = localStorage.getItem(AUTOFOCUS_DISPLAY_SETTINGS_V1_KEY);
+    if (!rawV1) return defaults;
+    const legacy = JSON.parse(rawV1) as {
+      timestampPlacement?: AutofocusTimestampPlacement;
+      showTypeTags?: boolean;
+      showRightIcons?: boolean;
+      rowDensity?: AutofocusRowDensity;
+      groupArchiveByDate?: boolean;
+    } | null;
+    if (!legacy || typeof legacy !== "object") return defaults;
+
+    const migrateProfile = (
+      base: AutofocusTabDisplayProfile,
+      isArchive: boolean,
+    ): AutofocusTabDisplayProfile => {
+      const placement = legacy.timestampPlacement ?? "right";
+      const right = { ...base.right };
+      const below = { ...base.below };
+      if (placement === "hidden") {
+        right.scheduledAt = false;
+        right.crossedAt = false;
+        right.dismissedAt = false;
+      } else if (placement === "below") {
+        right.scheduledAt = false;
+        right.crossedAt = false;
+        right.dismissedAt = false;
+        below.scheduledAt = !isArchive;
+        below.crossedAt = true;
+        below.dismissedAt = true;
+      }
+      return {
+        rowDensity:
+          legacy.rowDensity === "compact" ||
+          legacy.rowDensity === "comfortable" ||
+          legacy.rowDensity === "spacious"
+            ? legacy.rowDensity
+            : base.rowDensity,
+        showTypeTags:
+          typeof legacy.showTypeTags === "boolean"
+            ? legacy.showTypeTags
+            : base.showTypeTags,
+        showRightIcons:
+          typeof legacy.showRightIcons === "boolean"
+            ? legacy.showRightIcons
+            : base.showRightIcons,
+        uniformBelowHeight: placement === "below",
+        right,
+        below,
+      };
+    };
+
     return {
-      timestampPlacement:
-        parsed.timestampPlacement === "hidden" ||
-        parsed.timestampPlacement === "right" ||
-        parsed.timestampPlacement === "below"
-          ? parsed.timestampPlacement
-          : defaults.timestampPlacement,
-      showTypeTags:
-        typeof parsed.showTypeTags === "boolean"
-          ? parsed.showTypeTags
-          : defaults.showTypeTags,
-      showRightIcons:
-        typeof parsed.showRightIcons === "boolean"
-          ? parsed.showRightIcons
-          : defaults.showRightIcons,
-      rowDensity:
-        parsed.rowDensity === "compact" ||
-        parsed.rowDensity === "comfortable" ||
-        parsed.rowDensity === "spacious"
-          ? parsed.rowDensity
-          : defaults.rowDensity,
+      main: migrateProfile(defaults.main, false),
+      archive: migrateProfile(defaults.archive, true),
       groupArchiveByDate:
-        typeof parsed.groupArchiveByDate === "boolean"
-          ? parsed.groupArchiveByDate
+        typeof legacy.groupArchiveByDate === "boolean"
+          ? legacy.groupArchiveByDate
           : defaults.groupArchiveByDate,
     };
   } catch {
@@ -343,4 +530,5 @@ export function saveAutofocusDisplaySettings(
     // Ignore storage error
   }
 }
+
 
