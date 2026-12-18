@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef, useState } from "react";
+import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import {
   Archive,
   BookOpen,
@@ -57,7 +57,7 @@ interface SwipeActionItem {
   label: string;
   icon: React.ReactNode;
   color: string;
-  onTrigger: (e: React.MouseEvent<HTMLButtonElement>) => void;
+  onTrigger: (e: React.SyntheticEvent<HTMLButtonElement>) => void;
 }
 
 const LEFT_OPEN_THRESHOLD = 46;
@@ -113,7 +113,7 @@ export const FocusAutofocusSwipeableRow: React.FC<
   const rightActions = useMemo<SwipeActionItem[]>(() => {
     const items: SwipeActionItem[] = [];
 
-    const openMore = (e: React.MouseEvent<HTMLButtonElement>) => {
+    const openMore = (e: React.SyntheticEvent<HTMLButtonElement>) => {
       const rect = e.currentTarget.getBoundingClientRect();
       onOpenTrayChange(null);
       onOpenContextMenu(entry, rect.left + rect.width / 2, rect.bottom + 6);
@@ -318,11 +318,22 @@ export const FocusAutofocusSwipeableRow: React.FC<
       : -rightTrayWidth
     : 0;
 
-  const SNAP_DURATION_MS = 125;
+  const SNAP_DURATION_MS = 200;
+  const SNAP_EASING = "cubic-bezier(0.22, 1, 0.36, 1)";
+  const SNAP_TRANSITION = `transform ${SNAP_DURATION_MS}ms ${SNAP_EASING}`;
 
-  const [dragOffset, setDragOffset] = useState<number | null>(null);
-  const [thresholdPop, setThresholdPop] = useState(false);
-  const [isSnappingOpen, setIsSnappingOpen] = useState(false);
+  const [mountedTraySide, setMountedTraySide] = useState<"left" | "right" | null>(
+    null,
+  );
+
+  const foregroundRef = useRef<HTMLDivElement | null>(null);
+  const leftTrayRef = useRef<HTMLDivElement | null>(null);
+  const rightTrayRef = useRef<HTMLDivElement | null>(null);
+  const leftPrimaryRef = useRef<HTMLElement | null>(null);
+  const leftReenterRef = useRef<HTMLButtonElement | null>(null);
+
+  const currentOffsetRef = useRef<number>(snappedOffset);
+  const mountedTraySideRef = useRef<"left" | "right" | null>(null);
 
   const touchStateRef = useRef<{
     startX: number;
@@ -332,72 +343,105 @@ export const FocusAutofocusSwipeableRow: React.FC<
     crossedRightThreshold: boolean;
     lastOffset: number;
   } | null>(null);
+
+  const trayTapRef = useRef<{
+    id: string;
+    pointerId: number;
+    startX: number;
+    startY: number;
+    pointerType: string;
+  } | null>(null);
+
   const suppressTapRef = useRef(false);
   const suppressTapTimerRef = useRef<number | null>(null);
   const popTimerRef = useRef<number | null>(null);
   const snapOpenTimerRef = useRef<number | null>(null);
-
-  useEffect(() => {
-    return () => {
-      if (suppressTapTimerRef.current !== null) {
-        window.clearTimeout(suppressTapTimerRef.current);
-      }
-      if (popTimerRef.current !== null) {
-        window.clearTimeout(popTimerRef.current);
-      }
-      if (snapOpenTimerRef.current !== null) {
-        window.clearTimeout(snapOpenTimerRef.current);
-      }
-    };
-  }, []);
-
-  // Reset transient drag state if swiping disabled or selection mode entered
-  useEffect(() => {
-    if (!enabled || selectionMode || isDragging) {
-      touchStateRef.current = null;
-      setDragOffset(null);
-      setIsSnappingOpen(false);
-    }
-  }, [enabled, selectionMode, isDragging]);
-
-  useEffect(() => {
-    if (!isThisRowOpen) {
-      if (snapOpenTimerRef.current !== null) {
-        window.clearTimeout(snapOpenTimerRef.current);
-        snapOpenTimerRef.current = null;
-      }
-      setIsSnappingOpen(false);
-    }
-  }, [isThisRowOpen]);
+  const unmountTrayTimerRef = useRef<number | null>(null);
+  const isPoppingRef = useRef(false);
 
   const swipeActive = enabled && !selectionMode && !isDragging;
   const allowLeftToRightSwipe = isMainBucket;
-  const currentOffset = dragOffset !== null ? dragOffset : snappedOffset;
-  const isActivelyDraggingX = dragOffset !== null;
-
   const leftProgressThreshold = isCompleted
     ? RESTORE_THRESHOLD
     : LEFT_OPEN_THRESHOLD;
-  const leftProgress =
-    allowLeftToRightSwipe && currentOffset > 0
-      ? Math.min(1, currentOffset / leftProgressThreshold)
-      : 0;
 
-  const triggerPop = () => {
-    setThresholdPop(true);
-    if (
-      typeof navigator !== "undefined" &&
-      typeof navigator.vibrate === "function"
-    ) {
-      navigator.vibrate(10);
+  const visibleTraySide: "left" | "right" | null = isThisRowOpen
+    ? openTray.side
+    : mountedTraySide;
+
+  const setMountedTraySideSafe = (side: "left" | "right" | null) => {
+    if (mountedTraySideRef.current === side) return;
+    mountedTraySideRef.current = side;
+    setMountedTraySide(side);
+  };
+
+  const syncTrayDom = (offset: number) => {
+    const progress =
+      allowLeftToRightSwipe && offset > 0
+        ? Math.min(1, offset / leftProgressThreshold)
+        : 0;
+
+    if (leftTrayRef.current) {
+      leftTrayRef.current.style.width = `${Math.max(leftTrayWidth, offset)}px`;
     }
-    if (popTimerRef.current !== null) {
-      window.clearTimeout(popTimerRef.current);
+    if (rightTrayRef.current) {
+      rightTrayRef.current.style.width = `${Math.max(
+        rightTrayWidth,
+        Math.abs(offset),
+      )}px`;
     }
-    popTimerRef.current = window.setTimeout(() => {
-      popTimerRef.current = null;
-      setThresholdPop(false);
-    }, 180);
+    if (leftPrimaryRef.current) {
+      const baseScale = isCompleted ? 0.68 : 0.65;
+      const scaleRange = isCompleted ? 0.32 : 0.35;
+      const minOpacity = isCompleted ? 0.35 : 0.3;
+      const opacityRange = isCompleted ? 0.65 : 0.7;
+      leftPrimaryRef.current.style.opacity = String(
+        minOpacity + progress * opacityRange,
+      );
+      leftPrimaryRef.current.style.transform = `scale(${
+        isPoppingRef.current ? 1.18 : baseScale + progress * scaleRange
+      })`;
+    }
+    if (leftReenterRef.current) {
+      leftReenterRef.current.style.opacity = String(
+        Math.max(0, (progress - 0.25) / 0.75),
+      );
+    }
+  };
+
+  const applyForegroundDom = (offset: number, animate: boolean) => {
+    currentOffsetRef.current = offset;
+    const fg = foregroundRef.current;
+    if (fg) {
+      fg.style.transition = animate ? SNAP_TRANSITION : "none";
+      fg.style.transform = `translate3d(${offset}px, 0, 0)`;
+    }
+    syncTrayDom(offset);
+  };
+
+  const clearSnapOpenPassThrough = () => {
+    if (snapOpenTimerRef.current !== null) {
+      window.clearTimeout(snapOpenTimerRef.current);
+      snapOpenTimerRef.current = null;
+    }
+    if (foregroundRef.current) {
+      foregroundRef.current.style.pointerEvents = "";
+    }
+  };
+
+  const startSnapOpenPassThrough = () => {
+    if (snapOpenTimerRef.current !== null) {
+      window.clearTimeout(snapOpenTimerRef.current);
+    }
+    if (foregroundRef.current) {
+      foregroundRef.current.style.pointerEvents = "none";
+    }
+    snapOpenTimerRef.current = window.setTimeout(() => {
+      snapOpenTimerRef.current = null;
+      if (foregroundRef.current) {
+        foregroundRef.current.style.pointerEvents = "";
+      }
+    }, SNAP_DURATION_MS + 20);
   };
 
   const clearSuppressTap = () => {
@@ -415,22 +459,165 @@ export const FocusAutofocusSwipeableRow: React.FC<
     suppressTapTimerRef.current = window.setTimeout(() => {
       suppressTapTimerRef.current = null;
       suppressTapRef.current = false;
-    }, 120);
+    }, 150);
   };
 
-  const startSnapOpenWindow = () => {
-    if (snapOpenTimerRef.current !== null) {
-      window.clearTimeout(snapOpenTimerRef.current);
+  const triggerPop = () => {
+    isPoppingRef.current = true;
+    syncTrayDom(currentOffsetRef.current);
+    if (
+      typeof navigator !== "undefined" &&
+      typeof navigator.vibrate === "function"
+    ) {
+      navigator.vibrate(10);
     }
-    setIsSnappingOpen(true);
-    snapOpenTimerRef.current = window.setTimeout(() => {
-      snapOpenTimerRef.current = null;
-      setIsSnappingOpen(false);
-    }, SNAP_DURATION_MS + 25);
+    if (popTimerRef.current !== null) {
+      window.clearTimeout(popTimerRef.current);
+    }
+    popTimerRef.current = window.setTimeout(() => {
+      popTimerRef.current = null;
+      isPoppingRef.current = false;
+      syncTrayDom(currentOffsetRef.current);
+    }, 180);
   };
+
+  const suppressNextGhostClick = (originX: number, originY: number) => {
+    if (typeof window === "undefined") return;
+    let cleaned = false;
+    let timerId: number | null = null;
+    const cleanup = () => {
+      if (cleaned) return;
+      cleaned = true;
+      window.removeEventListener("click", onGhostClick, true);
+      window.removeEventListener("pointerdown", cleanup, true);
+      if (timerId !== null) window.clearTimeout(timerId);
+    };
+    const onGhostClick = (ev: MouseEvent) => {
+      if (
+        Math.hypot(ev.clientX - originX, ev.clientY - originY) < 28 ||
+        (ev.clientX === 0 && ev.clientY === 0)
+      ) {
+        ev.preventDefault();
+        ev.stopPropagation();
+      }
+      cleanup();
+    };
+    window.addEventListener("click", onGhostClick, true);
+    window.addEventListener("pointerdown", cleanup, true);
+    timerId = window.setTimeout(cleanup, 380);
+  };
+
+  const makeTrayButtonHandlers = (
+    actionId: string,
+    onTrigger: (e: React.SyntheticEvent<HTMLButtonElement>) => void,
+  ) => ({
+    onPointerDown: (e: React.PointerEvent<HTMLButtonElement>) => {
+      e.stopPropagation();
+      if (e.pointerType === "mouse") return;
+      trayTapRef.current = {
+        id: actionId,
+        pointerId: e.pointerId,
+        startX: e.clientX,
+        startY: e.clientY,
+        pointerType: e.pointerType,
+      };
+    },
+    onPointerUp: (e: React.PointerEvent<HTMLButtonElement>) => {
+      e.stopPropagation();
+      const pending = trayTapRef.current;
+      trayTapRef.current = null;
+      if (
+        !pending ||
+        pending.id !== actionId ||
+        pending.pointerId !== e.pointerId ||
+        e.pointerType === "mouse"
+      ) {
+        return;
+      }
+      if (
+        Math.hypot(e.clientX - pending.startX, e.clientY - pending.startY) >= 12
+      ) {
+        return;
+      }
+      suppressNextGhostClick(e.clientX, e.clientY);
+      onTrigger(e);
+    },
+    onPointerCancel: () => {
+      if (trayTapRef.current?.id === actionId) {
+        trayTapRef.current = null;
+      }
+    },
+    onClick: (e: React.MouseEvent<HTMLButtonElement>) => {
+      e.stopPropagation();
+      onTrigger(e);
+    },
+  });
+
+  useEffect(() => {
+    return () => {
+      if (suppressTapTimerRef.current !== null) {
+        window.clearTimeout(suppressTapTimerRef.current);
+      }
+      if (popTimerRef.current !== null) {
+        window.clearTimeout(popTimerRef.current);
+      }
+      if (snapOpenTimerRef.current !== null) {
+        window.clearTimeout(snapOpenTimerRef.current);
+      }
+      if (unmountTrayTimerRef.current !== null) {
+        window.clearTimeout(unmountTrayTimerRef.current);
+      }
+    };
+  }, []);
+
+  // Keep DOM transforms synced whenever external state changes (close on scroll/outside tap/another row)
+  useLayoutEffect(() => {
+    if (touchStateRef.current) return;
+
+    if (!enabled || selectionMode || isDragging) {
+      clearSnapOpenPassThrough();
+      setMountedTraySideSafe(null);
+      applyForegroundDom(0, false);
+      return;
+    }
+
+    if (isThisRowOpen) {
+      if (unmountTrayTimerRef.current !== null) {
+        window.clearTimeout(unmountTrayTimerRef.current);
+        unmountTrayTimerRef.current = null;
+      }
+      setMountedTraySideSafe(openTray.side);
+      applyForegroundDom(snappedOffset, true);
+    } else {
+      clearSnapOpenPassThrough();
+      if (currentOffsetRef.current !== 0) {
+        applyForegroundDom(0, true);
+        if (unmountTrayTimerRef.current !== null) {
+          window.clearTimeout(unmountTrayTimerRef.current);
+        }
+        unmountTrayTimerRef.current = window.setTimeout(() => {
+          unmountTrayTimerRef.current = null;
+          if (!touchStateRef.current && currentOffsetRef.current === 0) {
+            setMountedTraySideSafe(null);
+          }
+        }, SNAP_DURATION_MS + 20);
+      } else {
+        setMountedTraySideSafe(null);
+        applyForegroundDom(0, false);
+      }
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [enabled, selectionMode, isDragging, isThisRowOpen, snappedOffset]);
+
+  // Whenever the tray DOM mounts mid-gesture, immediately sync its width & icon progress
+  useLayoutEffect(() => {
+    if (visibleTraySide) {
+      syncTrayDom(currentOffsetRef.current);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [visibleTraySide]);
 
   const handleTouchStart = (e: React.TouchEvent<HTMLDivElement>) => {
-    // A brand-new touch means any previous swipe's touchend has already completed
     clearSuppressTap();
 
     if (!swipeActive || e.touches.length !== 1) return;
@@ -448,8 +635,14 @@ export const FocusAutofocusSwipeableRow: React.FC<
       onOpenTrayChange(null);
     }
 
+    if (unmountTrayTimerRef.current !== null) {
+      window.clearTimeout(unmountTrayTimerRef.current);
+      unmountTrayTimerRef.current = null;
+    }
+    clearSnapOpenPassThrough();
+
     const touch = e.touches[0];
-    const baseOffset = snappedOffset;
+    const baseOffset = currentOffsetRef.current;
     touchStateRef.current = {
       startX: touch.clientX,
       startY: touch.clientY,
@@ -511,7 +704,18 @@ export const FocusAutofocusSwipeableRow: React.FC<
     }
 
     state.lastOffset = clamped;
-    setDragOffset(clamped);
+
+    const nextSide: "left" | "right" | null =
+      allowLeftToRightSwipe && clamped > 0
+        ? "left"
+        : clamped < 0
+          ? "right"
+          : null;
+    if (nextSide !== null) {
+      setMountedTraySideSafe(nextSide);
+    }
+
+    applyForegroundDom(clamped, false);
   };
 
   const finishTouch = () => {
@@ -520,7 +724,6 @@ export const FocusAutofocusSwipeableRow: React.FC<
     touchStateRef.current = null;
 
     if (state.lockedAxis !== "x") {
-      setDragOffset(null);
       return;
     }
 
@@ -528,29 +731,49 @@ export const FocusAutofocusSwipeableRow: React.FC<
     scheduleSuppressTapClear();
 
     const finalOffset = state.lastOffset;
-    setDragOffset(null);
+
+    const snapClosed = () => {
+      clearSnapOpenPassThrough();
+      applyForegroundDom(0, true);
+      if (unmountTrayTimerRef.current !== null) {
+        window.clearTimeout(unmountTrayTimerRef.current);
+      }
+      unmountTrayTimerRef.current = window.setTimeout(() => {
+        unmountTrayTimerRef.current = null;
+        if (!touchStateRef.current && currentOffsetRef.current === 0) {
+          setMountedTraySideSafe(null);
+        }
+      }, SNAP_DURATION_MS + 20);
+      onOpenTrayChange(null);
+    };
 
     if (isCompleted) {
       if (allowLeftToRightSwipe && finalOffset >= RESTORE_THRESHOLD) {
-        onOpenTrayChange(null);
+        snapClosed();
         onRestoreItem(entry);
       } else if (finalOffset <= -RIGHT_OPEN_THRESHOLD) {
-        startSnapOpenWindow();
+        setMountedTraySideSafe("right");
+        startSnapOpenPassThrough();
+        applyForegroundDom(-rightTrayWidth, true);
         onOpenTrayChange({ entryId: entry.id, side: "right" });
       } else {
-        onOpenTrayChange(null);
+        snapClosed();
       }
       return;
     }
 
     if (allowLeftToRightSwipe && finalOffset >= LEFT_OPEN_THRESHOLD) {
-      startSnapOpenWindow();
+      setMountedTraySideSafe("left");
+      startSnapOpenPassThrough();
+      applyForegroundDom(leftTrayWidth, true);
       onOpenTrayChange({ entryId: entry.id, side: "left" });
     } else if (finalOffset <= -RIGHT_OPEN_THRESHOLD) {
-      startSnapOpenWindow();
+      setMountedTraySideSafe("right");
+      startSnapOpenPassThrough();
+      applyForegroundDom(-rightTrayWidth, true);
       onOpenTrayChange({ entryId: entry.id, side: "right" });
     } else {
-      onOpenTrayChange(null);
+      snapClosed();
     }
   };
 
@@ -560,8 +783,18 @@ export const FocusAutofocusSwipeableRow: React.FC<
       ? "color-mix(in srgb, var(--accent) 12%, var(--bg-surface))"
       : "var(--bg-surface)";
 
-  const showLeftTray = allowLeftToRightSwipe && currentOffset > 0;
-  const showRightTray = currentOffset < 0;
+  const showLeftTray = allowLeftToRightSwipe && visibleTraySide === "left";
+  const showRightTray = visibleTraySide === "right";
+
+  const crossOutHandlers = makeTrayButtonHandlers("cross-out", () => {
+    onOpenTrayChange(null);
+    onCrossOutItem(entry);
+  });
+
+  const reenterHandlers = makeTrayButtonHandlers("reenter", () => {
+    onOpenTrayChange(null);
+    onStartReentry(entry.id);
+  });
 
   return (
     <div
@@ -593,23 +826,23 @@ export const FocusAutofocusSwipeableRow: React.FC<
       {/* Left Revealed Tray (Left-to-Right swipe) */}
       {showLeftTray && (
         <div
+          ref={leftTrayRef}
           data-af-swipe-tray="left"
-          className="absolute inset-y-0 left-0 flex items-center gap-1.5 pl-2.5 pr-3.5 select-none"
+          className="absolute inset-y-0 left-0 flex items-center gap-1.5 pl-2.5 pr-3.5 select-none touch-manipulation"
           style={{
-            width: Math.max(leftTrayWidth, currentOffset),
+            width: leftTrayWidth,
             backgroundColor: "var(--bg-surface-subtle)",
           }}
-          aria-hidden={!isThisRowOpen && !isActivelyDraggingX}
+          aria-hidden={!isThisRowOpen && mountedTraySide !== "left"}
         >
           {isCompleted ? (
             <div
+              ref={(el) => {
+                leftPrimaryRef.current = el;
+              }}
               className="w-9 h-9 rounded-lg flex items-center justify-center transition-transform duration-150"
               style={{
                 color: "var(--accent)",
-                opacity: 0.35 + leftProgress * 0.65,
-                transform: `scale(${
-                  thresholdPop ? 1.18 : 0.68 + leftProgress * 0.32
-                })`,
               }}
               aria-label="Release to restore item"
             >
@@ -618,19 +851,14 @@ export const FocusAutofocusSwipeableRow: React.FC<
           ) : (
             <>
               <button
-                type="button"
-                onClick={(e) => {
-                  e.stopPropagation();
-                  onOpenTrayChange(null);
-                  onCrossOutItem(entry);
+                ref={(el) => {
+                  leftPrimaryRef.current = el;
                 }}
-                className="w-9 h-9 rounded-lg flex items-center justify-center cursor-pointer transition-all duration-150 shrink-0 touch-manipulation hover:bg-[var(--bg-surface-hover)] active:bg-[var(--bg-surface-hover)] active:scale-90"
+                type="button"
+                {...crossOutHandlers}
+                className="w-9 h-9 rounded-lg flex items-center justify-center cursor-pointer transition-transform duration-150 shrink-0 touch-manipulation hover:bg-[var(--bg-surface-hover)] active:bg-[var(--bg-surface-hover)] active:scale-90"
                 style={{
                   color: "var(--success)",
-                  opacity: 0.3 + leftProgress * 0.7,
-                  transform: `scale(${
-                    thresholdPop ? 1.18 : 0.65 + leftProgress * 0.35
-                  })`,
                 }}
                 title="Cross Out"
                 aria-label="Cross Out"
@@ -640,16 +868,12 @@ export const FocusAutofocusSwipeableRow: React.FC<
 
               {canReenter && (
                 <button
+                  ref={leftReenterRef}
                   type="button"
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    onOpenTrayChange(null);
-                    onStartReentry(entry.id);
-                  }}
-                  className="w-9 h-9 rounded-lg flex items-center justify-center cursor-pointer transition-all duration-150 shrink-0 touch-manipulation hover:bg-[var(--bg-surface-hover)] active:bg-[var(--bg-surface-hover)] active:scale-90"
+                  {...reenterHandlers}
+                  className="w-9 h-9 rounded-lg flex items-center justify-center cursor-pointer transition-colors duration-150 shrink-0 touch-manipulation hover:bg-[var(--bg-surface-hover)] active:bg-[var(--bg-surface-hover)] active:scale-90"
                   style={{
                     color: "var(--accent)",
-                    opacity: Math.max(0, (leftProgress - 0.25) / 0.75),
                   }}
                   title="Re-enter & Log"
                   aria-label="Re-enter & Log"
@@ -665,57 +889,58 @@ export const FocusAutofocusSwipeableRow: React.FC<
       {/* Right Revealed Tray (Right-to-Left swipe) */}
       {showRightTray && (
         <div
+          ref={rightTrayRef}
           data-af-swipe-tray="right"
-          className="absolute inset-y-0 right-0 flex items-center justify-end gap-1 pl-3.5 pr-2.5 select-none"
+          className="absolute inset-y-0 right-0 flex items-center justify-end gap-1 pl-3.5 pr-2.5 select-none touch-manipulation"
           style={{
-            width: Math.max(rightTrayWidth, Math.abs(currentOffset)),
+            width: rightTrayWidth,
             backgroundColor: "var(--bg-surface-subtle)",
           }}
-          aria-hidden={!isThisRowOpen && !isActivelyDraggingX}
+          aria-hidden={!isThisRowOpen && mountedTraySide !== "right"}
         >
-          {rightActions.map((act) => (
-            <button
-              key={act.id}
-              type="button"
-              onClick={(e) => {
-                e.stopPropagation();
-                act.onTrigger(e);
-              }}
-              className={`${
-                compactActionSize === 32 ? "w-8 h-8" : "w-9 h-9"
-              } rounded-lg flex items-center justify-center cursor-pointer shrink-0 touch-manipulation transition-all duration-150 hover:bg-[var(--bg-surface-hover)] active:bg-[var(--bg-surface-hover)] active:scale-90`}
-              style={{
-                color: act.color,
-              }}
-              title={act.label}
-              aria-label={act.label}
-            >
-              {act.icon}
-            </button>
-          ))}
+          {rightActions.map((act) => {
+            const handlers = makeTrayButtonHandlers(act.id, act.onTrigger);
+            return (
+              <button
+                key={act.id}
+                type="button"
+                {...handlers}
+                className={`${
+                  compactActionSize === 32 ? "w-8 h-8" : "w-9 h-9"
+                } rounded-lg flex items-center justify-center cursor-pointer shrink-0 touch-manipulation transition-transform duration-150 hover:bg-[var(--bg-surface-hover)] active:bg-[var(--bg-surface-hover)] active:scale-90`}
+                style={{
+                  color: act.color,
+                }}
+                title={act.label}
+                aria-label={act.label}
+              >
+                {act.icon}
+              </button>
+            );
+          })}
         </div>
       )}
 
       {/* Sliding Foreground Row Surface */}
       <div
+        ref={foregroundRef}
         className="relative z-10"
         style={{
           backgroundColor: foregroundBg,
-          pointerEvents: isSnappingOpen ? "none" : undefined,
-          transform:
-            currentOffset !== 0 ? `translate3d(${currentOffset}px, 0, 0)` : undefined,
-          transition: isActivelyDraggingX
-            ? "none"
-            : `transform ${SNAP_DURATION_MS}ms cubic-bezier(0.22, 1, 0.36, 1)`,
-          willChange: currentOffset !== 0 ? "transform" : undefined,
+          willChange: swipeActive || isThisRowOpen ? "transform" : undefined,
         }}
         onTransitionEnd={(e) => {
           if (e.target === e.currentTarget && e.propertyName === "transform") {
-            if (snapOpenTimerRef.current !== null) {
-              window.clearTimeout(snapOpenTimerRef.current);
-              snapOpenTimerRef.current = null;
+            clearSnapOpenPassThrough();
+            if (
+              unmountTrayTimerRef.current !== null &&
+              !isThisRowOpen &&
+              currentOffsetRef.current === 0
+            ) {
+              window.clearTimeout(unmountTrayTimerRef.current);
+              unmountTrayTimerRef.current = null;
+              setMountedTraySideSafe(null);
             }
-            setIsSnappingOpen(false);
           }
         }}
         onClickCapture={(e) => {

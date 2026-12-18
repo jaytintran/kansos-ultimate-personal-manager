@@ -233,6 +233,7 @@ export interface Entry {
   autofocusResolution?: AutofocusResolution;
   autofocusBucket?: AutofocusBucket;
   autofocusLogs?: AutofocusLogEntry[];
+  durationMinutes?: number | null;
   autofocusAttribution?: string;
   autofocusPromotedTarget?: AutofocusPromotedTarget | null;
   updatedAt?: string;

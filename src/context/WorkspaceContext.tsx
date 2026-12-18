@@ -175,8 +175,11 @@ import {
   clampAutofocusPageSize,
   detectAutofocusPrefix,
   formatAutofocusPromotionHtml,
+  formatDurationMinutesCompact,
   getAutofocusBucket,
   getSortedAutofocusEntries,
+  isAutofocusDurationEligibleType,
+  resolveAutofocusCompletedAt,
   splitAutofocusAttribution,
   textToAutofocusHtml,
 } from "../lib/autofocusUtils";
@@ -4111,11 +4114,15 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
       const currentWs = latestWorkspaceRef.current;
       const afType: AutofocusEntryType =
         detectedType ?? options?.typeOverride ?? "t";
+      const isDurationEligible = isAutofocusDurationEligibleType(afType);
       const parsed = parseNlpInput(
         effectiveText,
         getTodayKey(),
         currentWs.settings.timeFormat,
-        { disableDateTime: Boolean(options?.disableDateTimeParser) },
+        {
+          disableDateTime: Boolean(options?.disableDateTimeParser),
+          disableDuration: !isDurationEligible,
+        },
       );
       const { cleanBody, attribution } = splitAutofocusAttribution(
         parsed.cleanTitle || effectiveText,
@@ -4156,6 +4163,9 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
           autofocusLineageId: uid("af"),
           autofocusBucket: "main",
           autofocusLogs: [],
+          ...(isDurationEligible && parsed.durationMinutes
+            ? { durationMinutes: parsed.durationMinutes }
+            : {}),
           ...(attribution ? { autofocusAttribution: attribution } : {}),
         };
         createdEntry = entry;
@@ -4180,7 +4190,9 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
       );
       if (!target) return null;
 
-      const nowIso = new Date().toISOString();
+      const nowDate = new Date();
+      const nowIso = nowDate.toISOString();
+      const { completedAtIso } = resolveAutofocusCompletedAt(target, nowDate);
       const trimmedLog = logText.trim();
       const nextLogEntry: AutofocusLogEntry | null = trimmedLog
         ? { id: uid("aflog"), text: trimmedLog, loggedAt: nowIso }
@@ -4193,7 +4205,7 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
       const crossedOutRaw: Entry = {
         ...target,
         completed: true,
-        completedAt: nowIso,
+        completedAt: completedAtIso,
         autofocusResolution: "reentered",
         autofocusLineageId: lineageId,
         autofocusLogs: nextLogs,
@@ -4209,6 +4221,34 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
 
       let reenteredResult: Entry | null = null;
       mutateWorkspace((prev) => {
+        const liveTarget =
+          prev.entries.find(
+            (e) => e.id === entryId && e.source === "autofocus",
+          ) ?? target;
+        const { completedAtIso: liveCompletedAtIso } =
+          resolveAutofocusCompletedAt(liveTarget, nowDate);
+        const liveLineageId = liveTarget.autofocusLineageId || lineageId;
+        const liveNextLogs: AutofocusLogEntry[] = nextLogEntry
+          ? [...(liveTarget.autofocusLogs ?? []), nextLogEntry]
+          : [...(liveTarget.autofocusLogs ?? [])];
+        const liveCrossedOut = prepareEntryForState(
+          {
+            ...liveTarget,
+            completed: true,
+            completedAt: liveCompletedAtIso,
+            autofocusResolution: "reentered",
+            autofocusLineageId: liveLineageId,
+            autofocusLogs: liveNextLogs,
+            content: trimmedLog
+              ? textToAutofocusHtml(trimmedLog)
+              : liveTarget.content,
+            contentPreview: trimmedLog
+              ? buildContentPreview(trimmedLog, 200)
+              : liveTarget.contentPreview,
+            updatedAt: nowIso,
+          },
+          true,
+        );
         const existingAf = prev.entries.filter((e) => e.source === "autofocus");
         const maxSeq = existingAf.reduce((max, item, idx) => {
           const seq =
@@ -4221,7 +4261,7 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
         const reentered: Entry = {
           id: uid("ent"),
           type: "task",
-          title: target.title,
+          title: liveTarget.title,
           content: "",
           contentPreview: "",
           createdAt: nowIso,
@@ -4229,24 +4269,25 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
           scheduledAt: null,
           completedAt: null,
           endAt: null,
+          durationMinutes: null,
           completed: false,
           focusBucket: null,
           source: "autofocus",
-          tags: [...target.tags],
-          listIds: [...(target.listIds ?? [])],
-          autofocusType: target.autofocusType ?? "t",
+          tags: [...liveTarget.tags],
+          listIds: [...(liveTarget.listIds ?? [])],
+          autofocusType: liveTarget.autofocusType ?? "t",
           autofocusSeq: maxSeq + 1,
-          autofocusLineageId: lineageId,
-          autofocusLogs: nextLogs,
-          ...(target.autofocusAttribution
-            ? { autofocusAttribution: target.autofocusAttribution }
+          autofocusLineageId: liveLineageId,
+          autofocusLogs: liveNextLogs,
+          ...(liveTarget.autofocusAttribution
+            ? { autofocusAttribution: liveTarget.autofocusAttribution }
             : {}),
         };
         reenteredResult = reentered;
         return {
           ...prev,
           entries: [
-            ...prev.entries.map((e) => (e.id === entryId ? crossedOut : e)),
+            ...prev.entries.map((e) => (e.id === entryId ? liveCrossedOut : e)),
             reentered,
           ],
         };
@@ -4272,41 +4313,55 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
         (e) => e.id === entryId && e.source === "autofocus",
       );
       if (!target) return;
-      const nowIso = new Date().toISOString();
+      const nowDate = new Date();
+      const nowIso = nowDate.toISOString();
+      const { completedAtIso, usedDurationCap, anchorIso } =
+        resolveAutofocusCompletedAt(target, nowDate);
       const trimmedNote = noteText?.trim() || "";
-      const nextLogs = trimmedNote
-        ? [
-            ...(target.autofocusLogs ?? []),
-            { id: uid("aflog"), text: trimmedNote, loggedAt: nowIso },
-          ]
-        : target.autofocusLogs ?? [];
-      const updated = prepareEntryForState(
-        {
-          ...target,
-          completed: true,
-          completedAt: nowIso,
-          autofocusResolution: "completed",
-          autofocusLogs: nextLogs,
-          ...(trimmedNote
-            ? {
-                content: textToAutofocusHtml(trimmedNote),
-                contentPreview: buildContentPreview(trimmedNote, 200),
-              }
-            : {}),
-          updatedAt: nowIso,
-        },
-        true,
-      );
-      mutateWorkspace((prev) => ({
-        ...prev,
-        entries: prev.entries.map((e) => (e.id === entryId ? updated : e)),
-      }));
+      mutateWorkspace((prev) => {
+        const liveTarget =
+          prev.entries.find(
+            (e) => e.id === entryId && e.source === "autofocus",
+          ) ?? target;
+        const { completedAtIso: liveCompletedAtIso } =
+          resolveAutofocusCompletedAt(liveTarget, nowDate);
+        const liveLogs = trimmedNote
+          ? [
+              ...(liveTarget.autofocusLogs ?? []),
+              { id: uid("aflog"), text: trimmedNote, loggedAt: nowIso },
+            ]
+          : liveTarget.autofocusLogs ?? [];
+        const updated = prepareEntryForState(
+          {
+            ...liveTarget,
+            completed: true,
+            completedAt: liveCompletedAtIso,
+            autofocusResolution: "completed",
+            autofocusLogs: liveLogs,
+            ...(trimmedNote
+              ? {
+                  content: textToAutofocusHtml(trimmedNote),
+                  contentPreview: buildContentPreview(trimmedNote, 200),
+                }
+              : {}),
+            updatedAt: nowIso,
+          },
+          true,
+        );
+        return {
+          ...prev,
+          entries: prev.entries.map((e) => (e.id === entryId ? updated : e)),
+        };
+      });
       const afType = target.autofocusType ?? "t";
-      const timeLabel = formatTime(nowIso, currentWs.settings.timeFormat);
+      const timeLabel = formatTime(completedAtIso, currentWs.settings.timeFormat);
+      const durLabel = formatDurationMinutesCompact(target.durationMinutes);
       pushToast(
-        afType === "w" || afType === "c"
-          ? `Crossed out at ${timeLabel}`
-          : `Crossed out at ${timeLabel} · synced to Timeline`,
+        usedDurationCap && anchorIso && durLabel
+          ? `Crossed out at ${timeLabel} (${formatTime(anchorIso, currentWs.settings.timeFormat)} + ${durLabel}) · synced to Timeline`
+          : afType === "w" || afType === "c"
+            ? `Crossed out at ${timeLabel}`
+            : `Crossed out at ${timeLabel} · synced to Timeline`,
         "success",
       );
     },
@@ -4330,16 +4385,18 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
           .map((e) => e.id),
       );
       if (matchedIds.size === 0) return 0;
-      const nowIso = new Date().toISOString();
+      const nowDate = new Date();
+      const nowIso = nowDate.toISOString();
       mutateWorkspace((prev) => ({
         ...prev,
         entries: prev.entries.map((e) => {
           if (!matchedIds.has(e.id)) return e;
+          const { completedAtIso } = resolveAutofocusCompletedAt(e, nowDate);
           return prepareEntryForState(
             {
               ...e,
               completed: true,
-              completedAt: nowIso,
+              completedAt: completedAtIso,
               autofocusResolution: "completed",
               updatedAt: nowIso,
             },
@@ -5514,11 +5571,17 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
         scheduledAt = scheduledAt || defaultIsoForDay;
         if (!endAt) {
           endAt = new Date(
-            new Date(scheduledAt).getTime() + 60 * 60 * 1000,
+            new Date(scheduledAt).getTime() +
+              (parsed.durationMinutes ?? 60) * 60 * 1000,
           ).toISOString();
         }
       } else if (effectiveType === "event") {
         scheduledAt = scheduledAt || defaultIsoForDay;
+        if (!endAt && parsed.durationMinutes) {
+          endAt = new Date(
+            new Date(scheduledAt).getTime() + parsed.durationMinutes * 60 * 1000,
+          ).toISOString();
+        }
       }
 
       const isLog = effectiveType === "log";
@@ -5545,6 +5608,9 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
         scheduledAt: isLog ? null : scheduledAt,
         completedAt: isLog ? (logCreatedOnly ? null : logCreatedAt) : null,
         endAt: isLog ? null : endAt,
+        ...(parsed.durationMinutes
+          ? { durationMinutes: parsed.durationMinutes }
+          : {}),
         completed: isLog ? !logCreatedOnly : false,
         focusBucket: null,
         source: extra?.source ?? "timeline",

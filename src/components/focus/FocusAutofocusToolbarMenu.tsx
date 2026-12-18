@@ -10,6 +10,7 @@ import {
   Loader,
   RotateCcw,
   SlidersHorizontal,
+  Timer,
   Trophy,
   Type,
   X,
@@ -80,6 +81,7 @@ function countEnabledFields(fields: AutofocusZoneFields): number {
   if (fields.scheduledAt) count += 1;
   if (fields.crossedAt) count += 1;
   if (fields.dismissedAt) count += 1;
+  if (fields.duration) count += 1;
   if (fields.promoted) count += 1;
   if (fields.attribution) count += 1;
   if (fields.tags) count += 1;
@@ -140,11 +142,21 @@ const TIMESTAMP_FIELD_ITEMS: {
 const METADATA_FIELD_ITEMS: {
   key: keyof Pick<
     AutofocusZoneFields,
-    "promoted" | "attribution" | "tags" | "achievement"
+    "duration" | "promoted" | "attribution" | "tags" | "achievement"
   >;
   label: string;
   renderIcon: () => React.ReactNode;
 }[] = [
+  {
+    key: "duration",
+    label: "Duration (~2h, 30m)",
+    renderIcon: () => (
+      <Timer
+        className="w-3.5 h-3.5 shrink-0"
+        style={{ color: "var(--accent)" }}
+      />
+    ),
+  },
   {
     key: "promoted",
     label: "Promoted (Sent to ...)",
@@ -474,12 +486,12 @@ export const FocusAutofocusToolbarMenu: React.FC<
             }}
           >
             <div className="text-left">
-              <div>Time/Date Parser</div>
+              <div>Time/Date &amp; Duration Parser</div>
               <div
                 className="text-[11px] font-normal"
                 style={{ color: "var(--text-muted)" }}
               >
-                Auto-detect dates while capturing
+                Auto-detect dates &amp; durations while capturing
               </div>
             </div>
             <ToggleSwitch checked={!dateTimeParserDisabled} />

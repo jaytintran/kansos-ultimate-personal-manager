@@ -13,6 +13,7 @@ export interface NlpParseResult {
   tags: string[];
   scheduledAt: string | null;
   endAt: string | null;
+  durationMinutes: number | null;
   hasExplicitDate: boolean;
   hasExplicitTime: boolean;
   hasTimeRange: boolean;
@@ -144,7 +145,7 @@ function addMonthsClamped(base: Date, monthsToAdd: number): Date {
  * - Times: at 3pm, at 3:30pm, 9:00am, at 14:00, at noon, at midnight, at 1pm30
  * - Relative durations: in 30 mins, in 2 hours, in 3 weeks
  * - Dates: today, tonight, tomorrow, in 2 days, next monday, this friday, 15/11, Nov 15
- * - Time blocks: from 1pm to 3pm, from 1pm30 to 2pm, from 8:30am to 10:45am, for 2h30m, for 45m, <from 1pm to 3pm>
+ * - Time blocks & durations: from 1pm to 3pm, from 1pm30 to 2pm, for 2h30m, ~2h, 2h, 30m, 15m, <from 1pm to 3pm>
  */
 export function extractUrlFromListInput(input: string): {
   url: string | null;
@@ -188,7 +189,7 @@ export function parseNlpInput(
   input: string,
   baseDateKey?: string,
   timeFormat: '12h' | '24h' = '12h',
-  options?: { disableDateTime?: boolean }
+  options?: { disableDateTime?: boolean; disableDuration?: boolean }
 ): NlpParseResult {
   const raw = input;
   if (!input.trim()) {
@@ -199,6 +200,7 @@ export function parseNlpInput(
       tags: [],
       scheduledAt: null,
       endAt: null,
+      durationMinutes: null,
       hasExplicitDate: false,
       hasExplicitTime: false,
       hasTimeRange: false,
@@ -496,22 +498,33 @@ export function parseNlpInput(
     }
   }
 
-  // 6. Duration suffix: "for 2h30m", "for 45m", "for 1.5h", "for 2 hours"
-  const compoundDurRe = /\bfor\s+(\d+)\s*h(?:rs?|ours?)?\s*(\d+)\s*m(?:ins?|inutes?)?\b/i;
-  const compoundMatch = working.match(compoundDurRe);
-  if (compoundMatch) {
-    durationMinutes = parseInt(compoundMatch[1], 10) * 60 + parseInt(compoundMatch[2], 10);
-    matchedPhrases.push(compoundMatch[0]);
-    working = working.replace(compoundMatch[0], ' ');
-  } else {
-    const durationRe = /\bfor\s+(\d+(?:\.\d+)?)\s*(m|min|mins|minute|minutes|h|hr|hrs|hour|hours)\b/i;
-    const durMatch = working.match(durationRe);
-    if (durMatch) {
-      const qty = parseFloat(durMatch[1]);
-      const unit = durMatch[2].toLowerCase();
-      durationMinutes = Math.round(unit.startsWith('h') ? qty * 60 : qty);
-      matchedPhrases.push(durMatch[0]);
-      working = working.replace(durMatch[0], ' ');
+  // 6. Duration tokens: "for 2h30m", "~2h30m", "2h30m", "for 45m", "~2h", "2h", "30m", "15m", "1.5h"
+  if (!options?.disableDuration) {
+    const compoundDurRe =
+      /(?:^|\s)((?:for\s+)?~?(\d+)\s*h(?:rs?|ours?)?\s*(\d+)\s*m(?:ins?|inutes?)?)(?=$|\s|[.,;!?)\]])/i;
+    const compoundMatch = working.match(compoundDurRe);
+    if (compoundMatch) {
+      const candidateMins =
+        parseInt(compoundMatch[2], 10) * 60 + parseInt(compoundMatch[3], 10);
+      if (candidateMins > 0 && candidateMins <= 24 * 60) {
+        durationMinutes = candidateMins;
+        matchedPhrases.push(compoundMatch[1]);
+        working = working.replace(compoundMatch[0], ' ');
+      }
+    } else {
+      const durationRe =
+        /(?:^|\s)((?:for\s+)?~?(\d+(?:\.\d+)?)\s*(m|min|mins|minute|minutes|h|hr|hrs|hour|hours))(?=$|\s|[.,;!?)\]])/i;
+      const durMatch = working.match(durationRe);
+      if (durMatch) {
+        const qty = parseFloat(durMatch[2]);
+        const unit = durMatch[3].toLowerCase();
+        const candidateMins = Math.round(unit.startsWith('h') ? qty * 60 : qty);
+        if (candidateMins > 0 && candidateMins <= 24 * 60) {
+          durationMinutes = candidateMins;
+          matchedPhrases.push(durMatch[1]);
+          working = working.replace(durMatch[0], ' ');
+        }
+      }
     }
   }
   }
@@ -563,19 +576,6 @@ export function parseNlpInput(
     if (durationMinutes) {
       endAt = new Date(startDate.getTime() + durationMinutes * 60 * 1000).toISOString();
     }
-  } else if (durationMinutes) {
-    // Duration without explicit start time (e.g. "Deep work for 45m"): anchor to current time on baseDate
-    const startDate = new Date(
-      targetDate.getFullYear(),
-      targetDate.getMonth(),
-      targetDate.getDate(),
-      now.getHours(),
-      now.getMinutes(),
-      0,
-      0
-    );
-    scheduledAt = startDate.toISOString();
-    endAt = new Date(startDate.getTime() + durationMinutes * 60 * 1000).toISOString();
   }
 
   const cleanTitle = working.replace(/\s{2,}/g, ' ').trim() || input.trim();
@@ -607,6 +607,9 @@ export function parseNlpInput(
     const mins = durationMinutes % 60;
     const durLabel = hrs > 0 && mins > 0 ? `${hrs}h ${mins}m` : hrs > 0 ? `${hrs}h` : `${mins}m`;
     tokens.push({ kind: 'duration', label: durLabel });
+    if (!previewLabel) {
+      previewLabel = durLabel;
+    }
   }
 
   return {
@@ -616,6 +619,7 @@ export function parseNlpInput(
     tags,
     scheduledAt,
     endAt,
+    durationMinutes,
     hasExplicitDate: hasExplicitDay,
     hasExplicitTime,
     hasTimeRange,

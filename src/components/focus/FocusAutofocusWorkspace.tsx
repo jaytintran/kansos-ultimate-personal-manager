@@ -26,6 +26,7 @@ import {
   Search,
   Send,
   Sparkles,
+  Timer,
   Trash2,
   Trophy,
   X,
@@ -38,9 +39,13 @@ import {
   clampAutofocusPageSize,
   computeAutofocusVirtualPages,
   detectAutofocusPrefix,
+  formatDurationMinutesCompact,
   getAutofocusEntryType,
   getSortedAutofocusEntries,
+  isAutofocusDurationEligibleType,
+  parseDurationTextInput,
   readAutofocusDisplaySettings,
+  resolveAutofocusCompletedAt,
   saveAutofocusDisplaySettings,
   textToAutofocusHtml,
 } from "../../lib/autofocusUtils";
@@ -207,9 +212,17 @@ export const FocusAutofocusCaptureBar: React.FC<
         prefixInfo.strippedText,
         getTodayKey(),
         workspace.settings.timeFormat,
-        { disableDateTime: parserDisabled },
+        {
+          disableDateTime: parserDisabled,
+          disableDuration: !isAutofocusDurationEligibleType(effectiveType),
+        },
       ),
-    [prefixInfo.strippedText, workspace.settings.timeFormat, parserDisabled],
+    [
+      prefixInfo.strippedText,
+      workspace.settings.timeFormat,
+      parserDisabled,
+      effectiveType,
+    ],
   );
 
   const tagSuggestions = useMemo(() => {
@@ -271,7 +284,10 @@ export const FocusAutofocusCaptureBar: React.FC<
     !value.includes(" — ") &&
     !value.includes(" -- ");
 
-  const hasPreview = parsed.tokens.length > 0 || Boolean(parsed.scheduledAt);
+  const hasPreview =
+    parsed.tokens.length > 0 ||
+    Boolean(parsed.scheduledAt) ||
+    Boolean(parsed.durationMinutes);
 
   return (
     <form onSubmit={handleSubmit} className="w-full relative">
@@ -321,7 +337,14 @@ export const FocusAutofocusCaptureBar: React.FC<
                     : "var(--accent)",
               }}
             >
-              <span>{tok.kind === "tag" ? `#${tok.label}` : tok.label}</span>
+              {tok.kind === "duration" && <Timer className="w-3 h-3 shrink-0" />}
+              <span>
+                {tok.kind === "tag"
+                  ? tok.label.startsWith("#")
+                    ? tok.label
+                    : `#${tok.label}`
+                  : tok.label}
+              </span>
             </span>
           ))}
           {parsed.scheduledAt && (
@@ -333,6 +356,19 @@ export const FocusAutofocusCaptureBar: React.FC<
               <span>Will sync to Timeline on scheduled date</span>
             </span>
           )}
+          {parsed.durationMinutes &&
+            !parsed.scheduledAt &&
+            isAutofocusDurationEligibleType(effectiveType) && (
+              <span
+                className="inline-flex items-center gap-1 text-[11px]"
+                style={{ color: "var(--text-muted)" }}
+              >
+                <span>
+                  Caps cross-out time at start +{" "}
+                  {formatDurationMinutesCompact(parsed.durationMinutes)}
+                </span>
+              </span>
+            )}
         </div>
       )}
 
@@ -632,6 +668,8 @@ export const FocusAutofocusWorkspace: React.FC<FocusAutofocusWorkspaceProps> = (
     title: string;
     contentText: string;
     autofocusType: AutofocusEntryType;
+    durationMinutes: number | null;
+    durationDraft: string;
   } | null>(null);
   const quickEditEntryIdRef = useRef<string | null>(null);
   const quickEditContentDirtyRef = useRef(false);
@@ -1048,6 +1086,12 @@ export const FocusAutofocusWorkspace: React.FC<FocusAutofocusWorkspaceProps> = (
     const initialText = existingHtml
       ? htmlToEditablePlainText(existingHtml)
       : entry.contentPreview || "";
+    const initialDuration =
+      typeof entry.durationMinutes === "number" &&
+      Number.isFinite(entry.durationMinutes) &&
+      entry.durationMinutes > 0
+        ? Math.round(entry.durationMinutes)
+        : null;
     quickEditEntryIdRef.current = entry.id;
     quickEditContentDirtyRef.current = false;
     setQuickEditSession({
@@ -1055,6 +1099,8 @@ export const FocusAutofocusWorkspace: React.FC<FocusAutofocusWorkspaceProps> = (
       title: entry.title,
       contentText: initialText,
       autofocusType: getAutofocusEntryType(entry),
+      durationMinutes: initialDuration,
+      durationDraft: formatDurationMinutesCompact(initialDuration) ?? "",
     });
     if (entry.bodyExternalized && !existingHtml) {
       void resolveEntryContent(entry).then((loadedHtml) => {
@@ -1081,11 +1127,24 @@ export const FocusAutofocusWorkspace: React.FC<FocusAutofocusWorkspaceProps> = (
     );
     const trimmedTitle = quickEditSession.title.trim();
     const nextHtml = textToAutofocusHtml(quickEditSession.contentText);
+    const isDurationEligible = isAutofocusDurationEligibleType(
+      quickEditSession.autofocusType,
+    );
+    const parsedDraftDuration = parseDurationTextInput(
+      quickEditSession.durationDraft,
+    );
+    const nextDurationMinutes = !isDurationEligible
+      ? null
+      : quickEditSession.durationDraft.trim() === ""
+        ? null
+        : parsedDraftDuration ?? quickEditSession.durationMinutes ?? null;
+
     if (trimmedTitle) {
       updateEntry(quickEditSession.entryId, {
         title: trimmedTitle,
         autofocusType: quickEditSession.autofocusType,
         content: nextHtml,
+        durationMinutes: nextDurationMinutes,
       });
     }
     if (!existing) return null;
@@ -1094,6 +1153,7 @@ export const FocusAutofocusWorkspace: React.FC<FocusAutofocusWorkspaceProps> = (
       title: trimmedTitle || existing.title,
       autofocusType: quickEditSession.autofocusType,
       content: nextHtml,
+      durationMinutes: nextDurationMinutes,
     };
   };
 
@@ -2402,6 +2462,9 @@ export const FocusAutofocusWorkspace: React.FC<FocusAutofocusWorkspaceProps> = (
             isDismissed && entry.completedAt
               ? formatRowTimestampLabel(entry.completedAt)
               : null;
+          const durationLabel = isAutofocusDurationEligibleType(afType)
+            ? formatDurationMinutesCompact(entry.durationMinutes)
+            : null;
 
           const rightFields = activeDisplayProfile.right;
           const belowFields = activeDisplayProfile.below;
@@ -2414,6 +2477,8 @@ export const FocusAutofocusWorkspace: React.FC<FocusAutofocusWorkspaceProps> = (
             belowFields.crossedAt && Boolean(crossedLabel);
           const showBelowDismissed =
             belowFields.dismissedAt && Boolean(dismissedLabel);
+          const showBelowDuration =
+            belowFields.duration && Boolean(durationLabel);
           const showBelowAttribution =
             belowFields.attribution && Boolean(entry.autofocusAttribution);
           const showBelowPromoted =
@@ -2426,6 +2491,7 @@ export const FocusAutofocusWorkspace: React.FC<FocusAutofocusWorkspaceProps> = (
             showBelowAttribution ||
             (showPageNumInMeta && totalPages > 1) ||
             showBelowPromoted ||
+            showBelowDuration ||
             showBelowCreated ||
             showBelowScheduled ||
             showBelowCrossed ||
@@ -2445,6 +2511,8 @@ export const FocusAutofocusWorkspace: React.FC<FocusAutofocusWorkspaceProps> = (
             rightFields.crossedAt && Boolean(crossedLabel);
           const showRightDismissed =
             rightFields.dismissedAt && Boolean(dismissedLabel);
+          const showRightDuration =
+            rightFields.duration && Boolean(durationLabel);
           const showRightAttribution =
             rightFields.attribution && Boolean(entry.autofocusAttribution);
           const showRightPromoted =
@@ -2808,6 +2876,17 @@ export const FocusAutofocusWorkspace: React.FC<FocusAutofocusWorkspaceProps> = (
                             </span>
                           )}
 
+                          {showBelowDuration && durationLabel && (
+                            <span
+                              className="inline-flex items-center gap-1 font-mono tabular-nums text-[11px] leading-4"
+                              style={{ color: "var(--accent)" }}
+                              title={`Preset duration: ${durationLabel}`}
+                            >
+                              <Timer className="w-3 h-3 shrink-0" />
+                              <span>{durationLabel}</span>
+                            </span>
+                          )}
+
                           {showBelowCreated && createdLabel && (
                             <span
                               className="inline-flex items-center gap-1 font-mono tabular-nums text-[11px] leading-4"
@@ -2940,6 +3019,20 @@ export const FocusAutofocusWorkspace: React.FC<FocusAutofocusWorkspaceProps> = (
                       <History className="w-3 h-3 shrink-0" />
                       <span>{logs.length}</span>
                     </button>
+                  )}
+
+                  {showRightDuration && durationLabel && (
+                    <span
+                      className="inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[11px] font-mono tabular-nums whitespace-nowrap"
+                      style={{
+                        backgroundColor: "var(--bg-surface-subtle)",
+                        color: "var(--accent)",
+                      }}
+                      title={`Preset duration: ${durationLabel}`}
+                    >
+                      <Timer className="w-3 h-3 shrink-0" />
+                      <span>{durationLabel}</span>
+                    </span>
                   )}
 
                   {showRightCreated && createdLabel && (
@@ -3561,6 +3654,195 @@ export const FocusAutofocusWorkspace: React.FC<FocusAutofocusWorkspaceProps> = (
                       })}
                     </div>
                   </div>
+
+                  {/* Duration Cap Controls (Task, Media, Info only) */}
+                  {isAutofocusDurationEligibleType(editType) &&
+                    (() => {
+                      const trimmedDraft =
+                        quickEditSession.durationDraft.trim();
+                      const parsedDraft = parseDurationTextInput(trimmedDraft);
+                      const effectiveQuickEditDuration =
+                        trimmedDraft === ""
+                          ? null
+                          : parsedDraft ?? quickEditSession.durationMinutes;
+                      const isDraftInvalid =
+                        trimmedDraft !== "" && parsedDraft === null;
+                      const formattedEffective = formatDurationMinutesCompact(
+                        effectiveQuickEditDuration,
+                      );
+                      const capPreview =
+                        effectiveQuickEditDuration &&
+                        quickEditEntry &&
+                        !isEntryCompleted
+                          ? resolveAutofocusCompletedAt(
+                              {
+                                autofocusType: editType,
+                                durationMinutes: effectiveQuickEditDuration,
+                                scheduledAt: quickEditEntry.scheduledAt,
+                                createdAt: quickEditEntry.createdAt,
+                              },
+                              new Date(Date.now() + 365 * 86400_000),
+                            )
+                          : null;
+
+                      const presets: Array<{
+                        label: string;
+                        minutes: number | null;
+                      }> = [
+                        { label: "Off", minutes: null },
+                        { label: "15m", minutes: 15 },
+                        { label: "30m", minutes: 30 },
+                        { label: "45m", minutes: 45 },
+                        { label: "1h", minutes: 60 },
+                        { label: "1h 30m", minutes: 90 },
+                        { label: "2h", minutes: 120 },
+                      ];
+
+                      return (
+                        <div className="space-y-2">
+                          <div className="flex items-center justify-between gap-2">
+                            <span
+                              className="inline-flex items-center gap-1.5 text-xs font-medium"
+                              style={{ color: "var(--text-secondary)" }}
+                            >
+                              <Timer className="w-3.5 h-3.5 opacity-80" />
+                              <span>Duration</span>
+                              <span style={{ color: "var(--text-muted)" }}>
+                                (optional)
+                              </span>
+                            </span>
+                            {formattedEffective && (
+                              <span
+                                className="font-mono tabular-nums text-[11px] font-medium"
+                                style={{ color: "var(--accent)" }}
+                              >
+                                {formattedEffective}
+                              </span>
+                            )}
+                          </div>
+
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            {presets.map((preset) => {
+                              const active =
+                                effectiveQuickEditDuration === preset.minutes;
+                              return (
+                                <button
+                                  key={preset.label}
+                                  type="button"
+                                  onClick={() =>
+                                    setQuickEditSession((prev) =>
+                                      prev
+                                        ? {
+                                            ...prev,
+                                            durationMinutes: preset.minutes,
+                                            durationDraft:
+                                              preset.minutes === null
+                                                ? ""
+                                                : formatDurationMinutesCompact(
+                                                    preset.minutes,
+                                                  ) ?? "",
+                                          }
+                                        : prev,
+                                    )
+                                  }
+                                  className="h-8 sm:h-7 px-2.5 rounded-lg border text-xs font-mono tabular-nums transition-colors cursor-pointer"
+                                  style={{
+                                    backgroundColor: active
+                                      ? "var(--accent-soft)"
+                                      : "var(--bg-surface)",
+                                    borderColor: active
+                                      ? "color-mix(in srgb, var(--accent) 45%, var(--border-subtle))"
+                                      : "var(--border-subtle)",
+                                    color: active
+                                      ? "var(--accent)"
+                                      : "var(--text-secondary)",
+                                  }}
+                                >
+                                  {preset.label}
+                                </button>
+                              );
+                            })}
+                          </div>
+
+                          <div className="flex items-center gap-2">
+                            <input
+                              type="text"
+                              value={quickEditSession.durationDraft}
+                              onChange={(e) => {
+                                const raw = e.target.value;
+                                const parsedVal = parseDurationTextInput(raw);
+                                setQuickEditSession((prev) => {
+                                  if (!prev) return prev;
+                                  return {
+                                    ...prev,
+                                    durationDraft: raw,
+                                    durationMinutes:
+                                      raw.trim() === ""
+                                        ? null
+                                        : parsedVal ?? prev.durationMinutes,
+                                  };
+                                });
+                              }}
+                              placeholder="Custom (e.g. 25m, 1h 30m, 2h)"
+                              aria-label="Custom duration"
+                              className="flex-1 h-9 sm:h-8 px-3 rounded-xl border text-xs font-mono outline-none"
+                              style={{
+                                backgroundColor: "var(--bg-surface)",
+                                borderColor: isDraftInvalid
+                                  ? "var(--danger)"
+                                  : "var(--border-subtle)",
+                                color: "var(--text-primary)",
+                              }}
+                            />
+                            {quickEditSession.durationDraft && (
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setQuickEditSession((prev) =>
+                                    prev
+                                      ? {
+                                          ...prev,
+                                          durationMinutes: null,
+                                          durationDraft: "",
+                                        }
+                                      : prev,
+                                  )
+                                }
+                                className="h-9 sm:h-8 px-2.5 rounded-xl border text-xs cursor-pointer hover:bg-[var(--bg-surface-subtle)]"
+                                style={{
+                                  borderColor: "var(--border-subtle)",
+                                  color: "var(--text-muted)",
+                                }}
+                              >
+                                Clear
+                              </button>
+                            )}
+                          </div>
+
+                          {isDraftInvalid ? (
+                            <p
+                              className="text-[11px]"
+                              style={{ color: "var(--danger)" }}
+                            >
+                              Try formats like 30m, 1h 30m, or 2h (max 24h).
+                            </p>
+                          ) : capPreview?.usedDurationCap &&
+                            capPreview.anchorIso &&
+                            formattedEffective ? (
+                            <p
+                              className="text-[11px] font-mono tabular-nums"
+                              style={{ color: "var(--text-muted)" }}
+                            >
+                              Caps cross-out at{" "}
+                              {formatTime(capPreview.completedAtIso, timeFormat)}{" "}
+                              ({capPreview.anchorKind}{" "}
+                              {formatTime(capPreview.anchorIso, timeFormat)} +{" "}
+                              {formattedEffective})
+                            </p>
+                          ) : null}
+                        </div>
+                      );
+                    })()}
 
                   {/* Actions Section */}
                   <div className="space-y-1.5">

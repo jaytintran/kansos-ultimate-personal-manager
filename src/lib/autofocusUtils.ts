@@ -268,6 +268,135 @@ export function getAutofocusEntryType(entry: Entry): AutofocusEntryType {
   return entry.autofocusType ?? "t";
 }
 
+export function isAutofocusDurationEligibleType(
+  type: AutofocusEntryType,
+): boolean {
+  return type === "t" || type === "m" || type === "i";
+}
+
+export function formatDurationMinutesCompact(
+  minutes: number | null | undefined,
+): string | null {
+  if (typeof minutes !== "number" || !Number.isFinite(minutes) || minutes <= 0) {
+    return null;
+  }
+  const rounded = Math.round(minutes);
+  const hrs = Math.floor(rounded / 60);
+  const mins = rounded % 60;
+  if (hrs > 0 && mins > 0) return `${hrs}h ${mins}m`;
+  if (hrs > 0) return `${hrs}h`;
+  return `${mins}m`;
+}
+
+export function parseDurationTextInput(raw: string): number | null {
+  const trimmed = raw.trim().replace(/^~/, "").trim();
+  if (!trimmed) return null;
+
+  const compound = trimmed.match(
+    /^(\d+)\s*h(?:rs?|ours?)?\s*(\d+)\s*m(?:ins?|inutes?)?$/i,
+  );
+  if (compound) {
+    const total = parseInt(compound[1], 10) * 60 + parseInt(compound[2], 10);
+    return total > 0 && total <= 24 * 60 ? total : null;
+  }
+
+  const single = trimmed.match(
+    /^(\d+(?:\.\d+)?)\s*(m|min|mins|minute|minutes|h|hr|hrs|hour|hours)$/i,
+  );
+  if (single) {
+    const qty = parseFloat(single[1]);
+    const unit = single[2].toLowerCase();
+    const total = Math.round(unit.startsWith("h") ? qty * 60 : qty);
+    return total > 0 && total <= 24 * 60 ? total : null;
+  }
+
+  const plainMins = trimmed.match(/^(\d+)$/);
+  if (plainMins) {
+    const total = parseInt(plainMins[1], 10);
+    return total > 0 && total <= 24 * 60 ? total : null;
+  }
+
+  return null;
+}
+
+export function resolveAutofocusCompletedAt(
+  entry: Pick<
+    Entry,
+    "autofocusType" | "durationMinutes" | "scheduledAt" | "createdAt"
+  >,
+  nowDate: Date = new Date(),
+): {
+  completedAtIso: string;
+  usedDurationCap: boolean;
+  anchorIso: string | null;
+  anchorKind: "scheduled" | "created" | null;
+} {
+  const afType = entry.autofocusType ?? "t";
+  const nowMs = nowDate.getTime();
+  const durationMins =
+    typeof entry.durationMinutes === "number" &&
+    Number.isFinite(entry.durationMinutes) &&
+    entry.durationMinutes > 0
+      ? Math.round(entry.durationMinutes)
+      : null;
+
+  if (!isAutofocusDurationEligibleType(afType) || !durationMins) {
+    return {
+      completedAtIso: nowDate.toISOString(),
+      usedDurationCap: false,
+      anchorIso: null,
+      anchorKind: null,
+    };
+  }
+
+  let anchorMs: number | null = null;
+  let anchorIso: string | null = null;
+  let anchorKind: "scheduled" | "created" | null = null;
+
+  if (entry.scheduledAt) {
+    const ms = new Date(entry.scheduledAt).getTime();
+    if (Number.isFinite(ms)) {
+      anchorMs = ms;
+      anchorIso = entry.scheduledAt;
+      anchorKind = "scheduled";
+    }
+  }
+  if (anchorMs === null && entry.createdAt) {
+    const ms = new Date(entry.createdAt).getTime();
+    if (Number.isFinite(ms)) {
+      anchorMs = ms;
+      anchorIso = entry.createdAt;
+      anchorKind = "created";
+    }
+  }
+
+  if (anchorMs === null) {
+    return {
+      completedAtIso: nowDate.toISOString(),
+      usedDurationCap: false,
+      anchorIso: null,
+      anchorKind: null,
+    };
+  }
+
+  const targetMs = anchorMs + durationMins * 60_000;
+  if (targetMs < nowMs) {
+    return {
+      completedAtIso: new Date(targetMs).toISOString(),
+      usedDurationCap: true,
+      anchorIso,
+      anchorKind,
+    };
+  }
+
+  return {
+    completedAtIso: nowDate.toISOString(),
+    usedDurationCap: false,
+    anchorIso,
+    anchorKind,
+  };
+}
+
 export type AutofocusTimestampPlacement = "hidden" | "right" | "below";
 export type AutofocusRowDensity = "compact" | "comfortable" | "spacious";
 export type AutofocusLeftHandleMode = "numbers" | "grip" | "hidden";
@@ -280,6 +409,7 @@ export interface AutofocusZoneFields {
   scheduledAt: boolean;
   crossedAt: boolean;
   dismissedAt: boolean;
+  duration: boolean;
   promoted: boolean;
   attribution: boolean;
   tags: boolean;
@@ -316,6 +446,7 @@ export function createDefaultZoneFields(
       scheduledAt: true,
       crossedAt: true,
       dismissedAt: true,
+      duration: true,
       promoted: false,
       attribution: false,
       tags: false,
@@ -327,6 +458,7 @@ export function createDefaultZoneFields(
     scheduledAt: false,
     crossedAt: false,
     dismissedAt: false,
+    duration: false,
     promoted: true,
     attribution: true,
     tags: true,
@@ -384,6 +516,8 @@ function sanitizeZoneFields(
       typeof obj.dismissedAt === "boolean"
         ? obj.dismissedAt
         : fallback.dismissedAt,
+    duration:
+      typeof obj.duration === "boolean" ? obj.duration : fallback.duration,
     promoted:
       typeof obj.promoted === "boolean" ? obj.promoted : fallback.promoted,
     attribution:
