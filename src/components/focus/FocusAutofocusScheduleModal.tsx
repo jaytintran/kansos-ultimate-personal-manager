@@ -208,7 +208,7 @@ export const FocusAutofocusScheduleModal: React.FC<
 
   return (
     <div
-      className="fixed inset-0 z-[75] flex items-center justify-center p-3 sm:p-4"
+      className="fixed inset-0 z-[75] flex items-end sm:items-center justify-center p-0 sm:p-4"
       role="dialog"
       aria-modal="true"
       aria-label="Schedule Autofocus task"
@@ -220,7 +220,7 @@ export const FocusAutofocusScheduleModal: React.FC<
       />
 
       <div
-        className="relative z-10 w-full max-w-[420px] max-h-[90dvh] rounded-2xl border flex flex-col overflow-hidden animate-in fade-in zoom-in-95 duration-150"
+        className="relative z-10 w-full sm:max-w-[420px] max-h-[92dvh] sm:max-h-[90dvh] rounded-t-2xl sm:rounded-2xl border-t sm:border flex flex-col overflow-hidden animate-in slide-in-from-bottom sm:fade-in sm:zoom-in-95 duration-200 sm:duration-150"
         style={{
           backgroundColor: "var(--bg-elevated)",
           borderColor: "var(--border-strong)",
@@ -228,9 +228,21 @@ export const FocusAutofocusScheduleModal: React.FC<
         }}
         onClick={(e) => e.stopPropagation()}
       >
+        {/* Mobile Drag Handle */}
+        <div
+          className="flex sm:hidden justify-center pt-2 pb-1 shrink-0"
+          style={{ backgroundColor: "var(--bg-surface)" }}
+        >
+          <span
+            className="h-1 w-9 rounded-full"
+            style={{ backgroundColor: "var(--border-strong)" }}
+            aria-hidden="true"
+          />
+        </div>
+
         {/* Header */}
         <div
-          className="flex items-center justify-between gap-3 px-4 py-3 border-b shrink-0"
+          className="flex items-center justify-between gap-3 px-4 pt-2 pb-3 sm:py-3 border-b shrink-0"
           style={{
             backgroundColor: "var(--bg-surface)",
             borderColor: "var(--border-subtle)",
@@ -565,7 +577,7 @@ export const FocusAutofocusScheduleModal: React.FC<
 
         {/* Footer */}
         <div
-          className="flex items-center justify-between gap-2 px-4 py-3 border-t shrink-0"
+          className="flex items-center justify-between gap-2 px-4 pt-3 pb-[calc(0.85rem+env(safe-area-inset-bottom,0px))] sm:py-3 border-t shrink-0"
           style={{
             backgroundColor: "var(--bg-surface)",
             borderColor: "var(--border-subtle)",
