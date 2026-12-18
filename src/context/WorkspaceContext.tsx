@@ -180,6 +180,7 @@ import {
   getSortedAutofocusEntries,
   isAutofocusDurationEligibleType,
   resolveAutofocusCompletedAt,
+  resolveEntryCompletedAt,
   splitAutofocusAttribution,
   textToAutofocusHtml,
 } from "../lib/autofocusUtils";
@@ -3979,6 +3980,7 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
         trimmed,
         todayKey,
         currentWs.settings.timeFormat,
+        { disableDuration: bucket === "completed" },
       );
       const nowIso = new Date().toISOString();
 
@@ -4004,6 +4006,9 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
           scheduledAt: parsed.scheduledAt || nowIso,
           completedAt: null,
           endAt: parsed.endAt,
+          ...(parsed.durationMinutes
+            ? { durationMinutes: parsed.durationMinutes }
+            : {}),
           completed: false,
           focusBucket: "anchor",
           source: "focus-anchor",
@@ -4028,6 +4033,9 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
           scheduledAt: parsed.scheduledAt,
           completedAt: null,
           endAt: parsed.endAt,
+          ...(parsed.durationMinutes
+            ? { durationMinutes: parsed.durationMinutes }
+            : {}),
           completed: false,
           focusBucket: "x-active",
           source: "focus-active",
@@ -4052,6 +4060,9 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
           scheduledAt: parsed.scheduledAt,
           completedAt: null,
           endAt: parsed.endAt,
+          ...(parsed.durationMinutes
+            ? { durationMinutes: parsed.durationMinutes }
+            : {}),
           completed: false,
           focusBucket: null,
           source: "custom-tab",
@@ -5546,12 +5557,22 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
       const trimmed = rawText.trim();
       if (!trimmed) return null;
 
-      const parsed = parseNlpInput(
+      const initialParsed = parseNlpInput(
         trimmed,
         activeDateKey,
         latestWorkspaceRef.current.settings.timeFormat,
       );
-      const effectiveType: EntryType = parsed.detectedType || type;
+      const effectiveType: EntryType = initialParsed.detectedType || type;
+      const isDurationBlocked =
+        effectiveType === "note" || effectiveType === "log";
+      const parsed = isDurationBlocked
+        ? parseNlpInput(
+            trimmed,
+            activeDateKey,
+            latestWorkspaceRef.current.settings.timeFormat,
+            { disableDuration: true },
+          )
+        : initialParsed;
       const now = new Date();
       const nowIso = now.toISOString();
       const todayKey = getTodayKey();
@@ -5859,7 +5880,8 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
       if (!target) return;
 
       const nextCompleted = !target.completed;
-      const nowIso = new Date().toISOString();
+      const nowDate = new Date();
+      const nowIso = nowDate.toISOString();
 
       // If reopening an X-Active task, verify capacity
       if (
@@ -5880,44 +5902,58 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
         }
       }
 
+      const { completedAtIso, usedDurationCap, anchorIso } = nextCompleted
+        ? resolveEntryCompletedAt(target, nowDate)
+        : { completedAtIso: nowIso, usedDurationCap: false, anchorIso: null };
+
       mutateWorkspace((prev) => ({
         ...prev,
-        entries: prev.entries.map((e) =>
-          e.id === id
-            ? {
-                ...e,
-                completed: nextCompleted,
-                completedAt: nextCompleted ? nowIso : null,
-                // Un-completing a task auto-clears isAchievement
-                isAchievement: nextCompleted ? e.isAchievement : false,
-                ...(e.source === "autofocus"
-                  ? {
-                      autofocusResolution: nextCompleted
-                        ? e.autofocusResolution ?? ("completed" as const)
-                        : undefined,
-                      autofocusBucket: nextCompleted
-                        ? e.autofocusBucket ?? "main"
-                        : ("main" as AutofocusBucket),
-                    }
-                  : {}),
-                updatedAt: nowIso,
-              }
-            : e,
-        ),
+        entries: prev.entries.map((e) => {
+          if (e.id !== id) return e;
+          const liveCompletedAtIso = nextCompleted
+            ? resolveEntryCompletedAt(e, nowDate).completedAtIso
+            : null;
+          return {
+            ...e,
+            completed: nextCompleted,
+            completedAt: liveCompletedAtIso,
+            // Un-completing a task auto-clears isAchievement
+            isAchievement: nextCompleted ? e.isAchievement : false,
+            ...(e.source === "autofocus"
+              ? {
+                  autofocusResolution: nextCompleted
+                    ? e.autofocusResolution ?? ("completed" as const)
+                    : undefined,
+                  autofocusBucket: nextCompleted
+                    ? e.autofocusBucket ?? "main"
+                    : ("main" as AutofocusBucket),
+                }
+              : {}),
+            updatedAt: nowIso,
+          };
+        }),
       }));
 
-      if (
-        nextCompleted &&
-        (target.focusBucket !== null ||
+      if (nextCompleted) {
+        const timeLabel = formatTime(
+          completedAtIso,
+          currentWs.settings.timeFormat,
+        );
+        const durLabel = formatDurationMinutesCompact(target.durationMinutes);
+        if (usedDurationCap && anchorIso && durLabel) {
+          pushToast(
+            `Completed at ${timeLabel} (${formatTime(anchorIso, currentWs.settings.timeFormat)} + ${durLabel})`,
+            "success",
+          );
+        } else if (
+          target.focusBucket !== null ||
           target.source === "focus-anchor" ||
           target.source === "focus-active" ||
           target.source === "custom-tab" ||
-          target.source === "autofocus")
-      ) {
-        pushToast(
-          `Completed at ${formatTime(nowIso, currentWs.settings.timeFormat)}`,
-          "success",
-        );
+          target.source === "autofocus"
+        ) {
+          pushToast(`Completed at ${timeLabel}`, "success");
+        }
       }
     },
     [mutateWorkspace, pushToast],

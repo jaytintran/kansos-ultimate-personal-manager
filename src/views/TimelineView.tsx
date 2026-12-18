@@ -46,6 +46,10 @@ import { TimestampFieldFocus } from "../components/TimestampsModal";
 import { BottomSheet } from "../components/ui/BottomSheet";
 import { useWorkspace } from "../context/WorkspaceContext";
 import {
+  formatDurationMinutesCompact,
+  isAutofocusDurationEligibleType,
+} from "../lib/autofocusUtils";
+import {
   getEffectiveEntryContent,
   useNoteBodiesSearchCache,
 } from "../lib/bodyStore";
@@ -954,6 +958,13 @@ export const TimelineView: React.FC<TimelineViewProps> = ({
       !isLogOnly && entry.completedAt
         ? formatTime(entry.completedAt, timeFormat)
         : null;
+    const isDurationDisplayEligible =
+      entry.type === "task" &&
+      (entry.source !== "autofocus" ||
+        isAutofocusDurationEligibleType(entry.autofocusType ?? "t"));
+    const durationLabel = isDurationDisplayEligible
+      ? formatDurationMinutesCompact(entry.durationMinutes)
+      : null;
 
     const primaryTimeLabel = completedLabel || scheduledLabel || createdLabel;
     const primaryTimeField: TimestampFieldFocus = completedLabel
@@ -1039,6 +1050,7 @@ export const TimelineView: React.FC<TimelineViewProps> = ({
       !hideDateChip ||
       entry.tags.length > 0 ||
       entry.source === "autofocus" ||
+      Boolean(durationLabel) ||
       primaryTimeField !== "created";
 
     const isJournal = displayMode === "journal";
@@ -1167,6 +1179,27 @@ export const TimelineView: React.FC<TimelineViewProps> = ({
           </button>
         )}
 
+        {durationLabel && (
+          <span
+            className={`inline-flex items-center gap-1 ${
+              isJournal ? "px-2 py-0.5 rounded-full" : ""
+            }`}
+            style={{
+              color: "var(--accent)",
+              ...(isJournal
+                ? {
+                    backgroundColor:
+                      "color-mix(in srgb, var(--accent) 12%, transparent)",
+                  }
+                : {}),
+            }}
+            title={`Preset duration: ${durationLabel}`}
+          >
+            <Timer className="w-3 h-3 shrink-0" />
+            <span>{durationLabel}</span>
+          </span>
+        )}
+
         {entry.source === "autofocus" && (
           <span
             className="opacity-80"
@@ -1238,6 +1271,16 @@ export const TimelineView: React.FC<TimelineViewProps> = ({
                   >
                     <span>{dateLabel}</span>
                   </button>
+                )}
+                {durationLabel && (
+                  <span
+                    className="inline-flex items-center gap-0.5 text-[11px] font-mono tabular-nums"
+                    style={{ color: "var(--accent)" }}
+                    title={`Preset duration: ${durationLabel}`}
+                  >
+                    <Timer className="w-3 h-3 shrink-0" />
+                    <span>{durationLabel}</span>
+                  </span>
                 )}
                 <button
                   type="button"

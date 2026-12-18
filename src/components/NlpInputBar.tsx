@@ -194,14 +194,28 @@ export const NlpInputBar: React.FC<NlpInputBarProps> = ({
     );
   }, [typeSwitcher, activeSlashQuery, slashDismissed, activeTypeOptions]);
 
+  const activeInputType: EntryType | undefined =
+    detectedLeadingPrefix?.type ?? typeSwitcher?.value;
+
   const parsed = useMemo(
     () =>
       parseNlpInput(
         parseUrls ? extractedUrlInfo.strippedText : value,
         baseDateKey,
         workspace.settings.timeFormat,
+        {
+          disableDuration:
+            activeInputType === 'note' || activeInputType === 'log',
+        },
       ),
-    [parseUrls, extractedUrlInfo.strippedText, value, baseDateKey, workspace.settings.timeFormat],
+    [
+      parseUrls,
+      extractedUrlInfo.strippedText,
+      value,
+      baseDateKey,
+      workspace.settings.timeFormat,
+      activeInputType,
+    ],
   );
 
   // Sync segmented type switcher if user types an allowed /command
@@ -348,7 +362,9 @@ export const NlpInputBar: React.FC<NlpInputBarProps> = ({
                     : 'var(--accent)',
             }}
           >
-            {tok.kind === 'time' || tok.kind === 'date' || tok.kind === 'duration' ? (
+            {tok.kind === 'duration' ? (
+              <Timer className="w-3 h-3 shrink-0" />
+            ) : tok.kind === 'time' || tok.kind === 'date' ? (
               <Clock className="w-3 h-3 shrink-0" />
             ) : tok.kind === 'tag' ? (
               <Hash className="w-3 h-3 shrink-0" />

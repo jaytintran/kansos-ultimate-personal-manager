@@ -18,6 +18,7 @@ import {
   Pin,
   Sparkles,
   Tag,
+  Timer,
   Trash2,
   Trophy,
   Users,
@@ -25,6 +26,12 @@ import {
 } from "lucide-react";
 import { useWorkspace } from "../../context/WorkspaceContext";
 import { useBodyDraftSync } from "../../hooks/useBodyDraftSync";
+import {
+  formatDurationMinutesCompact,
+  isAutofocusDurationEligibleType,
+  parseDurationTextInput,
+  resolveEntryCompletedAt,
+} from "../../lib/autofocusUtils";
 import { useEntryContent } from "../../lib/bodyStore";
 import { getNoteDescendantIds } from "../../lib/noteGraphUtils";
 import type {
@@ -42,6 +49,7 @@ import {
 } from "../../utils/achievementEvidence";
 import {
   combineLocalDateAndTime,
+  formatTime,
   getEntryDayKey,
   replaceIsoDateKeepingTime,
   toTimeInputValue,
@@ -187,6 +195,13 @@ export const TimelineInspector: React.FC<TimelineInspectorProps> = ({
     entry.identityLabels ?? [],
   );
   const [confirmDelete, setConfirmDelete] = useState(false);
+  const [durationDraft, setDurationDraft] = useState<string>(
+    () => formatDurationMinutesCompact(entry.durationMinutes) ?? "",
+  );
+
+  useEffect(() => {
+    setDurationDraft(formatDurationMinutesCompact(entry.durationMinutes) ?? "");
+  }, [entry.id, entry.durationMinutes]);
 
   const buildSnap = (e: {
     title: string;
@@ -518,6 +533,30 @@ export const TimelineInspector: React.FC<TimelineInspectorProps> = ({
     const nextIso = combineLocalDateAndTime(dayKey, hhmm);
     if (nextIso) {
       updateEntry(entry.id, { completedAt: nextIso, completed: true });
+    }
+  };
+
+  const handleSetDurationMinutes = (minutes: number | null) => {
+    setDurationDraft(formatDurationMinutesCompact(minutes) ?? "");
+    updateEntry(entry.id, { durationMinutes: minutes });
+  };
+
+  const commitDurationDraft = () => {
+    const trimmed = durationDraft.trim();
+    if (!trimmed) {
+      if (entry.durationMinutes != null) {
+        updateEntry(entry.id, { durationMinutes: null });
+      }
+      return;
+    }
+    const parsed = parseDurationTextInput(trimmed);
+    if (parsed !== null) {
+      setDurationDraft(formatDurationMinutesCompact(parsed) ?? "");
+      if (parsed !== entry.durationMinutes) {
+        updateEntry(entry.id, { durationMinutes: parsed });
+      }
+    } else {
+      setDurationDraft(formatDurationMinutesCompact(entry.durationMinutes) ?? "");
     }
   };
 
@@ -1032,6 +1071,109 @@ export const TimelineInspector: React.FC<TimelineInspectorProps> = ({
                 </div>
               </InspectorRow>
             )}
+
+          {/* Duration Cap (Timeline & eligible Autofocus tasks) */}
+          {entry.type === "task" &&
+            (entry.source !== "autofocus" ||
+              isAutofocusDurationEligibleType(entry.autofocusType ?? "t")) &&
+            (() => {
+              const formattedCurrent = formatDurationMinutesCompact(
+                entry.durationMinutes,
+              );
+              const capPreview =
+                entry.durationMinutes && !entry.completed
+                  ? resolveEntryCompletedAt(
+                      entry,
+                      new Date(Date.now() + 365 * 86400_000),
+                    )
+                  : null;
+              const presets: Array<{ label: string; minutes: number | null }> = [
+                { label: "Off", minutes: null },
+                { label: "15m", minutes: 15 },
+                { label: "30m", minutes: 30 },
+                { label: "1h", minutes: 60 },
+                { label: "2h", minutes: 120 },
+              ];
+              return (
+                <InspectorRow
+                  icon={<Timer className="w-3.5 h-3.5" />}
+                  label="Duration"
+                  alignTop
+                >
+                  <div className="space-y-1.5 -mx-1">
+                    <div className="flex flex-wrap items-center gap-1">
+                      {presets.map((preset) => {
+                        const active =
+                          (entry.durationMinutes ?? null) === preset.minutes;
+                        return (
+                          <button
+                            key={preset.label}
+                            type="button"
+                            onClick={() =>
+                              handleSetDurationMinutes(preset.minutes)
+                            }
+                            className="px-2 py-0.5 rounded-md text-[11px] font-mono tabular-nums transition-colors cursor-pointer"
+                            style={{
+                              backgroundColor: active
+                                ? "var(--accent-soft)"
+                                : "transparent",
+                              color: active
+                                ? "var(--accent)"
+                                : "var(--text-secondary)",
+                            }}
+                          >
+                            {preset.label}
+                          </button>
+                        );
+                      })}
+                      <input
+                        type="text"
+                        value={durationDraft}
+                        onChange={(e) => setDurationDraft(e.target.value)}
+                        onBlur={commitDurationDraft}
+                        onKeyDown={(e) => {
+                          if (e.key === "Enter") {
+                            e.preventDefault();
+                            commitDurationDraft();
+                            (e.currentTarget as HTMLInputElement).blur();
+                          } else if (e.key === "Escape") {
+                            setDurationDraft(formattedCurrent ?? "");
+                            (e.currentTarget as HTMLInputElement).blur();
+                          }
+                        }}
+                        placeholder="Custom (45m)"
+                        aria-label="Custom task duration"
+                        className="w-24 bg-transparent rounded-md px-1.5 py-0.5 text-[11px] font-mono tabular-nums outline-none border hover:bg-[var(--bg-surface-hover)] focus:bg-[var(--bg-surface-hover)]"
+                        style={{
+                          borderColor: "var(--border-subtle)",
+                          color: "var(--text-primary)",
+                        }}
+                      />
+                    </div>
+                    {capPreview?.usedDurationCap &&
+                      capPreview.anchorIso &&
+                      formattedCurrent && (
+                        <p
+                          className="px-1 text-[10.5px] font-mono tabular-nums"
+                          style={{ color: "var(--text-muted)" }}
+                        >
+                          Caps at{" "}
+                          {formatTime(
+                            capPreview.completedAtIso,
+                            workspace.settings.timeFormat,
+                          )}{" "}
+                          ({capPreview.anchorKind}{" "}
+                          {formatTime(
+                            capPreview.anchorIso,
+                            workspace.settings.timeFormat,
+                          )}{" "}
+                          + {formattedCurrent})
+                        </p>
+                      )}
+                  </div>
+                </InspectorRow>
+              );
+            })()}
 
           {/* Event Category, Attendance, Location */}
           {entry.type === "event" && (

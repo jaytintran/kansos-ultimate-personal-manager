@@ -43,6 +43,7 @@ import {
   RotateCcw,
   Sparkles,
   Tag,
+  Timer,
   Trash2,
   Trophy,
   Type,
@@ -55,8 +56,12 @@ import { useEntryContent, useListItemContent } from "../lib/bodyStore";
 import {
   AUTOFOCUS_TYPE_META,
   AUTOFOCUS_TYPE_ORDER,
+  formatDurationMinutesCompact,
   getAutofocusBucket,
   getAutofocusEntryType,
+  isAutofocusDurationEligibleType,
+  parseDurationTextInput,
+  resolveEntryCompletedAt,
 } from "../lib/autofocusUtils";
 import { AutofocusTypeIcon } from "./focus/AutofocusTypeIcon";
 import {
@@ -1146,6 +1151,15 @@ const DetailSheetInner: React.FC<DetailSheetInnerProps> = ({
       ? workspace.entries.find((e) => e.id === activeId) || existingEntry
       : null;
 
+  const [durationDraft, setDurationDraft] = useState<string>(
+    () => formatDurationMinutesCompact(liveEntry?.durationMinutes) ?? "",
+  );
+  useEffect(() => {
+    setDurationDraft(
+      formatDurationMinutesCompact(liveEntry?.durationMinutes) ?? "",
+    );
+  }, [liveEntry?.id, liveEntry?.durationMinutes]);
+
   const isCreateMode = !activeId;
   const modeLabel: Record<DetailSheetTarget["mode"], string> = {
     note: "Note",
@@ -1748,6 +1762,135 @@ const DetailSheetInner: React.FC<DetailSheetInnerProps> = ({
                 </button>
               </PropertyRow>
             )}
+
+          {/* Duration cap (Tasks & eligible Autofocus items) */}
+          {liveEntry &&
+            liveEntry.type === "task" &&
+            (liveEntry.source !== "autofocus" ||
+              isAutofocusDurationEligibleType(liveEntry.autofocusType ?? "t")) &&
+            (() => {
+              const formattedCurrent = formatDurationMinutesCompact(
+                liveEntry.durationMinutes,
+              );
+              const capPreview =
+                liveEntry.durationMinutes && !liveEntry.completed
+                  ? resolveEntryCompletedAt(
+                      liveEntry,
+                      new Date(Date.now() + 365 * 86400_000),
+                    )
+                  : null;
+              const presets: Array<{ label: string; minutes: number | null }> = [
+                { label: "Off", minutes: null },
+                { label: "15m", minutes: 15 },
+                { label: "30m", minutes: 30 },
+                { label: "45m", minutes: 45 },
+                { label: "1h", minutes: 60 },
+                { label: "1h 30m", minutes: 90 },
+                { label: "2h", minutes: 120 },
+              ];
+              const commitDetailDurationDraft = () => {
+                const trimmed = durationDraft.trim();
+                if (!trimmed) {
+                  if (liveEntry.durationMinutes != null) {
+                    updateEntry(liveEntry.id, { durationMinutes: null });
+                  }
+                  return;
+                }
+                const parsed = parseDurationTextInput(trimmed);
+                if (parsed !== null) {
+                  setDurationDraft(formatDurationMinutesCompact(parsed) ?? "");
+                  if (parsed !== liveEntry.durationMinutes) {
+                    updateEntry(liveEntry.id, { durationMinutes: parsed });
+                  }
+                } else {
+                  setDurationDraft(formattedCurrent ?? "");
+                }
+              };
+
+              return (
+                <PropertyRow
+                  icon={<Timer className="w-3.5 h-3.5" />}
+                  label="Duration"
+                  alignTop
+                >
+                  <div className="space-y-1.5 -mx-1">
+                    <div className="flex flex-wrap items-center gap-1">
+                      {presets.map((preset) => {
+                        const active =
+                          (liveEntry.durationMinutes ?? null) ===
+                          preset.minutes;
+                        return (
+                          <button
+                            key={preset.label}
+                            type="button"
+                            onClick={() => {
+                              setDurationDraft(
+                                formatDurationMinutesCompact(preset.minutes) ??
+                                  "",
+                              );
+                              updateEntry(liveEntry.id, {
+                                durationMinutes: preset.minutes,
+                              });
+                            }}
+                            className="px-2 py-0.5 rounded-md text-xs font-mono tabular-nums transition-colors cursor-pointer"
+                            style={{
+                              backgroundColor: active
+                                ? "var(--accent-soft)"
+                                : "transparent",
+                              color: active
+                                ? "var(--accent)"
+                                : "var(--text-secondary)",
+                            }}
+                          >
+                            {preset.label}
+                          </button>
+                        );
+                      })}
+                    </div>
+                    <div className="flex items-center gap-1.5 px-1">
+                      <input
+                        type="text"
+                        value={durationDraft}
+                        onChange={(e) => setDurationDraft(e.target.value)}
+                        onBlur={commitDetailDurationDraft}
+                        onKeyDown={(e) => {
+                          if (e.key === "Enter") {
+                            e.preventDefault();
+                            commitDetailDurationDraft();
+                            (e.currentTarget as HTMLInputElement).blur();
+                          } else if (e.key === "Escape") {
+                            setDurationDraft(formattedCurrent ?? "");
+                            (e.currentTarget as HTMLInputElement).blur();
+                          }
+                        }}
+                        placeholder="Custom (e.g. 25m, 1h 30m)"
+                        aria-label="Custom task duration"
+                        className="w-44 rounded-md border px-2 py-1 text-xs font-mono tabular-nums outline-none"
+                        style={{
+                          backgroundColor: "var(--bg-surface)",
+                          borderColor: "var(--border-subtle)",
+                          color: "var(--text-primary)",
+                        }}
+                      />
+                    </div>
+                    {capPreview?.usedDurationCap &&
+                      capPreview.anchorIso &&
+                      formattedCurrent && (
+                        <p
+                          className="px-1 text-[11px] font-mono tabular-nums"
+                          style={{ color: "var(--text-muted)" }}
+                        >
+                          Caps completion at{" "}
+                          {formatTime(capPreview.completedAtIso, timeFormat)} (
+                          {capPreview.anchorKind}{" "}
+                          {formatTime(capPreview.anchorIso, timeFormat)} +{" "}
+                          {formattedCurrent})
+                        </p>
+                      )}
+                  </div>
+                </PropertyRow>
+              );
+            })()}
 
           {/* Event Category, Attendance, Location */}
           {target.mode === "event" && (

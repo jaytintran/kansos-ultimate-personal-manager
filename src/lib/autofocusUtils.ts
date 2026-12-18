@@ -319,10 +319,15 @@ export function parseDurationTextInput(raw: string): number | null {
   return null;
 }
 
-export function resolveAutofocusCompletedAt(
+export function resolveEntryCompletedAt(
   entry: Pick<
     Entry,
-    "autofocusType" | "durationMinutes" | "scheduledAt" | "createdAt"
+    | "source"
+    | "type"
+    | "autofocusType"
+    | "durationMinutes"
+    | "scheduledAt"
+    | "createdAt"
   >,
   nowDate: Date = new Date(),
 ): {
@@ -331,7 +336,10 @@ export function resolveAutofocusCompletedAt(
   anchorIso: string | null;
   anchorKind: "scheduled" | "created" | null;
 } {
-  const afType = entry.autofocusType ?? "t";
+  const isDurationEligible =
+    entry.source === "autofocus"
+      ? isAutofocusDurationEligibleType(entry.autofocusType ?? "t")
+      : entry.type === "task";
   const nowMs = nowDate.getTime();
   const durationMins =
     typeof entry.durationMinutes === "number" &&
@@ -340,7 +348,7 @@ export function resolveAutofocusCompletedAt(
       ? Math.round(entry.durationMinutes)
       : null;
 
-  if (!isAutofocusDurationEligibleType(afType) || !durationMins) {
+  if (!isDurationEligible || !durationMins) {
     return {
       completedAtIso: nowDate.toISOString(),
       usedDurationCap: false,
@@ -395,6 +403,28 @@ export function resolveAutofocusCompletedAt(
     anchorIso,
     anchorKind,
   };
+}
+
+export function resolveAutofocusCompletedAt(
+  entry: Pick<
+    Entry,
+    "autofocusType" | "durationMinutes" | "scheduledAt" | "createdAt"
+  >,
+  nowDate: Date = new Date(),
+): {
+  completedAtIso: string;
+  usedDurationCap: boolean;
+  anchorIso: string | null;
+  anchorKind: "scheduled" | "created" | null;
+} {
+  return resolveEntryCompletedAt(
+    {
+      source: "autofocus",
+      type: "task",
+      ...entry,
+    },
+    nowDate,
+  );
 }
 
 export type AutofocusTimestampPlacement = "hidden" | "right" | "below";
