@@ -836,15 +836,20 @@ const StreamerSidebarBody: React.FC<SidebarBodyProps> = ({
     });
   };
 
-  // Row height: 30px desktop, 40px mobile
+  // Row height: match Notes sidebar (28px desktop, 36px mobile)
   const rowHeightClass = isMobileDrawer
-    ? "min-h-[40px] px-2"
-    : "min-h-[30px] px-1.5";
+    ? "min-h-[36px] py-1.5 pr-1.5"
+    : "min-h-[28px] py-0.5 pr-1.5";
+
+  const getRowPaddingLeft = (depth: number) =>
+    `${(isMobileDrawer ? 10 : 6) + depth * (isMobileDrawer ? 16 : 13)}px`;
 
   const renderPlaylistRow = (
     preset: StreamPreset,
-    options?: { preserveFolder?: boolean },
+    options?: { preserveFolder?: boolean; depth?: number; inTree?: boolean },
   ) => {
+    const depth = options?.depth ?? 0;
+    const inTree = options?.inTree ?? false;
     const isActiveTab = activeTabKey === preset.id;
     const playingCount = playingCountByTab[preset.id] || 0;
     const isMenuOpenHere =
@@ -965,15 +970,16 @@ const StreamerSidebarBody: React.FC<SidebarBodyProps> = ({
           openPortalMenu(e, { kind: "playlist", presetId: preset.id })
         }
         style={{
-          backgroundColor: isSlotDropTarget
-            ? "var(--accent-soft)"
-            : isActiveTab
-              ? "var(--accent-soft)"
-              : undefined,
+          paddingLeft: getRowPaddingLeft(depth),
+          backgroundColor: isSlotDropTarget ? "var(--accent-soft)" : undefined,
+          color:
+            isSlotDropTarget || isActiveTab
+              ? "var(--accent)"
+              : "var(--text-secondary)",
         }}
-        className={`relative group flex items-center gap-2 ${rowHeightClass} rounded-lg transition-colors ${
-          isActiveTab ? "" : "hover:bg-[var(--bg-surface-hover)]"
-        } ${isSlotDropTarget ? "ring-1 ring-[var(--accent)]" : ""}`}
+        className={`relative group flex items-center gap-1 ${rowHeightClass} rounded-lg transition-colors hover:bg-[var(--bg-surface-hover)] ${
+          isSlotDropTarget ? "ring-1 ring-[var(--accent)]" : ""
+        }`}
       >
         {rowDropPos === "before" && (
           <div
@@ -985,6 +991,15 @@ const StreamerSidebarBody: React.FC<SidebarBodyProps> = ({
           <div
             className="absolute -bottom-px left-2 right-2 h-0.5 rounded-full pointer-events-none z-10"
             style={{ backgroundColor: "var(--accent)" }}
+          />
+        )}
+
+        {inTree && (
+          <span
+            className={`${
+              isMobileDrawer ? "w-5 h-5" : "w-4 h-4"
+            } shrink-0 pointer-events-none`}
+            aria-hidden="true"
           />
         )}
 
@@ -1000,53 +1015,38 @@ const StreamerSidebarBody: React.FC<SidebarBodyProps> = ({
             e.stopPropagation();
             handleOpenPlaylist(preset.id, { preview: false });
           }}
-          className="flex-1 min-w-0 h-full flex items-center gap-2 text-left cursor-pointer outline-none"
+          className="flex-1 min-w-0 h-full flex items-center gap-1.5 text-left cursor-pointer outline-none"
         >
           <span
-            className={`relative shrink-0 rounded-md flex items-center justify-center ${
-              isMobileDrawer ? "w-6 h-6" : "w-5 h-5"
-            }`}
+            className="shrink-0 flex items-center justify-center"
             style={{
-              backgroundColor:
-                isActiveTab || preset.pinned
-                  ? "color-mix(in srgb, var(--accent) 14%, transparent)"
-                  : "var(--bg-surface-subtle)",
               color:
-                preset.icon || isActiveTab || preset.pinned
+                isActiveTab || preset.icon
                   ? "var(--accent)"
                   : "var(--text-muted)",
             }}
           >
             {preset.icon ? (
-              <DynamicIcon name={preset.icon} className="w-3.5 h-3.5" />
+              <DynamicIcon
+                name={preset.icon}
+                className={isMobileDrawer ? "w-4 h-4" : "w-3.5 h-3.5"}
+              />
             ) : (
-              <ListMusic className="w-3.5 h-3.5" />
-            )}
-            {preset.pinned && (
-              <span
-                className="absolute -bottom-0.5 -right-0.5 w-2.5 h-2.5 rounded-full flex items-center justify-center border"
-                style={{
-                  backgroundColor: "var(--bg-surface)",
-                  borderColor: "var(--border-subtle)",
-                  color: "var(--accent)",
-                }}
-                aria-hidden="true"
-              >
-                <Pin className="w-1.5 h-1.5 fill-current" />
-              </span>
+              <ListMusic
+                className={isMobileDrawer ? "w-4 h-4" : "w-3.5 h-3.5"}
+              />
             )}
           </span>
 
           <span
-            className={`flex-1 min-w-0 truncate ${
+            className={`flex-1 min-w-0 truncate font-normal ${
               isMobileDrawer ? "text-[13px]" : "text-[12.5px]"
-            } ${
-              isActiveTab
-                ? "font-semibold"
-                : "font-medium group-hover:text-[var(--text-primary)]"
             }`}
             style={{
-              color: isActiveTab ? "var(--accent)" : "var(--text-secondary)",
+              color:
+                isSlotDropTarget || isActiveTab
+                  ? "var(--accent)"
+                  : "var(--text-secondary)",
             }}
           >
             {preset.name}
@@ -1071,8 +1071,8 @@ const StreamerSidebarBody: React.FC<SidebarBodyProps> = ({
           title="Playlist options"
           aria-label={`Options for ${preset.name}`}
           className={`${
-            isMobileDrawer ? "h-8 w-8" : "h-6 w-6"
-          } rounded-md inline-flex items-center justify-center shrink-0 transition-opacity hover:bg-[var(--bg-surface)] cursor-pointer ${
+            isMobileDrawer ? "h-7 w-7" : "h-5 w-5"
+          } rounded inline-flex items-center justify-center shrink-0 transition-opacity hover:bg-[var(--bg-surface)] cursor-pointer ${
             isMenuOpenHere || isMobileDrawer
               ? "opacity-100"
               : "opacity-0 group-hover:opacity-100 focus:opacity-100"
@@ -1081,7 +1081,7 @@ const StreamerSidebarBody: React.FC<SidebarBodyProps> = ({
             color: isMenuOpenHere ? "var(--accent)" : "var(--text-muted)",
           }}
         >
-          <MoreHorizontal className="w-4 h-4" />
+          <MoreHorizontal className="w-3.5 h-3.5" />
         </button>
       </div>
     );
@@ -1211,11 +1211,13 @@ const StreamerSidebarBody: React.FC<SidebarBodyProps> = ({
             openPortalMenu(e, { kind: "folder", folderId: folder.id })
           }
           style={{
+            paddingLeft: getRowPaddingLeft(depth),
             backgroundColor: isDropHighlighted
               ? "var(--accent-soft)"
               : undefined,
+            color: isDropHighlighted ? "var(--accent)" : "var(--text-secondary)",
           }}
-          className={`relative group flex items-center gap-1.5 ${rowHeightClass} rounded-lg transition-colors hover:bg-[var(--bg-surface-hover)] ${
+          className={`relative group flex items-center gap-1 ${rowHeightClass} rounded-lg transition-colors hover:bg-[var(--bg-surface-hover)] ${
             isDropHighlighted ? "ring-1 ring-[var(--accent)]" : ""
           }`}
         >
@@ -1232,7 +1234,7 @@ const StreamerSidebarBody: React.FC<SidebarBodyProps> = ({
             />
           )}
 
-          {/* Click anywhere on chevron + tinted icon + title toggles folder (NO inline edit/icon picker) */}
+          {/* Click anywhere on chevron + bare icon + title toggles folder */}
           <button
             type="button"
             onClick={() => toggleFolderExpand(folder.id)}
@@ -1240,39 +1242,41 @@ const StreamerSidebarBody: React.FC<SidebarBodyProps> = ({
             aria-expanded={isExpanded}
           >
             <span
-              className="w-4 h-4 flex items-center justify-center shrink-0 opacity-70"
+              className={`${
+                isMobileDrawer ? "w-5 h-5" : "w-4 h-4"
+              } flex items-center justify-center shrink-0 opacity-75`}
               style={{ color: "var(--text-muted)" }}
             >
               {isExpanded ? (
-                <ChevronDown className="w-3.5 h-3.5" />
+                <ChevronDown className={isMobileDrawer ? "w-3.5 h-3.5" : "w-3 h-3"} />
               ) : (
-                <ChevronRight className="w-3.5 h-3.5" />
+                <ChevronRight className={isMobileDrawer ? "w-3.5 h-3.5" : "w-3 h-3"} />
               )}
             </span>
 
             <span
-              className={`shrink-0 rounded-md flex items-center justify-center ${
-                isMobileDrawer ? "w-6 h-6" : "w-5 h-5"
-              }`}
+              className="shrink-0 flex items-center justify-center"
               style={{
-                backgroundColor: `color-mix(in srgb, ${folderColor} 14%, transparent)`,
-                color: folderColor,
+                color: folder.color ? folderColor : "var(--text-muted)",
               }}
             >
               {folder.icon && folder.icon !== "Folder" ? (
-                <DynamicIcon name={folder.icon} className="w-3.5 h-3.5" />
+                <DynamicIcon
+                  name={folder.icon}
+                  className={isMobileDrawer ? "w-4 h-4" : "w-3.5 h-3.5"}
+                />
               ) : isExpanded && hasNestedContent ? (
-                <FolderOpen className="w-3.5 h-3.5" />
+                <FolderOpen className={isMobileDrawer ? "w-4 h-4" : "w-3.5 h-3.5"} />
               ) : (
-                <Folder className="w-3.5 h-3.5" />
+                <Folder className={isMobileDrawer ? "w-4 h-4" : "w-3.5 h-3.5"} />
               )}
             </span>
 
             <span
-              className={`flex-1 min-w-0 truncate font-semibold ${
+              className={`flex-1 min-w-0 truncate font-normal ${
                 isMobileDrawer ? "text-[13px]" : "text-[12.5px]"
               }`}
-              style={{ color: "var(--text-primary)" }}
+              style={{ color: "var(--text-secondary)" }}
             >
               {folder.name}
             </span>
@@ -1288,8 +1292,8 @@ const StreamerSidebarBody: React.FC<SidebarBodyProps> = ({
             title="Folder options"
             aria-label={`Folder options for ${folder.name}`}
             className={`${
-              isMobileDrawer ? "h-8 w-8" : "h-6 w-6"
-            } rounded-md inline-flex items-center justify-center shrink-0 transition-opacity hover:bg-[var(--bg-surface)] cursor-pointer ${
+              isMobileDrawer ? "h-7 w-7" : "h-5 w-5"
+            } rounded inline-flex items-center justify-center shrink-0 transition-opacity hover:bg-[var(--bg-surface)] cursor-pointer ${
               isMenuOpenHere || isMobileDrawer
                 ? "opacity-100"
                 : "opacity-0 group-hover:opacity-100 focus:opacity-100"
@@ -1298,17 +1302,18 @@ const StreamerSidebarBody: React.FC<SidebarBodyProps> = ({
               color: isMenuOpenHere ? "var(--accent)" : "var(--text-muted)",
             }}
           >
-            <MoreHorizontal className="w-4 h-4" />
+            <MoreHorizontal className="w-3.5 h-3.5" />
           </button>
         </div>
 
-        {/* Clean Flat Indented Children */}
+        {/* Depth-based indented children matching Notes sidebar */}
         {((isExpanded && hasNestedContent) ||
           creatingSubfolderParentId === folder.id) && (
-          <div className="pl-5 space-y-0.5">
+          <div className="space-y-0.5">
             {creatingSubfolderParentId === folder.id && (
               <form
                 onSubmit={(e) => handleCommitNewSubfolder(e, folder.id)}
+                style={{ paddingLeft: getRowPaddingLeft(depth + 1) }}
                 className="flex items-center gap-1 pr-1 py-0.5"
               >
                 <input
@@ -1357,7 +1362,9 @@ const StreamerSidebarBody: React.FC<SidebarBodyProps> = ({
             {isExpanded && (
               <div className="space-y-0.5">
                 {childFolders.map((sub) => renderFolderNode(sub, depth + 1))}
-                {childPlaylists.map((preset) => renderPlaylistRow(preset))}
+                {childPlaylists.map((preset) =>
+                  renderPlaylistRow(preset, { depth: depth + 1, inTree: true }),
+                )}
               </div>
             )}
           </div>
@@ -2160,36 +2167,37 @@ const StreamerSidebarBody: React.FC<SidebarBodyProps> = ({
                     isScratchSlotDropTarget ? "ring-1 ring-[var(--accent)]" : ""
                   }`}
                   style={{
-                    backgroundColor:
+                    paddingLeft: getRowPaddingLeft(0),
+                    backgroundColor: isScratchSlotDropTarget
+                      ? "var(--accent-soft)"
+                      : undefined,
+                    color:
                       isScratchSlotDropTarget || isScratchActive
-                        ? "var(--accent-soft)"
-                        : undefined,
+                        ? "var(--accent)"
+                        : "var(--text-secondary)",
                   }}
                 >
-                  <span className="inline-flex items-center gap-2 min-w-0">
+                  <span className="inline-flex items-center gap-1.5 min-w-0">
+                    <SlidersHorizontal
+                      className={`${
+                        isMobileDrawer ? "w-4 h-4" : "w-3.5 h-3.5"
+                      } shrink-0`}
+                      style={{
+                        color:
+                          isScratchSlotDropTarget || isScratchActive
+                            ? "var(--accent)"
+                            : "var(--text-muted)",
+                      }}
+                    />
                     <span
-                      className={`shrink-0 rounded-md flex items-center justify-center ${
-                        isMobileDrawer ? "w-6 h-6" : "w-5 h-5"
+                      className={`truncate font-normal ${
+                        isMobileDrawer ? "text-[13px]" : "text-[12.5px]"
                       }`}
                       style={{
-                        backgroundColor: isScratchActive
-                          ? "color-mix(in srgb, var(--accent) 16%, transparent)"
-                          : "var(--bg-surface-subtle)",
-                        color: isScratchActive
-                          ? "var(--accent)"
-                          : "var(--text-muted)",
-                      }}
-                    >
-                      <SlidersHorizontal className="w-3.5 h-3.5" />
-                    </span>
-                    <span
-                      className={`truncate ${
-                        isMobileDrawer ? "text-[13px]" : "text-[12.5px]"
-                      } ${isScratchActive ? "font-semibold" : "font-medium"}`}
-                      style={{
-                        color: isScratchActive
-                          ? "var(--accent)"
-                          : "var(--text-primary)",
+                        color:
+                          isScratchSlotDropTarget || isScratchActive
+                            ? "var(--accent)"
+                            : "var(--text-secondary)",
                       }}
                     >
                       Scratch Mix
@@ -2366,7 +2374,9 @@ const StreamerSidebarBody: React.FC<SidebarBodyProps> = ({
                   return (
                     <div className="space-y-0.5">
                       {directSubfolders.map((sub) => renderFolderNode(sub, 0))}
-                      {directPlaylists.map((p) => renderPlaylistRow(p))}
+                      {directPlaylists.map((p) =>
+                        renderPlaylistRow(p, { depth: 0, inTree: true }),
+                      )}
                       {directSubfolders.length === 0 &&
                         directPlaylists.length === 0 && (
                           <div
@@ -2583,7 +2593,9 @@ const StreamerSidebarBody: React.FC<SidebarBodyProps> = ({
                           Unfiled
                         </div>
                       )}
-                    {unfiledPresets.map((p) => renderPlaylistRow(p))}
+                    {unfiledPresets.map((p) =>
+                      renderPlaylistRow(p, { depth: 0, inTree: true }),
+                    )}
                   </div>
 
                   {presets.length === 0 && playlistFolders.length === 0 && (
