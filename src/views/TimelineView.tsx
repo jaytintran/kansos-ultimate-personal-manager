@@ -3023,6 +3023,7 @@ export const TimelineView: React.FC<TimelineViewProps> = ({
             availableTags={availableTags}
             previewPosition="top"
             elevated
+            enableCompletionForTypes={["task", "event"]}
             typeSwitcher={{
               value: composerType,
               onChange: setComposerType,

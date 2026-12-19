@@ -754,6 +754,17 @@ export const FocusAutofocusGuideModal: React.FC<
                   ],
                 },
                 {
+                  icon: CheckCircle2,
+                  title: "Log Already-Done Items",
+                  items: [
+                    "Add 'done at <time>', 'completed at <time>', or 'finished at <time>' (e.g. 't Call dentist done at 3pm') to capture an item already crossed out on the current page. Dates work before, inside, or after ('yesterday done at 3pm', 'done yesterday at 3pm', 'done at 3pm yesterday').",
+                    "Use a leading colon ('done: Buy milk') or trailing marker ('Buy milk done', '— done', '(done)') to stamp it done right now without false triggers inside titles like 'Review completed drafts'.",
+                    "Start with capitalized 'Done', 'Completed', or 'Finished' (with a space or colon, e.g. 'Finished reading Dune at 3pm' or 'Done: Buy milk') to keep that wording in the title while applying the same completion rules—a single clock time sets Done time, and any explicit 'done at <time>' suffix is stripped.",
+                    "On duration-eligible types (t, m, i), pairing 'done at 5pm' with '2h' back-calculates a 3:00–5:00 PM block; untimed 'done' + '2h' saves duration only without inventing a start time.",
+                    "Combine with a start time or range ('at 2pm done at 2:30pm', 'from 2pm to 4pm done at 4:30pm') to keep both timestamps as typed with no auto-derived duration. Works across all 5 types, blocks empty titles, and turns off when Time/Date Parser is Off.",
+                  ],
+                },
+                {
                   icon: Compass,
                   title: "Promotion & Page Hygiene",
                   items: [

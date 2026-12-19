@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Calendar,
+  CheckCircle2,
   CheckSquare,
   Clock,
   CornerDownLeft,
@@ -91,6 +92,7 @@ interface NlpInputBarProps {
   availableTags?: string[];
   showTimeblockTip?: boolean;
   parseUrls?: boolean;
+  enableCompletionForTypes?: EntryType[];
   secondaryInputRef?: React.RefObject<HTMLTextAreaElement | HTMLInputElement | null>;
   composerFooterSlot?:
     | React.ReactNode
@@ -117,6 +119,7 @@ export const NlpInputBar: React.FC<NlpInputBarProps> = ({
   availableTags = [],
   showTimeblockTip = true,
   parseUrls = false,
+  enableCompletionForTypes,
   secondaryInputRef,
   composerFooterSlot,
 }) => {
@@ -197,6 +200,10 @@ export const NlpInputBar: React.FC<NlpInputBarProps> = ({
   const activeInputType: EntryType | undefined =
     detectedLeadingPrefix?.type ?? typeSwitcher?.value;
 
+  const isCompletionEnabled = Boolean(
+    activeInputType && enableCompletionForTypes?.includes(activeInputType),
+  );
+
   const parsed = useMemo(
     () =>
       parseNlpInput(
@@ -206,6 +213,8 @@ export const NlpInputBar: React.FC<NlpInputBarProps> = ({
         {
           disableDuration:
             activeInputType === 'note' || activeInputType === 'log',
+          enableCompletion: isCompletionEnabled,
+          backcalculateDurationFromUntimedDone: isCompletionEnabled,
         },
       ),
     [
@@ -215,6 +224,7 @@ export const NlpInputBar: React.FC<NlpInputBarProps> = ({
       baseDateKey,
       workspace.settings.timeFormat,
       activeInputType,
+      isCompletionEnabled,
     ],
   );
 
@@ -267,9 +277,13 @@ export const NlpInputBar: React.FC<NlpInputBarProps> = ({
     ? detectedLeadingPrefix.strippedText.trim()
     : value.trim();
 
+  const isCompletionMissingTitle =
+    isCompletionEnabled && parsed.completed && parsed.titleIsEmpty;
+  const canSubmit = !disabled && Boolean(effectiveTextRemaining) && !isCompletionMissingTitle;
+
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    if (disabled || !effectiveTextRemaining) return;
+    if (!canSubmit) return;
     const result = onSubmit(value);
     if (result !== false) {
       setValue('');
@@ -357,12 +371,16 @@ export const NlpInputBar: React.FC<NlpInputBarProps> = ({
               color:
                 tok.kind === 'type'
                   ? 'var(--color-entity-violet)'
-                  : tok.kind === 'tag'
-                    ? 'var(--text-secondary)'
-                    : 'var(--accent)',
+                  : tok.kind === 'done'
+                    ? 'var(--success)'
+                    : tok.kind === 'tag'
+                      ? 'var(--text-secondary)'
+                      : 'var(--accent)',
             }}
           >
-            {tok.kind === 'duration' ? (
+            {tok.kind === 'done' ? (
+              <CheckCircle2 className="w-3 h-3 shrink-0" />
+            ) : tok.kind === 'duration' ? (
               <Timer className="w-3 h-3 shrink-0" />
             ) : tok.kind === 'time' || tok.kind === 'date' ? (
               <Clock className="w-3 h-3 shrink-0" />
@@ -373,11 +391,15 @@ export const NlpInputBar: React.FC<NlpInputBarProps> = ({
           </span>
         ))}
 
-        {parsed.previewLabel && (
+        {isCompletionMissingTitle ? (
+          <span className="truncate text-[11px]" style={{ color: 'var(--warning)' }}>
+            · No title yet
+          </span>
+        ) : parsed.previewLabel ? (
           <span className="truncate text-[11px]" style={{ color: 'var(--text-muted)' }}>
             · {parsed.cleanTitle || extractedUrlInfo.fallbackTitle}
           </span>
-        )}
+        ) : null}
 
         {needsTimeblockTip && (
           <span
@@ -591,17 +613,15 @@ export const NlpInputBar: React.FC<NlpInputBarProps> = ({
 
           <button
             type="submit"
-            disabled={disabled || !effectiveTextRemaining}
+            disabled={!canSubmit}
             className="h-9 px-3 sm:px-3.5 rounded-xl text-xs font-semibold inline-flex items-center gap-1.5 transition-opacity whitespace-nowrap shrink-0 disabled:opacity-40 cursor-pointer"
             style={{
-              backgroundColor:
-                effectiveTextRemaining && !disabled
-                  ? 'var(--accent)'
-                  : 'var(--bg-surface-subtle)',
-              color:
-                effectiveTextRemaining && !disabled
-                  ? 'var(--accent-fg)'
-                  : 'var(--text-muted)',
+              backgroundColor: canSubmit
+                ? 'var(--accent)'
+                : 'var(--bg-surface-subtle)',
+              color: canSubmit
+                ? 'var(--accent-fg)'
+                : 'var(--text-muted)',
             }}
           >
             <span className="hidden sm:inline">{submitLabel}</span>

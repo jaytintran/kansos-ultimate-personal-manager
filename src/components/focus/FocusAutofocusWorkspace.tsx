@@ -227,6 +227,8 @@ export const FocusAutofocusCaptureBar: React.FC<
         {
           disableDateTime: parserDisabled,
           disableDuration: !isAutofocusDurationEligibleType(effectiveType),
+          enableCompletion: true,
+          backcalculateDurationFromUntimedDone: false,
         },
       ),
     [
@@ -236,6 +238,10 @@ export const FocusAutofocusCaptureBar: React.FC<
       effectiveType,
     ],
   );
+
+  const isCompletionMissingTitle = parsed.completed && parsed.titleIsEmpty;
+  const canSubmit =
+    Boolean(prefixInfo.strippedText.trim()) && !isCompletionMissingTitle;
 
   const tagSuggestions = useMemo(() => {
     if (availableTags.length === 0) return [];
@@ -270,7 +276,7 @@ export const FocusAutofocusCaptureBar: React.FC<
   }, [value]);
 
   const submitCapture = () => {
-    if (!prefixInfo.strippedText.trim()) return;
+    if (!canSubmit) return;
     const created = addAutofocusItem(value, {
       typeOverride: selectedType,
       attribution:
@@ -349,11 +355,16 @@ export const FocusAutofocusCaptureBar: React.FC<
               className="inline-flex items-center gap-1 font-mono tabular-nums text-[11px]"
               style={{
                 color:
-                  tok.kind === "tag"
-                    ? "var(--text-secondary)"
-                    : "var(--accent)",
+                  tok.kind === "done"
+                    ? "var(--success)"
+                    : tok.kind === "tag"
+                      ? "var(--text-secondary)"
+                      : "var(--accent)",
               }}
             >
+              {tok.kind === "done" && (
+                <CheckCircle2 className="w-3 h-3 shrink-0" />
+              )}
               {tok.kind === "duration" && <Timer className="w-3 h-3 shrink-0" />}
               <span>
                 {tok.kind === "tag"
@@ -364,16 +375,35 @@ export const FocusAutofocusCaptureBar: React.FC<
               </span>
             </span>
           ))}
-          {parsed.scheduledAt && (
+          {isCompletionMissingTitle ? (
+            <span
+              className="inline-flex items-center gap-1 text-[11px]"
+              style={{ color: "var(--warning)" }}
+            >
+              <span>No title yet</span>
+            </span>
+          ) : parsed.scheduledAt ? (
             <span
               className="inline-flex items-center gap-1 font-mono tabular-nums text-[11px]"
-              style={{ color: "var(--accent)" }}
+              style={{ color: parsed.completed ? "var(--text-muted)" : "var(--accent)" }}
             >
               <Clock className="w-3 h-3 shrink-0" />
-              <span>Will sync to Timeline on scheduled date</span>
+              <span>
+                {parsed.completed
+                  ? "Crossed out · syncs to Timeline"
+                  : "Will sync to Timeline on scheduled date"}
+              </span>
             </span>
-          )}
-          {parsed.durationMinutes &&
+          ) : parsed.completed ? (
+            <span
+              className="inline-flex items-center gap-1 text-[11px]"
+              style={{ color: "var(--text-muted)" }}
+            >
+              <span>Added crossed out on current page</span>
+            </span>
+          ) : null}
+          {!parsed.completed &&
+            parsed.durationMinutes &&
             !parsed.scheduledAt &&
             isAutofocusDurationEligibleType(effectiveType) && (
               <span
@@ -453,15 +483,15 @@ export const FocusAutofocusCaptureBar: React.FC<
 
           <button
             type="submit"
-            disabled={!prefixInfo.strippedText.trim()}
+            disabled={!canSubmit}
             aria-label={`Add ${effectiveMeta.label}`}
             title={`Add ${effectiveMeta.label}`}
             className="sm:hidden h-8 w-8 rounded-lg inline-flex items-center justify-center shrink-0 transition-all disabled:opacity-35 cursor-pointer active:scale-95"
             style={{
-              backgroundColor: prefixInfo.strippedText.trim()
+              backgroundColor: canSubmit
                 ? "var(--accent)"
                 : "var(--bg-surface-subtle)",
-              color: prefixInfo.strippedText.trim()
+              color: canSubmit
                 ? "var(--accent-fg)"
                 : "var(--text-muted)",
             }}
@@ -552,13 +582,13 @@ export const FocusAutofocusCaptureBar: React.FC<
 
               <button
                 type="submit"
-                disabled={!prefixInfo.strippedText.trim()}
+                disabled={!canSubmit}
                 className="hidden sm:inline-flex h-9 px-3.5 rounded-xl text-xs font-semibold items-center gap-1.5 transition-opacity whitespace-nowrap shrink-0 disabled:opacity-40 cursor-pointer"
                 style={{
-                  backgroundColor: prefixInfo.strippedText.trim()
+                  backgroundColor: canSubmit
                     ? "var(--accent)"
                     : "var(--bg-surface-subtle)",
-                  color: prefixInfo.strippedText.trim()
+                  color: canSubmit
                     ? "var(--accent-fg)"
                     : "var(--text-muted)",
                 }}

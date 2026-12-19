@@ -4151,8 +4151,11 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
         {
           disableDateTime: Boolean(options?.disableDateTimeParser),
           disableDuration: !isDurationEligible,
+          enableCompletion: true,
+          backcalculateDurationFromUntimedDone: false,
         },
       );
+      if (parsed.completed && parsed.titleIsEmpty) return null;
       const { cleanBody, attribution } = splitAutofocusAttribution(
         parsed.cleanTitle || effectiveText,
         afType,
@@ -4180,9 +4183,9 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
         createdAt: nowIso,
         updatedAt: nowIso,
         scheduledAt: parsed.scheduledAt,
-        completedAt: null,
+        completedAt: parsed.completed ? parsed.completedAt ?? nowIso : null,
         endAt: parsed.endAt,
-        completed: false,
+        completed: parsed.completed,
         focusBucket: null,
         source: "autofocus",
         tags: parsed.tags,
@@ -5883,14 +5886,24 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
       const effectiveType: EntryType = initialParsed.detectedType || type;
       const isDurationBlocked =
         effectiveType === "note" || effectiveType === "log";
-      const parsed = isDurationBlocked
-        ? parseNlpInput(
-            trimmed,
-            activeDateKey,
-            latestWorkspaceRef.current.settings.timeFormat,
-            { disableDuration: true },
-          )
-        : initialParsed;
+      const isCompletionEnabled =
+        effectiveType === "task" || effectiveType === "event";
+      const parsed =
+        isDurationBlocked || isCompletionEnabled
+          ? parseNlpInput(
+              trimmed,
+              activeDateKey,
+              latestWorkspaceRef.current.settings.timeFormat,
+              {
+                disableDuration: isDurationBlocked,
+                enableCompletion: isCompletionEnabled,
+                backcalculateDurationFromUntimedDone: isCompletionEnabled,
+              },
+            )
+          : initialParsed;
+      if (isCompletionEnabled && parsed.completed && parsed.titleIsEmpty) {
+        return null;
+      }
       const now = new Date();
       const nowIso = now.toISOString();
       const todayKey = getTodayKey();
@@ -5902,6 +5915,11 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
         activeDateKey === todayKey
           ? nowIso
           : buildDateAtTime(activeDateKey, now.getHours(), now.getMinutes());
+
+      const isBornCompleted = isCompletionEnabled && parsed.completed;
+      const bornCompletedAt = isBornCompleted
+        ? parsed.completedAt ?? nowIso
+        : null;
 
       let scheduledAt = parsed.scheduledAt;
       let endAt = parsed.endAt;
@@ -5915,11 +5933,15 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
           ).toISOString();
         }
       } else if (effectiveType === "event") {
-        scheduledAt = scheduledAt || defaultIsoForDay;
-        if (!endAt && parsed.durationMinutes) {
-          endAt = new Date(
-            new Date(scheduledAt).getTime() + parsed.durationMinutes * 60 * 1000,
-          ).toISOString();
+        if (isBornCompleted) {
+          scheduledAt = scheduledAt || bornCompletedAt;
+        } else {
+          scheduledAt = scheduledAt || defaultIsoForDay;
+          if (!endAt && parsed.durationMinutes) {
+            endAt = new Date(
+              new Date(scheduledAt).getTime() + parsed.durationMinutes * 60 * 1000,
+            ).toISOString();
+          }
         }
       }
 
@@ -5945,12 +5967,16 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
         createdAt: isLog ? logCreatedAt : defaultIsoForDay,
         updatedAt: nowIso,
         scheduledAt: isLog ? null : scheduledAt,
-        completedAt: isLog ? (logCreatedOnly ? null : logCreatedAt) : null,
+        completedAt: isLog
+          ? logCreatedOnly
+            ? null
+            : logCreatedAt
+          : bornCompletedAt,
         endAt: isLog ? null : endAt,
         ...(parsed.durationMinutes
           ? { durationMinutes: parsed.durationMinutes }
           : {}),
-        completed: isLog ? !logCreatedOnly : false,
+        completed: isLog ? !logCreatedOnly : isBornCompleted,
         focusBucket: null,
         source: extra?.source ?? "timeline",
         tags: parsed.tags,

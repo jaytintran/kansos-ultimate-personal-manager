@@ -2,7 +2,7 @@ import { EntryType } from '../types';
 import { formatShortDate, formatTime, parseLocalDateKey, toLocalDateKey } from './date';
 
 export interface NlpTokenBadge {
-  kind: 'type' | 'date' | 'time' | 'range' | 'duration' | 'tag';
+  kind: 'type' | 'date' | 'time' | 'range' | 'duration' | 'tag' | 'done';
   label: string;
 }
 
@@ -14,6 +14,10 @@ export interface NlpParseResult {
   scheduledAt: string | null;
   endAt: string | null;
   durationMinutes: number | null;
+  completed: boolean;
+  completedAt: string | null;
+  hasExplicitCompletionTime: boolean;
+  titleIsEmpty: boolean;
   hasExplicitDate: boolean;
   hasExplicitTime: boolean;
   hasTimeRange: boolean;
@@ -189,7 +193,12 @@ export function parseNlpInput(
   input: string,
   baseDateKey?: string,
   timeFormat: '12h' | '24h' = '12h',
-  options?: { disableDateTime?: boolean; disableDuration?: boolean }
+  options?: {
+    disableDateTime?: boolean;
+    disableDuration?: boolean;
+    enableCompletion?: boolean;
+    backcalculateDurationFromUntimedDone?: boolean;
+  }
 ): NlpParseResult {
   const raw = input;
   if (!input.trim()) {
@@ -201,6 +210,10 @@ export function parseNlpInput(
       scheduledAt: null,
       endAt: null,
       durationMinutes: null,
+      completed: false,
+      completedAt: null,
+      hasExplicitCompletionTime: false,
+      titleIsEmpty: true,
       hasExplicitDate: false,
       hasExplicitTime: false,
       hasTimeRange: false,
@@ -255,6 +268,10 @@ export function parseNlpInput(
   let startClock: { hours: number; minutes: number } | null = null;
   let endClock: { hours: number; minutes: number } | null = null;
   let durationMinutes: number | null = null;
+  let isCompleted = false;
+  let completedClock: { hours: number; minutes: number } | null = null;
+  let hasExplicitCompletionTime = false;
+  let retainedLeadingCompletion = false;
 
   if (!options?.disableDateTime) {
 
@@ -420,6 +437,46 @@ export function parseNlpInput(
     }
   }
 
+  // 2.5. Opt-in timed completion phrase:
+  // "done at 3pm", "completed at 14:00", "finished at noon", "done yesterday at 3pm"
+  // Runs after date extraction (so dates before/inside/after combine with targetDate)
+  // and before normal time/range extraction (so remaining "at 2pm" or "from 2pm to 4pm" sets scheduledAt/endAt).
+  if (options?.enableCompletion) {
+    const timedDoneRe =
+      /\b(?:done|completed|finished)\s+at\s+(?:(noon|midnight)|(\d{1,2})(?::(\d{2}))?\s*(am|pm)?(\d{2})?)\b/i;
+    const timedDoneMatch = working.match(timedDoneRe);
+    if (timedDoneMatch) {
+      const namedWord = timedDoneMatch[1]?.toLowerCase();
+      let parsedCompleted: { hours: number; minutes: number } | null = null;
+      if (namedWord) {
+        parsedCompleted =
+          namedWord === 'noon' ? { hours: 12, minutes: 0 } : { hours: 0, minutes: 0 };
+      } else if (timedDoneMatch[3] || timedDoneMatch[4]) {
+        const mins = timedDoneMatch[3] || (timedDoneMatch[4] ? timedDoneMatch[5] : undefined);
+        parsedCompleted = parseClockToken(timedDoneMatch[2], mins, timedDoneMatch[4]);
+      }
+      if (parsedCompleted) {
+        isCompleted = true;
+        completedClock = parsedCompleted;
+        hasExplicitCompletionTime = true;
+        matchedPhrases.push(timedDoneMatch[0]);
+        working = working.replace(timedDoneMatch[0], ' ');
+      }
+    }
+
+    // 2.5b. Case-sensitive leading "Done ...", "Completed ...", "Finished ..." (with space or colon).
+    // Marks the item completed while retaining the leading keyword in the title.
+    const retainedLeadingRe = /^(?:Done|Completed|Finished)(?::\s*|\s+)(?=\S)/;
+    if (retainedLeadingRe.test(working.trimStart())) {
+      retainedLeadingCompletion = true;
+      isCompleted = true;
+      const m = working.trimStart().match(retainedLeadingRe);
+      if (m) {
+        matchedPhrases.push(m[0].trim());
+      }
+    }
+  }
+
   // 3. Time range including 1pm30 form:
   // "from 1pm to 3pm", "from 1pm30 to 2pm", "from 8:30am to 10:45am", "2pm-3:30pm", "14:00 - 15:30"
   if (!startClock) {
@@ -527,11 +584,76 @@ export function parseNlpInput(
       }
     }
   }
+  // 6.4. For retained leading "Done/Completed/Finished ..." without an explicit "done at"
+  // phrase, treat a single non-range clock time (e.g. "Done reading Dune at 3pm") as completedAt.
+  if (
+    retainedLeadingCompletion &&
+    !hasExplicitCompletionTime &&
+    startClock &&
+    !endClock
+  ) {
+    completedClock = startClock;
+    hasExplicitCompletionTime = true;
+    startClock = null;
+  }
+
+  // 6.5. Opt-in untimed completion keywords:
+  // Trigger only when leading with a colon ("done: Buy milk", "completed: Send report")
+  // or sitting at the end ("Buy milk done", "Read Dune 2h done", "Buy milk — done", "Buy milk (done)").
+  if (options?.enableCompletion && !completedClock) {
+    const trimmedForDone = working.trim();
+    const leadingDoneRe = /^(?:done|completed)\s*:\s*/i;
+    const trailingDoneRe = /(?:^|\s|,\s*)(?:[—–-]\s*)?\(?(?:done|completed)\)?[.,]?\s*$/i;
+    const leadingMatch = !retainedLeadingCompletion
+      ? trimmedForDone.match(leadingDoneRe)
+      : null;
+    if (leadingMatch) {
+      isCompleted = true;
+      matchedPhrases.push(leadingMatch[0].trim());
+      working = trimmedForDone.replace(leadingDoneRe, ' ');
+    } else if (!isCompleted || !retainedLeadingCompletion || trailingDoneRe.test(working)) {
+      const trailingMatch = working.match(trailingDoneRe);
+      if (trailingMatch) {
+        isCompleted = true;
+        matchedPhrases.push(trailingMatch[0].trim());
+        working = working.replace(trailingDoneRe, ' ');
+      }
+    }
+  }
   }
 
   let scheduledAt: string | null = null;
   let endAt: string | null = null;
+  let completedAt: string | null = null;
   const hasExplicitTime = Boolean(startClock);
+
+  let completedDate: Date | null = null;
+  if (isCompleted) {
+    if (completedClock) {
+      completedDate = new Date(
+        targetDate.getFullYear(),
+        targetDate.getMonth(),
+        targetDate.getDate(),
+        completedClock.hours,
+        completedClock.minutes,
+        0,
+        0
+      );
+    } else if (hasExplicitDay) {
+      completedDate = new Date(
+        targetDate.getFullYear(),
+        targetDate.getMonth(),
+        targetDate.getDate(),
+        now.getHours(),
+        now.getMinutes(),
+        now.getSeconds(),
+        now.getMilliseconds()
+      );
+    } else {
+      completedDate = new Date(now.getTime());
+    }
+    completedAt = completedDate.toISOString();
+  }
 
   if (startClock) {
     const startDate = new Date(
@@ -562,6 +684,16 @@ export function parseNlpInput(
     } else if (durationMinutes) {
       endAt = new Date(startDate.getTime() + durationMinutes * 60 * 1000).toISOString();
     }
+  } else if (isCompleted && completedDate) {
+    const shouldBackcalculate =
+      Boolean(durationMinutes) &&
+      (hasExplicitCompletionTime || Boolean(options?.backcalculateDurationFromUntimedDone));
+    if (shouldBackcalculate && durationMinutes) {
+      endAt = completedDate.toISOString();
+      scheduledAt = new Date(
+        completedDate.getTime() - durationMinutes * 60 * 1000
+      ).toISOString();
+    }
   } else if (hasExplicitDay) {
     const startDate = new Date(
       targetDate.getFullYear(),
@@ -578,18 +710,27 @@ export function parseNlpInput(
     }
   }
 
-  const cleanTitle = working.replace(/\s{2,}/g, ' ').trim() || input.trim();
-  const resolvedDateKey = scheduledAt ? toLocalDateKey(scheduledAt) : null;
+  const strippedTitle = working.replace(/\s{2,}/g, ' ').trim();
+  const titleIsEmpty = strippedTitle.length === 0;
+  const cleanTitle =
+    strippedTitle || (options?.enableCompletion && isCompleted ? '' : input.trim());
+  const resolvedDateKey = scheduledAt
+    ? toLocalDateKey(scheduledAt)
+    : completedAt
+      ? toLocalDateKey(completedAt)
+      : null;
   const hasTimeRange = Boolean(scheduledAt && endAt);
 
   const todayKey = toLocalDateKey(now);
   let previewLabel: string | null = null;
+  let emittedDateBadge = false;
   if (scheduledAt) {
     const schedKey = toLocalDateKey(scheduledAt);
     const dayStr = schedKey === todayKey ? 'Today' : formatShortDate(schedKey);
     const startStr = formatTime(scheduledAt, timeFormat);
     if (hasExplicitDay || schedKey !== (baseDateKey || todayKey)) {
       tokens.push({ kind: 'date', label: dayStr });
+      emittedDateBadge = true;
     }
     if (endAt) {
       const rangeStr = `${startStr} – ${formatTime(endAt, timeFormat)}`;
@@ -600,6 +741,22 @@ export function parseNlpInput(
       previewLabel = `${dayStr} · ${startStr}`;
     } else {
       previewLabel = `${dayStr} · ${startStr}`;
+    }
+  }
+  if (isCompleted && completedAt) {
+    const compKey = toLocalDateKey(completedAt);
+    const compDayStr = compKey === todayKey ? 'Today' : formatShortDate(compKey);
+    if (!emittedDateBadge && (hasExplicitDay || compKey !== (baseDateKey || todayKey))) {
+      tokens.push({ kind: 'date', label: compDayStr });
+    }
+    const doneLabel = hasExplicitCompletionTime
+      ? `Done · ${formatTime(completedAt, timeFormat)}`
+      : compKey === todayKey
+        ? 'Done · Now'
+        : 'Done';
+    tokens.push({ kind: 'done', label: doneLabel });
+    if (!previewLabel) {
+      previewLabel = doneLabel;
     }
   }
   if (durationMinutes && !endClock) {
@@ -620,6 +777,10 @@ export function parseNlpInput(
     scheduledAt,
     endAt,
     durationMinutes,
+    completed: isCompleted,
+    completedAt,
+    hasExplicitCompletionTime,
+    titleIsEmpty,
     hasExplicitDate: hasExplicitDay,
     hasExplicitTime,
     hasTimeRange,
