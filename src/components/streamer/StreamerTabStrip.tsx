@@ -437,8 +437,8 @@ export const StreamerTabStrip: React.FC<StreamerTabStripProps> = ({
         aria-label="Open playlist tabs"
         className="border-b border-[var(--border-subtle)] bg-[var(--bg-sidebar)] select-none shrink-0"
       >
-        {/* Mobile-only (< md): Unified Playlist Sheet Trigger + Horizontal Scrollable Tab Pills + New Tab */}
-        <div className="md:hidden px-2.5 py-2 flex items-center gap-1.5">
+        {/* Mobile-only (< md): Unified Playlist Sheet Trigger + Horizontal Scrollable Tab Cards + New Tab */}
+        <div className="md:hidden h-10 px-2 flex items-center gap-1">
           {onOpenPlaylistSheet && (
             <button
               type="button"
@@ -460,7 +460,7 @@ export const StreamerTabStrip: React.FC<StreamerTabStripProps> = ({
             </button>
           )}
 
-          <div className="flex-1 min-w-0 flex items-center gap-1.5 overflow-x-auto no-scrollbar">
+          <div className="flex-1 min-w-0 h-full flex items-center gap-1 overflow-x-auto no-scrollbar">
             {totalTabCount === 0 && (
               <button
                 type="button"
@@ -488,30 +488,26 @@ export const StreamerTabStrip: React.FC<StreamerTabStripProps> = ({
                   }}
                   role="tab"
                   aria-selected={isActive}
-                  className="h-8 rounded-lg border inline-flex items-center shrink-0 transition-colors"
-                  style={{
-                    backgroundColor: isActive
-                      ? "var(--accent-soft)"
-                      : "var(--bg-surface)",
-                    borderColor: isActive
-                      ? "var(--accent)"
-                      : "var(--border-subtle)",
-                  }}
+                  className={`h-8 w-[144px] rounded-lg border inline-flex items-center shrink-0 transition-colors whitespace-nowrap ${
+                    isActive
+                      ? "bg-[var(--bg-elevated)] border-[var(--border-subtle)] text-[var(--text-primary)] font-medium"
+                      : "bg-transparent border-transparent text-[var(--text-secondary)] hover:bg-[var(--bg-surface-hover)]/70"
+                  }`}
                 >
                   <button
                     type="button"
                     onClick={() => onSelectTab("scratch")}
-                    className={`h-full flex items-center gap-1.5 text-xs font-medium cursor-pointer ${
+                    className={`flex-1 min-w-0 h-full flex items-center gap-1.5 text-xs cursor-pointer ${
                       isActive ? "pl-2.5 pr-1" : "px-2.5"
                     }`}
-                    style={{
-                      color: isActive
-                        ? "var(--accent)"
-                        : "var(--text-secondary)",
-                    }}
                   >
-                    <SlidersHorizontal className="w-3 h-3 shrink-0" />
-                    <span className="whitespace-nowrap">Scratch Mix</span>
+                    <SlidersHorizontal
+                      className="w-3 h-3 shrink-0"
+                      style={{
+                        color: isActive ? "var(--accent)" : "var(--text-muted)",
+                      }}
+                    />
+                    <span className="truncate">Scratch Mix</span>
                     {playingCount > 0 && (
                       <span
                         className="w-1.5 h-1.5 rounded-full shrink-0 animate-pulse"
@@ -528,7 +524,7 @@ export const StreamerTabStrip: React.FC<StreamerTabStripProps> = ({
                         onCloseTab("scratch");
                       }}
                       aria-label="Close Scratch Mix tab"
-                      className="h-7 w-6 mr-0.5 rounded flex items-center justify-center text-[var(--text-muted)] hover:text-[var(--text-primary)] cursor-pointer"
+                      className="h-6 w-6 mr-1 rounded-md flex items-center justify-center shrink-0 text-[var(--text-muted)] hover:text-[var(--text-primary)] cursor-pointer"
                     >
                       <X className="w-3 h-3" />
                     </button>
@@ -537,39 +533,48 @@ export const StreamerTabStrip: React.FC<StreamerTabStripProps> = ({
               );
             })()}
 
-            {openPresets.map((preset) => {
+            {scratchTabOpen && openPresets.length > 0 && (
+              <span
+                aria-hidden="true"
+                className="h-3.5 w-px bg-[var(--border-subtle)] mx-0.5 shrink-0"
+              />
+            )}
+
+            {openPresets.map((preset, idx) => {
               const isActive = activeTabKey === preset.id;
+              const prevPreset = idx > 0 ? openPresets[idx - 1] : null;
+              const showDividerBefore =
+                !isActive &&
+                prevPreset !== null &&
+                activeTabKey !== prevPreset.id;
               const playingCount = playingCountByTab[preset.id] || 0;
               return (
+                <React.Fragment key={preset.id}>
+                  {showDividerBefore && (
+                    <span
+                      aria-hidden="true"
+                      className="h-3.5 w-px bg-[var(--border-subtle)] shrink-0"
+                    />
+                  )}
                 <div
-                  key={preset.id}
                   ref={(el) => {
                     if (el) mobileTabRefs.current.set(preset.id, el);
                     else mobileTabRefs.current.delete(preset.id);
                   }}
                   role="tab"
                   aria-selected={isActive}
-                  className="h-8 max-w-[168px] rounded-lg border inline-flex items-center shrink-0 transition-colors"
-                  style={{
-                    backgroundColor: isActive
-                      ? "var(--accent-soft)"
-                      : "var(--bg-surface)",
-                    borderColor: isActive
-                      ? "var(--accent)"
-                      : "var(--border-subtle)",
-                  }}
+                  className={`h-8 w-[144px] rounded-lg border inline-flex items-center shrink-0 transition-colors whitespace-nowrap ${
+                    isActive
+                      ? "bg-[var(--bg-elevated)] border-[var(--border-subtle)] text-[var(--text-primary)] font-medium"
+                      : "bg-transparent border-transparent text-[var(--text-secondary)] hover:bg-[var(--bg-surface-hover)]/70"
+                  }`}
                 >
                   <button
                     type="button"
                     onClick={() => onSelectTab(preset.id)}
-                    className={`min-w-0 h-full flex items-center gap-1.5 text-xs font-medium cursor-pointer ${
+                    className={`flex-1 min-w-0 h-full flex items-center gap-1.5 text-xs cursor-pointer ${
                       isActive ? "pl-2.5 pr-1" : "px-2.5"
                     }`}
-                    style={{
-                      color: isActive
-                        ? "var(--accent)"
-                        : "var(--text-secondary)",
-                    }}
                   >
                     {preset.icon ? (
                       <DynamicIcon
@@ -591,7 +596,12 @@ export const StreamerTabStrip: React.FC<StreamerTabStripProps> = ({
                         }}
                       />
                     ) : (
-                      <ListMusic className="w-3 h-3 shrink-0" />
+                      <ListMusic
+                        className="w-3 h-3 shrink-0"
+                        style={{
+                          color: isActive ? "var(--accent)" : "var(--text-muted)",
+                        }}
+                      />
                     )}
                     {preset.icon && preset.pinned && (
                       <Pin
@@ -622,12 +632,13 @@ export const StreamerTabStrip: React.FC<StreamerTabStripProps> = ({
                         onCloseTab(preset.id);
                       }}
                       aria-label={`Close ${preset.name}`}
-                      className="h-7 w-6 mr-0.5 rounded flex items-center justify-center shrink-0 text-[var(--text-muted)] hover:text-[var(--text-primary)] cursor-pointer"
+                      className="h-6 w-6 mr-1 rounded-md flex items-center justify-center shrink-0 text-[var(--text-muted)] hover:text-[var(--text-primary)] cursor-pointer"
                     >
                       <X className="w-3 h-3" />
                     </button>
                   )}
                 </div>
+                </React.Fragment>
               );
             })}
           </div>
@@ -648,7 +659,7 @@ export const StreamerTabStrip: React.FC<StreamerTabStripProps> = ({
         </div>
 
         {/* Tablet & Desktop (>= md): Horizontal Draggable Tab Strip */}
-        <div className="hidden md:flex h-10 lg:h-9 px-2 items-end gap-1">
+        <div className="hidden md:flex h-10 lg:h-9 px-2 items-center gap-1">
           {/* Left Scroll Overflow Arrow */}
           {canScrollLeft && (
             <button
@@ -656,7 +667,7 @@ export const StreamerTabStrip: React.FC<StreamerTabStripProps> = ({
               onClick={() => scrollTabsBy(-180)}
               title="Scroll tabs left"
               aria-label="Scroll tabs left"
-              className="h-8 w-6 lg:h-7 lg:w-6 mb-0.5 rounded-md inline-flex items-center justify-center shrink-0 transition-colors text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-surface-hover)] cursor-pointer"
+              className="h-8 w-6 lg:h-7 lg:w-6 rounded-lg inline-flex items-center justify-center shrink-0 transition-colors text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-surface-hover)] cursor-pointer"
             >
               <ChevronLeft className="w-3.5 h-3.5" />
             </button>
@@ -666,7 +677,7 @@ export const StreamerTabStrip: React.FC<StreamerTabStripProps> = ({
           <div
             ref={scrollerRef}
             onScroll={updateScrollState}
-            className="flex-1 min-w-0 h-full flex items-end gap-1 overflow-x-auto no-scrollbar"
+            className="flex-1 min-w-0 h-full flex items-center gap-1 overflow-x-auto no-scrollbar"
           >
             {/* Optional Scratch Mix Tab */}
             {scratchTabOpen && (() => {
@@ -742,11 +753,11 @@ export const StreamerTabStrip: React.FC<StreamerTabStripProps> = ({
                     onCloseTab("scratch");
                   }
                 }}
-                className={`relative group h-9 lg:h-8 max-w-[190px] min-w-[116px] pl-2.5 pr-1.5 rounded-t-md inline-flex items-center gap-1.5 text-xs transition-colors shrink-0 border-t border-x ${
+                className={`relative group h-8 lg:h-7 w-[156px] sm:w-[168px] pl-2.5 pr-1.5 rounded-lg inline-flex items-center gap-1.5 text-xs transition-colors whitespace-nowrap shrink-0 border ${
                   isScratchSlotDropTarget
-                    ? "bg-[var(--accent-soft)] text-[var(--text-primary)] font-medium border-[var(--accent)] ring-1 ring-[var(--accent)] z-10"
+                    ? "bg-[var(--accent-soft)] text-[var(--text-primary)] font-medium border-[var(--accent)] z-10"
                     : activeTabKey === "scratch"
-                      ? "bg-[var(--bg-canvas)] text-[var(--text-primary)] font-medium border-[var(--border-subtle)] -mb-px"
+                      ? "bg-[var(--bg-elevated)] text-[var(--text-primary)] font-medium border-[var(--border-subtle)]"
                       : "bg-transparent text-[var(--text-secondary)] border-transparent hover:text-[var(--text-primary)] hover:bg-[var(--bg-surface-hover)]/70"
                 }`}
               >
@@ -798,8 +809,13 @@ export const StreamerTabStrip: React.FC<StreamerTabStripProps> = ({
             )}
 
             {/* Open Playlist Tabs (horizontally draggable) */}
-            {openPresets.map((preset) => {
+            {openPresets.map((preset, idx) => {
               const isActive = activeTabKey === preset.id;
+              const prevPreset = idx > 0 ? openPresets[idx - 1] : null;
+              const showDividerBefore =
+                !isActive &&
+                prevPreset !== null &&
+                activeTabKey !== prevPreset.id;
               const isPreview = previewPresetId === preset.id;
               const isBeingDragged = draggingTabId === preset.id;
               const isTarget = dropTarget?.tabId === preset.id;
@@ -814,8 +830,14 @@ export const StreamerTabStrip: React.FC<StreamerTabStripProps> = ({
                   : preset.streamIds.length;
 
               return (
+                <React.Fragment key={preset.id}>
+                  {showDividerBefore && (
+                    <span
+                      aria-hidden="true"
+                      className="h-3.5 w-px bg-[var(--border-subtle)] shrink-0"
+                    />
+                  )}
                 <div
-                  key={preset.id}
                   ref={(el) => {
                     if (el) tabRefs.current.set(preset.id, el);
                     else tabRefs.current.delete(preset.id);
@@ -933,13 +955,13 @@ export const StreamerTabStrip: React.FC<StreamerTabStripProps> = ({
                       onCloseTab(preset.id);
                     }
                   }}
-                  className={`relative group h-9 lg:h-8 max-w-[220px] min-w-[116px] pl-2.5 pr-1.5 rounded-t-md inline-flex items-center gap-1.5 text-xs transition-colors shrink-0 border-t border-x ${
+                  className={`relative group h-8 lg:h-7 w-[156px] sm:w-[168px] pl-2.5 pr-1.5 rounded-lg inline-flex items-center gap-1.5 text-xs transition-colors whitespace-nowrap shrink-0 border ${
                     isBeingDragged ? "opacity-45" : ""
                   } ${
                     isSlotDropTarget
-                      ? "bg-[var(--accent-soft)] text-[var(--text-primary)] font-medium border-[var(--accent)] ring-1 ring-[var(--accent)] z-10"
+                      ? "bg-[var(--accent-soft)] text-[var(--text-primary)] font-medium border-[var(--accent)] z-10"
                       : isActive
-                        ? "bg-[var(--bg-canvas)] text-[var(--text-primary)] font-medium border-[var(--border-subtle)] -mb-px"
+                        ? "bg-[var(--bg-elevated)] text-[var(--text-primary)] font-medium border-[var(--border-subtle)]"
                         : "bg-transparent text-[var(--text-secondary)] border-transparent hover:text-[var(--text-primary)] hover:bg-[var(--bg-surface-hover)]/70"
                   }`}
                 >
@@ -1071,6 +1093,7 @@ export const StreamerTabStrip: React.FC<StreamerTabStripProps> = ({
                     </button>
                   )}
                 </div>
+                </React.Fragment>
               );
             })}
 
@@ -1080,21 +1103,21 @@ export const StreamerTabStrip: React.FC<StreamerTabStripProps> = ({
               onClick={onCreateNewTab}
               title="New playlist tab"
               aria-label="New playlist tab"
-              className="h-8 w-8 lg:h-7 lg:w-7 mb-0.5 ml-0.5 rounded-md inline-flex items-center justify-center shrink-0 transition-colors text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-surface-hover)] cursor-pointer"
+              className="h-8 w-8 lg:h-7 lg:w-7 ml-0.5 rounded-lg inline-flex items-center justify-center shrink-0 transition-colors text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-surface-hover)] cursor-pointer"
             >
               <Plus className="w-3.5 h-3.5" />
             </button>
           </div>
 
           {/* Right Scroll Overflow Arrow + Open Tabs Dropdown Menu */}
-          <div className="flex items-center gap-0.5 mb-0.5 shrink-0">
+          <div className="flex items-center gap-0.5 shrink-0">
             {canScrollRight && (
               <button
                 type="button"
                 onClick={() => scrollTabsBy(180)}
                 title="Scroll tabs right"
                 aria-label="Scroll tabs right"
-                className="h-8 w-6 lg:h-7 lg:w-6 rounded-md inline-flex items-center justify-center shrink-0 transition-colors text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-surface-hover)] cursor-pointer"
+                className="h-8 w-6 lg:h-7 lg:w-6 rounded-lg inline-flex items-center justify-center shrink-0 transition-colors text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-surface-hover)] cursor-pointer"
               >
                 <ChevronRight className="w-3.5 h-3.5" />
               </button>

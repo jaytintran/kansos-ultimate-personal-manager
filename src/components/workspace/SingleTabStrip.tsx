@@ -340,7 +340,7 @@ export const SingleTabStrip: React.FC<SingleTabStripProps> = ({
       <div
         role="tablist"
         aria-label={ariaLabel}
-        className="hidden lg:flex h-9 px-2 border-b border-[var(--border-subtle)] bg-[var(--bg-sidebar)] items-end gap-1 select-none shrink-0"
+        className="hidden lg:flex h-9 px-2 border-b border-[var(--border-subtle)] bg-[var(--bg-sidebar)] items-center gap-1 select-none shrink-0"
       >
         {/* Far-left Sidebar Drawer Toggle */}
         <button
@@ -348,7 +348,7 @@ export const SingleTabStrip: React.FC<SingleTabStripProps> = ({
           onClick={onToggleDesktopSidebar}
           title={desktopSidebarCollapsed ? "Show sidebar" : "Hide sidebar"}
           aria-label={desktopSidebarCollapsed ? "Show sidebar" : "Hide sidebar"}
-          className={`h-7 w-7 mb-1 rounded-md inline-flex items-center justify-center shrink-0 transition-colors cursor-pointer ${
+          className={`h-7 w-7 rounded-lg inline-flex items-center justify-center shrink-0 transition-colors cursor-pointer ${
             !desktopSidebarCollapsed
               ? "text-[var(--text-primary)] bg-[var(--bg-surface-hover)]/80"
               : "text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-surface-hover)]"
@@ -359,14 +359,14 @@ export const SingleTabStrip: React.FC<SingleTabStripProps> = ({
 
         {/* Per-Tab History Back / Forward */}
         {(onGoBack || onGoForward) && (
-          <div className="flex items-center gap-0.5 mb-1 shrink-0">
+          <div className="flex items-center gap-0.5 shrink-0">
             <button
               type="button"
               onClick={onGoBack}
               disabled={!canGoBack}
               title="Back in tab"
               aria-label="Back in tab"
-              className="h-7 w-7 rounded-md inline-flex items-center justify-center shrink-0 transition-colors text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-surface-hover)] disabled:opacity-30 disabled:pointer-events-none cursor-pointer"
+              className="h-7 w-7 rounded-lg inline-flex items-center justify-center shrink-0 transition-colors text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-surface-hover)] disabled:opacity-30 disabled:pointer-events-none cursor-pointer"
             >
               <ArrowLeft className="w-3.5 h-3.5" />
             </button>
@@ -376,14 +376,14 @@ export const SingleTabStrip: React.FC<SingleTabStripProps> = ({
               disabled={!canGoForward}
               title="Forward in tab"
               aria-label="Forward in tab"
-              className="h-7 w-7 rounded-md inline-flex items-center justify-center shrink-0 transition-colors text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-surface-hover)] disabled:opacity-30 disabled:pointer-events-none cursor-pointer"
+              className="h-7 w-7 rounded-lg inline-flex items-center justify-center shrink-0 transition-colors text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-surface-hover)] disabled:opacity-30 disabled:pointer-events-none cursor-pointer"
             >
               <ArrowRight className="w-3.5 h-3.5" />
             </button>
           </div>
         )}
 
-        <div className="h-4 w-px bg-[var(--border-subtle)] mb-2.5 mx-0.5 shrink-0" />
+        <div className="h-4 w-px bg-[var(--border-subtle)] mx-0.5 shrink-0" />
 
         {canScrollLeft && totalTabCount > 0 && (
           <button
@@ -391,7 +391,7 @@ export const SingleTabStrip: React.FC<SingleTabStripProps> = ({
             onClick={() => scrollTabsBy(-180)}
             title="Scroll tabs left"
             aria-label="Scroll tabs left"
-            className="h-7 w-6 mb-1 rounded-md inline-flex items-center justify-center shrink-0 transition-colors text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-surface-hover)] cursor-pointer"
+            className="h-7 w-6 rounded-lg inline-flex items-center justify-center shrink-0 transition-colors text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-surface-hover)] cursor-pointer"
           >
             <ChevronLeft className="w-3.5 h-3.5" />
           </button>
@@ -401,18 +401,29 @@ export const SingleTabStrip: React.FC<SingleTabStripProps> = ({
         <div
           ref={scrollerRef}
           onScroll={updateScrollState}
-          className="flex-1 min-w-0 h-full px-0.5 flex items-end gap-1 overflow-x-auto no-scrollbar"
+          className="flex-1 min-w-0 h-full px-0.5 flex items-center gap-1 overflow-x-auto no-scrollbar"
         >
-          {tabs.map((tab) => {
+          {tabs.map((tab, tabIdx) => {
             const isActive = activeTabId === tab.tabId;
             const isSplit = Boolean(tab.isSplitPartner);
+            const prevTab = tabIdx > 0 ? tabs[tabIdx - 1] : null;
+            const prevIsElevated = prevTab
+              ? activeTabId === prevTab.tabId || Boolean(prevTab.isSplitPartner)
+              : true;
+            const showDividerBefore = !isActive && !isSplit && !prevIsElevated;
             const isBeingDragged = draggingTabId === tab.tabId;
             const isReorderTarget = dropTarget?.tabId === tab.tabId;
             const isEntityDropHover = entityDropTabId === tab.tabId;
 
             return (
+              <React.Fragment key={tab.tabId}>
+                {showDividerBefore && (
+                  <span
+                    aria-hidden="true"
+                    className="h-3.5 w-px bg-[var(--border-subtle)] shrink-0"
+                  />
+                )}
               <div
-                key={tab.tabId}
                 ref={(el) => {
                   if (el) tabRefs.current.set(tab.tabId, el);
                   else tabRefs.current.delete(tab.tabId);
@@ -501,15 +512,15 @@ export const SingleTabStrip: React.FC<SingleTabStripProps> = ({
                     onCloseTab(tab.tabId);
                   }
                 }}
-                className={`relative group h-8 max-w-[216px] min-w-[112px] pl-2.5 pr-1.5 rounded-t-md inline-flex items-center gap-1.5 text-xs transition-colors whitespace-nowrap shrink-0 border-t border-x ${
+                className={`relative group h-7 w-[164px] pl-2.5 pr-1.5 rounded-lg inline-flex items-center gap-1.5 text-xs transition-colors whitespace-nowrap shrink-0 border ${
                   isBeingDragged ? "opacity-45" : ""
                 } ${
                   isEntityDropHover
-                    ? "bg-[var(--accent-soft)] text-[var(--accent)] border-[var(--accent)] ring-1 ring-inset ring-[var(--accent)] font-medium"
+                    ? "bg-[var(--accent-soft)] text-[var(--accent)] border-[var(--accent)] font-medium"
                     : isActive
-                      ? "bg-[var(--bg-canvas)] text-[var(--text-primary)] font-medium border-[var(--border-subtle)] -mb-px"
+                      ? "bg-[var(--bg-elevated)] text-[var(--text-primary)] font-medium border-[var(--border-subtle)]"
                       : isSplit
-                        ? "bg-[var(--bg-surface-subtle)] text-[var(--text-primary)] font-medium border-[var(--border-subtle)] -mb-px"
+                        ? "bg-[var(--bg-surface)] text-[var(--text-primary)] font-medium border-[var(--border-subtle)]"
                         : "bg-transparent text-[var(--text-secondary)] border-transparent hover:text-[var(--text-primary)] hover:bg-[var(--bg-surface-hover)]/70"
                 }`}
               >
@@ -564,6 +575,7 @@ export const SingleTabStrip: React.FC<SingleTabStripProps> = ({
                   <X className="w-3 h-3" />
                 </button>
               </div>
+              </React.Fragment>
             );
           })}
 
@@ -573,7 +585,7 @@ export const SingleTabStrip: React.FC<SingleTabStripProps> = ({
             onClick={onOpenNewTabHub}
             title="New tab (Cmd/Ctrl+T)"
             aria-label="New tab"
-            className="h-7 px-2 mb-1 ml-0.5 rounded-md inline-flex items-center gap-1 shrink-0 transition-colors text-xs text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-surface-hover)] cursor-pointer whitespace-nowrap"
+            className="h-7 px-2 ml-0.5 rounded-lg inline-flex items-center gap-1 shrink-0 transition-colors text-xs text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-surface-hover)] cursor-pointer whitespace-nowrap"
           >
             <Plus className="w-3.5 h-3.5" />
             {totalTabCount === 0 && (
@@ -584,14 +596,14 @@ export const SingleTabStrip: React.FC<SingleTabStripProps> = ({
 
         {/* Right Overflow & Desktop All Tabs Popover */}
         {totalTabCount > 0 && (
-          <div className="flex items-center gap-0.5 mb-1 shrink-0">
+          <div className="flex items-center gap-0.5 shrink-0">
             {canScrollRight && (
               <button
                 type="button"
                 onClick={() => scrollTabsBy(180)}
                 title="Scroll tabs right"
                 aria-label="Scroll tabs right"
-                className="h-7 w-6 rounded-md inline-flex items-center justify-center shrink-0 transition-colors text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-surface-hover)] cursor-pointer"
+                className="h-7 w-6 rounded-lg inline-flex items-center justify-center shrink-0 transition-colors text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-surface-hover)] cursor-pointer"
               >
                 <ChevronRight className="w-3.5 h-3.5" />
               </button>
