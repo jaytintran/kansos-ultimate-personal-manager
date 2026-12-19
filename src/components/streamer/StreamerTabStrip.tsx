@@ -62,6 +62,7 @@ interface StreamerTabStripProps {
   onRenamePreset: (presetId: string, name: string) => void;
   onDuplicateAsNewTab: (tabKey: string) => void;
   onOpenPlaylistSheet?: () => void;
+  onOpenMobileTabSwitcher?: () => void;
 }
 
 export const StreamerTabStrip: React.FC<StreamerTabStripProps> = ({
@@ -89,6 +90,7 @@ export const StreamerTabStrip: React.FC<StreamerTabStripProps> = ({
   onRenamePreset,
   onDuplicateAsNewTab,
   onOpenPlaylistSheet,
+  onOpenMobileTabSwitcher,
 }) => {
   const presetMap = useMemo(() => {
     const map = new Map<string, StreamPreset>();
@@ -437,14 +439,14 @@ export const StreamerTabStrip: React.FC<StreamerTabStripProps> = ({
         aria-label="Open playlist tabs"
         className="border-b border-[var(--border-subtle)] bg-[var(--bg-sidebar)] select-none shrink-0"
       >
-        {/* Mobile-only (< md): Unified Playlist Sheet Trigger + Horizontal Scrollable Tab Cards + New Tab */}
-        <div className="md:hidden h-10 px-2 flex items-center gap-1">
+        {/* Mobile-only (< md): Compact Bar replacing horizontal tab strip with Chrome/Brave-style Tab Switcher button */}
+        <div className="md:hidden h-10 px-2 flex items-center gap-1.5">
           {onOpenPlaylistSheet && (
             <button
               type="button"
               onClick={onOpenPlaylistSheet}
-              aria-label={`Browse all playlists (${presets.length}) and open tabs (${totalTabCount})`}
-              title="All playlists & folders"
+              aria-label={`Browse library (${presets.length})`}
+              title="Open library"
               className="h-8 px-2.5 rounded-lg border inline-flex items-center gap-1.5 text-xs font-semibold shrink-0 transition-colors hover:bg-[var(--bg-surface-hover)] cursor-pointer"
               style={{
                 backgroundColor: "var(--bg-surface)",
@@ -456,192 +458,113 @@ export const StreamerTabStrip: React.FC<StreamerTabStripProps> = ({
                 className="w-3.5 h-3.5 shrink-0"
                 style={{ color: "var(--accent)" }}
               />
-              <span>Playlists</span>
+              <span>Library</span>
             </button>
           )}
 
-          <div className="flex-1 min-w-0 h-full flex items-center gap-1 overflow-x-auto no-scrollbar">
-            {totalTabCount === 0 && (
+          {/* Current Active Tab Label (tappable to open Tab Switcher) */}
+          {(() => {
+            const activePreset =
+              activeTabKey && activeTabKey !== "scratch"
+                ? presetMap.get(activeTabKey) ?? null
+                : null;
+            const isScratch = activeTabKey === "scratch";
+            const activePlaying = activeTabKey
+              ? playingCountByTab[activeTabKey] || 0
+              : 0;
+            const label = isScratch
+              ? "Scratch Mix"
+              : activePreset
+                ? activePreset.name
+                : "No tab open";
+            return (
               <button
                 type="button"
-                onClick={onOpenPlaylistSheet || onCreateNewTab}
-                className="h-8 px-2.5 rounded-lg border border-dashed text-[11px] font-medium inline-flex items-center gap-1.5 shrink-0 cursor-pointer"
+                onClick={onOpenMobileTabSwitcher || onOpenPlaylistSheet || onCreateNewTab}
+                className="flex-1 min-w-0 h-8 px-2.5 rounded-lg border inline-flex items-center gap-1.5 text-xs font-medium text-left transition-colors hover:bg-[var(--bg-surface-hover)] cursor-pointer"
+                style={{
+                  backgroundColor: "var(--bg-elevated)",
+                  borderColor: "var(--border-subtle)",
+                  color: activeTabKey
+                    ? "var(--text-primary)"
+                    : "var(--text-muted)",
+                }}
+                aria-label={`Active tab: ${label}. Tap to view all tabs.`}
+              >
+                {isScratch ? (
+                  <SlidersHorizontal
+                    className="w-3.5 h-3.5 shrink-0"
+                    style={{ color: "var(--accent)" }}
+                  />
+                ) : activePreset?.icon ? (
+                  <DynamicIcon
+                    name={activePreset.icon}
+                    className="w-3.5 h-3.5 shrink-0"
+                    style={{ color: "var(--accent)" }}
+                  />
+                ) : (
+                  <ListMusic
+                    className="w-3.5 h-3.5 shrink-0"
+                    style={{
+                      color: activeTabKey
+                        ? "var(--accent)"
+                        : "var(--text-muted)",
+                    }}
+                  />
+                )}
+                <span className="truncate flex-1">{label}</span>
+                {activePlaying > 0 && (
+                  <span
+                    className="w-1.5 h-1.5 rounded-full shrink-0 animate-pulse"
+                    style={{ backgroundColor: "var(--accent)" }}
+                    aria-label="Playing"
+                  />
+                )}
+              </button>
+            );
+          })()}
+
+          {/* Brave / Chrome Mobile-style Square Tab Counter Button */}
+          {onOpenMobileTabSwitcher && (() => {
+            const anyPlaying = Object.values(playingCountByTab).some(
+              (count) => count > 0,
+            );
+            return (
+              <button
+                type="button"
+                onClick={onOpenMobileTabSwitcher}
+                title={`Switch tabs (${totalTabCount} open)`}
+                aria-label={`Open tab switcher (${totalTabCount} open)`}
+                className="relative h-8 w-8 rounded-lg border inline-flex items-center justify-center shrink-0 transition-colors hover:bg-[var(--bg-surface-hover)] cursor-pointer"
                 style={{
                   backgroundColor: "var(--bg-surface)",
                   borderColor: "var(--border-subtle)",
-                  color: "var(--text-muted)",
+                  color: "var(--text-primary)",
                 }}
               >
-                <ListMusic className="w-3.5 h-3.5 shrink-0" />
-                <span>Pick a playlist...</span>
+                <span
+                  className="min-w-[18px] h-[18px] px-1 rounded-[5px] border-[1.75px] inline-flex items-center justify-center text-[10px] font-bold tabular-nums leading-none"
+                  style={{
+                    borderColor: anyPlaying
+                      ? "var(--accent)"
+                      : "var(--text-secondary)",
+                    color: anyPlaying
+                      ? "var(--accent)"
+                      : "var(--text-primary)",
+                  }}
+                >
+                  {totalTabCount}
+                </span>
+                {anyPlaying && (
+                  <span
+                    className="w-1.5 h-1.5 rounded-full absolute top-1 right-1 animate-pulse"
+                    style={{ backgroundColor: "var(--accent)" }}
+                    aria-hidden="true"
+                  />
+                )}
               </button>
-            )}
-
-            {scratchTabOpen && (() => {
-              const isActive = activeTabKey === "scratch";
-              const playingCount = playingCountByTab["scratch"] || 0;
-              return (
-                <div
-                  ref={(el) => {
-                    if (el) mobileTabRefs.current.set("scratch", el);
-                    else mobileTabRefs.current.delete("scratch");
-                  }}
-                  role="tab"
-                  aria-selected={isActive}
-                  className={`h-8 w-[144px] rounded-lg border inline-flex items-center shrink-0 transition-colors whitespace-nowrap ${
-                    isActive
-                      ? "bg-[var(--bg-elevated)] border-[var(--border-subtle)] text-[var(--text-primary)] font-medium"
-                      : "bg-transparent border-transparent text-[var(--text-secondary)] hover:bg-[var(--bg-surface-hover)]/70"
-                  }`}
-                >
-                  <button
-                    type="button"
-                    onClick={() => onSelectTab("scratch")}
-                    className={`flex-1 min-w-0 h-full flex items-center gap-1.5 text-xs cursor-pointer ${
-                      isActive ? "pl-2.5 pr-1" : "px-2.5"
-                    }`}
-                  >
-                    <SlidersHorizontal
-                      className="w-3 h-3 shrink-0"
-                      style={{
-                        color: isActive ? "var(--accent)" : "var(--text-muted)",
-                      }}
-                    />
-                    <span className="truncate">Scratch Mix</span>
-                    {playingCount > 0 && (
-                      <span
-                        className="w-1.5 h-1.5 rounded-full shrink-0 animate-pulse"
-                        style={{ backgroundColor: "var(--accent)" }}
-                        title={`${playingCount} playing`}
-                      />
-                    )}
-                  </button>
-                  {isActive && (
-                    <button
-                      type="button"
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        onCloseTab("scratch");
-                      }}
-                      aria-label="Close Scratch Mix tab"
-                      className="h-6 w-6 mr-1 rounded-md flex items-center justify-center shrink-0 text-[var(--text-muted)] hover:text-[var(--text-primary)] cursor-pointer"
-                    >
-                      <X className="w-3 h-3" />
-                    </button>
-                  )}
-                </div>
-              );
-            })()}
-
-            {scratchTabOpen && openPresets.length > 0 && (
-              <span
-                aria-hidden="true"
-                className="h-3.5 w-px bg-[var(--border-subtle)] mx-0.5 shrink-0"
-              />
-            )}
-
-            {openPresets.map((preset, idx) => {
-              const isActive = activeTabKey === preset.id;
-              const prevPreset = idx > 0 ? openPresets[idx - 1] : null;
-              const showDividerBefore =
-                !isActive &&
-                prevPreset !== null &&
-                activeTabKey !== prevPreset.id;
-              const playingCount = playingCountByTab[preset.id] || 0;
-              return (
-                <React.Fragment key={preset.id}>
-                  {showDividerBefore && (
-                    <span
-                      aria-hidden="true"
-                      className="h-3.5 w-px bg-[var(--border-subtle)] shrink-0"
-                    />
-                  )}
-                <div
-                  ref={(el) => {
-                    if (el) mobileTabRefs.current.set(preset.id, el);
-                    else mobileTabRefs.current.delete(preset.id);
-                  }}
-                  role="tab"
-                  aria-selected={isActive}
-                  className={`h-8 w-[144px] rounded-lg border inline-flex items-center shrink-0 transition-colors whitespace-nowrap ${
-                    isActive
-                      ? "bg-[var(--bg-elevated)] border-[var(--border-subtle)] text-[var(--text-primary)] font-medium"
-                      : "bg-transparent border-transparent text-[var(--text-secondary)] hover:bg-[var(--bg-surface-hover)]/70"
-                  }`}
-                >
-                  <button
-                    type="button"
-                    onClick={() => onSelectTab(preset.id)}
-                    className={`flex-1 min-w-0 h-full flex items-center gap-1.5 text-xs cursor-pointer ${
-                      isActive ? "pl-2.5 pr-1" : "px-2.5"
-                    }`}
-                  >
-                    {preset.icon ? (
-                      <DynamicIcon
-                        name={preset.icon}
-                        className="w-3 h-3 shrink-0"
-                        style={{
-                          color: isActive || preset.pinned
-                            ? "var(--accent)"
-                            : "var(--text-muted)",
-                        }}
-                      />
-                    ) : preset.pinned ? (
-                      <Pin
-                        className="w-3 h-3 shrink-0"
-                        style={{
-                          color: isActive
-                            ? "var(--accent)"
-                            : "var(--text-muted)",
-                        }}
-                      />
-                    ) : (
-                      <ListMusic
-                        className="w-3 h-3 shrink-0"
-                        style={{
-                          color: isActive ? "var(--accent)" : "var(--text-muted)",
-                        }}
-                      />
-                    )}
-                    {preset.icon && preset.pinned && (
-                      <Pin
-                        className="w-2.5 h-2.5 shrink-0"
-                        style={{ color: "var(--accent)" }}
-                      />
-                    )}
-                    <span
-                      className={`truncate ${
-                        previewPresetId === preset.id ? "italic font-normal" : ""
-                      }`}
-                    >
-                      {preset.name}
-                    </span>
-                    {playingCount > 0 && (
-                      <span
-                        className="w-1.5 h-1.5 rounded-full shrink-0 animate-pulse"
-                        style={{ backgroundColor: "var(--accent)" }}
-                        title={`${playingCount} playing`}
-                      />
-                    )}
-                  </button>
-                  {isActive && (
-                    <button
-                      type="button"
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        onCloseTab(preset.id);
-                      }}
-                      aria-label={`Close ${preset.name}`}
-                      className="h-6 w-6 mr-1 rounded-md flex items-center justify-center shrink-0 text-[var(--text-muted)] hover:text-[var(--text-primary)] cursor-pointer"
-                    >
-                      <X className="w-3 h-3" />
-                    </button>
-                  )}
-                </div>
-                </React.Fragment>
-              );
-            })}
-          </div>
+            );
+          })()}
 
           <button
             type="button"

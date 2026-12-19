@@ -54,7 +54,6 @@ import {
   Highlighter,
   Image as ImageIcon,
   Italic,
-  LayoutGrid,
   Lightbulb,
   Link2,
   List,
@@ -112,8 +111,8 @@ import {
   getActiveResizeColumnIndex,
   sortTableByActiveColumn,
   type TableCellMode,
-  type TableViewMode,
 } from './notes/KansoTableExtension';
+import { TableSizePickerModal } from './notes/TableSizePickerModal';
 
 function getMountedEditorDom(
   editor: Editor | null | undefined,
@@ -458,8 +457,9 @@ const SLASH_ITEMS: SlashItem[] = [
     description: 'Resizable table with header row',
     keywords: 'table grid columns rows spreadsheet markdown',
     icon: Table2,
-    action: (ed) =>
-      ed.chain().focus().insertTable({ rows: 3, cols: 3, withHeaderRow: true }).run(),
+    action: (ed) => {
+      ed.view.dom.dispatchEvent(new CustomEvent(OPEN_TABLE_PICKER_EVENT));
+    },
   },
   {
     id: 'col2',
@@ -561,9 +561,46 @@ const TabIndentExtension = Extension.create({
   },
 });
 
+const BlockBackspaceExitExtension = Extension.create({
+  name: 'kansoBlockBackspaceExit',
+  addKeyboardShortcuts() {
+    return {
+      Backspace: () => {
+        const { selection } = this.editor.state;
+        if (!selection.empty) return false;
+        const { $from } = selection;
+        if ($from.parentOffset !== 0) return false;
+
+        // 1. Heading (#, ##, ###) at start -> downgrade to normal paragraph
+        if ($from.parent.type.name === 'heading') {
+          return this.editor.chain().focus().setNode('paragraph').run();
+        }
+
+        // 2. Empty list item / task item at start -> lift back to normal paragraph
+        if ($from.parent.content.size === 0) {
+          if (this.editor.isActive('taskItem')) {
+            return this.editor.chain().focus().liftListItem('taskItem').run();
+          }
+          if (this.editor.isActive('listItem')) {
+            return this.editor.chain().focus().liftListItem('listItem').run();
+          }
+        }
+
+        // 3. Blockquote at start -> lift back to normal paragraph
+        if (this.editor.isActive('blockquote')) {
+          return this.editor.chain().focus().lift('blockquote').run();
+        }
+
+        return false;
+      },
+    };
+  },
+});
+
 const OPEN_LINK_POPOVER_EVENT = 'kanso:open-link-popover';
 const OPEN_IMAGE_MODAL_EVENT = 'kanso:open-image-modal';
 const OPEN_BOOKMARK_MODAL_EVENT = 'kanso:open-bookmark-modal';
+const OPEN_TABLE_PICKER_EVENT = 'kanso:open-table-picker';
 
 async function compressUploadedNoteImage(
   file: File,
@@ -1471,6 +1508,9 @@ export const TiptapEditor: React.FC<TiptapEditorProps> = ({
     left: number;
     top: number;
   } | null>(null);
+  const [tablePickerOpen, setTablePickerOpen] = useState(false);
+  const [headingMenuOpen, setHeadingMenuOpen] = useState(false);
+  const [mobileHeadingOpen, setMobileHeadingOpen] = useState(false);
   const [editorFocused, setEditorFocused] = useState(false);
   const [mobileInsertOpen, setMobileInsertOpen] = useState(false);
   const [mobileBarBottom, setMobileBarBottom] = useState(8);
@@ -1631,8 +1671,15 @@ export const TiptapEditor: React.FC<TiptapEditorProps> = ({
   const updateSelectionToolbar = useCallback(
     (ed: Editor) => {
       const { from, to, empty } = ed.state.selection;
-      if (empty || from === to || ed.isActive('codeBlock') || !ed.isFocused) {
+      if (
+        empty ||
+        from === to ||
+        ed.isActive('codeBlock') ||
+        !ed.isFocused ||
+        (typeof window !== 'undefined' && window.innerWidth < 1024)
+      ) {
         setSelectionBar(null);
+        setHeadingMenuOpen(false);
         return;
       }
 
@@ -1799,6 +1846,7 @@ export const TiptapEditor: React.FC<TiptapEditorProps> = ({
       SubPageBlockNode,
       AiAnnotationMark,
       TabIndentExtension,
+      BlockBackspaceExitExtension,
       SearchHighlightExtension,
     ],
     content: normalizeEditorContent(content),
@@ -2526,11 +2574,30 @@ export const TiptapEditor: React.FC<TiptapEditorProps> = ({
         insertPos: editor.state.selection.from,
       });
     };
-    const onOpenTableActions = () => {
+    const onOpenTableActions = (ev: Event) => {
       setSelectionBar(null);
+      setHeadingMenuOpen(false);
       setSlashOpen(false);
       setWikiOpen(false);
-      setTableMenu({ mode: 'sheet', left: 0, top: 0 });
+      const rect = (ev as CustomEvent<{ rect?: DOMRect }>)?.detail?.rect;
+      const isCompact = typeof window !== 'undefined' && window.innerWidth < 768;
+      if (isCompact || !rect) {
+        setTableMenu({ mode: 'sheet', left: 0, top: 0 });
+      } else {
+        setTableMenu({
+          mode: 'context',
+          left: rect.right - 264,
+          top: rect.bottom + 6,
+        });
+      }
+    };
+    const onOpenTablePicker = () => {
+      setSelectionBar(null);
+      setHeadingMenuOpen(false);
+      setSlashOpen(false);
+      setWikiOpen(false);
+      setMentionOpen(false);
+      setTablePickerOpen(true);
     };
     const detach = () => {
       if (!attachedDom) return;
@@ -2538,6 +2605,7 @@ export const TiptapEditor: React.FC<TiptapEditorProps> = ({
       attachedDom.removeEventListener(OPEN_IMAGE_MODAL_EVENT, onOpenImage);
       attachedDom.removeEventListener(OPEN_BOOKMARK_MODAL_EVENT, onOpenBookmark);
       attachedDom.removeEventListener(OPEN_TABLE_ACTIONS_EVENT, onOpenTableActions);
+      attachedDom.removeEventListener(OPEN_TABLE_PICKER_EVENT, onOpenTablePicker);
       attachedDom = null;
     };
     const attach = () => {
@@ -2549,6 +2617,7 @@ export const TiptapEditor: React.FC<TiptapEditorProps> = ({
       dom.addEventListener(OPEN_IMAGE_MODAL_EVENT, onOpenImage);
       dom.addEventListener(OPEN_BOOKMARK_MODAL_EVENT, onOpenBookmark);
       dom.addEventListener(OPEN_TABLE_ACTIONS_EVENT, onOpenTableActions);
+      dom.addEventListener(OPEN_TABLE_PICKER_EVENT, onOpenTablePicker);
     };
     attach();
     editor.on('mount', attach);
@@ -2619,7 +2688,6 @@ export const TiptapEditor: React.FC<TiptapEditorProps> = ({
   let activeCellAlign: TableCellAlign = null;
   let freezeFirstCol = false;
   let tableCellMode: TableCellMode = 'wrap';
-  let tableViewMode: TableViewMode = 'table';
   try {
     isTableActive = !editor.isDestroyed && editor.isActive('table');
     if (isTableActive) {
@@ -2628,7 +2696,6 @@ export const TiptapEditor: React.FC<TiptapEditorProps> = ({
       const attrs = editor.getAttributes('table') || {};
       freezeFirstCol = Boolean(attrs.freezeFirstCol);
       tableCellMode = attrs.cellMode === 'truncate' ? 'truncate' : 'wrap';
-      tableViewMode = attrs.viewMode === 'cards' ? 'cards' : 'table';
     }
   } catch {
     isTableActive = false;
@@ -3375,18 +3442,21 @@ export const TiptapEditor: React.FC<TiptapEditorProps> = ({
     }
   };
 
-  const MenuItemBtn: React.FC<{
+  const GridActionBtn: React.FC<{
     onClick: () => void;
     disabled?: boolean;
     danger?: boolean;
     active?: boolean;
     icon: React.ReactNode;
     label: string;
+    title?: string;
     sheetMode?: boolean;
-  }> = ({ onClick, disabled, danger, active, icon, label, sheetMode }) => (
+    horizontal?: boolean;
+  }> = ({ onClick, disabled, danger, active, icon, label, title, sheetMode, horizontal }) => (
     <button
       type="button"
       disabled={disabled}
+      title={title || label}
       onMouseDown={(e) => {
         if (!sheetMode) {
           e.preventDefault();
@@ -3396,20 +3466,27 @@ export const TiptapEditor: React.FC<TiptapEditorProps> = ({
       onClick={() => {
         if (sheetMode) runTableAction(onClick);
       }}
-      className={`w-full flex items-center gap-2 rounded-lg text-xs font-medium text-left transition-colors hover:bg-[var(--bg-surface-hover)] disabled:opacity-35 cursor-pointer ${
-        sheetMode ? 'min-h-[44px] px-3' : 'h-8 px-2'
+      className={`flex items-center justify-center rounded-lg border font-medium transition-colors hover:bg-[var(--bg-surface-hover)] disabled:opacity-35 cursor-pointer ${
+        horizontal
+          ? sheetMode
+            ? 'h-9 px-2 gap-1.5 text-xs'
+            : 'h-7 px-2 gap-1 text-[11px]'
+          : sheetMode
+            ? 'flex-col min-h-[48px] px-1.5 py-1.5 gap-1 text-[11px]'
+            : 'flex-col h-[40px] px-1 gap-0.5 text-[10px]'
       }`}
       style={{
-        backgroundColor: active ? 'var(--accent-soft)' : 'transparent',
+        backgroundColor: active ? 'var(--accent-soft)' : 'var(--bg-surface)',
+        borderColor: active ? 'var(--accent)' : 'var(--border-subtle)',
         color: danger
           ? 'var(--danger)'
           : active
             ? 'var(--accent)'
-            : 'var(--text-primary)',
+            : 'var(--text-secondary)',
       }}
     >
-      <span className="shrink-0 opacity-85">{icon}</span>
-      <span className="truncate flex-1">{label}</span>
+      <span className="shrink-0">{icon}</span>
+      <span className="truncate leading-none">{label}</span>
     </button>
   );
 
@@ -3424,219 +3501,259 @@ export const TiptapEditor: React.FC<TiptapEditorProps> = ({
     const canDeleteTable = (() => { try { return editor.can().deleteTable(); } catch { return false; } })();
 
     return (
-      <div className={sheetMode ? 'space-y-3' : 'space-y-1.5'}>
+      <div className={sheetMode ? 'space-y-2.5' : 'space-y-2'}>
         {/* Rows */}
         <div>
-          <div className="px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wider" style={{ color: 'var(--text-muted)' }}>
-            Rows
+          <div className="px-0.5 pb-1 text-[10px] font-semibold uppercase tracking-wider" style={{ color: 'var(--text-muted)' }}>
+            Row
           </div>
-          <div className={sheetMode ? 'grid grid-cols-2 gap-1.5 mt-1' : 'space-y-0.5'}>
-            <MenuItemBtn
+          <div className="grid grid-cols-4 gap-1">
+            <GridActionBtn
               sheetMode={sheetMode}
               disabled={!canAddRowBefore}
               onClick={() => editor.chain().focus().addRowBefore().run()}
               icon={<BetweenHorizontalStart className="w-3.5 h-3.5" />}
-              label="Insert row above"
+              label="Above"
+              title="Insert row above"
             />
-            <MenuItemBtn
+            <GridActionBtn
               sheetMode={sheetMode}
               disabled={!canAddRowAfter}
               onClick={() => editor.chain().focus().addRowAfter().run()}
               icon={<BetweenHorizontalEnd className="w-3.5 h-3.5" />}
-              label="Insert row below"
+              label="Below"
+              title="Insert row below"
             />
-            <MenuItemBtn
+            <GridActionBtn
               sheetMode={sheetMode}
               onClick={() => duplicateActiveTableRow(editor)}
               icon={<Copy className="w-3.5 h-3.5" />}
-              label="Duplicate row"
+              label="Dup"
+              title="Duplicate row"
             />
-            <MenuItemBtn
+            <GridActionBtn
               sheetMode={sheetMode}
               danger
               disabled={!canDeleteRow}
               onClick={() => editor.chain().focus().deleteRow().run()}
               icon={<Trash2 className="w-3.5 h-3.5" />}
-              label="Delete row"
+              label="Delete"
+              title="Delete row"
             />
           </div>
         </div>
 
-        <div className="border-t" style={{ borderColor: 'var(--border-subtle)' }} />
-
         {/* Columns */}
         <div>
-          <div className="px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wider" style={{ color: 'var(--text-muted)' }}>
-            Columns
+          <div className="px-0.5 pb-1 text-[10px] font-semibold uppercase tracking-wider" style={{ color: 'var(--text-muted)' }}>
+            Column
           </div>
-          <div className={sheetMode ? 'grid grid-cols-2 gap-1.5 mt-1' : 'space-y-0.5'}>
-            <MenuItemBtn
+          <div className="grid grid-cols-3 gap-1">
+            <GridActionBtn
               sheetMode={sheetMode}
               disabled={!canAddColBefore}
               onClick={() => editor.chain().focus().addColumnBefore().run()}
               icon={<BetweenVerticalStart className="w-3.5 h-3.5" />}
-              label="Insert col left"
+              label="Left"
+              title="Insert column left"
             />
-            <MenuItemBtn
+            <GridActionBtn
               sheetMode={sheetMode}
               disabled={!canAddColAfter}
               onClick={() => editor.chain().focus().addColumnAfter().run()}
               icon={<BetweenVerticalEnd className="w-3.5 h-3.5" />}
-              label="Insert col right"
+              label="Right"
+              title="Insert column right"
             />
-            <MenuItemBtn
+            <GridActionBtn
               sheetMode={sheetMode}
               danger
               disabled={!canDeleteCol}
               onClick={() => editor.chain().focus().deleteColumn().run()}
               icon={<Trash2 className="w-3.5 h-3.5" />}
-              label="Delete column"
+              label="Delete"
+              title="Delete column"
             />
           </div>
         </div>
 
-        <div className="border-t" style={{ borderColor: 'var(--border-subtle)' }} />
-
-        {/* Sort & Alignment */}
-        <div>
-          <div className="px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wider" style={{ color: 'var(--text-muted)' }}>
-            Sort &amp; Align
-          </div>
-          <div className={sheetMode ? 'grid grid-cols-2 gap-1.5 mt-1' : 'space-y-0.5'}>
-            <MenuItemBtn
-              sheetMode={sheetMode}
-              onClick={() => sortTableByActiveColumn(editor, 'asc')}
-              icon={<ArrowUp className="w-3.5 h-3.5" />}
-              label="Sort col A → Z"
-            />
-            <MenuItemBtn
-              sheetMode={sheetMode}
-              onClick={() => sortTableByActiveColumn(editor, 'desc')}
-              icon={<ArrowDown className="w-3.5 h-3.5" />}
-              label="Sort col Z → A"
-            />
-          </div>
-          <div className="grid grid-cols-3 gap-1 px-1 pt-1">
-            {(['left', 'center', 'right'] as const).map((al) => {
-              const isAct = activeCellAlign === al;
-              const Icon = al === 'left' ? AlignLeft : al === 'center' ? AlignCenter : AlignRight;
-              return (
-                <button
-                  key={al}
-                  type="button"
-                  onMouseDown={(e) => {
-                    if (!sheetMode) {
-                      e.preventDefault();
-                      runTableAction(() => applyTableColumnAlignment(editor, al));
-                    }
-                  }}
-                  onClick={() => {
-                    if (sheetMode) runTableAction(() => applyTableColumnAlignment(editor, al));
-                  }}
-                  className={`flex items-center justify-center gap-1 rounded-md border text-[11px] font-medium capitalize cursor-pointer transition-colors ${
-                    sheetMode ? 'min-h-[44px]' : 'h-7'
-                  }`}
-                  style={{
-                    backgroundColor: isAct ? 'var(--accent-soft)' : 'var(--bg-surface)',
-                    borderColor: isAct ? 'var(--accent)' : 'var(--border-subtle)',
-                    color: isAct ? 'var(--accent)' : 'var(--text-secondary)',
-                  }}
-                >
-                  <Icon className="w-3.5 h-3.5" />
-                  <span>{al}</span>
-                </button>
-              );
-            })}
-          </div>
+        {/* Align & Sort */}
+        <div className="grid grid-cols-5 gap-1 pt-0.5 border-t" style={{ borderColor: 'var(--border-subtle)' }}>
+          {(['left', 'center', 'right'] as const).map((al) => {
+            const isAct = activeCellAlign === al;
+            const Icon = al === 'left' ? AlignLeft : al === 'center' ? AlignCenter : AlignRight;
+            return (
+              <button
+                key={al}
+                type="button"
+                title={`Align ${al}`}
+                aria-label={`Align column ${al}`}
+                onMouseDown={(e) => {
+                  if (!sheetMode) {
+                    e.preventDefault();
+                    runTableAction(() => applyTableColumnAlignment(editor, al));
+                  }
+                }}
+                onClick={() => {
+                  if (sheetMode) runTableAction(() => applyTableColumnAlignment(editor, al));
+                }}
+                className={`flex items-center justify-center rounded-lg border cursor-pointer transition-colors hover:bg-[var(--bg-surface-hover)] ${
+                  sheetMode ? 'h-9' : 'h-7'
+                }`}
+                style={{
+                  backgroundColor: isAct ? 'var(--accent-soft)' : 'var(--bg-surface)',
+                  borderColor: isAct ? 'var(--accent)' : 'var(--border-subtle)',
+                  color: isAct ? 'var(--accent)' : 'var(--text-secondary)',
+                }}
+              >
+                <Icon className="w-3.5 h-3.5" />
+              </button>
+            );
+          })}
+          <button
+            type="button"
+            title="Sort column A → Z"
+            aria-label="Sort ascending"
+            onMouseDown={(e) => {
+              if (!sheetMode) {
+                e.preventDefault();
+                runTableAction(() => sortTableByActiveColumn(editor, 'asc'));
+              }
+            }}
+            onClick={() => {
+              if (sheetMode) runTableAction(() => sortTableByActiveColumn(editor, 'asc'));
+            }}
+            className={`flex items-center justify-center gap-0.5 rounded-lg border text-[10.5px] font-medium cursor-pointer transition-colors hover:bg-[var(--bg-surface-hover)] ${
+              sheetMode ? 'h-9' : 'h-7'
+            }`}
+            style={{
+              backgroundColor: 'var(--bg-surface)',
+              borderColor: 'var(--border-subtle)',
+              color: 'var(--text-secondary)',
+            }}
+          >
+            <ArrowUp className="w-3 h-3" />
+            <span>A</span>
+          </button>
+          <button
+            type="button"
+            title="Sort column Z → A"
+            aria-label="Sort descending"
+            onMouseDown={(e) => {
+              if (!sheetMode) {
+                e.preventDefault();
+                runTableAction(() => sortTableByActiveColumn(editor, 'desc'));
+              }
+            }}
+            onClick={() => {
+              if (sheetMode) runTableAction(() => sortTableByActiveColumn(editor, 'desc'));
+            }}
+            className={`flex items-center justify-center gap-0.5 rounded-lg border text-[10.5px] font-medium cursor-pointer transition-colors hover:bg-[var(--bg-surface-hover)] ${
+              sheetMode ? 'h-9' : 'h-7'
+            }`}
+            style={{
+              backgroundColor: 'var(--bg-surface)',
+              borderColor: 'var(--border-subtle)',
+              color: 'var(--text-secondary)',
+            }}
+          >
+            <ArrowDown className="w-3 h-3" />
+            <span>Z</span>
+          </button>
         </div>
 
-        <div className="border-t" style={{ borderColor: 'var(--border-subtle)' }} />
-
-        {/* Resize & View Options */}
-        <div>
-          <div className="px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wider" style={{ color: 'var(--text-muted)' }}>
-            Layout &amp; Resize
-          </div>
-          <div className={sheetMode ? 'grid grid-cols-2 gap-1.5 mt-1' : 'space-y-0.5'}>
-            <MenuItemBtn
-              sheetMode={sheetMode}
-              onClick={() => autoFitTableColumns(editor)}
-              icon={<ArrowLeftRight className="w-3.5 h-3.5" />}
-              label="Auto-fit content"
-            />
-            <MenuItemBtn
-              sheetMode={sheetMode}
-              onClick={() => equalizeTableColumns(editor)}
-              icon={<Columns2 className="w-3.5 h-3.5" />}
-              label="Equalize columns"
-            />
-            <MenuItemBtn
-              sheetMode={sheetMode}
-              active={tableHasHeader}
-              disabled={!canToggleHeader}
-              onClick={() => editor.chain().focus().toggleHeaderRow().run()}
-              icon={<PanelTop className="w-3.5 h-3.5" />}
-              label={tableHasHeader ? 'Header row: On' : 'Header row: Off'}
-            />
-            <MenuItemBtn
-              sheetMode={sheetMode}
-              active={freezeFirstCol}
-              onClick={() =>
-                editor.chain().focus().updateAttributes('table', { freezeFirstCol: !freezeFirstCol }).run()
-              }
-              icon={<PanelLeft className="w-3.5 h-3.5" />}
-              label={freezeFirstCol ? 'Unfreeze 1st col' : 'Freeze 1st col'}
-            />
-            <MenuItemBtn
-              sheetMode={sheetMode}
-              active={tableCellMode === 'truncate'}
-              onClick={() =>
-                editor
-                  .chain()
-                  .focus()
-                  .updateAttributes('table', {
-                    cellMode: tableCellMode === 'truncate' ? 'wrap' : 'truncate',
-                  })
-                  .run()
-              }
-              icon={<WrapText className="w-3.5 h-3.5" />}
-              label={tableCellMode === 'truncate' ? 'Wrap cell text' : 'Compact cells'}
-            />
-            <MenuItemBtn
-              sheetMode={sheetMode}
-              active={tableViewMode === 'cards'}
-              onClick={() =>
-                editor
-                  .chain()
-                  .focus()
-                  .updateAttributes('table', {
-                    viewMode: tableViewMode === 'cards' ? 'table' : 'cards',
-                  })
-                  .run()
-              }
-              icon={<LayoutGrid className="w-3.5 h-3.5" />}
-              label={tableViewMode === 'cards' ? 'Switch to Table' : 'Switch to Cards'}
-            />
-          </div>
-        </div>
-
-        <div className="border-t" style={{ borderColor: 'var(--border-subtle)' }} />
-
-        <div className={sheetMode ? 'grid grid-cols-2 gap-1.5' : 'space-y-0.5'}>
-          <MenuItemBtn
+        {/* Layout & Toggles */}
+        <div className="grid grid-cols-3 gap-1 pt-0.5 border-t" style={{ borderColor: 'var(--border-subtle)' }}>
+          <GridActionBtn
             sheetMode={sheetMode}
+            horizontal
+            onClick={() => autoFitTableColumns(editor)}
+            icon={<ArrowLeftRight className="w-3 h-3" />}
+            label="Fit"
+            title="Auto-fit columns to content"
+          />
+          <GridActionBtn
+            sheetMode={sheetMode}
+            horizontal
+            onClick={() => equalizeTableColumns(editor)}
+            icon={<Columns2 className="w-3 h-3" />}
+            label="Equal"
+            title="Equalize column widths"
+          />
+          <GridActionBtn
+            sheetMode={sheetMode}
+            horizontal
+            active={tableHasHeader}
+            disabled={!canToggleHeader}
+            onClick={() => editor.chain().focus().toggleHeaderRow().run()}
+            icon={<PanelTop className="w-3 h-3" />}
+            label="Header"
+            title={tableHasHeader ? 'Turn header row off' : 'Turn header row on'}
+          />
+          <GridActionBtn
+            sheetMode={sheetMode}
+            horizontal
+            active={freezeFirstCol}
+            onClick={() =>
+              editor.chain().focus().updateAttributes('table', { freezeFirstCol: !freezeFirstCol }).run()
+            }
+            icon={<PanelLeft className="w-3 h-3" />}
+            label="Freeze"
+            title={freezeFirstCol ? 'Unfreeze first column' : 'Freeze first column'}
+          />
+          <GridActionBtn
+            sheetMode={sheetMode}
+            horizontal
+            active={tableCellMode === 'truncate'}
+            onClick={() =>
+              editor
+                .chain()
+                .focus()
+                .updateAttributes('table', {
+                  cellMode: tableCellMode === 'truncate' ? 'wrap' : 'truncate',
+                })
+                .run()
+            }
+            icon={<WrapText className="w-3 h-3" />}
+            label="Compact"
+            title={tableCellMode === 'truncate' ? 'Wrap cell text' : 'Compact single-line cells'}
+          />
+          <GridActionBtn
+            sheetMode={sheetMode}
+            horizontal
             onClick={() => clearActiveTableCell(editor)}
-            icon={<X className="w-3.5 h-3.5" />}
-            label="Clear cell"
+            icon={<X className="w-3 h-3" />}
+            label="Clear"
+            title="Clear active cell"
           />
-          <MenuItemBtn
-            sheetMode={sheetMode}
-            danger
+        </div>
+
+        {/* Destructive footer */}
+        <div className="pt-1 border-t" style={{ borderColor: 'var(--border-subtle)' }}>
+          <button
+            type="button"
             disabled={!canDeleteTable}
-            onClick={() => editor.chain().focus().deleteTable().run()}
-            icon={<Trash2 className="w-3.5 h-3.5" />}
-            label="Delete table"
-          />
+            onMouseDown={(e) => {
+              if (!sheetMode) {
+                e.preventDefault();
+                runTableAction(() => editor.chain().focus().deleteTable().run());
+              }
+            }}
+            onClick={() => {
+              if (sheetMode) runTableAction(() => editor.chain().focus().deleteTable().run());
+            }}
+            className={`w-full flex items-center justify-center gap-1.5 rounded-lg border font-medium transition-colors hover:bg-[var(--bg-surface-hover)] disabled:opacity-35 cursor-pointer ${
+              sheetMode ? 'h-9 text-xs' : 'h-7 text-[11px]'
+            }`}
+            style={{
+              backgroundColor: 'var(--bg-surface)',
+              borderColor: 'var(--border-subtle)',
+              color: 'var(--danger)',
+            }}
+          >
+            <Trash2 className="w-3.5 h-3.5" />
+            <span>Delete table</span>
+          </button>
         </div>
       </div>
     );
@@ -3647,7 +3764,7 @@ export const TiptapEditor: React.FC<TiptapEditorProps> = ({
       return (
         <div
           className="fixed inset-0 z-[85] flex items-end justify-center"
-          style={{ backgroundColor: 'rgba(0, 0, 0, 0.38)' }}
+          style={{ backgroundColor: 'rgba(0, 0, 0, 0.4)' }}
           onMouseDown={(e) => {
             if (e.target === e.currentTarget) setTableMenu(null);
           }}
@@ -3655,7 +3772,7 @@ export const TiptapEditor: React.FC<TiptapEditorProps> = ({
           <div
             role="dialog"
             aria-label="Table actions"
-            className="kanso-table-menu-surface w-full max-w-lg rounded-t-2xl border-t max-h-[82vh] flex flex-col overflow-hidden"
+            className="kanso-table-menu-surface w-full max-w-md rounded-t-2xl border-t max-h-[82vh] flex flex-col overflow-hidden"
             style={{
               backgroundColor: 'var(--bg-elevated)',
               borderColor: 'var(--border-strong)',
@@ -3663,24 +3780,24 @@ export const TiptapEditor: React.FC<TiptapEditorProps> = ({
             }}
           >
             <div
-              className="px-4 py-3 border-b flex items-center justify-between shrink-0"
+              className="px-3.5 py-2.5 border-b flex items-center justify-between shrink-0"
               style={{ borderColor: 'var(--border-subtle)' }}
             >
               <div className="flex items-center gap-2 text-xs font-semibold">
-                <Table2 className="w-4 h-4" style={{ color: 'var(--accent)' }} />
+                <Table2 className="w-3.5 h-3.5" style={{ color: 'var(--accent)' }} />
                 <span>Table Actions</span>
               </div>
               <button
                 type="button"
                 onClick={() => setTableMenu(null)}
-                className="h-9 w-9 rounded-lg flex items-center justify-center hover:bg-[var(--bg-surface-hover)] cursor-pointer"
+                className="h-8 w-8 rounded-lg flex items-center justify-center hover:bg-[var(--bg-surface-hover)] cursor-pointer"
                 style={{ color: 'var(--text-muted)' }}
                 aria-label="Close table actions"
               >
                 <X className="w-4 h-4" />
               </button>
             </div>
-            <div className="flex-1 min-h-0 overflow-y-auto p-3.5 pb-safe">
+            <div className="flex-1 min-h-0 overflow-y-auto p-3 pb-safe">
               {renderTableMenuContent(true)}
             </div>
           </div>
@@ -3688,8 +3805,8 @@ export const TiptapEditor: React.FC<TiptapEditorProps> = ({
       );
     }
 
-    const menuWidth = 244;
-    const estHeight = 460;
+    const menuWidth = 264;
+    const estHeight = 250;
     const vw = typeof window !== 'undefined' ? window.innerWidth : 1024;
     const vh = typeof window !== 'undefined' ? window.innerHeight : 768;
     const clampedLeft = Math.max(12, Math.min(vw - menuWidth - 12, tableMenu.left));
@@ -3699,7 +3816,7 @@ export const TiptapEditor: React.FC<TiptapEditorProps> = ({
       <div
         role="menu"
         aria-label="Table context menu"
-        className="kanso-table-menu-surface fixed z-[85] w-[244px] max-h-[calc(100vh-24px)] overflow-y-auto rounded-xl border p-1.5"
+        className="kanso-table-menu-surface fixed z-[85] w-[264px] max-h-[calc(100vh-24px)] overflow-y-auto rounded-xl border p-2.5"
         style={{
           left: `${Math.round(clampedLeft)}px`,
           top: `${Math.round(clampedTop)}px`,
@@ -3713,11 +3830,27 @@ export const TiptapEditor: React.FC<TiptapEditorProps> = ({
     );
   })();
 
+  const activeHeadingLevel = editor.isActive('heading', { level: 1 })
+    ? 1
+    : editor.isActive('heading', { level: 2 })
+      ? 2
+      : editor.isActive('heading', { level: 3 })
+        ? 3
+        : 0;
+  const activeHeadingLabel =
+    activeHeadingLevel === 1
+      ? 'H1'
+      : activeHeadingLevel === 2
+        ? 'H2'
+        : activeHeadingLevel === 3
+          ? 'H3'
+          : 'Text';
+
   const floatingSelectionBar = selectionBar ? (
     <div
       role="toolbar"
       aria-label="Text formatting"
-      className="fixed z-[65] -translate-x-1/2 flex items-center gap-0.5 px-1.5 py-1 rounded-xl border max-w-[calc(100vw-24px)] overflow-x-auto no-scrollbar"
+      className="hidden lg:flex fixed z-[65] -translate-x-1/2 items-center gap-0.5 px-1.5 py-1 rounded-xl border max-w-[calc(100vw-24px)] overflow-visible"
       style={{
         top: selectionBar.top,
         left: selectionBar.left,
@@ -3726,30 +3859,89 @@ export const TiptapEditor: React.FC<TiptapEditorProps> = ({
         boxShadow: 'var(--shadow-popover)',
       }}
     >
-      <ToolbarBtn
-        size="sm"
-        active={editor.isActive('heading', { level: 1 })}
-        onClick={() => editor.chain().focus().toggleHeading({ level: 1 }).run()}
-        label="Heading 1"
-      >
-        <Heading1 className="w-3.5 h-3.5" />
-      </ToolbarBtn>
-      <ToolbarBtn
-        size="sm"
-        active={editor.isActive('heading', { level: 2 })}
-        onClick={() => editor.chain().focus().toggleHeading({ level: 2 }).run()}
-        label="Heading 2"
-      >
-        <Heading2 className="w-3.5 h-3.5" />
-      </ToolbarBtn>
-      <ToolbarBtn
-        size="sm"
-        active={editor.isActive('heading', { level: 3 })}
-        onClick={() => editor.chain().focus().toggleHeading({ level: 3 }).run()}
-        label="Heading 3"
-      >
-        <Heading3 className="w-3.5 h-3.5" />
-      </ToolbarBtn>
+      {/* Compact Heading Dropdown Picker (Text, H1, H2, H3) */}
+      <div className="relative shrink-0">
+        <button
+          type="button"
+          onMouseDown={(e) => e.preventDefault()}
+          onClick={() => setHeadingMenuOpen((o) => !o)}
+          aria-haspopup="menu"
+          aria-expanded={headingMenuOpen}
+          title="Text style"
+          className="h-7 px-2 rounded-lg text-[11.5px] font-semibold inline-flex items-center gap-1 transition-colors hover:bg-[var(--bg-surface-hover)] cursor-pointer"
+          style={{
+            backgroundColor:
+              activeHeadingLevel > 0 || headingMenuOpen
+                ? 'var(--accent-soft)'
+                : 'transparent',
+            color:
+              activeHeadingLevel > 0 || headingMenuOpen
+                ? 'var(--accent)'
+                : 'var(--text-primary)',
+          }}
+        >
+          <span>{activeHeadingLabel}</span>
+          <ChevronDown className="w-3 h-3 opacity-75" />
+        </button>
+
+        {headingMenuOpen && (
+          <div
+            role="menu"
+            aria-label="Heading level"
+            className="absolute left-0 top-full mt-1.5 w-32 rounded-xl border p-1 space-y-0.5 z-[75]"
+            style={{
+              backgroundColor: 'var(--bg-elevated)',
+              borderColor: 'var(--border-strong)',
+              boxShadow: 'var(--shadow-popover)',
+            }}
+          >
+            {(
+              [
+                { level: 0, label: 'Text', icon: Pilcrow },
+                { level: 1, label: 'Heading 1', icon: Heading1 },
+                { level: 2, label: 'Heading 2', icon: Heading2 },
+                { level: 3, label: 'Heading 3', icon: Heading3 },
+              ] as const
+            ).map((opt) => {
+              const Icon = opt.icon;
+              const isSelected = activeHeadingLevel === opt.level;
+              return (
+                <button
+                  key={opt.level}
+                  type="button"
+                  role="menuitem"
+                  onMouseDown={(e) => e.preventDefault()}
+                  onClick={() => {
+                    if (opt.level === 0) {
+                      editor.chain().focus().setParagraph().run();
+                    } else {
+                      editor
+                        .chain()
+                        .focus()
+                        .setHeading({ level: opt.level })
+                        .run();
+                    }
+                    setHeadingMenuOpen(false);
+                  }}
+                  className="w-full px-2 py-1.5 rounded-lg text-left text-xs font-medium flex items-center justify-between gap-2 hover:bg-[var(--bg-surface-hover)] cursor-pointer"
+                  style={{
+                    backgroundColor: isSelected
+                      ? 'var(--accent-soft)'
+                      : 'transparent',
+                    color: isSelected ? 'var(--accent)' : 'var(--text-primary)',
+                  }}
+                >
+                  <span className="inline-flex items-center gap-1.5">
+                    <Icon className="w-3.5 h-3.5 shrink-0" />
+                    <span>{opt.label}</span>
+                  </span>
+                  {isSelected && <Check className="w-3 h-3 shrink-0" />}
+                </button>
+              );
+            })}
+          </div>
+        )}
+      </div>
 
       <span
         className="mx-0.5 h-4 w-px shrink-0"
@@ -4003,12 +4195,7 @@ export const TiptapEditor: React.FC<TiptapEditorProps> = ({
       id: 'table',
       label: 'Table',
       icon: Table2,
-      run: () =>
-        editor
-          .chain()
-          .focus()
-          .insertTable({ rows: 3, cols: 3, withHeaderRow: true })
-          .run(),
+      run: () => setTablePickerOpen(true),
     },
     {
       id: 'link',
@@ -4107,6 +4294,64 @@ export const TiptapEditor: React.FC<TiptapEditorProps> = ({
         </div>
       )}
 
+      {mobileHeadingOpen && (
+        <div
+          role="menu"
+          aria-label="Heading level"
+          className="pointer-events-auto rounded-2xl border p-1.5 grid grid-cols-4 gap-1"
+          style={{
+            backgroundColor: 'var(--bg-elevated)',
+            borderColor: 'var(--border-strong)',
+            boxShadow: 'var(--shadow-popover)',
+          }}
+        >
+          {(
+            [
+              { level: 0, label: 'Text', icon: Pilcrow },
+              { level: 1, label: 'H1', icon: Heading1 },
+              { level: 2, label: 'H2', icon: Heading2 },
+              { level: 3, label: 'H3', icon: Heading3 },
+            ] as const
+          ).map((opt) => {
+            const Icon = opt.icon;
+            const isSelected = activeHeadingLevel === opt.level;
+            return (
+              <button
+                key={opt.level}
+                type="button"
+                role="menuitem"
+                onMouseDown={(e) => e.preventDefault()}
+                onClick={() => {
+                  if (opt.level === 0) {
+                    editor.chain().focus().setParagraph().run();
+                  } else {
+                    editor
+                      .chain()
+                      .focus()
+                      .setHeading({ level: opt.level })
+                      .run();
+                  }
+                  setMobileHeadingOpen(false);
+                }}
+                className="h-10 rounded-xl border inline-flex items-center justify-center gap-1 text-xs font-semibold cursor-pointer"
+                style={{
+                  backgroundColor: isSelected
+                    ? 'var(--accent-soft)'
+                    : 'var(--bg-surface)',
+                  borderColor: isSelected
+                    ? 'var(--accent)'
+                    : 'var(--border-subtle)',
+                  color: isSelected ? 'var(--accent)' : 'var(--text-primary)',
+                }}
+              >
+                <Icon className="w-3.5 h-3.5" />
+                <span>{opt.label}</span>
+              </button>
+            );
+          })}
+        </div>
+      )}
+
       <div
         role="toolbar"
         aria-label="Quick insert and formatting"
@@ -4120,7 +4365,10 @@ export const TiptapEditor: React.FC<TiptapEditorProps> = ({
         <button
           type="button"
           onMouseDown={(e) => e.preventDefault()}
-          onClick={() => setMobileInsertOpen((o) => !o)}
+          onClick={() => {
+            setMobileHeadingOpen(false);
+            setMobileInsertOpen((o) => !o);
+          }}
           aria-label="Insert block"
           aria-expanded={mobileInsertOpen}
           className="h-9 px-2.5 rounded-xl inline-flex items-center gap-1 text-xs font-semibold shrink-0 cursor-pointer"
@@ -4137,6 +4385,31 @@ export const TiptapEditor: React.FC<TiptapEditorProps> = ({
             }`}
           />
           <span>Block</span>
+        </button>
+
+        <button
+          type="button"
+          onMouseDown={(e) => e.preventDefault()}
+          onClick={() => {
+            setMobileInsertOpen(false);
+            setMobileHeadingOpen((o) => !o);
+          }}
+          aria-label="Text style"
+          aria-expanded={mobileHeadingOpen}
+          className="h-9 px-2 rounded-xl inline-flex items-center gap-0.5 text-xs font-semibold shrink-0 cursor-pointer"
+          style={{
+            backgroundColor:
+              activeHeadingLevel > 0 || mobileHeadingOpen
+                ? 'var(--accent-soft)'
+                : 'transparent',
+            color:
+              activeHeadingLevel > 0 || mobileHeadingOpen
+                ? 'var(--accent)'
+                : 'var(--text-primary)',
+          }}
+        >
+          <span>{activeHeadingLabel}</span>
+          <ChevronDown className="w-3 h-3 opacity-75" />
         </button>
 
         <div className="flex-1 min-w-0 flex items-center gap-0.5 overflow-x-auto no-scrollbar">
@@ -4161,13 +4434,6 @@ export const TiptapEditor: React.FC<TiptapEditorProps> = ({
               active: editor.isActive('taskList'),
               icon: CheckSquare,
               run: () => editor.chain().focus().toggleTaskList().run(),
-            },
-            {
-              key: 'h2',
-              label: 'Heading 2',
-              active: editor.isActive('heading', { level: 2 }),
-              icon: Heading2,
-              run: () => editor.chain().focus().toggleHeading({ level: 2 }).run(),
             },
             {
               key: 'bullet',
@@ -4268,121 +4534,9 @@ export const TiptapEditor: React.FC<TiptapEditorProps> = ({
         ref={wrapperRef}
         className="relative"
       >
-        {/* Subtle Desktop Editorial Toolbar for DetailSheet */}
-        {!hideBorderlessToolbar && (
-        <div
-          role="toolbar"
-          aria-label="Editor formatting"
-          className="hidden lg:flex items-center gap-0.5 pb-2.5 mb-3 border-b"
-          style={{ borderColor: 'var(--border-subtle)' }}
-        >
-          <ToolbarBtn
-            size="sm"
-            active={editor.isActive('heading', { level: 2 })}
-            onClick={() => editor.chain().focus().toggleHeading({ level: 2 }).run()}
-            label="Heading 2"
-          >
-            <Heading2 className="w-3.5 h-3.5" />
-          </ToolbarBtn>
-          <ToolbarBtn
-            size="sm"
-            active={editor.isActive('bold')}
-            onClick={() => editor.chain().focus().toggleBold().run()}
-            label="Bold"
-          >
-            <Bold className="w-3.5 h-3.5" />
-          </ToolbarBtn>
-          <ToolbarBtn
-            size="sm"
-            active={editor.isActive('italic')}
-            onClick={() => editor.chain().focus().toggleItalic().run()}
-            label="Italic"
-          >
-            <Italic className="w-3.5 h-3.5" />
-          </ToolbarBtn>
-          <ToolbarBtn
-            size="sm"
-            active={editor.isActive('strike')}
-            onClick={() => editor.chain().focus().toggleStrike().run()}
-            label="Strikethrough"
-          >
-            <Strikethrough className="w-3.5 h-3.5" />
-          </ToolbarBtn>
-          <ToolbarBtn
-            size="sm"
-            active={editor.isActive('code')}
-            onClick={() => editor.chain().focus().toggleCode().run()}
-            label="Inline code"
-          >
-            <Code className="w-3.5 h-3.5" />
-          </ToolbarBtn>
-          <ToolbarBtn
-            size="sm"
-            active={editor.isActive('link')}
-            onClick={() => openLinkPopoverForEditor(editor, 'edit')}
-            label="Insert or edit web link"
-          >
-            <Link2 className="w-3.5 h-3.5" />
-          </ToolbarBtn>
-
-          <span
-            className="mx-1 h-4 w-px"
-            style={{ backgroundColor: 'var(--border-subtle)' }}
-            aria-hidden="true"
-          />
-
-          <ToolbarBtn
-            size="sm"
-            active={editor.isActive('bulletList')}
-            onClick={() => editor.chain().focus().toggleBulletList().run()}
-            label="Bullet list"
-          >
-            <List className="w-3.5 h-3.5" />
-          </ToolbarBtn>
-          <ToolbarBtn
-            size="sm"
-            active={editor.isActive('orderedList')}
-            onClick={() => editor.chain().focus().toggleOrderedList().run()}
-            label="Numbered list"
-          >
-            <ListOrdered className="w-3.5 h-3.5" />
-          </ToolbarBtn>
-          <ToolbarBtn
-            size="sm"
-            active={editor.isActive('taskList')}
-            onClick={() => editor.chain().focus().toggleTaskList().run()}
-            label="Checklist"
-          >
-            <CheckSquare className="w-3.5 h-3.5" />
-          </ToolbarBtn>
-          <ToolbarBtn
-            size="sm"
-            active={editor.isActive('blockquote')}
-            onClick={() => editor.chain().focus().toggleBlockquote().run()}
-            label="Quote"
-          >
-            <Quote className="w-3.5 h-3.5" />
-          </ToolbarBtn>
-          <ToolbarBtn
-            size="sm"
-            active={isCodeBlockActive}
-            onClick={() => editor.chain().focus().toggleCodeBlock().run()}
-            label="Code block"
-          >
-            <Terminal className="w-3.5 h-3.5" />
-          </ToolbarBtn>
-          <ToolbarBtn
-            size="sm"
-            active={isTableActive}
-            onClick={() =>
-              editor.chain().focus().insertTable({ rows: 3, cols: 3, withHeaderRow: true }).run()
-            }
-            label="Insert table"
-          >
-            <Table2 className="w-3.5 h-3.5" />
-          </ToolbarBtn>
-
-          {isCodeBlockActive && (
+        {/* Static top editorial bar removed globally so desktop uses floating selection bar only and mobile uses keyboard-docked bar only */}
+        {isCodeBlockActive && !hideBorderlessToolbar && (
+          <div className="hidden lg:flex items-center justify-end gap-2 mb-2">
             <select
               value={currentCodeLang}
               onChange={(e) =>
@@ -4393,7 +4547,7 @@ export const TiptapEditor: React.FC<TiptapEditorProps> = ({
                   .run()
               }
               aria-label="Code language"
-              className="h-7 px-2 rounded-md border text-[11px] font-mono outline-none ml-1"
+              className="h-7 px-2 rounded-md border text-[11px] font-mono outline-none"
               style={{
                 backgroundColor: 'var(--bg-surface)',
                 borderColor: 'var(--border-subtle)',
@@ -4406,27 +4560,7 @@ export const TiptapEditor: React.FC<TiptapEditorProps> = ({
                 </option>
               ))}
             </select>
-          )}
-
-          <div className="ml-auto flex items-center gap-0.5">
-            <ToolbarBtn
-              size="sm"
-              disabled={!editor.can().undo()}
-              onClick={() => editor.chain().focus().undo().run()}
-              label="Undo"
-            >
-              <Undo2 className="w-3.5 h-3.5" />
-            </ToolbarBtn>
-            <ToolbarBtn
-              size="sm"
-              disabled={!editor.can().redo()}
-              onClick={() => editor.chain().focus().redo().run()}
-              label="Redo"
-            >
-              <Redo2 className="w-3.5 h-3.5" />
-            </ToolbarBtn>
           </div>
-        </div>
         )}
 
         {/* Mobile Code Block language selector (when inside code block on mobile) */}
@@ -4486,6 +4620,17 @@ export const TiptapEditor: React.FC<TiptapEditorProps> = ({
         {mentionMenu}
         {linkPopoverNode}
         {tableMenuNode}
+        <TableSizePickerModal
+          open={tablePickerOpen}
+          onClose={() => setTablePickerOpen(false)}
+          onInsert={({ rows, cols, withHeaderRow }) =>
+            editor
+              .chain()
+              .focus()
+              .insertTable({ rows, cols, withHeaderRow })
+              .run()
+          }
+        />
         {mobileAccessoryBar}
         {subPageModalNode}
         {imageModal.open && (
@@ -4877,9 +5022,7 @@ export const TiptapEditor: React.FC<TiptapEditorProps> = ({
         </ToolbarBtn>
         <ToolbarBtn
           active={isTableActive}
-          onClick={() =>
-            editor.chain().focus().insertTable({ rows: 3, cols: 3, withHeaderRow: true }).run()
-          }
+          onClick={() => setTablePickerOpen(true)}
           label="Insert table"
         >
           <Table2 className="w-4 h-4" />
@@ -4948,6 +5091,17 @@ export const TiptapEditor: React.FC<TiptapEditorProps> = ({
       {mentionMenu}
       {linkPopoverNode}
       {tableMenuNode}
+      <TableSizePickerModal
+        open={tablePickerOpen}
+        onClose={() => setTablePickerOpen(false)}
+        onInsert={({ rows, cols, withHeaderRow }) =>
+          editor
+            .chain()
+            .focus()
+            .insertTable({ rows, cols, withHeaderRow })
+            .run()
+        }
+      />
       {mobileAccessoryBar}
       {subPageModalNode}
     </div>

@@ -541,15 +541,9 @@
 
 .kanso-tiptap .ProseMirror .kanso-table-shell {
   position: relative;
-  margin: 0.9rem 0;
-  max-width: none;
-  transition: width 160ms ease, margin 160ms ease;
-}
-
-.kanso-note-canvas:not(.kanso-note-full-width) .kanso-table-shell[data-breakout-table="true"] {
-  margin-left: calc(var(--kanso-table-breakout, 0px) * -1);
-  margin-right: calc(var(--kanso-table-breakout, 0px) * -1);
-  width: calc(100% + var(--kanso-table-breakout, 0px) * 2);
+  margin: 1rem 0;
+  width: 100%;
+  max-width: 100%;
 }
 
 .kanso-tiptap .ProseMirror .kanso-table-shell .tableWrapper {
@@ -633,12 +627,6 @@
   font-variant-numeric: tabular-nums;
 }
 
-.kanso-tiptap .ProseMirror .kanso-table-shell[data-wide-table="true"] table:not([style*="width:"]) {
-  table-layout: auto;
-  width: max-content;
-  min-width: 100%;
-}
-
 .kanso-tiptap .ProseMirror th,
 .kanso-tiptap .ProseMirror td {
   position: relative;
@@ -650,12 +638,11 @@
   box-sizing: border-box;
   word-break: break-word;
   background-color: var(--bg-surface);
+  transition: background-color 120ms ease;
 }
 
-.kanso-tiptap .ProseMirror .kanso-table-shell[data-wide-table="true"] table:not([style*="width:"]) th,
-.kanso-tiptap .ProseMirror .kanso-table-shell[data-wide-table="true"] table:not([style*="width:"]) td {
-  min-width: 160px;
-  max-width: 340px;
+.kanso-tiptap .ProseMirror tbody tr:hover td {
+  background-color: color-mix(in srgb, var(--bg-surface-hover) 50%, var(--bg-surface));
 }
 
 .kanso-tiptap .ProseMirror th:last-child,
@@ -673,6 +660,8 @@
   color: var(--text-primary);
   font-weight: 600;
   font-size: 0.8125rem;
+  text-align: left;
+  vertical-align: middle;
   border-bottom: 1px solid var(--border-strong);
 }
 
@@ -714,164 +703,6 @@
   text-overflow: ellipsis;
 }
 
-/* Row-Cards View Mode */
-.kanso-tiptap .ProseMirror .kanso-table-cards {
-  display: none;
-}
-
-.kanso-tiptap .ProseMirror .kanso-table-shell[data-view-mode="cards"] .tableWrapper,
-.kanso-tiptap .ProseMirror .kanso-table-shell[data-view-mode="cards"] .kanso-table-fade {
-  display: none;
-}
-
-.kanso-tiptap .ProseMirror .kanso-table-shell[data-view-mode="cards"] .kanso-table-cards {
-  display: flex;
-  flex-direction: column;
-  gap: 0.65rem;
-  padding: 0.75rem;
-  border-radius: 0.75rem;
-  border: 1px solid var(--border-subtle);
-  background-color: var(--bg-surface-subtle);
-}
-
-.kanso-table-cards-bar {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 0.5rem;
-  padding-bottom: 0.35rem;
-  border-bottom: 1px solid var(--border-subtle);
-}
-
-.kanso-table-cards-meta {
-  font-size: 0.7rem;
-  font-family: var(--kanso-font-body, 'DM Sans', -apple-system, BlinkMacSystemFont, sans-serif);
-  font-variant-numeric: tabular-nums;
-  color: var(--text-muted);
-}
-
-.kanso-table-cards-actions {
-  display: flex;
-  align-items: center;
-  gap: 0.375rem;
-}
-
-.kanso-table-cards-btn {
-  padding: 0.25rem 0.55rem;
-  border-radius: 0.45rem;
-  border: 1px solid var(--border-subtle);
-  background-color: var(--bg-surface);
-  color: var(--text-secondary);
-  font-size: 0.7rem;
-  font-weight: 500;
-  cursor: pointer;
-  transition: background-color 140ms ease, color 140ms ease;
-}
-
-.kanso-table-cards-btn:hover {
-  background-color: var(--bg-surface-hover);
-  color: var(--text-primary);
-}
-
-.kanso-table-cards-btn-primary {
-  background-color: var(--accent-soft);
-  border-color: var(--accent);
-  color: var(--accent);
-}
-
-.kanso-table-cards-list {
-  display: flex;
-  flex-direction: column;
-  gap: 0.55rem;
-}
-
-.kanso-table-cards-empty {
-  padding: 0.85rem;
-  text-align: center;
-  font-size: 0.75rem;
-  color: var(--text-muted);
-}
-
-.kanso-table-card {
-  border-radius: 0.65rem;
-  border: 1px solid var(--border-subtle);
-  background-color: var(--bg-surface);
-  padding: 0.65rem 0.75rem;
-  display: flex;
-  flex-direction: column;
-  gap: 0.5rem;
-}
-
-.kanso-table-card-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 0.5rem;
-}
-
-.kanso-table-card-index {
-  font-size: 0.6875rem;
-  font-weight: 600;
-  font-family: var(--kanso-font-body, 'DM Sans', -apple-system, BlinkMacSystemFont, sans-serif);
-  font-variant-numeric: tabular-nums;
-  color: var(--text-muted);
-}
-
-.kanso-table-card-delete {
-  font-size: 0.6875rem;
-  color: var(--text-muted);
-  cursor: pointer;
-  padding: 0.1rem 0.35rem;
-  border-radius: 0.35rem;
-}
-
-.kanso-table-card-delete:hover {
-  color: var(--danger);
-  background-color: var(--bg-surface-hover);
-}
-
-.kanso-table-card-fields {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
-  gap: 0.5rem 0.75rem;
-}
-
-.kanso-table-card-field {
-  display: flex;
-  flex-direction: column;
-  gap: 0.15rem;
-  min-width: 0;
-}
-
-.kanso-table-card-label {
-  font-size: 0.6875rem;
-  font-weight: 600;
-  color: var(--text-muted);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.kanso-table-card-input {
-  width: 100%;
-  resize: none;
-  overflow: hidden;
-  border-radius: 0.4rem;
-  border: 1px solid transparent;
-  background-color: var(--bg-surface-subtle);
-  color: var(--text-primary);
-  font-size: 0.8125rem;
-  line-height: 1.45;
-  padding: 0.3rem 0.45rem;
-  outline: none;
-  font-family: inherit;
-}
-
-.kanso-table-card-input:focus {
-  border-color: var(--accent);
-  background-color: var(--bg-surface);
-}
-
 .kanso-tiptap .ProseMirror th > p,
 .kanso-tiptap .ProseMirror td > p {
   margin-bottom: 0.15rem;
@@ -891,114 +722,73 @@
   z-index: 2;
 }
 
+/* Seamless blue column resize line without layout shift or scrollbar flicker */
 .kanso-tiptap .ProseMirror .column-resize-handle {
   position: absolute;
-  right: -2px;
+  right: -1px;
   top: 0;
   bottom: -1px;
-  width: 4px;
-  background-color: var(--accent);
+  width: 2px;
+  background-color: #3b82f6;
+  box-shadow: 0 0 0 0.5px rgba(59, 130, 246, 0.28);
   pointer-events: none;
-  z-index: 10;
-  opacity: 0.9;
+  z-index: 12;
+  opacity: 1;
+  border-radius: 0;
+}
+
+.kanso-tiptap .ProseMirror th:last-child .column-resize-handle,
+.kanso-tiptap .ProseMirror td:last-child .column-resize-handle {
+  right: 0;
 }
 
 .kanso-tiptap .ProseMirror.resize-cursor {
   cursor: col-resize;
 }
 
-/* Dockless table edge +Row / +Col strips & active cell grip */
-.kanso-tiptap .ProseMirror .kanso-table-edge-add-row {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  width: 100%;
-  height: 20px;
-  margin-top: 4px;
-  border-radius: 0.45rem;
-  border: 1px dashed var(--border-subtle);
-  background-color: transparent;
-  color: var(--text-muted);
-  font-size: 0.6875rem;
-  font-weight: 500;
-  opacity: 0;
-  cursor: pointer;
-  transition: opacity 140ms ease, background-color 140ms ease, color 140ms ease, border-color 140ms ease;
-}
-
-.kanso-tiptap .ProseMirror .kanso-table-edge-add-col {
+/* Subtle button anchored cleanly on the top-right outer corner of the table */
+.kanso-tiptap .ProseMirror .kanso-table-corner-btn {
   position: absolute;
-  top: 0;
-  right: -20px;
-  width: 16px;
-  height: calc(100% - 24px);
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  border-radius: 0.45rem;
-  border: 1px dashed var(--border-subtle);
-  background-color: transparent;
-  color: var(--text-muted);
-  font-size: 0.75rem;
-  font-weight: 600;
-  opacity: 0;
-  cursor: pointer;
-  transition: opacity 140ms ease, background-color 140ms ease, color 140ms ease, border-color 140ms ease;
-}
-
-.kanso-tiptap .ProseMirror .kanso-table-shell:hover .kanso-table-edge-add-row,
-.kanso-tiptap .ProseMirror .kanso-table-shell:hover .kanso-table-edge-add-col,
-.kanso-tiptap .ProseMirror .kanso-table-shell:focus-within .kanso-table-edge-add-row,
-.kanso-tiptap .ProseMirror .kanso-table-shell:focus-within .kanso-table-edge-add-col {
-  opacity: 0.85;
-}
-
-.kanso-tiptap .ProseMirror .kanso-table-edge-add-row:hover,
-.kanso-tiptap .ProseMirror .kanso-table-edge-add-col:hover {
-  opacity: 1 !important;
-  background-color: var(--bg-surface-hover);
-  border-color: var(--accent);
-  color: var(--accent);
-}
-
-.kanso-tiptap .ProseMirror .kanso-table-cell-grip {
-  position: absolute;
-  z-index: 8;
-  width: 20px;
-  height: 20px;
-  border-radius: 0.35rem;
+  top: -11px;
+  right: -10px;
+  z-index: 14;
+  width: 24px;
+  height: 24px;
+  border-radius: 9999px;
   border: 1px solid var(--border-strong);
   background-color: var(--bg-elevated);
   color: var(--text-secondary);
+  display: flex;
   align-items: center;
   justify-content: center;
   cursor: pointer;
-  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.14);
-  transition: background-color 120ms ease, color 120ms ease, border-color 120ms ease;
+  opacity: 0;
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.12);
+  transition: opacity 140ms ease, background-color 120ms ease, color 120ms ease, border-color 120ms ease;
 }
 
-.kanso-tiptap .ProseMirror .kanso-table-cell-grip:hover {
-  background-color: var(--accent-soft);
-  border-color: var(--accent);
-  color: var(--accent);
+.kanso-tiptap .ProseMirror .kanso-table-shell:hover .kanso-table-corner-btn,
+.kanso-tiptap .ProseMirror .kanso-table-shell:focus-within .kanso-table-corner-btn {
+  opacity: 1;
+}
+
+.kanso-tiptap .ProseMirror .kanso-table-corner-btn:hover {
+  background-color: var(--bg-surface-hover);
+  border-color: #3b82f6;
+  color: var(--text-primary);
 }
 
 @media (max-width: 767px), (pointer: coarse) {
-  .kanso-tiptap .ProseMirror .kanso-table-edge-add-col {
-    display: none;
-  }
-  .kanso-tiptap .ProseMirror .kanso-table-shell:focus-within .kanso-table-edge-add-row {
-    opacity: 0.9;
+  .kanso-tiptap .ProseMirror .kanso-table-corner-btn {
+    opacity: 0.92;
+    top: -13px;
+    right: 2px;
+    width: 28px;
     height: 28px;
   }
 }
 
-.kanso-tiptap .ProseMirror .kanso-table-shell[data-view-mode="cards"] .kanso-table-edge-add-row,
-.kanso-tiptap .ProseMirror .kanso-table-shell[data-view-mode="cards"] .kanso-table-edge-add-col,
-.kanso-tiptap .ProseMirror .kanso-table-shell[data-view-mode="cards"] .kanso-table-cell-grip,
-.kanso-tiptap .ProseMirror .kanso-table-shell[data-editable="false"] .kanso-table-edge-add-row,
-.kanso-tiptap .ProseMirror .kanso-table-shell[data-editable="false"] .kanso-table-edge-add-col,
-.kanso-tiptap .ProseMirror .kanso-table-shell[data-editable="false"] .kanso-table-cell-grip {
+.kanso-tiptap .ProseMirror .kanso-table-shell[data-editable="false"] .kanso-table-corner-btn {
   display: none !important;
 }
 

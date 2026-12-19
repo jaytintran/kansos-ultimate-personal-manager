@@ -37,6 +37,7 @@ import {
   TabRuntimeSummary,
 } from "../components/streamer/StreamerTabCanvas";
 import { StreamerTabStrip } from "../components/streamer/StreamerTabStrip";
+import { StreamerMobileTabSwitcher } from "../components/streamer/StreamerMobileTabSwitcher";
 import {
   StreamerSubView,
   StreamerTopBar,
@@ -261,6 +262,7 @@ export const StreamerView = forwardRef<
     nonce: number;
   } | null>(null);
   const [mobileSidebarOpen, setMobileSidebarOpen] = useState(false);
+  const [mobileTabSwitcherOpen, setMobileTabSwitcherOpen] = useState(false);
 
   const [desktopSidebarOpen, setDesktopSidebarOpen] = useState<boolean>(() =>
     loadStreamerLocalSidebarOpen(streamerState.sidebarOpen ?? true),
@@ -1908,6 +1910,7 @@ export const StreamerView = forwardRef<
               }
               onDuplicateAsNewTab={handleDuplicateAsNewTab}
               onOpenPlaylistSheet={() => setMobileSidebarOpen(true)}
+              onOpenMobileTabSwitcher={() => setMobileTabSwitcherOpen(true)}
             />
           )}
 
@@ -2631,6 +2634,26 @@ export const StreamerView = forwardRef<
             })(),
             document.body,
           )}
+        {/* Brave/Chrome Mobile-style Full-Screen Tab Switcher Overlay */}
+        <StreamerMobileTabSwitcher
+          open={isActiveView && mobileTabSwitcherOpen}
+          onClose={() => setMobileTabSwitcherOpen(false)}
+          presets={streamPresets}
+          openPresetIds={openPresetIds}
+          scratchTabOpen={scratchTabOpen}
+          scratchSlots={streamerState.activeSlots ?? []}
+          activeTabKey={activeTabKey}
+          playingCountByTab={playingCountByTab}
+          streamById={streamById}
+          onSelectTab={(tabKey) => {
+            if (tabKey === "scratch") openScratchMixTab();
+            else openStreamPlaylistTab(tabKey, { preview: false });
+          }}
+          onCloseTab={closeStreamTab}
+          onCloseAllTabs={closeAllStreamTabs}
+          onCreateNewTab={() => createNewStreamPlaylistTab()}
+          onOpenPlaylistsDrawer={() => setMobileSidebarOpen(true)}
+        />
       </div>
     </div>
   );

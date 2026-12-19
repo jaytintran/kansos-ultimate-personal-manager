@@ -11,7 +11,6 @@ import {
   Folder,
   FolderOpen,
   FolderPlus,
-  Info,
   Layers,
   ListMusic,
   MonitorPlay,
@@ -22,21 +21,15 @@ import {
   Plus,
   Search,
   SlidersHorizontal,
-  Smile,
   Trash2,
-  Volume2,
-  VolumeX,
   X,
 } from "lucide-react";
 import {
-  StackSlot,
   StreamFolder,
   StreamItem,
   StreamPlaylistFolder,
   StreamPreset,
 } from "../../types";
-import { resolveStreamerTabLocalLayout } from "../../utils/streamerLocalLayout";
-import { resolveStreamerLocalSlotAudio } from "../../utils/streamerLocalAudio";
 import {
   ActiveStreamSlotDrag,
   isStreamSlotDragEvent,
@@ -47,11 +40,15 @@ import {
   StreamSlotDropHover,
 } from "../../utils/streamerSlotDrag";
 import { DynamicIcon } from "../IconLibrary";
-import { IconPickerPopover } from "../IconPicker";
 import { getDescendantFolderIds } from "./StreamVaultSidebar";
+import {
+  STREAMER_FOLDER_COLOR_PALETTE,
+  StreamerEditModalTarget,
+  StreamerItemEditModal,
+} from "./StreamerItemEditModal";
 
-export const DEFAULT_STREAMER_SIDEBAR_WIDTH = 252;
-export const MIN_STREAMER_SIDEBAR_WIDTH = 200;
+export const DEFAULT_STREAMER_SIDEBAR_WIDTH = 256;
+export const MIN_STREAMER_SIDEBAR_WIDTH = 210;
 export const MAX_STREAMER_SIDEBAR_WIDTH = 380;
 
 const EXPANDED_FOLDERS_KEY = "kanso_streamer_playlist_folders_expanded_v1";
@@ -59,17 +56,6 @@ const ACTIVE_SECTION_KEY = "kanso_streamer_sidebar_section_v1";
 const PLAYLIST_DRAG_MIME = "application/x-kanso-stream-playlist-id";
 const FOLDER_DRAG_MIME = "application/x-kanso-stream-playlist-folder-id";
 const VAULT_SIDEBAR_BATCH_SIZE = 48;
-
-const STREAMER_FOLDER_PALETTE: { id: string; label: string; color: string }[] = [
-  { id: "teal", label: "Teal", color: "#0D9488" },
-  { id: "indigo", label: "Indigo", color: "#6366F1" },
-  { id: "amber", label: "Amber", color: "#D97706" },
-  { id: "sage", label: "Sage", color: "#16A34A" },
-  { id: "rose", label: "Rose", color: "#E11D48" },
-  { id: "cobalt", label: "Cobalt", color: "#2563EB" },
-  { id: "plum", label: "Plum", color: "#8B5CF6" },
-  { id: "stone", label: "Stone", color: "#78716C" },
-];
 
 type SidebarSectionTab = "pinned" | "playlists" | "vault";
 
@@ -247,34 +233,12 @@ function buildVaultFolderOptions(
   return result;
 }
 
-function resolvePlaylistEntries(
-  preset: StreamPreset,
-  streamById: Map<string, StreamItem>,
-): { slot: StackSlot; stream: StreamItem | undefined }[] {
-  if (Array.isArray(preset.slots) && preset.slots.length > 0) {
-    return preset.slots.map((slot) => ({
-      slot,
-      stream: streamById.get(slot.streamId),
-    }));
-  }
-  return preset.streamIds.map((streamId, idx) => ({
-    slot: {
-      slotId: `${preset.id}-${idx}`,
-      streamId,
-      volume: 100,
-      muted: false,
-      loopMode: "infinite",
-      loopCount: 1,
-    },
-    stream: streamById.get(streamId),
-  }));
-}
-
 interface SidebarVaultRowProps {
   stream: StreamItem;
   alreadyStacked: boolean;
   isBrokenThumb: boolean;
   hasActions: boolean;
+  isMobileDrawer: boolean;
   onStackStream: (streamId: string) => void;
   onBrokenThumb: (streamId: string) => void;
   onOpenMenu: (
@@ -289,6 +253,7 @@ const SidebarVaultRow = React.memo<SidebarVaultRowProps>(
     alreadyStacked,
     isBrokenThumb,
     hasActions,
+    isMobileDrawer,
     onStackStream,
     onBrokenThumb,
     onOpenMenu,
@@ -304,8 +269,10 @@ const SidebarVaultRow = React.memo<SidebarVaultRowProps>(
           e.dataTransfer.setData("text/plain", displayTitle);
           e.dataTransfer.effectAllowed = "copy";
         }}
-        className="group rounded-lg p-1.5 flex items-center gap-2 transition-colors hover:bg-[var(--bg-surface-hover)] cursor-grab active:cursor-grabbing [content-visibility:auto]"
-        style={{ containIntrinsicSize: "auto 44px" }}
+        className={`group rounded-lg flex items-center gap-2 transition-colors hover:bg-[var(--bg-surface-hover)] cursor-grab active:cursor-grabbing [content-visibility:auto] ${
+          isMobileDrawer ? "min-h-[44px] px-2 py-1" : "min-h-[38px] px-1.5 py-1"
+        }`}
+        style={{ containIntrinsicSize: "auto 42px" }}
       >
         <button
           type="button"
@@ -313,18 +280,18 @@ const SidebarVaultRow = React.memo<SidebarVaultRowProps>(
           className="flex-1 min-w-0 flex items-center gap-2 text-left cursor-pointer"
           title={
             alreadyStacked
-              ? `Add another layer of "${displayTitle}" to active tab`
+              ? `Add another layer of "${displayTitle}"`
               : `Add "${displayTitle}" to active tab`
           }
         >
           <div
-            className="w-10 h-7 rounded overflow-hidden shrink-0 border"
+            className="w-10 h-7 rounded-md overflow-hidden shrink-0 border"
             style={{
               backgroundColor: "var(--bg-surface-subtle)",
               borderColor: "var(--border-subtle)",
             }}
           >
-            {!isBrokenThumb ? (
+            {!isBrokenThumb && stream.thumbnailUrl ? (
               <img
                 src={stream.thumbnailUrl}
                 alt={displayTitle}
@@ -354,7 +321,7 @@ const SidebarVaultRow = React.memo<SidebarVaultRowProps>(
               {displayTitle}
             </div>
             <div
-              className="text-[10px] truncate"
+              className="text-[10.5px] truncate"
               style={{ color: "var(--text-muted)" }}
             >
               {[stream.channel || "YouTube", stream.category]
@@ -367,7 +334,7 @@ const SidebarVaultRow = React.memo<SidebarVaultRowProps>(
         <button
           type="button"
           onClick={() => onStackStream(stream.id)}
-          className="h-6 px-1.5 rounded-md border text-[10px] font-semibold inline-flex items-center gap-0.5 whitespace-nowrap shrink-0 transition-colors hover:bg-[var(--bg-surface)] cursor-pointer"
+          className="h-6 px-2 rounded-md border text-[10.5px] font-semibold inline-flex items-center gap-0.5 whitespace-nowrap shrink-0 transition-colors hover:bg-[var(--bg-surface)] cursor-pointer"
           style={{
             backgroundColor: alreadyStacked
               ? "var(--accent-soft)"
@@ -377,7 +344,6 @@ const SidebarVaultRow = React.memo<SidebarVaultRowProps>(
               : "var(--border-subtle)",
             color: alreadyStacked ? "var(--accent)" : "var(--text-secondary)",
           }}
-          title={alreadyStacked ? "Add layer to active tab" : "Add to active tab"}
         >
           <Plus className="w-3 h-3" />
           <span>{alreadyStacked ? "Layer" : "Add"}</span>
@@ -388,7 +354,7 @@ const SidebarVaultRow = React.memo<SidebarVaultRowProps>(
             type="button"
             data-streamer-sidebar-menu-trigger="true"
             onClick={(e) => onOpenMenu(e, stream.id)}
-            className="h-6 w-6 rounded flex lg:hidden items-center justify-center shrink-0 hover:bg-[var(--bg-surface)] cursor-pointer"
+            className="h-7 w-7 rounded-md flex items-center justify-center shrink-0 hover:bg-[var(--bg-surface)] cursor-pointer lg:opacity-0 lg:group-hover:opacity-100 lg:focus:opacity-100"
             style={{ color: "var(--text-muted)" }}
             title="Stream actions"
             aria-label={`Actions for ${displayTitle}`}
@@ -401,20 +367,17 @@ const SidebarVaultRow = React.memo<SidebarVaultRowProps>(
   },
 );
 
-interface SidebarContentProps extends StreamerLeftSidebarProps {
+interface SidebarBodyProps extends StreamerLeftSidebarProps {
   isMobileDrawer: boolean;
-  hideDrawerHeader?: boolean;
 }
 
-const StreamerSidebarBody: React.FC<SidebarContentProps> = ({
+const StreamerSidebarBody: React.FC<SidebarBodyProps> = ({
   isMobileDrawer,
-  hideDrawerHeader = false,
   onCloseMobile,
   streams,
   vaultFolders,
   presets,
   playlistFolders,
-  openPresetIds,
   scratchTabOpen,
   activeTabKey,
   activeStreamIdSet,
@@ -453,7 +416,7 @@ const StreamerSidebarBody: React.FC<SidebarContentProps> = ({
   const [expandedFolders, setExpandedFolders] =
     useState<Record<string, boolean>>(loadExpandedMap);
 
-  // Create root folder / subfolder inline inputs
+  // Create root folder / subfolder inline inputs (triggered from toolbar/menu only)
   const [creatingRootFolder, setCreatingRootFolder] = useState(false);
   const [newFolderName, setNewFolderName] = useState("");
   const [creatingSubfolderParentId, setCreatingSubfolderParentId] = useState<
@@ -461,30 +424,15 @@ const StreamerSidebarBody: React.FC<SidebarContentProps> = ({
   >(null);
   const [newSubfolderName, setNewSubfolderName] = useState("");
 
-  // Rename folder or playlist inline
-  const [renamingFolderId, setRenamingFolderId] = useState<string | null>(null);
-  const [renameFolderDraft, setRenameFolderDraft] = useState("");
-  const [renamingPresetId, setRenamingPresetId] = useState<string | null>(null);
-  const [renamePresetDraft, setRenamePresetDraft] = useState("");
-
-  // Folder & playlist icon picker popover state
-  const [iconPickerFolderId, setIconPickerFolderId] = useState<string | null>(
-    null,
-  );
-  const [iconPickerPresetId, setIconPickerPresetId] = useState<string | null>(
-    null,
-  );
-
   // Drill-down folder navigation inside Playlists section
   const [focusedFolderId, setFocusedFolderId] = useState<string | null>(null);
 
-  // Info button preview popover (ONLY via explicit "i" button, never hover)
-  const [infoPreview, setInfoPreview] = useState<{
-    presetId: string;
-    rect: { top: number; left: number; right: number; bottom: number };
-  } | null>(null);
+  // Combined "Edit & Icon" Modal target
+  const [editTarget, setEditTarget] = useState<StreamerEditModalTarget | null>(
+    null,
+  );
 
-  // Portal 3-dots / context menus
+  // Portal context / 3-dots menu (desktop popover, mobile bottom sheet)
   const [openMenu, setOpenMenu] = useState<
     | { kind: "playlist"; presetId: string; x: number; y: number }
     | { kind: "folder"; folderId: string; x: number; y: number }
@@ -493,7 +441,7 @@ const StreamerSidebarBody: React.FC<SidebarContentProps> = ({
   >(null);
   const [moveFolderMenuOpen, setMoveFolderMenuOpen] = useState(false);
 
-  // Drag & drop state for folders & playlists
+  // Drag & drop state
   const dragFolderIdRef = useRef<string | null>(null);
   const dragPlaylistIdRef = useRef<string | null>(null);
   const [folderDropTarget, setFolderDropTarget] = useState<{
@@ -502,7 +450,7 @@ const StreamerSidebarBody: React.FC<SidebarContentProps> = ({
   } | null>(null);
   const [playlistFolderDropId, setPlaylistFolderDropId] = useState<
     string | null
-  >(null); // folderId or "__unfiled__"
+  >(null);
   const [playlistRowDropTarget, setPlaylistRowDropTarget] = useState<{
     presetId: string;
     position: "before" | "after";
@@ -511,10 +459,8 @@ const StreamerSidebarBody: React.FC<SidebarContentProps> = ({
 
   const handleSelectSection = (section: SidebarSectionTab) => {
     setActiveSection(section);
-    setInfoPreview(null);
     setOpenMenu(null);
-    setIconPickerFolderId(null);
-    setIconPickerPresetId(null);
+    setMoveFolderMenuOpen(false);
     try {
       localStorage.setItem(ACTIVE_SECTION_KEY, section);
     } catch {
@@ -535,28 +481,24 @@ const StreamerSidebarBody: React.FC<SidebarContentProps> = ({
     });
   };
 
-  // Dismiss menus & info popover on outside click / Escape
+  // Dismiss desktop popover on outside click / Escape
   useEffect(() => {
-    if (!openMenu && !infoPreview) return;
+    if (!openMenu) return;
     const handlePointerDown = (e: MouseEvent | TouchEvent) => {
       const target = e.target as HTMLElement | null;
       if (
         target?.closest('[data-streamer-sidebar-menu="true"]') ||
-        target?.closest('[data-streamer-sidebar-menu-trigger="true"]') ||
-        target?.closest('[data-streamer-info-popover="true"]') ||
-        target?.closest('[data-streamer-info-trigger="true"]')
+        target?.closest('[data-streamer-sidebar-menu-trigger="true"]')
       ) {
         return;
       }
       setOpenMenu(null);
       setMoveFolderMenuOpen(false);
-      setInfoPreview(null);
     };
     const handleEscape = (e: KeyboardEvent) => {
       if (e.key === "Escape") {
         setOpenMenu(null);
         setMoveFolderMenuOpen(false);
-        setInfoPreview(null);
       }
     };
     window.addEventListener("mousedown", handlePointerDown);
@@ -567,7 +509,7 @@ const StreamerSidebarBody: React.FC<SidebarContentProps> = ({
       window.removeEventListener("touchstart", handlePointerDown);
       window.removeEventListener("keydown", handleEscape);
     };
-  }, [openMenu, infoPreview]);
+  }, [openMenu]);
 
   const clearDragState = () => {
     dragFolderIdRef.current = null;
@@ -593,8 +535,6 @@ const StreamerSidebarBody: React.FC<SidebarContentProps> = ({
     for (const s of streams) map.set(s.id, s);
     return map;
   }, [streams]);
-
-  const openPresetSet = useMemo(() => new Set(openPresetIds), [openPresetIds]);
 
   const folderById = useMemo(() => {
     const map = new Map<string, StreamPlaylistFolder>();
@@ -631,30 +571,6 @@ const StreamerSidebarBody: React.FC<SidebarContentProps> = ({
     return map;
   }, [presets, folderById]);
 
-  const folderPlaylistCountMap = useMemo(() => {
-    const map = new Map<string, number>();
-    const countRecursive = (
-      folderId: string,
-      visiting: Set<string>,
-    ): number => {
-      const cached = map.get(folderId);
-      if (cached !== undefined) return cached;
-      if (visiting.has(folderId)) return 0;
-      visiting.add(folderId);
-      let total = (presetsByFolder.get(folderId) ?? []).length;
-      for (const sub of foldersByParent.get(folderId) ?? []) {
-        total += countRecursive(sub.id, visiting);
-      }
-      visiting.delete(folderId);
-      map.set(folderId, total);
-      return total;
-    };
-    for (const f of playlistFolders) {
-      countRecursive(f.id, new Set());
-    }
-    return map;
-  }, [playlistFolders, presetsByFolder, foldersByParent]);
-
   const resolvedFolderColorMap = useMemo(() => {
     const map = new Map<string, string>();
     const rootFolders = foldersByParent.get(null) ?? [];
@@ -674,12 +590,14 @@ const StreamerSidebarBody: React.FC<SidebarContentProps> = ({
     const visited = new Set<string>();
     rootFolders.forEach((rootFolder, idx) => {
       const autoColor =
-        STREAMER_FOLDER_PALETTE[idx % STREAMER_FOLDER_PALETTE.length].color;
+        STREAMER_FOLDER_COLOR_PALETTE[
+          idx % STREAMER_FOLDER_COLOR_PALETTE.length
+        ].color;
       visit(rootFolder, autoColor, visited);
     });
     for (const f of playlistFolders) {
       if (!map.has(f.id)) {
-        map.set(f.id, f.color?.trim() || STREAMER_FOLDER_PALETTE[0].color);
+        map.set(f.id, f.color?.trim() || STREAMER_FOLDER_COLOR_PALETTE[0].color);
       }
     }
     return map;
@@ -787,6 +705,7 @@ const StreamerSidebarBody: React.FC<SidebarContentProps> = ({
     return false;
   };
 
+  // Global Search Results (searches Pinned, Playlists, and Vault simultaneously)
   const matchingPinnedPlaylists = useMemo(() => {
     if (!normalizedQuery) return pinnedPresets;
     return pinnedPresets.filter((p) =>
@@ -797,13 +716,13 @@ const StreamerSidebarBody: React.FC<SidebarContentProps> = ({
   const matchingPlaylists = useMemo(() => {
     if (!normalizedQuery) return [];
     return [...presets]
-      .filter((p) => matchesPlaylistQuery(p, normalizedQuery))
+      .filter((p) => !p.pinned && matchesPlaylistQuery(p, normalizedQuery))
       .sort(comparePlaylists);
   }, [normalizedQuery, presets, folderById]);
 
   const matchingVaultStreams = useMemo(() => {
     return streams.filter((s) => {
-      if (activeVaultDescendants) {
+      if (!normalizedQuery && activeVaultDescendants) {
         const sFolders = s.folderIds ?? [];
         if (!sFolders.some((fid) => activeVaultDescendants.has(fid))) {
           return false;
@@ -818,6 +737,20 @@ const StreamerSidebarBody: React.FC<SidebarContentProps> = ({
     });
   }, [streams, normalizedQuery, activeVaultDescendants]);
 
+  const folderFlatOptions = useMemo(() => {
+    const out: { id: string; label: string }[] = [];
+    const visit = (parentId: string | null, depth: number) => {
+      const children = foldersByParent.get(parentId) ?? [];
+      for (const child of children) {
+        const prefix = depth === 0 ? "" : `${"\u00A0\u00A0".repeat(depth)}└ `;
+        out.push({ id: child.id, label: `${prefix}${child.name}` });
+        visit(child.id, depth + 1);
+      }
+    };
+    visit(null, 0);
+    return out;
+  }, [foldersByParent]);
+
   const openPortalMenu = (
     e: React.MouseEvent<HTMLElement>,
     payload:
@@ -828,10 +761,8 @@ const StreamerSidebarBody: React.FC<SidebarContentProps> = ({
     e.preventDefault();
     e.stopPropagation();
     setMoveFolderMenuOpen(false);
-    setIconPickerFolderId(null);
-    setIconPickerPresetId(null);
     const rect = e.currentTarget.getBoundingClientRect();
-    const menuWidth = 192;
+    const menuWidth = 208;
     const x = Math.max(
       8,
       Math.min(
@@ -842,7 +773,7 @@ const StreamerSidebarBody: React.FC<SidebarContentProps> = ({
     const y = Math.max(
       8,
       Math.min(
-        window.innerHeight - (payload.kind === "folder" ? 340 : 290),
+        window.innerHeight - (payload.kind === "folder" ? 270 : 300),
         e.clientY ? e.clientY : rect.bottom + 4,
       ),
     );
@@ -853,34 +784,12 @@ const StreamerSidebarBody: React.FC<SidebarContentProps> = ({
     presetId: string,
     options?: { preview?: boolean },
   ) => {
-    setInfoPreview(null);
     onOpenPlaylistTab(presetId, {
       preview: options?.preview ?? !isMobileDrawer,
     });
     if (isMobileDrawer) {
       onCloseMobile();
     }
-  };
-
-  const handleClickInfoButton = (
-    e: React.MouseEvent<HTMLButtonElement>,
-    presetId: string,
-  ) => {
-    e.stopPropagation();
-    const rect = e.currentTarget.getBoundingClientRect();
-    setInfoPreview((prev) =>
-      prev?.presetId === presetId
-        ? null
-        : {
-            presetId,
-            rect: {
-              top: rect.top,
-              left: rect.left,
-              right: rect.right,
-              bottom: rect.bottom,
-            },
-          },
-    );
   };
 
   const handleCommitNewRootFolder = (e: React.FormEvent) => {
@@ -905,23 +814,41 @@ const StreamerSidebarBody: React.FC<SidebarContentProps> = ({
     setCreatingSubfolderParentId(null);
   };
 
+  const openPlaylistEditModal = (preset: StreamPreset) => {
+    setEditTarget({
+      kind: "playlist",
+      id: preset.id,
+      name: preset.name,
+      icon: preset.icon,
+    });
+  };
+
+  const openFolderEditModal = (folder: StreamPlaylistFolder) => {
+    setEditTarget({
+      kind: "folder",
+      id: folder.id,
+      name: folder.name,
+      icon: folder.icon,
+      color: folder.color,
+      resolvedColor:
+        resolvedFolderColorMap.get(folder.id) ??
+        STREAMER_FOLDER_COLOR_PALETTE[0].color,
+    });
+  };
+
+  // Row height: 30px desktop, 40px mobile
+  const rowHeightClass = isMobileDrawer
+    ? "min-h-[40px] px-2"
+    : "min-h-[30px] px-1.5";
+
   const renderPlaylistRow = (
     preset: StreamPreset,
-    depth = 0,
     options?: { preserveFolder?: boolean },
   ) => {
     const isActiveTab = activeTabKey === preset.id;
-    const isOpenTab = openPresetSet.has(preset.id);
     const playingCount = playingCountByTab[preset.id] || 0;
-    const trackCount =
-      preset.slots && preset.slots.length > 0
-        ? preset.slots.length
-        : preset.streamIds.length;
-    const isRenaming = renamingPresetId === preset.id;
-    const isInfoOpen = infoPreview?.presetId === preset.id;
     const isMenuOpenHere =
       openMenu?.kind === "playlist" && openMenu.presetId === preset.id;
-    const isIconPickerOpenHere = iconPickerPresetId === preset.id;
     const isSlotDropTarget =
       hoveredSlotDropTabKey === preset.id || slotDropRowKey === preset.id;
     const rowDropPos =
@@ -934,12 +861,8 @@ const StreamerSidebarBody: React.FC<SidebarContentProps> = ({
         key={preset.id}
         data-stream-slot-drop-tab={preset.id}
         data-stream-slot-drop-label={preset.name}
-        draggable={!isRenaming}
+        draggable
         onDragStart={(e) => {
-          if (isRenaming) {
-            e.preventDefault();
-            return;
-          }
           e.stopPropagation();
           e.dataTransfer.setData(PLAYLIST_DRAG_MIME, preset.id);
           e.dataTransfer.effectAllowed = "move";
@@ -980,8 +903,7 @@ const StreamerSidebarBody: React.FC<SidebarContentProps> = ({
           if (activeSlotDrag?.sourceTabKey === preset.id) return;
           e.preventDefault();
           e.stopPropagation();
-          e.dataTransfer.dropEffect =
-            e.altKey || e.ctrlKey ? "copy" : "move";
+          e.dataTransfer.dropEffect = e.altKey || e.ctrlKey ? "copy" : "move";
           setSlotDropRowKey(preset.id);
           onSlotDropHoverChange?.({
             targetTabKey: preset.id,
@@ -1046,12 +968,10 @@ const StreamerSidebarBody: React.FC<SidebarContentProps> = ({
           backgroundColor: isSlotDropTarget
             ? "var(--accent-soft)"
             : isActiveTab
-              ? "color-mix(in srgb, var(--accent) 11%, transparent)"
+              ? "var(--accent-soft)"
               : undefined,
         }}
-        className={`relative group flex items-center gap-1.5 ${
-          isMobileDrawer ? "min-h-[34px] px-2 py-1" : "min-h-[26px] px-1.5 py-0.5"
-        } rounded-lg transition-colors ${
+        className={`relative group flex items-center gap-2 ${rowHeightClass} rounded-lg transition-colors ${
           isActiveTab ? "" : "hover:bg-[var(--bg-surface-hover)]"
         } ${isSlotDropTarget ? "ring-1 ring-[var(--accent)]" : ""}`}
       >
@@ -1068,28 +988,29 @@ const StreamerSidebarBody: React.FC<SidebarContentProps> = ({
           />
         )}
 
-        {/* Clickable Custom Playlist Icon Slot (with mini pin badge if pinned) */}
-        <div className="relative shrink-0">
-          <button
-            type="button"
-            onClick={(e) => {
-              e.stopPropagation();
-              setInfoPreview(null);
-              setOpenMenu(null);
-              setIconPickerFolderId(null);
-              setIconPickerPresetId((prev) =>
-                prev === preset.id ? null : preset.id,
-              );
-            }}
-            title="Change playlist icon"
-            aria-label={`Change icon for ${preset.name}`}
-            className={`relative h-5 w-5 rounded flex items-center justify-center transition-colors hover:bg-[var(--bg-surface)] cursor-pointer ${
-              isIconPickerOpenHere ? "ring-1 ring-[var(--accent)]" : ""
+        {/* Entire Icon + Title opens playlist (NO inline icon or title editing) */}
+        <button
+          type="button"
+          onClick={(e) =>
+            handleOpenPlaylist(preset.id, {
+              preview: !(e.ctrlKey || e.metaKey) && !isMobileDrawer,
+            })
+          }
+          onDoubleClick={(e) => {
+            e.stopPropagation();
+            handleOpenPlaylist(preset.id, { preview: false });
+          }}
+          className="flex-1 min-w-0 h-full flex items-center gap-2 text-left cursor-pointer outline-none"
+        >
+          <span
+            className={`relative shrink-0 rounded-md flex items-center justify-center ${
+              isMobileDrawer ? "w-6 h-6" : "w-5 h-5"
             }`}
             style={{
-              backgroundColor: isIconPickerOpenHere
-                ? "var(--accent-soft)"
-                : "transparent",
+              backgroundColor:
+                isActiveTab || preset.pinned
+                  ? "color-mix(in srgb, var(--accent) 14%, transparent)"
+                  : "var(--bg-surface-subtle)",
               color:
                 preset.icon || isActiveTab || preset.pinned
                   ? "var(--accent)"
@@ -1103,7 +1024,7 @@ const StreamerSidebarBody: React.FC<SidebarContentProps> = ({
             )}
             {preset.pinned && (
               <span
-                className="absolute -bottom-0.5 -right-0.5 w-3 h-3 rounded-full flex items-center justify-center border pointer-events-none"
+                className="absolute -bottom-0.5 -right-0.5 w-2.5 h-2.5 rounded-full flex items-center justify-center border"
                 style={{
                   backgroundColor: "var(--bg-surface)",
                   borderColor: "var(--border-subtle)",
@@ -1111,181 +1032,57 @@ const StreamerSidebarBody: React.FC<SidebarContentProps> = ({
                 }}
                 aria-hidden="true"
               >
-                <Pin className="w-2 h-2 fill-current" />
+                <Pin className="w-1.5 h-1.5 fill-current" />
               </span>
             )}
-          </button>
-          <IconPickerPopover
-            open={isIconPickerOpenHere}
-            onClose={() => setIconPickerPresetId(null)}
-            value={preset.icon}
-            onChange={(iconKey) =>
-              onUpdatePreset(preset.id, { icon: iconKey })
-            }
-            onClear={() =>
-              onUpdatePreset(preset.id, { icon: undefined })
-            }
-            allowClear
-            title="Playlist Icon"
-          />
-        </div>
+          </span>
 
-        {isRenaming ? (
-          <form
-            onSubmit={(e) => {
-              e.preventDefault();
-              const trimmed = renamePresetDraft.trim();
-              if (trimmed) {
-                onUpdatePreset(preset.id, { name: trimmed });
-              }
-              setRenamingPresetId(null);
+          <span
+            className={`flex-1 min-w-0 truncate ${
+              isMobileDrawer ? "text-[13px]" : "text-[12.5px]"
+            } ${
+              isActiveTab
+                ? "font-semibold"
+                : "font-medium group-hover:text-[var(--text-primary)]"
+            }`}
+            style={{
+              color: isActiveTab ? "var(--accent)" : "var(--text-secondary)",
             }}
-            className="flex-1 min-w-0 flex items-center"
           >
-            <input
-              type="text"
-              value={renamePresetDraft}
-              onChange={(e) => setRenamePresetDraft(e.target.value)}
-              onFocus={(e) => e.currentTarget.select()}
-              onBlur={() => {
-                const trimmed = renamePresetDraft.trim();
-                if (trimmed) {
-                  onUpdatePreset(preset.id, { name: trimmed });
-                }
-                setRenamingPresetId(null);
-              }}
-              onKeyDown={(e) => {
-                if (e.key === "Escape") {
-                  setRenamingPresetId(null);
-                }
-              }}
-              autoFocus
-              className="flex-1 min-w-0 h-6 px-1.5 rounded border text-xs outline-none"
-              style={{
-                backgroundColor: "var(--bg-surface)",
-                borderColor: "var(--accent)",
-                color: "var(--text-primary)",
-              }}
-            />
-          </form>
-        ) : (
-          <div
-            role="button"
-            tabIndex={0}
-            onClick={(e) =>
-              handleOpenPlaylist(preset.id, {
-                preview: !(e.ctrlKey || e.metaKey) && !isMobileDrawer,
-              })
-            }
-            onDoubleClick={(e) => {
-              e.stopPropagation();
-              handleOpenPlaylist(preset.id, { preview: false });
-            }}
-            onKeyDown={(e) => {
-              if (e.key === "Enter" || e.key === " ") {
-                e.preventDefault();
-                handleOpenPlaylist(preset.id, {
-                  preview: !(e.ctrlKey || e.metaKey) && !isMobileDrawer,
-                });
-              } else if (e.key === "F2") {
-                e.preventDefault();
-                e.stopPropagation();
-                setRenamingPresetId(preset.id);
-                setRenamePresetDraft(preset.name);
-              }
-            }}
-            className="flex-1 min-w-0 flex items-center gap-1.5 text-left cursor-pointer outline-none focus-visible:underline"
-            title={
-              isOpenTab
-                ? `Switch to "${preset.name}" tab · Double-click to keep open`
-                : `Preview "${preset.name}" · Double-click to open permanently`
-            }
-          >
+            {preset.name}
+          </span>
+
+          {playingCount > 0 && (
             <span
-              className={`${
-                isMobileDrawer ? "text-[12px]" : "text-[11.5px]"
-              } ${
-                isActiveTab
-                  ? "font-semibold"
-                  : "font-medium group-hover:text-[var(--text-primary)]"
-              } truncate`}
-              style={{
-                color: isActiveTab ? "var(--accent)" : "var(--text-secondary)",
-              }}
-            >
-              {preset.name}
-            </span>
-          </div>
-        )}
+              className="w-1.5 h-1.5 rounded-full animate-pulse shrink-0"
+              style={{ backgroundColor: "var(--accent)" }}
+              aria-label="Playing"
+            />
+          )}
+        </button>
 
-        {!isRenaming && (
-          <div className="flex items-center gap-0.5 shrink-0">
-            {/* Explicit "i" Info Preview Trigger (visible on hover/focus on desktop, always on touch) */}
-            <button
-              type="button"
-              data-streamer-info-trigger="true"
-              onClick={(e) => handleClickInfoButton(e, preset.id)}
-              title="Preview tracks in playlist"
-              aria-label={`Preview tracks in ${preset.name}`}
-              aria-expanded={isInfoOpen}
-              className={`h-5 w-5 rounded items-center justify-center transition-colors hover:bg-[var(--bg-surface)] cursor-pointer ${
-                isInfoOpen
-                  ? "inline-flex"
-                  : "inline-flex lg:hidden lg:group-hover:inline-flex lg:group-focus-within:inline-flex"
-              }`}
-              style={{
-                color: isInfoOpen ? "var(--accent)" : "var(--text-muted)",
-              }}
-            >
-              <Info className="w-3 h-3" />
-            </button>
-
-            <button
-              type="button"
-              data-streamer-sidebar-menu-trigger="true"
-              onClick={(e) =>
-                openPortalMenu(e, { kind: "playlist", presetId: preset.id })
-              }
-              title="Playlist options"
-              aria-label={`Options for ${preset.name}`}
-              className="h-5 w-5 rounded inline-flex lg:hidden items-center justify-center hover:bg-[var(--bg-surface)] cursor-pointer"
-              style={{
-                color: isMenuOpenHere ? "var(--accent)" : "var(--text-muted)",
-              }}
-            >
-              <MoreHorizontal className="w-3.5 h-3.5" />
-            </button>
-
-            {isActiveTab ? (
-              <span
-                className="w-3.5 h-3.5 inline-flex items-center justify-center shrink-0"
-                title={
-                  playingCount > 0
-                    ? `Active tab · ${playingCount} playing`
-                    : `Active tab · ${trackCount} ${trackCount === 1 ? "track" : "tracks"}`
-                }
-                aria-label="Active playlist"
-              >
-                <span
-                  className={`w-1.5 h-1.5 rounded-full ${
-                    playingCount > 0 ? "animate-pulse" : ""
-                  }`}
-                  style={{ backgroundColor: "var(--accent)" }}
-                />
-              </span>
-            ) : (
-              <span
-                className="text-[10.5px] tabular-nums shrink-0"
-                style={{
-                  color: "var(--text-muted)",
-                }}
-                title={`${trackCount} ${trackCount === 1 ? "track" : "tracks"}${isOpenTab ? " · Open tab" : ""}`}
-              >
-                {trackCount}
-              </span>
-            )}
-          </div>
-        )}
+        {/* Clean 3-Dots Menu Trigger (always visible on mobile, hover on desktop) */}
+        <button
+          type="button"
+          data-streamer-sidebar-menu-trigger="true"
+          onClick={(e) =>
+            openPortalMenu(e, { kind: "playlist", presetId: preset.id })
+          }
+          title="Playlist options"
+          aria-label={`Options for ${preset.name}`}
+          className={`${
+            isMobileDrawer ? "h-8 w-8" : "h-6 w-6"
+          } rounded-md inline-flex items-center justify-center shrink-0 transition-opacity hover:bg-[var(--bg-surface)] cursor-pointer ${
+            isMenuOpenHere || isMobileDrawer
+              ? "opacity-100"
+              : "opacity-0 group-hover:opacity-100 focus:opacity-100"
+          }`}
+          style={{
+            color: isMenuOpenHere ? "var(--accent)" : "var(--text-muted)",
+          }}
+        >
+          <MoreHorizontal className="w-4 h-4" />
+        </button>
       </div>
     );
   };
@@ -1297,50 +1094,25 @@ const StreamerSidebarBody: React.FC<SidebarContentProps> = ({
     const childFolders = foldersByParent.get(folder.id) ?? [];
     const childPlaylists = presetsByFolder.get(folder.id) ?? [];
     const isExpanded = expandedFolders[folder.id] ?? true;
-    const isRenaming = renamingFolderId === folder.id;
     const isDropTarget = folderDropTarget?.folderId === folder.id;
     const dropMode = isDropTarget ? folderDropTarget.mode : null;
     const isPlaylistDrop = playlistFolderDropId === folder.id;
     const isMenuOpenHere =
       openMenu?.kind === "folder" && openMenu.folderId === folder.id;
-    const totalHere = folderPlaylistCountMap.get(folder.id) ?? childPlaylists.length;
     const hasNestedContent =
       childFolders.length > 0 ||
       childPlaylists.length > 0 ||
       creatingSubfolderParentId === folder.id;
     const folderColor =
-      resolvedFolderColorMap.get(folder.id) ?? STREAMER_FOLDER_PALETTE[0].color;
-    const isRootCard = depth === 0;
+      resolvedFolderColorMap.get(folder.id) ??
+      STREAMER_FOLDER_COLOR_PALETTE[0].color;
     const isDropHighlighted = dropMode === "inside" || isPlaylistDrop;
 
     return (
-      <div
-        key={folder.id}
-        className={`transition-colors ${
-          isRootCard
-            ? "rounded-xl border p-1.5 space-y-0.5"
-            : "rounded-lg space-y-0.5"
-        } ${isDropHighlighted ? "ring-1 ring-[var(--accent)]" : ""}`}
-        style={{
-          backgroundColor: isDropHighlighted
-            ? "var(--accent-soft)"
-            : isRootCard
-              ? `color-mix(in srgb, ${folderColor} 4.5%, var(--bg-surface-subtle))`
-              : undefined,
-          borderColor: isRootCard
-            ? isDropHighlighted
-              ? "var(--accent)"
-              : `color-mix(in srgb, ${folderColor} 18%, var(--border-subtle))`
-            : undefined,
-        }}
-      >
+      <div key={folder.id} className="space-y-0.5">
         <div
-          draggable={!isRenaming}
+          draggable
           onDragStart={(e) => {
-            if (isRenaming) {
-              e.preventDefault();
-              return;
-            }
             e.stopPropagation();
             e.dataTransfer.setData(FOLDER_DRAG_MIME, folder.id);
             e.dataTransfer.effectAllowed = "move";
@@ -1370,7 +1142,9 @@ const StreamerSidebarBody: React.FC<SidebarContentProps> = ({
                     : "inside";
               const candidateParent =
                 mode === "inside" ? folder.id : (folder.parentId ?? null);
-              if (wouldCreateFolderCycle(draggedId, candidateParent, folderById)) {
+              if (
+                wouldCreateFolderCycle(draggedId, candidateParent, folderById)
+              ) {
                 return;
               }
               e.preventDefault();
@@ -1420,7 +1194,9 @@ const StreamerSidebarBody: React.FC<SidebarContentProps> = ({
               if (!draggedId || draggedId === folder.id) return;
               const candidateParent =
                 mode === "inside" ? folder.id : (folder.parentId ?? null);
-              if (wouldCreateFolderCycle(draggedId, candidateParent, folderById)) {
+              if (
+                wouldCreateFolderCycle(draggedId, candidateParent, folderById)
+              ) {
                 return;
               }
               e.preventDefault();
@@ -1434,9 +1210,14 @@ const StreamerSidebarBody: React.FC<SidebarContentProps> = ({
           onContextMenu={(e) =>
             openPortalMenu(e, { kind: "folder", folderId: folder.id })
           }
-          className={`relative group flex items-center gap-1.5 ${
-            isMobileDrawer ? "min-h-[34px] px-1.5 py-1" : "min-h-[28px] px-1 py-0.5"
-          } rounded-lg hover:bg-[var(--bg-surface-hover)] transition-colors`}
+          style={{
+            backgroundColor: isDropHighlighted
+              ? "var(--accent-soft)"
+              : undefined,
+          }}
+          className={`relative group flex items-center gap-1.5 ${rowHeightClass} rounded-lg transition-colors hover:bg-[var(--bg-surface-hover)] ${
+            isDropHighlighted ? "ring-1 ring-[var(--accent)]" : ""
+          }`}
         >
           {dropMode === "before" && (
             <div
@@ -1451,38 +1232,30 @@ const StreamerSidebarBody: React.FC<SidebarContentProps> = ({
             />
           )}
 
+          {/* Click anywhere on chevron + tinted icon + title toggles folder (NO inline edit/icon picker) */}
           <button
             type="button"
             onClick={() => toggleFolderExpand(folder.id)}
-            className="h-4 w-4 rounded flex items-center justify-center shrink-0 hover:bg-[var(--bg-surface)] cursor-pointer opacity-75 hover:opacity-100"
-            style={{ color: "var(--text-muted)" }}
-            aria-label={isExpanded ? `Collapse ${folder.name}` : `Expand ${folder.name}`}
+            className="flex-1 min-w-0 h-full flex items-center gap-1.5 text-left cursor-pointer outline-none"
+            aria-expanded={isExpanded}
           >
-            {isExpanded ? (
-              <ChevronDown className="w-3 h-3" />
-            ) : (
-              <ChevronRight className="w-3 h-3" />
-            )}
-          </button>
+            <span
+              className="w-4 h-4 flex items-center justify-center shrink-0 opacity-70"
+              style={{ color: "var(--text-muted)" }}
+            >
+              {isExpanded ? (
+                <ChevronDown className="w-3.5 h-3.5" />
+              ) : (
+                <ChevronRight className="w-3.5 h-3.5" />
+              )}
+            </span>
 
-          <div className="relative shrink-0">
-            <button
-              type="button"
-              onClick={(e) => {
-                e.stopPropagation();
-                setIconPickerPresetId(null);
-                setOpenMenu(null);
-                setIconPickerFolderId((prev) =>
-                  prev === folder.id ? null : folder.id,
-                );
-              }}
-              title="Change folder icon"
-              aria-label={`Change icon for ${folder.name}`}
-              className={`h-5 w-5 rounded flex items-center justify-center transition-colors hover:bg-[var(--bg-surface)] cursor-pointer ${
-                iconPickerFolderId === folder.id ? "ring-1 ring-[var(--accent)]" : ""
+            <span
+              className={`shrink-0 rounded-md flex items-center justify-center ${
+                isMobileDrawer ? "w-6 h-6" : "w-5 h-5"
               }`}
               style={{
-                backgroundColor: "transparent",
+                backgroundColor: `color-mix(in srgb, ${folderColor} 14%, transparent)`,
                 color: folderColor,
               }}
             >
@@ -1493,135 +1266,46 @@ const StreamerSidebarBody: React.FC<SidebarContentProps> = ({
               ) : (
                 <Folder className="w-3.5 h-3.5" />
               )}
-            </button>
-            <IconPickerPopover
-              open={iconPickerFolderId === folder.id}
-              onClose={() => setIconPickerFolderId(null)}
-              value={folder.icon}
-              onChange={(iconKey) =>
-                onUpdatePlaylistFolder(folder.id, { icon: iconKey })
-              }
-              onClear={() =>
-                onUpdatePlaylistFolder(folder.id, { icon: undefined })
-              }
-              allowClear
-              title="Folder Icon"
-            />
-          </div>
+            </span>
 
-          {isRenaming ? (
-            <form
-              onSubmit={(e) => {
-                e.preventDefault();
-                const trimmed = renameFolderDraft.trim();
-                if (trimmed) {
-                  onUpdatePlaylistFolder(folder.id, { name: trimmed });
-                }
-                setRenamingFolderId(null);
-              }}
-              className="flex-1 min-w-0"
+            <span
+              className={`flex-1 min-w-0 truncate font-semibold ${
+                isMobileDrawer ? "text-[13px]" : "text-[12.5px]"
+              }`}
+              style={{ color: "var(--text-primary)" }}
             >
-              <input
-                type="text"
-                value={renameFolderDraft}
-                onChange={(e) => setRenameFolderDraft(e.target.value)}
-                onFocus={(e) => e.currentTarget.select()}
-                onBlur={() => {
-                  const trimmed = renameFolderDraft.trim();
-                  if (trimmed) {
-                    onUpdatePlaylistFolder(folder.id, { name: trimmed });
-                  }
-                  setRenamingFolderId(null);
-                }}
-                onKeyDown={(e) => {
-                  if (e.key === "Escape") setRenamingFolderId(null);
-                }}
-                autoFocus
-                className="w-full h-6 px-1.5 rounded border text-xs outline-none"
-                style={{
-                  backgroundColor: "var(--bg-surface)",
-                  borderColor: "var(--accent)",
-                  color: "var(--text-primary)",
-                }}
-              />
-            </form>
-          ) : (
-            <div
-              role="button"
-              tabIndex={0}
-              onClick={() => toggleFolderExpand(folder.id)}
-              onDoubleClick={(e) => {
-                e.stopPropagation();
-                setRenamingFolderId(folder.id);
-                setRenameFolderDraft(folder.name);
-              }}
-              onKeyDown={(e) => {
-                if (e.key === "Enter" || e.key === " ") {
-                  e.preventDefault();
-                  toggleFolderExpand(folder.id);
-                }
-              }}
-              className="flex-1 min-w-0 flex items-center gap-1.5 text-left cursor-pointer outline-none focus-visible:underline"
-              title={`${folder.name} · Click to toggle, double-click to rename`}
-            >
-              <span
-                className={`${
-                  isRootCard
-                    ? isMobileDrawer
-                      ? "text-[12.5px]"
-                      : "text-[12px]"
-                    : isMobileDrawer
-                      ? "text-[12px]"
-                      : "text-[11.5px]"
-                } font-bold truncate`}
-                style={{ color: "var(--text-primary)" }}
-              >
-                {folder.name}
-              </span>
-            </div>
-          )}
+              {folder.name}
+            </span>
+          </button>
 
-          {!isRenaming && (
-            <div className="flex items-center gap-1 shrink-0">
-              <button
-                type="button"
-                data-streamer-sidebar-menu-trigger="true"
-                onClick={(e) =>
-                  openPortalMenu(e, { kind: "folder", folderId: folder.id })
-                }
-                title="Folder options"
-                aria-label={`Folder options for ${folder.name}`}
-                className="h-5 w-5 rounded inline-flex lg:hidden items-center justify-center hover:bg-[var(--bg-surface)] cursor-pointer"
-                style={{
-                  color: isMenuOpenHere ? "var(--accent)" : "var(--text-muted)",
-                }}
-              >
-                <MoreHorizontal className="w-3.5 h-3.5" />
-              </button>
-
-              {totalHere > 0 && (
-                <span
-                  className="text-[10.5px] tabular-nums shrink-0"
-                  style={{
-                    color: "var(--text-muted)",
-                  }}
-                >
-                  {totalHere}
-                </span>
-              )}
-            </div>
-          )}
+          {/* Clean 3-Dots Menu Trigger (always visible on mobile, hover on desktop) */}
+          <button
+            type="button"
+            data-streamer-sidebar-menu-trigger="true"
+            onClick={(e) =>
+              openPortalMenu(e, { kind: "folder", folderId: folder.id })
+            }
+            title="Folder options"
+            aria-label={`Folder options for ${folder.name}`}
+            className={`${
+              isMobileDrawer ? "h-8 w-8" : "h-6 w-6"
+            } rounded-md inline-flex items-center justify-center shrink-0 transition-opacity hover:bg-[var(--bg-surface)] cursor-pointer ${
+              isMenuOpenHere || isMobileDrawer
+                ? "opacity-100"
+                : "opacity-0 group-hover:opacity-100 focus:opacity-100"
+            }`}
+            style={{
+              color: isMenuOpenHere ? "var(--accent)" : "var(--text-muted)",
+            }}
+          >
+            <MoreHorizontal className="w-4 h-4" />
+          </button>
         </div>
 
-        {/* Stepped Children for Nested Subfolders & Playlists (no vertical guide line) */}
+        {/* Clean Flat Indented Children */}
         {((isExpanded && hasNestedContent) ||
           creatingSubfolderParentId === folder.id) && (
-          <div
-            className={`${
-              isMobileDrawer ? "pl-4" : "pl-3.5"
-            } mt-0.5 space-y-0.5`}
-          >
-            {/* Inline Subfolder Creation Input */}
+          <div className="pl-5 space-y-0.5">
             {creatingSubfolderParentId === folder.id && (
               <form
                 onSubmit={(e) => handleCommitNewSubfolder(e, folder.id)}
@@ -1633,16 +1317,16 @@ const StreamerSidebarBody: React.FC<SidebarContentProps> = ({
                   onChange={(e) => setNewSubfolderName(e.target.value)}
                   placeholder="Subfolder name..."
                   autoFocus
-                  className="flex-1 min-w-0 h-7 px-2 rounded-lg border text-xs outline-none"
+                  className="flex-1 min-w-0 h-8 px-2.5 rounded-lg border text-xs outline-none focus:border-[var(--accent)]"
                   style={{
                     backgroundColor: "var(--bg-surface)",
-                    borderColor: "var(--accent)",
+                    borderColor: "var(--border-subtle)",
                     color: "var(--text-primary)",
                   }}
                 />
                 <button
                   type="submit"
-                  className="h-7 w-7 rounded-lg flex items-center justify-center shrink-0 cursor-pointer"
+                  className="h-8 w-8 rounded-lg flex items-center justify-center shrink-0 cursor-pointer"
                   style={{
                     backgroundColor: "var(--accent)",
                     color: "var(--accent-fg)",
@@ -1657,7 +1341,7 @@ const StreamerSidebarBody: React.FC<SidebarContentProps> = ({
                     setCreatingSubfolderParentId(null);
                     setNewSubfolderName("");
                   }}
-                  className="h-7 w-7 rounded-lg border flex items-center justify-center shrink-0 cursor-pointer"
+                  className="h-8 w-8 rounded-lg border flex items-center justify-center shrink-0 cursor-pointer"
                   style={{
                     backgroundColor: "var(--bg-surface)",
                     borderColor: "var(--border-subtle)",
@@ -1673,9 +1357,7 @@ const StreamerSidebarBody: React.FC<SidebarContentProps> = ({
             {isExpanded && (
               <div className="space-y-0.5">
                 {childFolders.map((sub) => renderFolderNode(sub, depth + 1))}
-                {childPlaylists.map((preset) =>
-                  renderPlaylistRow(preset, depth + 1),
-                )}
+                {childPlaylists.map((preset) => renderPlaylistRow(preset))}
               </div>
             )}
           </div>
@@ -1689,7 +1371,7 @@ const StreamerSidebarBody: React.FC<SidebarContentProps> = ({
   }, [normalizedQuery, vaultFolderFilter, activeSection]);
 
   const hasMoreSidebarVault =
-    activeSection === "vault" &&
+    (activeSection === "vault" || Boolean(normalizedQuery)) &&
     matchingVaultStreams.length > vaultVisibleLimit;
 
   useEffect(() => {
@@ -1737,64 +1419,465 @@ const StreamerSidebarBody: React.FC<SidebarContentProps> = ({
       alreadyStacked={activeStreamIdSet.has(stream.id)}
       isBrokenThumb={Boolean(brokenThumbs[stream.id])}
       hasActions={hasVaultRowActions}
+      isMobileDrawer={isMobileDrawer}
       onStackStream={onStackStream}
       onBrokenThumb={handleBrokenVaultThumb}
       onOpenMenu={handleOpenVaultRowMenu}
     />
   );
 
-  const infoPreset = useMemo(
-    () =>
-      infoPreview
-        ? presets.find((p) => p.id === infoPreview.presetId) ?? null
-        : null,
-    [infoPreview, presets],
-  );
+  const totalSearchMatches =
+    matchingPinnedPlaylists.length +
+    matchingPlaylists.length +
+    matchingVaultStreams.length;
 
-  const folderFlatOptions = useMemo(() => {
-    const out: { id: string; label: string }[] = [];
-    const visit = (parentId: string | null, depth: number) => {
-      const children = foldersByParent.get(parentId) ?? [];
-      for (const child of children) {
-        const prefix = depth === 0 ? "" : `${"\u00A0\u00A0".repeat(depth)}└ `;
-        out.push({ id: child.id, label: `${prefix}${child.name}` });
-        visit(child.id, depth + 1);
-      }
-    };
-    visit(null, 0);
-    return out;
-  }, [foldersByParent]);
+  const renderMenuContent = (isSheet: boolean) => {
+    if (!openMenu) return null;
+    const itemClass = isSheet
+      ? "w-full px-4 py-3 rounded-xl text-left text-sm font-medium inline-flex items-center gap-3 active:bg-[var(--bg-surface-hover)] hover:bg-[var(--bg-surface-subtle)] cursor-pointer"
+      : "w-full px-2.5 py-1.5 rounded-lg text-left text-xs font-medium inline-flex items-center gap-2 hover:bg-[var(--bg-surface-subtle)] cursor-pointer";
+    const iconClass = isSheet ? "w-4 h-4 shrink-0" : "w-3.5 h-3.5 shrink-0";
+
+    if (openMenu.kind === "playlist") {
+      const preset = presets.find((p) => p.id === openMenu.presetId);
+      if (!preset) return null;
+      const isPinned = Boolean(preset.pinned);
+
+      return (
+        <>
+          {isSheet && (
+            <div
+              className="px-4 pb-2.5 mb-1 border-b flex items-center gap-2.5"
+              style={{ borderColor: "var(--border-subtle)" }}
+            >
+              <span
+                className="w-8 h-8 rounded-lg flex items-center justify-center shrink-0"
+                style={{
+                  backgroundColor: "var(--accent-soft)",
+                  color: "var(--accent)",
+                }}
+              >
+                {preset.icon ? (
+                  <DynamicIcon name={preset.icon} className="w-4 h-4" />
+                ) : (
+                  <ListMusic className="w-4 h-4" />
+                )}
+              </span>
+              <div className="min-w-0 flex-1">
+                <div
+                  className="text-sm font-semibold truncate"
+                  style={{ color: "var(--text-primary)" }}
+                >
+                  {preset.name}
+                </div>
+                <div
+                  className="text-[11px]"
+                  style={{ color: "var(--text-muted)" }}
+                >
+                  Playlist
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  setOpenMenu(null);
+                  setMoveFolderMenuOpen(false);
+                }}
+                aria-label="Close actions"
+                className="h-8 w-8 rounded-lg flex items-center justify-center hover:bg-[var(--bg-surface-hover)] cursor-pointer"
+                style={{ color: "var(--text-muted)" }}
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+          )}
+
+          <button
+            type="button"
+            onClick={() => {
+              setOpenMenu(null);
+              handleOpenPlaylist(preset.id);
+            }}
+            className={itemClass}
+            style={{ color: "var(--text-primary)" }}
+          >
+            <ListMusic className={iconClass} style={{ color: "var(--accent)" }} />
+            <span>Open as Tab</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => {
+              setOpenMenu(null);
+              onLayerPreset(preset.id);
+              if (isMobileDrawer) onCloseMobile();
+            }}
+            className={itemClass}
+            style={{ color: "var(--text-primary)" }}
+          >
+            <Layers className={iconClass} style={{ color: "var(--text-muted)" }} />
+            <span>Layer onto Active Tab</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => {
+              setOpenMenu(null);
+              openPlaylistEditModal(preset);
+            }}
+            className={itemClass}
+            style={{ color: "var(--text-primary)" }}
+          >
+            <Pencil className={iconClass} style={{ color: "var(--accent)" }} />
+            <span>Edit &amp; Icon</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => {
+              onUpdatePreset(preset.id, { pinned: !isPinned });
+              setOpenMenu(null);
+            }}
+            className={itemClass}
+            style={{ color: "var(--text-primary)" }}
+          >
+            {isPinned ? (
+              <PinOff className={iconClass} style={{ color: "var(--text-muted)" }} />
+            ) : (
+              <Pin className={iconClass} style={{ color: "var(--accent)" }} />
+            )}
+            <span>{isPinned ? "Unpin" : "Pin"}</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setMoveFolderMenuOpen((v) => !v)}
+            className={`${itemClass} justify-between`}
+            style={{ color: "var(--text-primary)" }}
+          >
+            <span className="inline-flex items-center gap-2 sm:gap-3">
+              <Folder className={iconClass} style={{ color: "var(--text-muted)" }} />
+              <span>Move to Folder</span>
+            </span>
+            <ChevronRight
+              className={`w-3.5 h-3.5 opacity-60 transition-transform ${
+                moveFolderMenuOpen ? "rotate-90" : ""
+              }`}
+            />
+          </button>
+
+          {moveFolderMenuOpen && (
+            <div
+              className={`${
+                isSheet ? "mx-3 my-1 max-h-44" : "mx-1 my-1 max-h-36"
+              } rounded-lg border p-1 overflow-y-auto space-y-0.5`}
+              style={{
+                backgroundColor: "var(--bg-surface)",
+                borderColor: "var(--border-subtle)",
+              }}
+            >
+              <button
+                type="button"
+                onClick={() => {
+                  onMovePlaylistToFolder(preset.id, null);
+                  setOpenMenu(null);
+                  setMoveFolderMenuOpen(false);
+                }}
+                className={`w-full ${
+                  isSheet ? "px-3 py-2 text-xs" : "px-2 py-1 text-[11px]"
+                } rounded text-left hover:bg-[var(--bg-surface-hover)] cursor-pointer`}
+                style={{
+                  color: !preset.folderId
+                    ? "var(--accent)"
+                    : "var(--text-secondary)",
+                }}
+              >
+                Unfiled
+              </button>
+              {folderFlatOptions.map((opt) => (
+                <button
+                  key={opt.id}
+                  type="button"
+                  onClick={() => {
+                    onMovePlaylistToFolder(preset.id, opt.id);
+                    setOpenMenu(null);
+                    setMoveFolderMenuOpen(false);
+                  }}
+                  className={`w-full ${
+                    isSheet ? "px-3 py-2 text-xs" : "px-2 py-1 text-[11px]"
+                  } rounded text-left truncate hover:bg-[var(--bg-surface-hover)] cursor-pointer`}
+                  style={{
+                    color:
+                      preset.folderId === opt.id
+                        ? "var(--accent)"
+                        : "var(--text-primary)",
+                  }}
+                >
+                  {opt.label}
+                </button>
+              ))}
+            </div>
+          )}
+
+          <div
+            className="my-1 border-t"
+            style={{ borderColor: "var(--border-subtle)" }}
+          />
+
+          <button
+            type="button"
+            onClick={() => {
+              onDeletePreset(preset.id);
+              setOpenMenu(null);
+            }}
+            className={itemClass}
+            style={{ color: "var(--danger)" }}
+          >
+            <Trash2 className={iconClass} />
+            <span>Delete Playlist</span>
+          </button>
+        </>
+      );
+    }
+
+    if (openMenu.kind === "folder") {
+      const folder = folderById.get(openMenu.folderId);
+      if (!folder) return null;
+      const resolvedColor =
+        resolvedFolderColorMap.get(folder.id) ??
+        STREAMER_FOLDER_COLOR_PALETTE[0].color;
+
+      return (
+        <>
+          {isSheet && (
+            <div
+              className="px-4 pb-2.5 mb-1 border-b flex items-center gap-2.5"
+              style={{ borderColor: "var(--border-subtle)" }}
+            >
+              <span
+                className="w-8 h-8 rounded-lg flex items-center justify-center shrink-0"
+                style={{
+                  backgroundColor: `color-mix(in srgb, ${resolvedColor} 14%, transparent)`,
+                  color: resolvedColor,
+                }}
+              >
+                {folder.icon && folder.icon !== "Folder" ? (
+                  <DynamicIcon name={folder.icon} className="w-4 h-4" />
+                ) : (
+                  <Folder className="w-4 h-4" />
+                )}
+              </span>
+              <div className="min-w-0 flex-1">
+                <div
+                  className="text-sm font-semibold truncate"
+                  style={{ color: "var(--text-primary)" }}
+                >
+                  {folder.name}
+                </div>
+                <div
+                  className="text-[11px]"
+                  style={{ color: "var(--text-muted)" }}
+                >
+                  Folder
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setOpenMenu(null)}
+                aria-label="Close actions"
+                className="h-8 w-8 rounded-lg flex items-center justify-center hover:bg-[var(--bg-surface-hover)] cursor-pointer"
+                style={{ color: "var(--text-muted)" }}
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+          )}
+
+          <button
+            type="button"
+            onClick={() => {
+              setOpenMenu(null);
+              setFocusedFolderId(folder.id);
+            }}
+            className={itemClass}
+            style={{ color: "var(--text-primary)" }}
+          >
+            <ArrowUpRight className={iconClass} style={{ color: "var(--accent)" }} />
+            <span>Open Folder</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => {
+              setOpenMenu(null);
+              onCreatePlaylistTab(folder.id);
+              if (isMobileDrawer) onCloseMobile();
+            }}
+            className={itemClass}
+            style={{ color: "var(--text-primary)" }}
+          >
+            <Plus className={iconClass} style={{ color: "var(--accent)" }} />
+            <span>New Playlist Here</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => {
+              setOpenMenu(null);
+              setExpandedFolders((prev) => ({ ...prev, [folder.id]: true }));
+              setCreatingSubfolderParentId(folder.id);
+              setNewSubfolderName("");
+            }}
+            className={itemClass}
+            style={{ color: "var(--text-primary)" }}
+          >
+            <FolderPlus className={iconClass} style={{ color: "var(--text-muted)" }} />
+            <span>New Subfolder</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => {
+              setOpenMenu(null);
+              openFolderEditModal(folder);
+            }}
+            className={itemClass}
+            style={{ color: "var(--text-primary)" }}
+          >
+            <Pencil className={iconClass} style={{ color: "var(--accent)" }} />
+            <span>Edit &amp; Icon</span>
+          </button>
+
+          <div
+            className="my-1 border-t"
+            style={{ borderColor: "var(--border-subtle)" }}
+          />
+
+          <button
+            type="button"
+            onClick={() => {
+              setOpenMenu(null);
+              onDeletePlaylistFolder(folder.id);
+            }}
+            className={itemClass}
+            style={{ color: "var(--danger)" }}
+          >
+            <Trash2 className={iconClass} />
+            <span>Delete Folder</span>
+          </button>
+        </>
+      );
+    }
+
+    const stream = streamById.get(openMenu.streamId);
+    if (!stream) return null;
+
+    return (
+      <>
+        {isSheet && (
+          <div
+            className="px-4 pb-2.5 mb-1 border-b flex items-center justify-between gap-2"
+            style={{ borderColor: "var(--border-subtle)" }}
+          >
+            <span
+              className="text-sm font-semibold truncate"
+              style={{ color: "var(--text-primary)" }}
+            >
+              {stream.customLabel || stream.title}
+            </span>
+            <button
+              type="button"
+              onClick={() => setOpenMenu(null)}
+              aria-label="Close actions"
+              className="h-8 w-8 rounded-lg flex items-center justify-center hover:bg-[var(--bg-surface-hover)] cursor-pointer shrink-0"
+              style={{ color: "var(--text-muted)" }}
+            >
+              <X className="w-4 h-4" />
+            </button>
+          </div>
+        )}
+        {onEditStream && (
+          <button
+            type="button"
+            onClick={() => {
+              setOpenMenu(null);
+              onEditStream(stream.id);
+            }}
+            className={itemClass}
+            style={{ color: "var(--text-primary)" }}
+          >
+            <Pencil className={iconClass} style={{ color: "var(--text-muted)" }} />
+            <span>Edit Stream</span>
+          </button>
+        )}
+        {onDeleteStream && (
+          <button
+            type="button"
+            onClick={() => {
+              setOpenMenu(null);
+              onDeleteStream(stream.id);
+            }}
+            className={itemClass}
+            style={{ color: "var(--danger)" }}
+          >
+            <Trash2 className={iconClass} />
+            <span>Delete Stream</span>
+          </button>
+        )}
+      </>
+    );
+  };
 
   return (
     <div
       className="flex flex-col h-full overflow-hidden"
-      style={{ backgroundColor: "var(--bg-surface)" }}
+      style={{ backgroundColor: "var(--bg-sidebar)" }}
     >
-      {/* Tablet Modal Header (X button to close) */}
-      {isMobileDrawer && !hideDrawerHeader && (
+      {/* Mobile Drawer Header */}
+      {isMobileDrawer && (
         <div
           className="h-12 px-3.5 flex items-center justify-between gap-2 border-b shrink-0"
           style={{ borderColor: "var(--border-subtle)" }}
         >
-          <span
-            className="text-xs font-semibold tracking-wide uppercase"
-            style={{ color: "var(--text-muted)" }}
-          >
-            Playlists &amp; Vault
-          </span>
-          <button
-            type="button"
-            onClick={onCloseMobile}
-            className="h-8 w-8 rounded-lg flex items-center justify-center hover:bg-[var(--bg-surface-hover)] cursor-pointer"
-            style={{ color: "var(--text-muted)" }}
-            aria-label="Close sidebar"
-          >
-            <X className="w-4 h-4" />
-          </button>
+          <div className="flex items-center gap-2 min-w-0">
+            <span
+              className="text-sm font-semibold tracking-tight truncate"
+              style={{ color: "var(--text-primary)" }}
+            >
+              Library
+            </span>
+          </div>
+
+          <div className="flex items-center gap-1.5 shrink-0">
+            <button
+              type="button"
+              onClick={() => {
+                onCreatePlaylistTab(focusedFolder?.id ?? null);
+                onCloseMobile();
+              }}
+              className="h-8 px-2.5 rounded-lg text-xs font-semibold inline-flex items-center gap-1 cursor-pointer"
+              style={{
+                backgroundColor: "var(--accent)",
+                color: "var(--accent-fg)",
+              }}
+            >
+              <Plus className="w-3.5 h-3.5" />
+              <span>New</span>
+            </button>
+            <button
+              type="button"
+              onClick={onCloseMobile}
+              className="h-8 w-8 rounded-lg flex items-center justify-center hover:bg-[var(--bg-surface-hover)] cursor-pointer"
+              style={{ color: "var(--text-muted)" }}
+              aria-label="Close sidebar"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          </div>
         </div>
       )}
 
-      {/* Top Section-Scoped Search Bar + Segmented 3-Pill Switcher */}
+      {/* Top Global Search + Recessed Segmented Switcher */}
       <div
         className="p-2.5 border-b space-y-2 shrink-0"
         style={{ borderColor: "var(--border-subtle)" }}
@@ -1808,84 +1891,73 @@ const StreamerSidebarBody: React.FC<SidebarContentProps> = ({
             type="text"
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
-            placeholder={
-              activeSection === "pinned"
-                ? "Search pinned playlists..."
-                : activeSection === "playlists"
-                  ? "Search playlists..."
-                  : "Search Vault streams..."
-            }
-            className="w-full h-8 pl-8 pr-7 rounded-lg border text-xs outline-none"
+            placeholder="Search playlists & Vault..."
+            className={`w-full ${
+              isMobileDrawer ? "h-9" : "h-8"
+            } pl-8 pr-7 rounded-lg border text-xs outline-none focus:border-[var(--accent)]`}
             style={{
-              backgroundColor: "var(--bg-surface-subtle)",
+              backgroundColor: "var(--bg-surface)",
               borderColor: "var(--border-subtle)",
               color: "var(--text-primary)",
             }}
-            aria-label={
-              activeSection === "pinned"
-                ? "Search pinned playlists"
-                : activeSection === "playlists"
-                  ? "Search playlists"
-                  : "Search Vault streams"
-            }
+            aria-label="Search pinned, playlists, and Vault"
           />
           {searchQuery && (
             <button
               type="button"
               onClick={() => setSearchQuery("")}
-              className="h-6 w-6 rounded flex items-center justify-center absolute right-1 top-1/2 -translate-y-1/2 hover:bg-[var(--bg-surface)] cursor-pointer"
+              className="h-6 w-6 rounded-md flex items-center justify-center absolute right-1 top-1/2 -translate-y-1/2 hover:bg-[var(--bg-surface-hover)] cursor-pointer"
               style={{ color: "var(--text-muted)" }}
               aria-label="Clear search"
             >
-              <X className="w-3 h-3" />
+              <X className="w-3.5 h-3.5" />
             </button>
           )}
         </div>
 
-        {/* Segmented 3-Pills Switcher: Pinned | Playlists | Browse */}
-        <div
-          role="tablist"
-          aria-label="Sidebar sections"
-          className="grid grid-cols-3 p-0.5 rounded-full border gap-0.5 w-full"
-          style={{
-            backgroundColor: "var(--bg-surface-subtle)",
-            borderColor: "var(--border-subtle)",
-          }}
-        >
-          {(
-            [
-              { id: "pinned", label: "Pinned", title: `Pinned (${pinnedPresets.length})` },
-              { id: "playlists", label: "Playlists", title: `Playlists (${presets.length})` },
-              { id: "vault", label: "Browse", title: `Browse Vault (${streams.length})` },
-            ] as const
-          ).map((pill) => {
-            const isSelected = activeSection === pill.id;
-            return (
-              <button
-                key={pill.id}
-                type="button"
-                role="tab"
-                aria-selected={isSelected}
-                title={pill.title}
-                onClick={() => handleSelectSection(pill.id)}
-                className="h-7 px-1.5 rounded-full text-[11px] font-semibold inline-flex items-center justify-center truncate transition-colors cursor-pointer"
-                style={{
-                  backgroundColor: isSelected
-                    ? "var(--accent-soft)"
-                    : "transparent",
-                  color: isSelected
-                    ? "var(--accent)"
-                    : "var(--text-secondary)",
-                }}
-              >
-                <span className="truncate">{pill.label}</span>
-              </button>
-            );
-          })}
-        </div>
+        {/* Recessed Rounded-lg Segmented Bar with Elevated Active Tab (shadowless) */}
+        {!normalizedQuery && (
+          <div
+            role="tablist"
+            aria-label="Sidebar sections"
+            className="grid grid-cols-3 p-0.5 rounded-lg border gap-0.5 w-full"
+            style={{
+              backgroundColor: "var(--bg-surface-subtle)",
+              borderColor: "var(--border-subtle)",
+            }}
+          >
+            {(
+              [
+                { id: "pinned", label: "Pinned" },
+                { id: "playlists", label: "Playlists" },
+                { id: "vault", label: "Browse" },
+              ] as const
+            ).map((tab) => {
+              const isSelected = activeSection === tab.id;
+              return (
+                <button
+                  key={tab.id}
+                  type="button"
+                  role="tab"
+                  aria-selected={isSelected}
+                  onClick={() => handleSelectSection(tab.id)}
+                  className={`${
+                    isMobileDrawer ? "h-8" : "h-7"
+                  } px-1.5 rounded-md border text-[11.5px] inline-flex items-center justify-center truncate transition-colors cursor-pointer ${
+                    isSelected
+                      ? "bg-[var(--bg-elevated)] border-[var(--border-subtle)] text-[var(--text-primary)] font-semibold"
+                      : "bg-transparent border-transparent text-[var(--text-secondary)] hover:text-[var(--text-primary)] font-medium"
+                  }`}
+                >
+                  <span className="truncate">{tab.label}</span>
+                </button>
+              );
+            })}
+          </div>
+        )}
       </div>
 
-      {/* Scrollable Active Section Body (Full Vertical Height Dedicated to Active Pill) */}
+      {/* Scrollable Body */}
       <div
         ref={bodyScrollRef}
         onScroll={(e) => {
@@ -1899,52 +1971,129 @@ const StreamerSidebarBody: React.FC<SidebarContentProps> = ({
             );
           }
         }}
-        className="flex-1 min-h-0 overflow-y-auto p-2.5 space-y-2.5"
+        className="flex-1 min-h-0 overflow-y-auto p-2 space-y-2"
       >
-        {activeSection === "pinned" && (
-          <section className="space-y-1.5" aria-label="Pinned playlists">
-            <div className="px-1 flex items-center justify-between">
-              <span
-                className="text-[11px] font-semibold uppercase tracking-wider"
-                style={{ color: "var(--text-muted)" }}
-              >
-                {normalizedQuery ? "Matching Pinned" : "Pinned Playlists"}
-              </span>
-              <span
-                className="text-[11px] font-mono tabular-nums"
-                style={{ color: "var(--text-muted)" }}
-              >
-                {matchingPinnedPlaylists.length}
-              </span>
+        {/* GLOBAL SEARCH RESULTS */}
+        {normalizedQuery ? (
+          totalSearchMatches === 0 ? (
+            <div
+              className="px-2 py-8 text-center text-xs"
+              style={{ color: "var(--text-muted)" }}
+            >
+              No results for "{searchQuery.trim()}"
             </div>
+          ) : (
+            <div className="space-y-3">
+              {matchingPinnedPlaylists.length > 0 && (
+                <section className="space-y-1">
+                  <div
+                    className="px-1.5 flex items-center justify-between text-[10.5px] font-semibold uppercase tracking-wider"
+                    style={{ color: "var(--text-muted)" }}
+                  >
+                    <span>Pinned</span>
+                    <span className="tabular-nums">
+                      {matchingPinnedPlaylists.length}
+                    </span>
+                  </div>
+                  <div className="space-y-0.5">
+                    {matchingPinnedPlaylists.map((p) =>
+                      renderPlaylistRow(p, { preserveFolder: true }),
+                    )}
+                  </div>
+                </section>
+              )}
 
+              {matchingPlaylists.length > 0 && (
+                <section className="space-y-1">
+                  <div
+                    className="px-1.5 flex items-center justify-between text-[10.5px] font-semibold uppercase tracking-wider"
+                    style={{ color: "var(--text-muted)" }}
+                  >
+                    <span>Playlists</span>
+                    <span className="tabular-nums">
+                      {matchingPlaylists.length}
+                    </span>
+                  </div>
+                  <div className="space-y-0.5">
+                    {matchingPlaylists.map((p) =>
+                      renderPlaylistRow(p, { preserveFolder: true }),
+                    )}
+                  </div>
+                </section>
+              )}
+
+              {matchingVaultStreams.length > 0 && (
+                <section className="space-y-1">
+                  <div
+                    className="px-1.5 flex items-center justify-between text-[10.5px] font-semibold uppercase tracking-wider"
+                    style={{ color: "var(--text-muted)" }}
+                  >
+                    <span>Vault Streams</span>
+                    <span className="tabular-nums">
+                      {matchingVaultStreams.length}
+                    </span>
+                  </div>
+                  <div className="space-y-0.5">
+                    {matchingVaultStreams
+                      .slice(0, vaultVisibleLimit)
+                      .map(renderVaultRow)}
+                    {hasMoreSidebarVault && (
+                      <div
+                        ref={vaultLoadMoreRef}
+                        className="pt-1 flex justify-center"
+                      >
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setVaultVisibleLimit((prev) =>
+                              Math.min(
+                                matchingVaultStreams.length,
+                                prev + VAULT_SIDEBAR_BATCH_SIZE,
+                              ),
+                            )
+                          }
+                          className="h-7 px-3 rounded-lg border text-[11px] font-medium hover:bg-[var(--bg-surface-hover)] cursor-pointer"
+                          style={{
+                            borderColor: "var(--border-subtle)",
+                            color: "var(--text-secondary)",
+                          }}
+                        >
+                          Load more (
+                          {matchingVaultStreams.length - vaultVisibleLimit})
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                </section>
+              )}
+            </div>
+          )
+        ) : activeSection === "pinned" ? (
+          <section className="space-y-1" aria-label="Pinned playlists">
             {matchingPinnedPlaylists.length === 0 ? (
               <div
-                className="px-2 py-3 text-[11px]"
+                className="px-2 py-6 text-center text-xs"
                 style={{ color: "var(--text-muted)" }}
               >
-                {normalizedQuery
-                  ? "No matching pinned playlists."
-                  : "Pin playlists for quick access."}
+                No pinned playlists yet. Open a playlist's menu to pin it here.
               </div>
             ) : (
               <div className="space-y-0.5">
                 {matchingPinnedPlaylists.map((p) =>
-                  renderPlaylistRow(p, 0, { preserveFolder: true }),
+                  renderPlaylistRow(p, { preserveFolder: true }),
                 )}
               </div>
             )}
           </section>
-        )}
-
-        {activeSection === "playlists" && (
-          <section className="space-y-2" aria-label="Playlists">
-            {!normalizedQuery && (() => {
+        ) : activeSection === "playlists" ? (
+          <section className="space-y-1.5" aria-label="Playlists">
+            {/* Scratch Mix Shortcut */}
+            {(() => {
               const isScratchSlotDropTarget =
                 hoveredSlotDropTabKey === "scratch" ||
                 slotDropRowKey === "scratch";
+              const isScratchActive = activeTabKey === "scratch";
               return (
-              <div>
                 <button
                   type="button"
                   data-stream-slot-drop-tab="scratch"
@@ -2007,54 +2156,68 @@ const StreamerSidebarBody: React.FC<SidebarContentProps> = ({
                     onOpenScratchMixTab();
                     if (isMobileDrawer) onCloseMobile();
                   }}
-                  className={`w-full rounded-lg flex items-center justify-between gap-2 transition-colors hover:bg-[var(--bg-surface-hover)] cursor-pointer ${
-                    isMobileDrawer
-                      ? "min-h-[36px] px-2.5 py-1.5 text-[13px]"
-                      : "min-h-[28px] px-2 py-1 text-[12.5px]"
-                  } ${
+                  className={`w-full rounded-lg flex items-center justify-between gap-2 transition-colors hover:bg-[var(--bg-surface-hover)] cursor-pointer ${rowHeightClass} ${
                     isScratchSlotDropTarget ? "ring-1 ring-[var(--accent)]" : ""
                   }`}
                   style={{
-                    backgroundColor: isScratchSlotDropTarget
-                      ? "var(--accent-soft)"
-                      : undefined,
-                    color:
-                      isScratchSlotDropTarget || activeTabKey === "scratch"
-                        ? "var(--accent)"
-                        : "var(--text-secondary)",
+                    backgroundColor:
+                      isScratchSlotDropTarget || isScratchActive
+                        ? "var(--accent-soft)"
+                        : undefined,
                   }}
                 >
-                  <span
-                    className={`inline-flex items-center gap-1.5 truncate ${
-                      activeTabKey === "scratch" ? "font-normal" : "font-medium"
-                    }`}
-                  >
-                    <SlidersHorizontal className="w-3.5 h-3.5 shrink-0" />
-                    <span className="truncate">Scratch Mix</span>
-                  </span>
-                  <span
-                    className="text-[11px] font-mono tabular-nums shrink-0"
-                    style={{
-                      color:
-                        activeTabKey === "scratch"
+                  <span className="inline-flex items-center gap-2 min-w-0">
+                    <span
+                      className={`shrink-0 rounded-md flex items-center justify-center ${
+                        isMobileDrawer ? "w-6 h-6" : "w-5 h-5"
+                      }`}
+                      style={{
+                        backgroundColor: isScratchActive
+                          ? "color-mix(in srgb, var(--accent) 16%, transparent)"
+                          : "var(--bg-surface-subtle)",
+                        color: isScratchActive
                           ? "var(--accent)"
                           : "var(--text-muted)",
-                    }}
-                  >
-                    {scratchTabOpen ? "Open" : "Temp"}
+                      }}
+                    >
+                      <SlidersHorizontal className="w-3.5 h-3.5" />
+                    </span>
+                    <span
+                      className={`truncate ${
+                        isMobileDrawer ? "text-[13px]" : "text-[12.5px]"
+                      } ${isScratchActive ? "font-semibold" : "font-medium"}`}
+                      style={{
+                        color: isScratchActive
+                          ? "var(--accent)"
+                          : "var(--text-primary)",
+                      }}
+                    >
+                      Scratch Mix
+                    </span>
                   </span>
+                  {scratchTabOpen && (
+                    <span
+                      className="text-[10.5px] font-medium shrink-0"
+                      style={{
+                        color: isScratchActive
+                          ? "var(--accent)"
+                          : "var(--text-muted)",
+                      }}
+                    >
+                      Open
+                    </span>
+                  )}
                 </button>
-              </div>
               );
             })()}
 
-            {focusedFolder && !normalizedQuery ? (
-              /* Drilled-Down Folder Navigation View */
+            {focusedFolder ? (
+              /* Drilled-Down Folder View */
               <>
                 <div
-                  className="px-1.5 py-1.5 rounded-xl border flex items-center justify-between gap-1.5"
+                  className="px-1.5 py-1 rounded-lg border flex items-center justify-between gap-1.5"
                   style={{
-                    backgroundColor: "var(--bg-surface-subtle)",
+                    backgroundColor: "var(--bg-surface)",
                     borderColor: "var(--border-subtle)",
                   }}
                 >
@@ -2064,45 +2227,36 @@ const StreamerSidebarBody: React.FC<SidebarContentProps> = ({
                       onClick={() =>
                         setFocusedFolderId(focusedFolder.parentId ?? null)
                       }
-                      title={
-                        focusedFolder.parentId &&
-                        folderById.get(focusedFolder.parentId)
-                          ? `Back to ${folderById.get(focusedFolder.parentId)!.name}`
-                          : "Back to all playlists"
-                      }
                       aria-label="Back to parent folder"
-                      className="h-6 w-6 rounded-lg border flex items-center justify-center shrink-0 hover:bg-[var(--bg-surface)] cursor-pointer"
-                      style={{
-                        backgroundColor: "var(--bg-surface)",
-                        borderColor: "var(--border-subtle)",
-                        color: "var(--text-primary)",
-                      }}
+                      className="h-7 w-7 rounded-md flex items-center justify-center shrink-0 hover:bg-[var(--bg-surface-hover)] cursor-pointer"
+                      style={{ color: "var(--text-primary)" }}
                     >
                       <ArrowLeft className="w-3.5 h-3.5" />
                     </button>
-
-                    <div className="flex items-center gap-1 min-w-0 flex-1">
-                      <span
-                        className="shrink-0"
-                        style={{ color: "var(--accent)" }}
-                      >
-                        {focusedFolder.icon ? (
-                          <DynamicIcon
-                            name={focusedFolder.icon}
-                            className="w-3.5 h-3.5"
-                          />
-                        ) : (
-                          <FolderOpen className="w-3.5 h-3.5" />
-                        )}
-                      </span>
-                      <span
-                        className="text-xs font-semibold truncate"
-                        style={{ color: "var(--text-primary)" }}
-                        title={focusedBreadcrumb.map((b) => b.name).join(" / ")}
-                      >
-                        {focusedFolder.name}
-                      </span>
-                    </div>
+                    <span
+                      className="shrink-0"
+                      style={{
+                        color:
+                          resolvedFolderColorMap.get(focusedFolder.id) ??
+                          "var(--accent)",
+                      }}
+                    >
+                      {focusedFolder.icon ? (
+                        <DynamicIcon
+                          name={focusedFolder.icon}
+                          className="w-3.5 h-3.5"
+                        />
+                      ) : (
+                        <FolderOpen className="w-3.5 h-3.5" />
+                      )}
+                    </span>
+                    <span
+                      className="text-xs font-semibold truncate"
+                      style={{ color: "var(--text-primary)" }}
+                      title={focusedBreadcrumb.map((b) => b.name).join(" / ")}
+                    >
+                      {focusedFolder.name}
+                    </span>
                   </div>
 
                   <div className="flex items-center gap-0.5 shrink-0">
@@ -2110,17 +2264,12 @@ const StreamerSidebarBody: React.FC<SidebarContentProps> = ({
                       <button
                         type="button"
                         onClick={handleToggleExpandAllFolders}
-                        title={
-                          areAllScopedFoldersExpanded
-                            ? "Collapse all subfolders"
-                            : "Expand all subfolders"
-                        }
                         aria-label={
                           areAllScopedFoldersExpanded
                             ? "Collapse all subfolders"
                             : "Expand all subfolders"
                         }
-                        className="h-6 w-6 rounded flex items-center justify-center hover:bg-[var(--bg-surface)] cursor-pointer"
+                        className="h-7 w-7 rounded-md flex items-center justify-center hover:bg-[var(--bg-surface-hover)] cursor-pointer"
                         style={{ color: "var(--text-muted)" }}
                       >
                         {areAllScopedFoldersExpanded ? (
@@ -2138,9 +2287,8 @@ const StreamerSidebarBody: React.FC<SidebarContentProps> = ({
                         );
                         setNewSubfolderName("");
                       }}
-                      title="New subfolder"
                       aria-label="New subfolder"
-                      className="h-6 w-6 rounded flex items-center justify-center hover:bg-[var(--bg-surface)] cursor-pointer"
+                      className="h-7 w-7 rounded-md flex items-center justify-center hover:bg-[var(--bg-surface-hover)] cursor-pointer"
                       style={{ color: "var(--text-muted)" }}
                     >
                       <FolderPlus className="w-3.5 h-3.5" />
@@ -2151,9 +2299,8 @@ const StreamerSidebarBody: React.FC<SidebarContentProps> = ({
                         onCreatePlaylistTab(focusedFolder.id);
                         if (isMobileDrawer) onCloseMobile();
                       }}
-                      title={`New playlist in ${focusedFolder.name}`}
                       aria-label={`New playlist in ${focusedFolder.name}`}
-                      className="h-6 w-6 rounded flex items-center justify-center hover:bg-[var(--bg-surface)] cursor-pointer"
+                      className="h-7 w-7 rounded-md flex items-center justify-center hover:bg-[var(--bg-surface-hover)] cursor-pointer"
                       style={{ color: "var(--text-muted)" }}
                     >
                       <Plus className="w-3.5 h-3.5" />
@@ -2161,51 +2308,12 @@ const StreamerSidebarBody: React.FC<SidebarContentProps> = ({
                   </div>
                 </div>
 
-                {/* Ancestor breadcrumb trail when drilled more than 1 level deep */}
-                {focusedBreadcrumb.length > 1 && (
-                  <div className="px-1 flex items-center gap-1 flex-wrap text-[10px]">
-                    <button
-                      type="button"
-                      onClick={() => setFocusedFolderId(null)}
-                      className="hover:underline cursor-pointer"
-                      style={{ color: "var(--text-muted)" }}
-                    >
-                      All
-                    </button>
-                    {focusedBreadcrumb.map((crumb, idx) => {
-                      const isCurrent = idx === focusedBreadcrumb.length - 1;
-                      return (
-                        <React.Fragment key={crumb.id}>
-                          <span style={{ color: "var(--text-muted)" }}>/</span>
-                          <button
-                            type="button"
-                            disabled={isCurrent}
-                            onClick={() => setFocusedFolderId(crumb.id)}
-                            className={`truncate max-w-[110px] ${
-                              isCurrent
-                                ? "font-semibold"
-                                : "hover:underline cursor-pointer"
-                            }`}
-                            style={{
-                              color: isCurrent
-                                ? "var(--text-primary)"
-                                : "var(--text-muted)",
-                            }}
-                          >
-                            {crumb.name}
-                          </button>
-                        </React.Fragment>
-                      );
-                    })}
-                  </div>
-                )}
-
                 {creatingSubfolderParentId === focusedFolder.id && (
                   <form
                     onSubmit={(e) =>
                       handleCommitNewSubfolder(e, focusedFolder.id)
                     }
-                    className="flex items-center gap-1 px-1"
+                    className="flex items-center gap-1 px-0.5"
                   >
                     <input
                       type="text"
@@ -2213,16 +2321,16 @@ const StreamerSidebarBody: React.FC<SidebarContentProps> = ({
                       onChange={(e) => setNewSubfolderName(e.target.value)}
                       placeholder="Subfolder name..."
                       autoFocus
-                      className="flex-1 min-w-0 h-7 px-2 rounded-lg border text-xs outline-none"
+                      className="flex-1 min-w-0 h-8 px-2.5 rounded-lg border text-xs outline-none focus:border-[var(--accent)]"
                       style={{
                         backgroundColor: "var(--bg-surface)",
-                        borderColor: "var(--accent)",
+                        borderColor: "var(--border-subtle)",
                         color: "var(--text-primary)",
                       }}
                     />
                     <button
                       type="submit"
-                      className="h-7 w-7 rounded-lg flex items-center justify-center shrink-0 cursor-pointer"
+                      className="h-8 w-8 rounded-lg flex items-center justify-center shrink-0 cursor-pointer"
                       style={{
                         backgroundColor: "var(--accent)",
                         color: "var(--accent-fg)",
@@ -2237,7 +2345,7 @@ const StreamerSidebarBody: React.FC<SidebarContentProps> = ({
                         setCreatingSubfolderParentId(null);
                         setNewSubfolderName("");
                       }}
-                      className="h-7 w-7 rounded-lg border flex items-center justify-center shrink-0 cursor-pointer"
+                      className="h-8 w-8 rounded-lg border flex items-center justify-center shrink-0 cursor-pointer"
                       style={{
                         backgroundColor: "var(--bg-surface)",
                         borderColor: "var(--border-subtle)",
@@ -2255,66 +2363,17 @@ const StreamerSidebarBody: React.FC<SidebarContentProps> = ({
                     foldersByParent.get(focusedFolder.id) ?? [];
                   const directPlaylists =
                     presetsByFolder.get(focusedFolder.id) ?? [];
-                  const isFocusedDrop = playlistFolderDropId === focusedFolder.id;
-
                   return (
-                    <div
-                      onDragOver={(e) => {
-                        const types = Array.from(e.dataTransfer.types);
-                        if (
-                          types.includes(PLAYLIST_DRAG_MIME) ||
-                          dragPlaylistIdRef.current
-                        ) {
-                          e.preventDefault();
-                          e.dataTransfer.dropEffect = "move";
-                          setPlaylistFolderDropId(focusedFolder.id);
-                        }
-                      }}
-                      onDragLeave={(e) => {
-                        if (!e.currentTarget.contains(e.relatedTarget as Node)) {
-                          setPlaylistFolderDropId((prev) =>
-                            prev === focusedFolder.id ? null : prev,
-                          );
-                        }
-                      }}
-                      onDrop={(e) => {
-                        const types = Array.from(e.dataTransfer.types);
-                        if (
-                          types.includes(PLAYLIST_DRAG_MIME) ||
-                          dragPlaylistIdRef.current
-                        ) {
-                          const presetId =
-                            e.dataTransfer.getData(PLAYLIST_DRAG_MIME) ||
-                            dragPlaylistIdRef.current;
-                          clearDragState();
-                          if (presetId) {
-                            e.preventDefault();
-                            onMovePlaylistToFolder(presetId, focusedFolder.id);
-                          }
-                        }
-                      }}
-                      className={`rounded-lg space-y-0.5 transition-colors ${
-                        isFocusedDrop ? "p-1 ring-1 ring-[var(--accent)]" : ""
-                      }`}
-                      style={{
-                        backgroundColor: isFocusedDrop
-                          ? "var(--accent-soft)"
-                          : "transparent",
-                      }}
-                    >
+                    <div className="space-y-0.5">
                       {directSubfolders.map((sub) => renderFolderNode(sub, 0))}
-                      {directPlaylists.length > 0 && (
-                        <div className="space-y-0.5">
-                          {directPlaylists.map((p) => renderPlaylistRow(p, 0))}
-                        </div>
-                      )}
+                      {directPlaylists.map((p) => renderPlaylistRow(p))}
                       {directSubfolders.length === 0 &&
                         directPlaylists.length === 0 && (
                           <div
-                            className="px-2 py-3 text-[11px] text-center"
+                            className="px-2 py-5 text-xs text-center"
                             style={{ color: "var(--text-muted)" }}
                           >
-                            Empty folder. Use + above to add a playlist or subfolder.
+                            Empty folder.
                           </div>
                         )}
                     </div>
@@ -2323,275 +2382,237 @@ const StreamerSidebarBody: React.FC<SidebarContentProps> = ({
               </>
             ) : (
               <>
-                <div className="px-1 flex items-center justify-between gap-1">
+                <div className="px-1.5 pt-1 flex items-center justify-between gap-1">
                   <span
-                    className="inline-flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wider"
+                    className="text-[10.5px] font-semibold uppercase tracking-wider"
                     style={{ color: "var(--text-muted)" }}
                   >
-                    <span>
-                      {normalizedQuery ? "Matching Playlists" : "Playlists"}
-                    </span>
-                    <span className="font-mono tabular-nums">
-                      {normalizedQuery ? matchingPlaylists.length : presets.length}
-                    </span>
+                    Library
                   </span>
+                  <div className="flex items-center gap-0.5">
+                    {playlistFolders.length > 0 && (
+                      <button
+                        type="button"
+                        onClick={handleToggleExpandAllFolders}
+                        title={
+                          areAllScopedFoldersExpanded
+                            ? "Collapse all folders"
+                            : "Expand all folders"
+                        }
+                        aria-label={
+                          areAllScopedFoldersExpanded
+                            ? "Collapse all folders"
+                            : "Expand all folders"
+                        }
+                        className="h-6 w-6 rounded-md flex items-center justify-center hover:bg-[var(--bg-surface-hover)] cursor-pointer"
+                        style={{ color: "var(--text-muted)" }}
+                      >
+                        {areAllScopedFoldersExpanded ? (
+                          <ChevronsDownUp className="w-3.5 h-3.5" />
+                        ) : (
+                          <ChevronsUpDown className="w-3.5 h-3.5" />
+                        )}
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setCreatingRootFolder((v) => !v);
+                        setNewFolderName("");
+                      }}
+                      title="New folder"
+                      aria-label="New folder"
+                      className="h-6 w-6 rounded-md flex items-center justify-center hover:bg-[var(--bg-surface-hover)] cursor-pointer"
+                      style={{ color: "var(--text-muted)" }}
+                    >
+                      <FolderPlus className="w-3.5 h-3.5" />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        onCreatePlaylistTab(null);
+                        if (isMobileDrawer) onCloseMobile();
+                      }}
+                      title="New playlist"
+                      aria-label="New playlist"
+                      className="h-6 w-6 rounded-md flex items-center justify-center hover:bg-[var(--bg-surface-hover)] cursor-pointer"
+                      style={{ color: "var(--text-muted)" }}
+                    >
+                      <Plus className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                </div>
 
-                  {!normalizedQuery && (
-                    <div className="flex items-center gap-0.5">
-                      {playlistFolders.length > 0 && (
-                        <button
-                          type="button"
-                          onClick={handleToggleExpandAllFolders}
-                          title={
-                            areAllScopedFoldersExpanded
-                              ? "Collapse all folders"
-                              : "Expand all folders"
-                          }
-                          aria-label={
-                            areAllScopedFoldersExpanded
-                              ? "Collapse all folders"
-                              : "Expand all folders"
-                          }
-                          className="h-6 w-6 rounded flex items-center justify-center hover:bg-[var(--bg-surface-hover)] cursor-pointer"
+                {creatingRootFolder && (
+                  <form
+                    onSubmit={handleCommitNewRootFolder}
+                    className="flex items-center gap-1 px-0.5 pb-1"
+                  >
+                    <input
+                      type="text"
+                      value={newFolderName}
+                      onChange={(e) => setNewFolderName(e.target.value)}
+                      placeholder="Folder name..."
+                      autoFocus
+                      className="flex-1 min-w-0 h-8 px-2.5 rounded-lg border text-xs outline-none focus:border-[var(--accent)]"
+                      style={{
+                        backgroundColor: "var(--bg-surface)",
+                        borderColor: "var(--border-subtle)",
+                        color: "var(--text-primary)",
+                      }}
+                    />
+                    <button
+                      type="submit"
+                      className="h-8 w-8 rounded-lg flex items-center justify-center shrink-0 cursor-pointer"
+                      style={{
+                        backgroundColor: "var(--accent)",
+                        color: "var(--accent-fg)",
+                      }}
+                      aria-label="Create folder"
+                    >
+                      <Check className="w-3.5 h-3.5" />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setCreatingRootFolder(false);
+                        setNewFolderName("");
+                      }}
+                      className="h-8 w-8 rounded-lg border flex items-center justify-center shrink-0 cursor-pointer"
+                      style={{
+                        backgroundColor: "var(--bg-surface)",
+                        borderColor: "var(--border-subtle)",
+                        color: "var(--text-muted)",
+                      }}
+                      aria-label="Cancel folder"
+                    >
+                      <X className="w-3.5 h-3.5" />
+                    </button>
+                  </form>
+                )}
+
+                <div className="space-y-0.5">
+                  {(foldersByParent.get(null) ?? []).map((folder) =>
+                    renderFolderNode(folder, 0),
+                  )}
+
+                  {/* Unfiled Playlists & Root Folder Drop Zone */}
+                  <div
+                    onDragOver={(e) => {
+                      const types = Array.from(e.dataTransfer.types);
+                      if (
+                        types.includes(PLAYLIST_DRAG_MIME) ||
+                        dragPlaylistIdRef.current
+                      ) {
+                        e.preventDefault();
+                        e.dataTransfer.dropEffect = "move";
+                        setPlaylistFolderDropId("__unfiled__");
+                        return;
+                      }
+                      if (
+                        types.includes(FOLDER_DRAG_MIME) ||
+                        dragFolderIdRef.current
+                      ) {
+                        e.preventDefault();
+                        e.dataTransfer.dropEffect = "move";
+                        setPlaylistFolderDropId("__unfiled__");
+                      }
+                    }}
+                    onDragLeave={(e) => {
+                      if (!e.currentTarget.contains(e.relatedTarget as Node)) {
+                        setPlaylistFolderDropId((prev) =>
+                          prev === "__unfiled__" ? null : prev,
+                        );
+                      }
+                    }}
+                    onDrop={(e) => {
+                      const types = Array.from(e.dataTransfer.types);
+                      if (
+                        types.includes(PLAYLIST_DRAG_MIME) ||
+                        dragPlaylistIdRef.current
+                      ) {
+                        const presetId =
+                          e.dataTransfer.getData(PLAYLIST_DRAG_MIME) ||
+                          dragPlaylistIdRef.current;
+                        clearDragState();
+                        if (presetId) {
+                          e.preventDefault();
+                          onMovePlaylistToFolder(presetId, null);
+                        }
+                        return;
+                      }
+                      if (
+                        types.includes(FOLDER_DRAG_MIME) ||
+                        dragFolderIdRef.current
+                      ) {
+                        const folderId =
+                          e.dataTransfer.getData(FOLDER_DRAG_MIME) ||
+                          dragFolderIdRef.current;
+                        clearDragState();
+                        if (folderId) {
+                          e.preventDefault();
+                          const rootFolders = (
+                            foldersByParent.get(null) ?? []
+                          ).filter((f) => f.id !== folderId);
+                          onUpdatePlaylistFolder(folderId, {
+                            parentId: null,
+                            sortOrder: rootFolders.length,
+                          });
+                        }
+                      }
+                    }}
+                    className={`space-y-0.5 rounded-lg ${
+                      playlistFolderDropId === "__unfiled__"
+                        ? "ring-1 ring-[var(--accent)] p-0.5"
+                        : ""
+                    }`}
+                    style={{
+                      backgroundColor:
+                        playlistFolderDropId === "__unfiled__"
+                          ? "var(--accent-soft)"
+                          : "transparent",
+                    }}
+                  >
+                    {playlistFolders.length > 0 &&
+                      (unfiledPresets.length > 0 ||
+                        playlistFolderDropId === "__unfiled__") && (
+                        <div
+                          className="px-2 pt-2 pb-0.5 text-[10px] font-semibold uppercase tracking-wider"
                           style={{ color: "var(--text-muted)" }}
                         >
-                          {areAllScopedFoldersExpanded ? (
-                            <ChevronsDownUp className="w-3.5 h-3.5" />
-                          ) : (
-                            <ChevronsUpDown className="w-3.5 h-3.5" />
-                          )}
-                        </button>
+                          Unfiled
+                        </div>
                       )}
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setCreatingRootFolder((v) => !v);
-                          setNewFolderName("");
-                        }}
-                        title="New playlist folder"
-                        aria-label="New playlist folder"
-                        className="h-6 w-6 rounded flex items-center justify-center hover:bg-[var(--bg-surface-hover)] cursor-pointer"
-                        style={{ color: "var(--text-muted)" }}
-                      >
-                        <FolderPlus className="w-3.5 h-3.5" />
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          onCreatePlaylistTab(null);
-                          if (isMobileDrawer) onCloseMobile();
-                        }}
-                        title="New playlist tab"
-                        aria-label="New playlist tab"
-                        className="h-6 w-6 rounded flex items-center justify-center hover:bg-[var(--bg-surface-hover)] cursor-pointer"
-                        style={{ color: "var(--text-muted)" }}
-                      >
-                        <Plus className="w-3.5 h-3.5" />
-                      </button>
+                    {unfiledPresets.map((p) => renderPlaylistRow(p))}
+                  </div>
+
+                  {presets.length === 0 && playlistFolders.length === 0 && (
+                    <div
+                      className="px-2 py-5 text-center text-xs"
+                      style={{ color: "var(--text-muted)" }}
+                    >
+                      No playlists yet. Click + above to create one.
                     </div>
                   )}
                 </div>
-
-                {normalizedQuery ? (
-                  matchingPlaylists.length === 0 ? (
-                    <div
-                      className="px-2 py-3 text-[11px]"
-                      style={{ color: "var(--text-muted)" }}
-                    >
-                      No matching playlists.
-                    </div>
-                  ) : (
-                    <div className="space-y-0.5">
-                      {matchingPlaylists.map((p) =>
-                        renderPlaylistRow(p, 0, { preserveFolder: true }),
-                      )}
-                    </div>
-                  )
-                ) : (
-                  <>
-                    {creatingRootFolder && (
-                      <form
-                        onSubmit={handleCommitNewRootFolder}
-                        className="flex items-center gap-1 px-1"
-                      >
-                        <input
-                          type="text"
-                          value={newFolderName}
-                          onChange={(e) => setNewFolderName(e.target.value)}
-                          placeholder="Folder name..."
-                          autoFocus
-                          className="flex-1 min-w-0 h-7 px-2 rounded-lg border text-xs outline-none"
-                          style={{
-                            backgroundColor: "var(--bg-surface)",
-                            borderColor: "var(--accent)",
-                            color: "var(--text-primary)",
-                          }}
-                        />
-                        <button
-                          type="submit"
-                          className="h-7 w-7 rounded-lg flex items-center justify-center shrink-0 cursor-pointer"
-                          style={{
-                            backgroundColor: "var(--accent)",
-                            color: "var(--accent-fg)",
-                          }}
-                          aria-label="Save folder"
-                        >
-                          <Check className="w-3.5 h-3.5" />
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setCreatingRootFolder(false);
-                            setNewFolderName("");
-                          }}
-                          className="h-7 w-7 rounded-lg border flex items-center justify-center shrink-0 cursor-pointer"
-                          style={{
-                            backgroundColor: "var(--bg-surface)",
-                            borderColor: "var(--border-subtle)",
-                            color: "var(--text-muted)",
-                          }}
-                          aria-label="Cancel folder"
-                        >
-                          <X className="w-3.5 h-3.5" />
-                        </button>
-                      </form>
-                    )}
-
-                    <div className="space-y-2">
-                      {/* Nested Playlist Folders */}
-                      {(foldersByParent.get(null) ?? []).map((folder) =>
-                        renderFolderNode(folder, 0),
-                      )}
-
-                      {/* Unfiled Playlists & Root Folder Drop Zone */}
-                      <div
-                        onDragOver={(e) => {
-                          const types = Array.from(e.dataTransfer.types);
-                          if (
-                            types.includes(PLAYLIST_DRAG_MIME) ||
-                            dragPlaylistIdRef.current
-                          ) {
-                            e.preventDefault();
-                            e.dataTransfer.dropEffect = "move";
-                            setPlaylistFolderDropId("__unfiled__");
-                            return;
-                          }
-                          if (
-                            types.includes(FOLDER_DRAG_MIME) ||
-                            dragFolderIdRef.current
-                          ) {
-                            e.preventDefault();
-                            e.dataTransfer.dropEffect = "move";
-                            setPlaylistFolderDropId("__unfiled__");
-                          }
-                        }}
-                        onDragLeave={(e) => {
-                          if (!e.currentTarget.contains(e.relatedTarget as Node)) {
-                            setPlaylistFolderDropId((prev) =>
-                              prev === "__unfiled__" ? null : prev,
-                            );
-                          }
-                        }}
-                        onDrop={(e) => {
-                          const types = Array.from(e.dataTransfer.types);
-                          if (
-                            types.includes(PLAYLIST_DRAG_MIME) ||
-                            dragPlaylistIdRef.current
-                          ) {
-                            const presetId =
-                              e.dataTransfer.getData(PLAYLIST_DRAG_MIME) ||
-                              dragPlaylistIdRef.current;
-                            clearDragState();
-                            if (presetId) {
-                              e.preventDefault();
-                              onMovePlaylistToFolder(presetId, null);
-                            }
-                            return;
-                          }
-                          if (
-                            types.includes(FOLDER_DRAG_MIME) ||
-                            dragFolderIdRef.current
-                          ) {
-                            const folderId =
-                              e.dataTransfer.getData(FOLDER_DRAG_MIME) ||
-                              dragFolderIdRef.current;
-                            clearDragState();
-                            if (folderId) {
-                              e.preventDefault();
-                              const rootFolders = (
-                                foldersByParent.get(null) ?? []
-                              ).filter((f) => f.id !== folderId);
-                              onUpdatePlaylistFolder(folderId, {
-                                parentId: null,
-                                sortOrder: rootFolders.length,
-                              });
-                            }
-                          }
-                        }}
-                        className="space-y-0.5 rounded-lg"
-                        style={{
-                          backgroundColor:
-                            playlistFolderDropId === "__unfiled__"
-                              ? "var(--accent-soft)"
-                              : "transparent",
-                        }}
-                      >
-                        {playlistFolders.length > 0 &&
-                          (unfiledPresets.length > 0 ||
-                            playlistFolderDropId === "__unfiled__") && (
-                            <div
-                              className="px-2 pt-1 text-[10px] font-semibold uppercase tracking-wider"
-                              style={{ color: "var(--text-muted)" }}
-                            >
-                              Unfiled
-                            </div>
-                          )}
-                        {unfiledPresets.map((p) => renderPlaylistRow(p, 0))}
-                      </div>
-
-                      {presets.length === 0 && playlistFolders.length === 0 && (
-                        <div
-                          className="px-2 py-2 text-[11px]"
-                          style={{ color: "var(--text-muted)" }}
-                        >
-                          No playlists yet. Click + above to create one.
-                        </div>
-                      )}
-                    </div>
-                  </>
-                )}
               </>
             )}
           </section>
-        )}
-
-        {activeSection === "vault" && (
+        ) : (
+          /* BROWSE VAULT TAB (keeps compact native folder select dropdown) */
           <section className="space-y-2" aria-label="Vault streams">
-            <div className="px-1 flex items-center justify-between gap-2">
-              <span
-                className="text-[11px] font-semibold uppercase tracking-wider"
-                style={{ color: "var(--text-muted)" }}
-              >
-                {normalizedQuery ? "Matching Streams" : "Vault Streams"}
-              </span>
-              <span
-                className="text-[11px] font-mono tabular-nums"
-                style={{ color: "var(--text-muted)" }}
-              >
-                {matchingVaultStreams.length}
-              </span>
-            </div>
-
             <select
               value={vaultFolderFilter}
               onChange={(e) => setVaultFolderFilter(e.target.value)}
-              className="w-full h-7 px-2 rounded-lg border text-[11px] font-medium outline-none"
+              className={`w-full ${
+                isMobileDrawer ? "h-9" : "h-8"
+              } px-2.5 rounded-lg border text-xs font-medium outline-none focus:border-[var(--accent)]`}
               style={{
-                backgroundColor: "var(--bg-surface-subtle)",
+                backgroundColor: "var(--bg-surface)",
                 borderColor: "var(--border-subtle)",
                 color: "var(--text-secondary)",
               }}
-              aria-label="Filter Vault quick-access by folder"
+              aria-label="Filter Vault by folder"
             >
               <option value="all">All Vault Folders</option>
               {vaultFolderOptions.map((opt) => (
@@ -2603,19 +2624,15 @@ const StreamerSidebarBody: React.FC<SidebarContentProps> = ({
 
             {matchingVaultStreams.length === 0 ? (
               <div
-                className="px-2 py-3 text-[11px] space-y-1.5"
+                className="px-2 py-6 text-center text-xs space-y-1.5"
                 style={{ color: "var(--text-muted)" }}
               >
-                <div>
-                  {normalizedQuery
-                    ? "No matching streams in this Vault view."
-                    : "No tracks in this Vault view."}
-                </div>
+                <div>No tracks in this folder.</div>
                 {vaultFolderFilter !== "all" && (
                   <button
                     type="button"
                     onClick={() => setVaultFolderFilter("all")}
-                    className="text-[11px] font-semibold underline cursor-pointer"
+                    className="text-xs font-semibold underline cursor-pointer"
                     style={{ color: "var(--accent)" }}
                   >
                     Show all Vault folders
@@ -2628,7 +2645,10 @@ const StreamerSidebarBody: React.FC<SidebarContentProps> = ({
                   .slice(0, vaultVisibleLimit)
                   .map(renderVaultRow)}
                 {hasMoreSidebarVault && (
-                  <div ref={vaultLoadMoreRef} className="pt-1.5 flex justify-center">
+                  <div
+                    ref={vaultLoadMoreRef}
+                    className="pt-1.5 flex justify-center"
+                  >
                     <button
                       type="button"
                       onClick={() =>
@@ -2639,13 +2659,14 @@ const StreamerSidebarBody: React.FC<SidebarContentProps> = ({
                           ),
                         )
                       }
-                      className="h-7 px-2.5 rounded-lg border text-[11px] font-medium hover:bg-[var(--bg-surface-hover)] cursor-pointer"
+                      className="h-8 px-3 rounded-lg border text-xs font-medium hover:bg-[var(--bg-surface-hover)] cursor-pointer"
                       style={{
                         borderColor: "var(--border-subtle)",
                         color: "var(--text-secondary)",
                       }}
                     >
-                      Load more ({matchingVaultStreams.length - vaultVisibleLimit})
+                      Load more ({matchingVaultStreams.length - vaultVisibleLimit}
+                      )
                     </button>
                   </div>
                 )}
@@ -2655,595 +2676,69 @@ const StreamerSidebarBody: React.FC<SidebarContentProps> = ({
         )}
       </div>
 
-      {/* Portal: Explicit "i" Info Preview Popover (NOT triggered on hover) */}
-      {infoPreset &&
-        infoPreview &&
-        typeof document !== "undefined" &&
-        createPortal(
-          (() => {
-            const entries = resolvePlaylistEntries(infoPreset, streamById);
-            const shown = entries.slice(0, 8);
-            const overflowCount = Math.max(0, entries.length - shown.length);
-            const popoverWidth = 272;
-            const preferredRight = infoPreview.rect.right + 10;
-            const left =
-              preferredRight + popoverWidth <= window.innerWidth - 12
-                ? preferredRight
-                : Math.max(12, infoPreview.rect.left - popoverWidth - 10);
-            const estimatedHeight =
-              96 + shown.length * 36 + (overflowCount > 0 ? 22 : 0);
-            const top = Math.max(
-              12,
-              Math.min(
-                window.innerHeight - estimatedHeight - 12,
-                infoPreview.rect.top - 8,
-              ),
-            );
-
-            return (
-              <div
-                data-streamer-info-popover="true"
-                role="dialog"
-                aria-label={`Preview of ${infoPreset.name}`}
-                className="fixed z-[90] w-[272px] rounded-xl border p-3 space-y-2"
-                style={{
-                  top,
-                  left,
-                  backgroundColor: "var(--bg-elevated)",
-                  borderColor: "var(--border-strong)",
-                  boxShadow: "var(--shadow-popover)",
-                }}
-              >
-                <div className="flex items-start justify-between gap-2">
-                  <div className="min-w-0 space-y-0.5">
-                    <div
-                      className="text-xs font-semibold truncate"
-                      style={{ color: "var(--text-primary)" }}
-                    >
-                      {infoPreset.name}
-                    </div>
-                    <div
-                      className="text-[11px] font-mono tabular-nums truncate"
-                      style={{ color: "var(--text-muted)" }}
-                    >
-                      {[
-                        `${entries.length} ${
-                          entries.length === 1 ? "track" : "tracks"
-                        }`,
-                        resolveStreamerTabLocalLayout(infoPreset.id, infoPreset).viewMode,
-                        resolveStreamerTabLocalLayout(infoPreset.id, infoPreset).playerMode,
-                      ].join(" · ")}
-                    </div>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() => setInfoPreview(null)}
-                    className="h-6 w-6 rounded flex items-center justify-center shrink-0 hover:bg-[var(--bg-surface-hover)] cursor-pointer"
-                    style={{ color: "var(--text-muted)" }}
-                    aria-label="Close playlist preview"
-                  >
-                    <X className="w-3.5 h-3.5" />
-                  </button>
-                </div>
-
-                {shown.length === 0 ? (
-                  <div
-                    className="text-[11px] py-1"
-                    style={{ color: "var(--text-muted)" }}
-                  >
-                    No tracks in this playlist yet.
-                  </div>
-                ) : (
-                  <div
-                    className="space-y-1.5 pt-1.5 border-t"
-                    style={{ borderColor: "var(--border-subtle)" }}
-                  >
-                    {shown.map(({ slot: rawSlot, stream }, i) => {
-                      const slot = resolveStreamerLocalSlotAudio(
-                        infoPreset.id,
-                        rawSlot,
-                      );
-                      const title = stream
-                        ? stream.customLabel || stream.title
-                        : "Removed track";
-                      const loopLabel =
-                        slot.loopMode === "count" ? `×${slot.loopCount}` : "∞";
-                      return (
-                        <div
-                          key={`${slot.slotId}-${i}`}
-                          className="flex items-center gap-2"
-                        >
-                          <div
-                            className="w-8 h-6 rounded overflow-hidden shrink-0 border flex items-center justify-center"
-                            style={{
-                              backgroundColor: "var(--bg-surface-subtle)",
-                              borderColor: "var(--border-subtle)",
-                            }}
-                          >
-                            {stream &&
-                            stream.thumbnailUrl &&
-                            !brokenThumbs[stream.id] ? (
-                              <img
-                                src={stream.thumbnailUrl}
-                                alt=""
-                                referrerPolicy="no-referrer"
-                                className="w-full h-full object-cover"
-                              />
-                            ) : (
-                              <MonitorPlay
-                                className="w-3 h-3"
-                                style={{ color: "var(--text-muted)" }}
-                              />
-                            )}
-                          </div>
-                          <div className="min-w-0 flex-1">
-                            <div
-                              className="text-[11px] font-medium truncate"
-                              style={{
-                                color: stream
-                                  ? "var(--text-primary)"
-                                  : "var(--text-muted)",
-                              }}
-                            >
-                              {title}
-                            </div>
-                          </div>
-                          <div
-                            className="flex items-center gap-1 text-[10px] font-mono tabular-nums shrink-0"
-                            style={{ color: "var(--text-muted)" }}
-                          >
-                            {slot.muted ? (
-                              <VolumeX
-                                className="w-3 h-3"
-                                style={{ color: "var(--danger)" }}
-                              />
-                            ) : (
-                              <Volume2 className="w-3 h-3" />
-                            )}
-                            <span>
-                              {slot.muted ? "Muted" : `${slot.volume}%`}
-                            </span>
-                            <span>· {loopLabel}</span>
-                          </div>
-                        </div>
-                      );
-                    })}
-                    {overflowCount > 0 && (
-                      <div
-                        className="text-[10px] font-mono tabular-nums pt-0.5"
-                        style={{ color: "var(--text-muted)" }}
-                      >
-                        +{overflowCount} more{" "}
-                        {overflowCount === 1 ? "track" : "tracks"}
-                      </div>
-                    )}
-                  </div>
-                )}
-              </div>
-            );
-          })(),
-          document.body,
-        )}
-
-      {/* Portal: Context / 3-Dots Menu */}
+      {/* Portal: Context / 3-Dots Menu (Desktop Popover, Mobile Bottom Action Sheet) */}
       {openMenu &&
         typeof document !== "undefined" &&
         createPortal(
-          (() => {
-            if (openMenu.kind === "playlist") {
-              const preset = presets.find((p) => p.id === openMenu.presetId);
-              if (!preset) return null;
-              const isPinned = Boolean(preset.pinned);
-
-              return (
-                <div
-                  data-streamer-sidebar-menu="true"
-                  className="fixed z-[95] w-48 rounded-xl border p-1 space-y-0.5"
-                  style={{
-                    top: openMenu.y,
-                    left: openMenu.x,
-                    backgroundColor: "var(--bg-elevated)",
-                    borderColor: "var(--border-strong)",
-                    boxShadow: "var(--shadow-popover)",
-                  }}
-                >
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setOpenMenu(null);
-                      handleOpenPlaylist(preset.id);
-                    }}
-                    className="w-full px-2.5 py-1.5 rounded-lg text-left text-xs font-medium inline-flex items-center gap-2 hover:bg-[var(--bg-surface-subtle)] cursor-pointer"
-                    style={{ color: "var(--text-primary)" }}
-                  >
-                    <ListMusic
-                      className="w-3.5 h-3.5"
-                      style={{ color: "var(--accent)" }}
-                    />
-                    <span>Open as Tab</span>
-                  </button>
-
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setOpenMenu(null);
-                      onLayerPreset(preset.id);
-                      if (isMobileDrawer) onCloseMobile();
-                    }}
-                    className="w-full px-2.5 py-1.5 rounded-lg text-left text-xs font-medium inline-flex items-center gap-2 hover:bg-[var(--bg-surface-subtle)] cursor-pointer"
-                    style={{ color: "var(--text-primary)" }}
-                  >
-                    <Layers
-                      className="w-3.5 h-3.5"
-                      style={{ color: "var(--text-muted)" }}
-                    />
-                    <span>Layer onto Active Tab</span>
-                  </button>
-
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setOpenMenu(null);
-                      setIconPickerFolderId(null);
-                      setIconPickerPresetId(preset.id);
-                    }}
-                    className="w-full px-2.5 py-1.5 rounded-lg text-left text-xs font-medium inline-flex items-center gap-2 hover:bg-[var(--bg-surface-subtle)] cursor-pointer"
-                    style={{ color: "var(--text-primary)" }}
-                  >
-                    <Smile
-                      className="w-3.5 h-3.5"
-                      style={{ color: "var(--accent)" }}
-                    />
-                    <span>Change Icon</span>
-                  </button>
-
-                  <button
-                    type="button"
-                    onClick={() => {
-                      onUpdatePreset(preset.id, { pinned: !isPinned });
-                      setOpenMenu(null);
-                    }}
-                    className="w-full px-2.5 py-1.5 rounded-lg text-left text-xs font-medium inline-flex items-center gap-2 hover:bg-[var(--bg-surface-subtle)] cursor-pointer"
-                    style={{ color: "var(--text-primary)" }}
-                  >
-                    {isPinned ? (
-                      <PinOff
-                        className="w-3.5 h-3.5"
-                        style={{ color: "var(--text-muted)" }}
-                      />
-                    ) : (
-                      <Pin
-                        className="w-3.5 h-3.5"
-                        style={{ color: "var(--accent)" }}
-                      />
-                    )}
-                    <span>{isPinned ? "Unpin" : "Pin"}</span>
-                  </button>
-
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setOpenMenu(null);
-                      setRenamingPresetId(preset.id);
-                      setRenamePresetDraft(preset.name);
-                    }}
-                    className="w-full px-2.5 py-1.5 rounded-lg text-left text-xs font-medium inline-flex items-center gap-2 hover:bg-[var(--bg-surface-subtle)] cursor-pointer"
-                    style={{ color: "var(--text-primary)" }}
-                  >
-                    <Pencil
-                      className="w-3.5 h-3.5"
-                      style={{ color: "var(--text-muted)" }}
-                    />
-                    <span>Rename</span>
-                  </button>
-
-                  {/* Move to Folder toggle */}
-                  <button
-                    type="button"
-                    onClick={() => setMoveFolderMenuOpen((v) => !v)}
-                    className="w-full px-2.5 py-1.5 rounded-lg text-left text-xs font-medium flex items-center justify-between gap-2 hover:bg-[var(--bg-surface-subtle)] cursor-pointer"
-                    style={{ color: "var(--text-primary)" }}
-                  >
-                    <span className="inline-flex items-center gap-2">
-                      <Folder
-                        className="w-3.5 h-3.5"
-                        style={{ color: "var(--text-muted)" }}
-                      />
-                      <span>Move to Folder</span>
-                    </span>
-                    <ChevronRight className="w-3 h-3 opacity-60" />
-                  </button>
-
-                  {moveFolderMenuOpen && (
-                    <div
-                      className="mx-1 my-1 rounded-lg border p-1 max-h-36 overflow-y-auto space-y-0.5"
-                      style={{
-                        backgroundColor: "var(--bg-surface)",
-                        borderColor: "var(--border-subtle)",
-                      }}
-                    >
-                      <button
-                        type="button"
-                        onClick={() => {
-                          onMovePlaylistToFolder(preset.id, null);
-                          setOpenMenu(null);
-                          setMoveFolderMenuOpen(false);
-                        }}
-                        className="w-full px-2 py-1 rounded text-left text-[11px] hover:bg-[var(--bg-surface-hover)] cursor-pointer"
-                        style={{
-                          color: !preset.folderId
-                            ? "var(--accent)"
-                            : "var(--text-secondary)",
-                        }}
-                      >
-                        Unfiled
-                      </button>
-                      {folderFlatOptions.map((opt) => (
-                        <button
-                          key={opt.id}
-                          type="button"
-                          onClick={() => {
-                            onMovePlaylistToFolder(preset.id, opt.id);
-                            setOpenMenu(null);
-                            setMoveFolderMenuOpen(false);
-                          }}
-                          className="w-full px-2 py-1 rounded text-left text-[11px] truncate hover:bg-[var(--bg-surface-hover)] cursor-pointer"
-                          style={{
-                            color:
-                              preset.folderId === opt.id
-                                ? "var(--accent)"
-                                : "var(--text-primary)",
-                          }}
-                        >
-                          {opt.label}
-                        </button>
-                      ))}
-                    </div>
-                  )}
-
-                  <div
-                    className="my-0.5 border-t"
-                    style={{ borderColor: "var(--border-subtle)" }}
-                  />
-
-                  <button
-                    type="button"
-                    onClick={() => {
-                      onDeletePreset(preset.id);
-                      setOpenMenu(null);
-                    }}
-                    className="w-full px-2.5 py-1.5 rounded-lg text-left text-xs font-medium inline-flex items-center gap-2 hover:bg-[var(--bg-surface-subtle)] cursor-pointer"
-                    style={{ color: "var(--danger)" }}
-                  >
-                    <Trash2 className="w-3.5 h-3.5" />
-                    <span>Delete Playlist</span>
-                  </button>
-                </div>
-              );
-            }
-
-            if (openMenu.kind === "folder") {
-              const folder = folderById.get(openMenu.folderId);
-              if (!folder) return null;
-
-              return (
-                <div
-                  data-streamer-sidebar-menu="true"
-                  className="fixed z-[95] w-48 rounded-xl border p-1 space-y-0.5"
-                  style={{
-                    top: openMenu.y,
-                    left: openMenu.x,
-                    backgroundColor: "var(--bg-elevated)",
-                    borderColor: "var(--border-strong)",
-                    boxShadow: "var(--shadow-popover)",
-                  }}
-                >
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setOpenMenu(null);
-                      setFocusedFolderId(folder.id);
-                    }}
-                    className="w-full px-2.5 py-1.5 rounded-lg text-left text-xs font-medium inline-flex items-center gap-2 hover:bg-[var(--bg-surface-subtle)] cursor-pointer"
-                    style={{ color: "var(--text-primary)" }}
-                  >
-                    <ArrowUpRight
-                      className="w-3.5 h-3.5"
-                      style={{ color: "var(--accent)" }}
-                    />
-                    <span>Open Folder</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setOpenMenu(null);
-                      onCreatePlaylistTab(folder.id);
-                      if (isMobileDrawer) onCloseMobile();
-                    }}
-                    className="w-full px-2.5 py-1.5 rounded-lg text-left text-xs font-medium inline-flex items-center gap-2 hover:bg-[var(--bg-surface-subtle)] cursor-pointer"
-                    style={{ color: "var(--text-primary)" }}
-                  >
-                    <Plus
-                      className="w-3.5 h-3.5"
-                      style={{ color: "var(--accent)" }}
-                    />
-                    <span>New Playlist Here</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setOpenMenu(null);
-                      setExpandedFolders((prev) => ({
-                        ...prev,
-                        [folder.id]: true,
-                      }));
-                      setCreatingSubfolderParentId(folder.id);
-                      setNewSubfolderName("");
-                    }}
-                    className="w-full px-2.5 py-1.5 rounded-lg text-left text-xs font-medium inline-flex items-center gap-2 hover:bg-[var(--bg-surface-subtle)] cursor-pointer"
-                    style={{ color: "var(--text-primary)" }}
-                  >
-                    <FolderPlus
-                      className="w-3.5 h-3.5"
-                      style={{ color: "var(--text-muted)" }}
-                    />
-                    <span>New Subfolder</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setOpenMenu(null);
-                      setIconPickerPresetId(null);
-                      setIconPickerFolderId(folder.id);
-                    }}
-                    className="w-full px-2.5 py-1.5 rounded-lg text-left text-xs font-medium inline-flex items-center gap-2 hover:bg-[var(--bg-surface-subtle)] cursor-pointer"
-                    style={{ color: "var(--text-primary)" }}
-                  >
-                    <Smile
-                      className="w-3.5 h-3.5"
-                      style={{ color: "var(--accent)" }}
-                    />
-                    <span>Change Icon</span>
-                  </button>
-                  <div
-                    className="px-2.5 py-1.5 space-y-1.5 border-y my-0.5"
-                    style={{ borderColor: "var(--border-subtle)" }}
-                  >
-                    <div className="flex items-center justify-between gap-2">
-                      <span
-                        className="text-[11px] font-medium"
-                        style={{ color: "var(--text-muted)" }}
-                      >
-                        Folder Color
-                      </span>
-                      {folder.color && (
-                        <button
-                          type="button"
-                          onClick={() => {
-                            onUpdatePlaylistFolder(folder.id, {
-                              color: undefined,
-                            });
-                            setOpenMenu(null);
-                          }}
-                          className="text-[10px] font-medium hover:underline cursor-pointer"
-                          style={{ color: "var(--accent)" }}
-                        >
-                          Auto
-                        </button>
-                      )}
-                    </div>
-                    <div className="flex items-center justify-between gap-1">
-                      {STREAMER_FOLDER_PALETTE.map((swatch) => {
-                        const isSelected = folder.color === swatch.color;
-                        return (
-                          <button
-                            key={swatch.id}
-                            type="button"
-                            title={swatch.label}
-                            aria-label={`Set folder color to ${swatch.label}`}
-                            onClick={() => {
-                              onUpdatePlaylistFolder(folder.id, {
-                                color: swatch.color,
-                              });
-                              setOpenMenu(null);
-                            }}
-                            className={`w-4 h-4 rounded-full transition-transform cursor-pointer ${
-                              isSelected
-                                ? "scale-115 ring-2 ring-[var(--text-primary)] ring-offset-1 ring-offset-[var(--bg-elevated)]"
-                                : "opacity-80 hover:opacity-100 hover:scale-110"
-                            }`}
-                            style={{ backgroundColor: swatch.color }}
-                          />
-                        );
-                      })}
-                    </div>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setOpenMenu(null);
-                      setRenamingFolderId(folder.id);
-                      setRenameFolderDraft(folder.name);
-                    }}
-                    className="w-full px-2.5 py-1.5 rounded-lg text-left text-xs font-medium inline-flex items-center gap-2 hover:bg-[var(--bg-surface-subtle)] cursor-pointer"
-                    style={{ color: "var(--text-primary)" }}
-                  >
-                    <Pencil
-                      className="w-3.5 h-3.5"
-                      style={{ color: "var(--text-muted)" }}
-                    />
-                    <span>Rename Folder</span>
-                  </button>
-                  <div
-                    className="my-0.5 border-t"
-                    style={{ borderColor: "var(--border-subtle)" }}
-                  />
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setOpenMenu(null);
-                      onDeletePlaylistFolder(folder.id);
-                    }}
-                    className="w-full px-2.5 py-1.5 rounded-lg text-left text-xs font-medium inline-flex items-center gap-2 hover:bg-[var(--bg-surface-subtle)] cursor-pointer"
-                    style={{ color: "var(--danger)" }}
-                  >
-                    <Trash2 className="w-3.5 h-3.5" />
-                    <span>Delete Folder</span>
-                  </button>
-                </div>
-              );
-            }
-
-            const stream = streamById.get(openMenu.streamId);
-            if (!stream) return null;
-            return (
+          <>
+            {/* Mobile Bottom Action Sheet (< lg) */}
+            <div
+              className="lg:hidden fixed inset-0 z-[95] flex flex-col justify-end"
+              role="dialog"
+              aria-modal="true"
+              aria-label="Item actions"
+            >
+              <div
+                className="fixed inset-0 bg-black/45"
+                onClick={() => {
+                  setOpenMenu(null);
+                  setMoveFolderMenuOpen(false);
+                }}
+                aria-hidden="true"
+              />
               <div
                 data-streamer-sidebar-menu="true"
-                className="fixed z-[95] w-40 rounded-xl border p-1 space-y-0.5"
+                className="relative z-10 w-full rounded-t-2xl border-t pt-2 pb-5 px-2 space-y-0.5 max-h-[82dvh] overflow-y-auto"
                 style={{
-                  top: openMenu.y,
-                  left: openMenu.x,
                   backgroundColor: "var(--bg-elevated)",
                   borderColor: "var(--border-strong)",
-                  boxShadow: "var(--shadow-popover)",
                 }}
               >
-                {onEditStream && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setOpenMenu(null);
-                      onEditStream(stream.id);
-                    }}
-                    className="w-full px-2.5 py-1.5 rounded-lg text-left text-xs font-medium inline-flex items-center gap-2 hover:bg-[var(--bg-surface-subtle)] cursor-pointer"
-                    style={{ color: "var(--text-primary)" }}
-                  >
-                    <Pencil
-                      className="w-3.5 h-3.5"
-                      style={{ color: "var(--text-muted)" }}
-                    />
-                    <span>Edit Stream</span>
-                  </button>
-                )}
-                {onDeleteStream && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setOpenMenu(null);
-                      onDeleteStream(stream.id);
-                    }}
-                    className="w-full px-2.5 py-1.5 rounded-lg text-left text-xs font-medium inline-flex items-center gap-2 hover:bg-[var(--bg-surface-subtle)] cursor-pointer"
-                    style={{ color: "var(--danger)" }}
-                  >
-                    <Trash2 className="w-3.5 h-3.5" />
-                    <span>Delete Stream</span>
-                  </button>
-                )}
+                <div className="pb-2 flex justify-center">
+                  <div
+                    className="w-9 h-1 rounded-full"
+                    style={{ backgroundColor: "var(--border-strong)" }}
+                  />
+                </div>
+                {renderMenuContent(true)}
               </div>
-            );
-          })(),
+            </div>
+
+            {/* Desktop Floating Popover (>= lg) */}
+            <div
+              data-streamer-sidebar-menu="true"
+              className="hidden lg:block fixed z-[95] w-52 rounded-xl border p-1 space-y-0.5"
+              style={{
+                top: openMenu.y,
+                left: openMenu.x,
+                backgroundColor: "var(--bg-elevated)",
+                borderColor: "var(--border-strong)",
+                boxShadow: "var(--shadow-popover)",
+              }}
+            >
+              {renderMenuContent(false)}
+            </div>
+          </>,
           document.body,
         )}
+
+      {/* Combined "Edit & Icon" Modal */}
+      <StreamerItemEditModal
+        target={editTarget}
+        onClose={() => setEditTarget(null)}
+        onSavePlaylist={(id, patch) => onUpdatePreset(id, patch)}
+        onSaveFolder={(id, patch) => onUpdatePlaylistFolder(id, patch)}
+      />
     </div>
   );
 };
@@ -3257,16 +2752,6 @@ export const StreamerLeftSidebar: React.FC<StreamerLeftSidebarProps> = (
     mobileOpen,
     onCloseMobile,
     onSidebarWidthChange,
-    presets,
-    openPresetIds,
-    scratchTabOpen,
-    activeTabKey,
-    playingCountByTab,
-    onOpenPlaylistTab,
-    onOpenScratchMixTab,
-    onCreatePlaylistTab,
-    onCloseTab,
-    onCloseAllTabs,
   } = props;
 
   const [isResizing, setIsResizing] = useState(false);
@@ -3281,15 +2766,6 @@ export const StreamerLeftSidebar: React.FC<StreamerLeftSidebarProps> = (
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [mobileOpen, onCloseMobile]);
-
-  const openPresets = useMemo(() => {
-    const map = new Map(presets.map((p) => [p.id, p]));
-    return openPresetIds
-      .map((id) => map.get(id))
-      .filter((p): p is StreamPreset => Boolean(p));
-  }, [presets, openPresetIds]);
-
-  const totalOpenTabs = (scratchTabOpen ? 1 : 0) + openPresets.length;
 
   const handleStartResize = (e: React.PointerEvent<HTMLDivElement>) => {
     e.preventDefault();
@@ -3320,21 +2796,20 @@ export const StreamerLeftSidebar: React.FC<StreamerLeftSidebarProps> = (
 
   return (
     <>
-      {/* Desktop Resizable Left Sidebar (below Header + TransportBar; toggle button ONLY in TransportBar) */}
+      {/* Desktop Resizable Left Sidebar (>= lg) */}
       {!isCollapsedDesktop && (
         <div className="hidden lg:block h-full shrink-0">
           <aside
             className="relative h-full flex flex-col border-r shrink-0 select-none"
             style={{
               width: sidebarWidth,
-              backgroundColor: "var(--bg-surface)",
+              backgroundColor: "var(--bg-sidebar)",
               borderColor: "var(--border-subtle)",
             }}
             aria-label="Playlists and Vault sidebar"
           >
             <StreamerSidebarBody {...props} isMobileDrawer={false} />
 
-            {/* Right-Edge Drag-Resize Divider */}
             <div
               role="separator"
               aria-orientation="vertical"
@@ -3354,260 +2829,29 @@ export const StreamerLeftSidebar: React.FC<StreamerLeftSidebarProps> = (
         </div>
       )}
 
-      {/* Phone Unified Slide-Up Bottom Sheet (< md) */}
+      {/* Mobile & Tablet Slide-Over Left Drawer (< lg): 86vw, max 340px, solid scrim */}
       {mobileOpen && (
         <div
-          className="md:hidden fixed inset-0 z-50 flex flex-col justify-end"
+          className="lg:hidden fixed inset-0 z-50 flex"
           role="dialog"
           aria-modal="true"
-          aria-label="Playlists and Library"
+          aria-label="Library sidebar"
         >
           <div
-            className="fixed inset-0 bg-black/45 backdrop-blur-[2px]"
+            className="fixed inset-0 bg-black/45"
             onClick={onCloseMobile}
             aria-hidden="true"
           />
 
-          <div
-            className="relative z-10 w-full h-[80dvh] rounded-t-2xl border-t flex flex-col overflow-hidden shadow-2xl"
+          <aside
+            className="relative z-10 w-[86vw] max-w-[340px] h-full border-r flex flex-col overflow-hidden"
             style={{
-              backgroundColor: "var(--bg-surface)",
+              backgroundColor: "var(--bg-sidebar)",
               borderColor: "var(--border-strong)",
             }}
           >
-            {/* Drag Handle Indicator */}
-            <div className="pt-2 pb-1 flex justify-center shrink-0">
-              <div
-                className="w-9 h-1 rounded-full"
-                style={{ backgroundColor: "var(--border-strong)" }}
-              />
-            </div>
-
-            {/* Compact Sheet Header */}
-            <div
-              className="px-3.5 pb-2.5 flex items-center justify-between gap-2 border-b shrink-0"
-              style={{ borderColor: "var(--border-subtle)" }}
-            >
-              <div className="flex items-center gap-2 min-w-0">
-                <span
-                  className="text-sm font-semibold tracking-tight truncate"
-                  style={{ color: "var(--text-primary)" }}
-                >
-                  Playlists &amp; Library
-                </span>
-                <span
-                  className="px-1.5 py-0.5 rounded-full text-[10px] font-semibold tabular-nums"
-                  style={{
-                    backgroundColor: "var(--bg-surface-subtle)",
-                    color: "var(--text-muted)",
-                  }}
-                >
-                  {presets.length}
-                </span>
-              </div>
-
-              <div className="flex items-center gap-1.5 shrink-0">
-                <button
-                  type="button"
-                  onClick={() => {
-                    onCreatePlaylistTab(null);
-                    onCloseMobile();
-                  }}
-                  className="h-7 px-2.5 rounded-lg text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer"
-                  style={{
-                    backgroundColor: "var(--accent)",
-                    color: "var(--accent-fg)",
-                  }}
-                >
-                  <Plus className="w-3.5 h-3.5" />
-                  <span>New</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={onCloseMobile}
-                  className="h-7 w-7 rounded-lg flex items-center justify-center hover:bg-[var(--bg-surface-hover)] cursor-pointer"
-                  style={{ color: "var(--text-muted)" }}
-                  aria-label="Close playlists sheet"
-                >
-                  <X className="w-4 h-4" />
-                </button>
-              </div>
-            </div>
-
-            {/* Open Tabs Quick-Switch & Management Strip */}
-            {totalOpenTabs > 0 && (
-              <div
-                className="px-3 py-2 border-b space-y-1.5 shrink-0"
-                style={{
-                  borderColor: "var(--border-subtle)",
-                  backgroundColor: "var(--bg-surface-subtle)",
-                }}
-              >
-                <div className="flex items-center justify-between gap-2">
-                  <span
-                    className="text-[10px] font-semibold uppercase tracking-wider"
-                    style={{ color: "var(--text-muted)" }}
-                  >
-                    Open Tabs ({totalOpenTabs})
-                  </span>
-                  {onCloseAllTabs && (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        onCloseAllTabs();
-                      }}
-                      className="text-[10px] font-medium hover:underline cursor-pointer"
-                      style={{ color: "var(--text-muted)" }}
-                    >
-                      Close all
-                    </button>
-                  )}
-                </div>
-
-                <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-0.5">
-                  {scratchTabOpen && (
-                    <div
-                      className={`h-7 pl-2 pr-1 rounded-lg border text-[11px] inline-flex items-center gap-1 shrink-0 ${
-                        activeTabKey === "scratch"
-                          ? "font-semibold"
-                          : "font-medium"
-                      }`}
-                      style={{
-                        backgroundColor:
-                          activeTabKey === "scratch"
-                            ? "var(--accent-soft)"
-                            : "var(--bg-surface)",
-                        borderColor:
-                          activeTabKey === "scratch"
-                            ? "var(--accent)"
-                            : "var(--border-subtle)",
-                        color:
-                          activeTabKey === "scratch"
-                            ? "var(--accent)"
-                            : "var(--text-secondary)",
-                      }}
-                    >
-                      <button
-                        type="button"
-                        onClick={() => {
-                          onOpenScratchMixTab();
-                          onCloseMobile();
-                        }}
-                        className="inline-flex items-center gap-1.5 cursor-pointer"
-                      >
-                        {(playingCountByTab["scratch"] ?? 0) > 0 && (
-                          <span
-                            className="w-1.5 h-1.5 rounded-full animate-pulse shrink-0"
-                            style={{
-                              backgroundColor: "var(--accent)",
-                            }}
-                          />
-                        )}
-                        <SlidersHorizontal className="w-3 h-3 shrink-0" />
-                        <span>Scratch Mix</span>
-                      </button>
-                      {onCloseTab && (
-                        <button
-                          type="button"
-                          onClick={() => onCloseTab("scratch")}
-                          className="p-0.5 rounded hover:bg-[var(--bg-surface-hover)] cursor-pointer"
-                          style={{ color: "var(--text-muted)" }}
-                          aria-label="Close Scratch Mix tab"
-                        >
-                          <X className="w-3 h-3" />
-                        </button>
-                      )}
-                    </div>
-                  )}
-
-                  {openPresets.map((preset) => {
-                    const isActive = activeTabKey === preset.id;
-                    const playingCount = playingCountByTab[preset.id] ?? 0;
-                    return (
-                      <div
-                        key={preset.id}
-                        className={`h-7 pl-2 pr-1 rounded-lg border text-[11px] inline-flex items-center gap-1 shrink-0 max-w-[180px] ${
-                          isActive ? "font-semibold" : "font-medium"
-                        }`}
-                        style={{
-                          backgroundColor: isActive
-                            ? "var(--accent-soft)"
-                            : "var(--bg-surface)",
-                          borderColor: isActive
-                            ? "var(--accent)"
-                            : "var(--border-subtle)",
-                          color: isActive
-                            ? "var(--accent)"
-                            : "var(--text-secondary)",
-                        }}
-                      >
-                        <button
-                          type="button"
-                          onClick={() => {
-                            onOpenPlaylistTab(preset.id, { preview: false });
-                            onCloseMobile();
-                          }}
-                          className="inline-flex items-center gap-1.5 min-w-0 cursor-pointer"
-                        >
-                          {playingCount > 0 && (
-                            <span
-                              className="w-1.5 h-1.5 rounded-full animate-pulse shrink-0"
-                              style={{
-                                backgroundColor: "var(--accent)",
-                              }}
-                            />
-                          )}
-                          {preset.icon ? (
-                            <DynamicIcon
-                              name={preset.icon}
-                              className="w-3 h-3 shrink-0"
-                            />
-                          ) : (
-                            <ListMusic className="w-3 h-3 shrink-0 opacity-80" />
-                          )}
-                          <span className="truncate">{preset.name}</span>
-                        </button>
-                        {onCloseTab && (
-                          <button
-                            type="button"
-                            onClick={() => onCloseTab(preset.id)}
-                            className="p-0.5 rounded hover:bg-[var(--bg-surface-hover)] shrink-0 cursor-pointer"
-                            style={{ color: "var(--text-muted)" }}
-                            aria-label={`Close ${preset.name}`}
-                          >
-                            <X className="w-3 h-3" />
-                          </button>
-                        )}
-                      </div>
-                    );
-                  })}
-                </div>
-              </div>
-            )}
-
-            <div className="flex-1 min-h-0 flex flex-col overflow-hidden">
-              <StreamerSidebarBody
-                {...props}
-                isMobileDrawer={true}
-                hideDrawerHeader={true}
-              />
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* Tablet Modal Drawer (md..lg) */}
-      {mobileOpen && (
-        <div
-          className="hidden md:flex lg:hidden fixed inset-0 z-50 flex-col overflow-hidden"
-          role="dialog"
-          aria-modal="true"
-          aria-label="Playlists and Vault"
-          style={{
-            backgroundColor: "var(--bg-surface)",
-          }}
-        >
-          <StreamerSidebarBody {...props} isMobileDrawer={true} />
+            <StreamerSidebarBody {...props} isMobileDrawer={true} />
+          </aside>
         </div>
       )}
     </>
