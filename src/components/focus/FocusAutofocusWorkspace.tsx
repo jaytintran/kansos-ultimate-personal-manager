@@ -193,6 +193,7 @@ export const FocusAutofocusCaptureBar: React.FC<
   const [value, setValue] = useState("");
   const [attribution, setAttribution] = useState("");
   const inputRef = useRef<HTMLTextAreaElement | null>(null);
+  const justSubmittedAtRef = useRef(0);
 
   const [parserDisabled, setParserDisabled] = useState<boolean>(() =>
     isAutofocusDateTimeParserDisabled(),
@@ -279,8 +280,13 @@ export const FocusAutofocusCaptureBar: React.FC<
       disableDateTimeParser: parserDisabled,
     });
     if (created) {
+      justSubmittedAtRef.current = Date.now();
       setValue("");
       setAttribution("");
+      if (inputRef.current) {
+        inputRef.current.value = "";
+        inputRef.current.style.height = "auto";
+      }
       onAddedEntry?.(created);
     }
   };
@@ -487,7 +493,20 @@ export const FocusAutofocusCaptureBar: React.FC<
               rows={1}
               enterKeyHint="send"
               value={value}
-              onChange={(e) => setValue(e.target.value)}
+              onChange={(e) => {
+                const next = e.target.value;
+                if (
+                  next === "\n" &&
+                  Date.now() - justSubmittedAtRef.current < 150
+                ) {
+                  setValue("");
+                  if (inputRef.current) {
+                    inputRef.current.value = "";
+                  }
+                  return;
+                }
+                setValue(next);
+              }}
               onKeyDown={(e) => {
                 if (
                   e.key === "Enter" &&

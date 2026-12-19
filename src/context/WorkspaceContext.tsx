@@ -4161,10 +4161,45 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
       if (!cleanBody) return null;
 
       const nowIso = new Date().toISOString();
-      let createdEntry: Entry | null = null;
+      const existingAf = currentWs.entries.filter(
+        (e) => e.source === "autofocus",
+      );
+      const initialMaxSeq = existingAf.reduce((max, item, idx) => {
+        const seq =
+          typeof item.autofocusSeq === "number" &&
+          Number.isFinite(item.autofocusSeq)
+            ? item.autofocusSeq
+            : idx + 1;
+        return Math.max(max, seq);
+      }, 0);
+      const createdEntry: Entry = {
+        id: uid("ent"),
+        type: "task",
+        title: cleanBody,
+        content: "",
+        createdAt: nowIso,
+        updatedAt: nowIso,
+        scheduledAt: parsed.scheduledAt,
+        completedAt: null,
+        endAt: parsed.endAt,
+        completed: false,
+        focusBucket: null,
+        source: "autofocus",
+        tags: parsed.tags,
+        listIds: [],
+        autofocusType: afType,
+        autofocusSeq: initialMaxSeq + 1,
+        autofocusLineageId: uid("af"),
+        autofocusBucket: "main",
+        autofocusLogs: [],
+        ...(isDurationEligible && parsed.durationMinutes
+          ? { durationMinutes: parsed.durationMinutes }
+          : {}),
+        ...(attribution ? { autofocusAttribution: attribution } : {}),
+      };
       mutateWorkspace((prev) => {
-        const existingAf = prev.entries.filter((e) => e.source === "autofocus");
-        const maxSeq = existingAf.reduce((max, item, idx) => {
+        const prevAf = prev.entries.filter((e) => e.source === "autofocus");
+        const prevMaxSeq = prevAf.reduce((max, item, idx) => {
           const seq =
             typeof item.autofocusSeq === "number" &&
             Number.isFinite(item.autofocusSeq)
@@ -4172,35 +4207,13 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
               : idx + 1;
           return Math.max(max, seq);
         }, 0);
-        const entry: Entry = {
-          id: uid("ent"),
-          type: "task",
-          title: cleanBody,
-          content: "",
-          createdAt: nowIso,
-          updatedAt: nowIso,
-          scheduledAt: parsed.scheduledAt,
-          completedAt: null,
-          endAt: parsed.endAt,
-          completed: false,
-          focusBucket: null,
-          source: "autofocus",
-          tags: parsed.tags,
-          listIds: [],
-          autofocusType: afType,
-          autofocusSeq: maxSeq + 1,
-          autofocusLineageId: uid("af"),
-          autofocusBucket: "main",
-          autofocusLogs: [],
-          ...(isDurationEligible && parsed.durationMinutes
-            ? { durationMinutes: parsed.durationMinutes }
-            : {}),
-          ...(attribution ? { autofocusAttribution: attribution } : {}),
-        };
-        createdEntry = entry;
+        const entryToInsert: Entry =
+          prevMaxSeq + 1 !== createdEntry.autofocusSeq
+            ? { ...createdEntry, autofocusSeq: prevMaxSeq + 1 }
+            : createdEntry;
         return {
           ...prev,
-          entries: [...prev.entries, entry],
+          entries: [...prev.entries, entryToInsert],
         };
       });
       return createdEntry;
@@ -4868,6 +4881,16 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
                 isAchievement: false,
                 autofocusResolution: undefined,
                 autofocusBucket: "main" as AutofocusBucket,
+                ...(e.subtasks?.length
+                  ? {
+                      subtasks: e.subtasks.map(
+                        ({ dismissed: _dismissed, ...s }) => ({
+                          ...s,
+                          done: false,
+                        }),
+                      ),
+                    }
+                  : {}),
                 updatedAt: nowIso,
               }
             : e,
@@ -4906,6 +4929,16 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
                 isAchievement: false,
                 autofocusResolution: undefined,
                 autofocusBucket: "main" as AutofocusBucket,
+                ...(e.subtasks?.length
+                  ? {
+                      subtasks: e.subtasks.map(
+                        ({ dismissed: _dismissed, ...s }) => ({
+                          ...s,
+                          done: false,
+                        }),
+                      ),
+                    }
+                  : {}),
                 updatedAt: nowIso,
               }
             : e,
@@ -6204,11 +6237,16 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
             completedAt: liveCompletedAtIso,
             // Un-completing a task auto-clears isAchievement
             isAchievement: nextCompleted ? e.isAchievement : false,
-            ...(nextCompleted && e.subtasks?.length
+            ...(e.subtasks?.length
               ? {
-                  subtasks: e.subtasks.map((s) =>
-                    s.done || s.dismissed ? s : { ...s, done: true },
-                  ),
+                  subtasks: nextCompleted
+                    ? e.subtasks.map((s) =>
+                        s.done || s.dismissed ? s : { ...s, done: true },
+                      )
+                    : e.subtasks.map(({ dismissed: _dismissed, ...s }) => ({
+                        ...s,
+                        done: false,
+                      })),
                 }
               : {}),
             ...(e.source === "autofocus"
