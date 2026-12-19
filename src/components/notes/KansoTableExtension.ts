@@ -342,8 +342,17 @@ export class KansoTableView extends TableView {
   leftFade: HTMLDivElement;
   rightFade: HTMLDivElement;
   cornerMenuBtn: HTMLButtonElement;
+  resizeGuide: HTMLDivElement;
   resizeObserver: ResizeObserver | null = null;
   private onScrollBound: () => void;
+  private onMouseMoveBound: (e: MouseEvent) => void;
+  private onMouseLeaveBound: () => void;
+  private onMouseDownBound: (e: MouseEvent) => void;
+  private onWindowDragMoveBound: (e: MouseEvent) => void;
+  private onWindowDragUpBound: () => void;
+  private draggingCell: HTMLTableCellElement | null = null;
+  private isHoveringResizeEdge = false;
+  private dragRafId = 0;
   private scrollFadeRafId = 0;
   private lastCanScrollLeft = false;
   private lastCanScrollRight = false;
@@ -397,14 +406,65 @@ export class KansoTableView extends TableView {
     this.rightFade.setAttribute("aria-hidden", "true");
     this.dom.appendChild(this.rightFade);
 
+    // Single overlay guide line outside <table> so hover never causes reflow or scrollbar flicker
+    this.resizeGuide = document.createElement("div");
+    this.resizeGuide.className = "kanso-table-resize-guide";
+    this.resizeGuide.setAttribute("aria-hidden", "true");
+    this.dom.appendChild(this.resizeGuide);
+
     this.dom.appendChild(this.cornerMenuBtn);
 
     this.onScrollBound = () => {
       this.syncScrollFades();
+      if (!this.draggingCell) this.hideResizeGuide();
     };
+    this.onMouseMoveBound = (e: MouseEvent) => {
+      if (this.draggingCell) return;
+      this.updateHoverResizeGuide(e);
+    };
+    this.onMouseLeaveBound = () => {
+      if (!this.draggingCell) this.hideResizeGuide();
+    };
+    this.onMouseDownBound = (e: MouseEvent) => {
+      if (!this.isHoveringResizeEdge || !this.view?.editable) return;
+      const cell = this.findResizeTargetCell(e);
+      if (!cell) return;
+      this.draggingCell = cell;
+      this.positionGuideAtCellRight(cell);
+      window.addEventListener("mousemove", this.onWindowDragMoveBound);
+      window.addEventListener("mouseup", this.onWindowDragUpBound);
+    };
+    this.onWindowDragMoveBound = () => {
+      if (!this.draggingCell) return;
+      if (this.dragRafId) return;
+      this.dragRafId = window.requestAnimationFrame(() => {
+        this.dragRafId = 0;
+        if (this.draggingCell) {
+          this.positionGuideAtCellRight(this.draggingCell);
+        }
+      });
+    };
+    this.onWindowDragUpBound = () => {
+      this.draggingCell = null;
+      this.hideResizeGuide();
+      if (this.dragRafId) {
+        window.cancelAnimationFrame(this.dragRafId);
+        this.dragRafId = 0;
+      }
+      window.removeEventListener("mousemove", this.onWindowDragMoveBound);
+      window.removeEventListener("mouseup", this.onWindowDragUpBound);
+    };
+
     this.scrollWrap.addEventListener("scroll", this.onScrollBound, {
       passive: true,
     });
+    this.scrollWrap.addEventListener("mousemove", this.onMouseMoveBound, {
+      passive: true,
+    });
+    this.scrollWrap.addEventListener("mouseleave", this.onMouseLeaveBound, {
+      passive: true,
+    });
+    this.scrollWrap.addEventListener("mousedown", this.onMouseDownBound);
 
     if (typeof ResizeObserver !== "undefined") {
       this.resizeObserver = new ResizeObserver(() => {
@@ -429,6 +489,56 @@ export class KansoTableView extends TableView {
         this.syncScrollFades();
       });
     }
+  }
+
+  private findResizeTargetCell(e: MouseEvent): HTMLTableCellElement | null {
+    const target = e.target as HTMLElement | null;
+    const cellEl = target?.closest("td, th") as HTMLTableCellElement | null;
+    if (!cellEl || !this.table.contains(cellEl)) return null;
+    const rect = cellEl.getBoundingClientRect();
+    const nearRight = Math.abs(e.clientX - rect.right) <= 6;
+    const nearLeft = Math.abs(e.clientX - rect.left) <= 6;
+    if (!nearRight && !nearLeft) return null;
+    if (nearLeft && !nearRight) {
+      const prev = cellEl.previousElementSibling as HTMLTableCellElement | null;
+      return prev || null;
+    }
+    return cellEl;
+  }
+
+  private positionGuideAtCellRight(cellEl: HTMLTableCellElement) {
+    const shellRect = this.dom.getBoundingClientRect();
+    const wrapRect = this.scrollWrap.getBoundingClientRect();
+    const cellRect = cellEl.getBoundingClientRect();
+    const tableHeight = Math.min(
+      this.table.offsetHeight || wrapRect.height,
+      this.scrollWrap.clientHeight || wrapRect.height,
+    );
+    const maxX = Math.max(0, wrapRect.right - shellRect.left - 2);
+    const rawX = cellRect.right - shellRect.left - 1;
+    const clampedX = Math.max(0, Math.min(maxX, rawX));
+    this.resizeGuide.style.height = `${Math.round(tableHeight)}px`;
+    this.resizeGuide.style.transform = `translateX(${Math.round(clampedX)}px)`;
+    this.resizeGuide.style.opacity = "1";
+  }
+
+  private updateHoverResizeGuide(e: MouseEvent) {
+    if (!this.view?.editable) {
+      this.hideResizeGuide();
+      return;
+    }
+    const cell = this.findResizeTargetCell(e);
+    if (!cell) {
+      this.hideResizeGuide();
+      return;
+    }
+    this.isHoveringResizeEdge = true;
+    this.positionGuideAtCellRight(cell);
+  }
+
+  private hideResizeGuide() {
+    this.isHoveringResizeEdge = false;
+    this.resizeGuide.style.opacity = "0";
   }
 
   private getTableNodePos(): number | null {
@@ -531,6 +641,7 @@ export class KansoTableView extends TableView {
     const target = mutation.target;
     if (
       this.cornerMenuBtn.contains(target) ||
+      this.resizeGuide.contains(target) ||
       this.leftFade.contains(target) ||
       this.rightFade.contains(target)
     ) {
@@ -541,10 +652,22 @@ export class KansoTableView extends TableView {
 
   destroy() {
     this.scrollWrap.removeEventListener("scroll", this.onScrollBound);
-    if (this.scrollFadeRafId && typeof window !== "undefined") {
-      window.cancelAnimationFrame(this.scrollFadeRafId);
-      this.scrollFadeRafId = 0;
+    this.scrollWrap.removeEventListener("mousemove", this.onMouseMoveBound);
+    this.scrollWrap.removeEventListener("mouseleave", this.onMouseLeaveBound);
+    this.scrollWrap.removeEventListener("mousedown", this.onMouseDownBound);
+    if (typeof window !== "undefined") {
+      window.removeEventListener("mousemove", this.onWindowDragMoveBound);
+      window.removeEventListener("mouseup", this.onWindowDragUpBound);
+      if (this.dragRafId) {
+        window.cancelAnimationFrame(this.dragRafId);
+        this.dragRafId = 0;
+      }
+      if (this.scrollFadeRafId) {
+        window.cancelAnimationFrame(this.scrollFadeRafId);
+        this.scrollFadeRafId = 0;
+      }
     }
+    this.draggingCell = null;
     if (this.resizeObserver) {
       this.resizeObserver.disconnect();
       this.resizeObserver = null;

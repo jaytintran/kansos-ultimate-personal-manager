@@ -551,7 +551,7 @@
   overflow: auto;
   max-width: 100%;
   max-height: min(68vh, 560px);
-  border-radius: 0.65rem;
+  border-radius: 0.25rem;
   border: 1px solid var(--border-subtle);
   background-color: var(--bg-surface);
   scrollbar-width: thin;
@@ -563,7 +563,7 @@
   overflow: auto;
   max-width: 100%;
   max-height: min(68vh, 560px);
-  border-radius: 0.65rem;
+  border-radius: 0.25rem;
   border: 1px solid var(--border-subtle);
   background-color: var(--bg-surface);
   scrollbar-width: thin;
@@ -593,7 +593,7 @@
   z-index: 6;
   opacity: 0;
   transition: opacity 150ms ease;
-  border-radius: 0.6rem;
+  border-radius: 0.2rem;
 }
 
 .kanso-tiptap .ProseMirror .kanso-table-fade-left {
@@ -622,6 +622,7 @@
   width: 100%;
   min-width: 100%;
   margin: 0;
+  overflow: clip;
   font-size: 0.875rem;
   line-height: 1.5;
   font-variant-numeric: tabular-nums;
@@ -708,8 +709,8 @@
   margin-bottom: 0.15rem;
 }
 
-.kanso-tiptap .ProseMirror th > p:last-child,
-.kanso-tiptap .ProseMirror td > p:last-child {
+.kanso-tiptap .ProseMirror th > p:last-of-type,
+.kanso-tiptap .ProseMirror td > p:last-of-type {
   margin-bottom: 0;
 }
 
@@ -722,24 +723,23 @@
   z-index: 2;
 }
 
-/* Seamless blue column resize line without layout shift or scrollbar flicker */
+/* Hide ProseMirror per-cell handle DOM so hover never triggers cell reflow or scrollbar flicker */
 .kanso-tiptap .ProseMirror .column-resize-handle {
-  position: absolute;
-  right: -1px;
-  top: 0;
-  bottom: -1px;
-  width: 2px;
-  background-color: #3b82f6;
-  box-shadow: 0 0 0 0.5px rgba(59, 130, 246, 0.28);
-  pointer-events: none;
-  z-index: 12;
-  opacity: 1;
-  border-radius: 0;
+  display: none !important;
 }
 
-.kanso-tiptap .ProseMirror th:last-child .column-resize-handle,
-.kanso-tiptap .ProseMirror td:last-child .column-resize-handle {
-  right: 0;
+/* Single GPU-composited blue column resize guide outside <table> */
+.kanso-tiptap .ProseMirror .kanso-table-resize-guide {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 2px;
+  background-color: #3b82f6;
+  pointer-events: none;
+  z-index: 13;
+  opacity: 0;
+  will-change: transform, opacity;
+  transition: opacity 90ms ease;
 }
 
 .kanso-tiptap .ProseMirror.resize-cursor {
@@ -749,8 +749,8 @@
 /* Subtle button anchored cleanly on the top-right outer corner of the table */
 .kanso-tiptap .ProseMirror .kanso-table-corner-btn {
   position: absolute;
-  top: -11px;
-  right: -10px;
+  top: -12px;
+  right: 4px;
   z-index: 14;
   width: 24px;
   height: 24px;
@@ -1865,7 +1865,7 @@ div[data-type="column"]:focus-within,
 .kanso-rich-content .kanso-table-wrap,
 .kanso-rich-content .tableWrapper {
   margin: 0.35rem 0;
-  border-radius: 0.5rem;
+  border-radius: 0.25rem;
   border: 1px solid var(--border-subtle);
   background-color: var(--bg-surface);
   overflow-x: auto;
@@ -2398,6 +2398,14 @@ mark[data-annotation-id].kanso-mark-active {
 
 .kanso-note-editor-surface .kanso-notion-editor .ProseMirror p {
   margin-bottom: var(--kanso-reader-para-gap, 0.55rem);
+}
+
+.kanso-note-editor-surface .kanso-notion-editor .ProseMirror :is(th, td) > p {
+  margin-bottom: 0.15rem;
+}
+
+.kanso-note-editor-surface .kanso-notion-editor .ProseMirror :is(th, td) > p:last-of-type {
+  margin-bottom: 0;
 }
 
 .kanso-note-editor-surface .kanso-notion-editor .ProseMirror ul:not([data-type="taskList"]),
