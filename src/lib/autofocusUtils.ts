@@ -454,6 +454,9 @@ export interface AutofocusTabDisplayProfile {
   showRightIcons: boolean;
   uniformBelowHeight: boolean;
   swipeRowsEnabled: boolean;
+  showChecklistBadge: boolean;
+  checklistExpandedByDefault: boolean;
+  showChecklistSection: boolean;
   right: AutofocusZoneFields;
   below: AutofocusZoneFields;
 }
@@ -514,6 +517,9 @@ export function createDefaultTabDisplayProfile(
     showRightIcons: !isNarrow,
     uniformBelowHeight: false,
     swipeRowsEnabled: true,
+    showChecklistBadge: true,
+    checklistExpandedByDefault: false,
+    showChecklistSection: true,
     right,
     below,
   };
@@ -610,6 +616,18 @@ function sanitizeTabDisplayProfile(
       typeof obj.swipeRowsEnabled === "boolean"
         ? obj.swipeRowsEnabled
         : fallback.swipeRowsEnabled,
+    showChecklistBadge:
+      typeof obj.showChecklistBadge === "boolean"
+        ? obj.showChecklistBadge
+        : fallback.showChecklistBadge,
+    checklistExpandedByDefault:
+      typeof obj.checklistExpandedByDefault === "boolean"
+        ? obj.checklistExpandedByDefault
+        : fallback.checklistExpandedByDefault,
+    showChecklistSection:
+      typeof obj.showChecklistSection === "boolean"
+        ? obj.showChecklistSection
+        : fallback.showChecklistSection,
     right: sanitizeZoneFields(obj.right, fallback.right),
     below: sanitizeZoneFields(obj.below, fallback.below),
   };
@@ -692,6 +710,9 @@ export function readAutofocusDisplaySettings(): AutofocusDisplaySettings {
         swipeRowsEnabled: base.swipeRowsEnabled,
         leftHandleMode: base.leftHandleMode,
         rowTextSize: base.rowTextSize,
+        showChecklistBadge: base.showChecklistBadge,
+        checklistExpandedByDefault: base.checklistExpandedByDefault,
+        showChecklistSection: base.showChecklistSection,
         right,
         below,
       };
@@ -723,4 +744,43 @@ export function saveAutofocusDisplaySettings(
   }
 }
 
+export function canHoldTaskChecklist(entry: {
+  type: string;
+  source?: string | null;
+  autofocusType?: AutofocusEntryType;
+}): boolean {
+  if (entry.type !== "task") return false;
+  if (entry.source === "autofocus") {
+    return (entry.autofocusType ?? "t") === "t";
+  }
+  return true;
+}
 
+export function canAbsorbIntoAutofocusTask(entry: {
+  source?: string | null;
+  completed?: boolean;
+  autofocusType?: AutofocusEntryType;
+}): boolean {
+  if (entry.source !== "autofocus" || entry.completed) return false;
+  const afType = entry.autofocusType ?? "t";
+  return afType === "t" || afType === "i";
+}
+
+export function getTaskSubtaskCounts(
+  subtasks?: Array<{ done: boolean; dismissed?: boolean }>,
+): { total: number; done: number; dismissed: number; open: number } {
+  const list = subtasks ?? [];
+  let done = 0;
+  let dismissed = 0;
+  let open = 0;
+  for (const item of list) {
+    if (item.dismissed) {
+      dismissed += 1;
+    } else if (item.done) {
+      done += 1;
+    } else {
+      open += 1;
+    }
+  }
+  return { total: list.length, done, dismissed, open };
+}

@@ -4933,6 +4933,94 @@ export const SettingsSyncModal: React.FC<SettingsSyncModalProps> = ({
                 </div>
               </div>
 
+              {/* Timeline Task Checklist */}
+              <div
+                className="flex flex-col gap-3 pt-4 border-t"
+                style={{ borderColor: "var(--border-subtle)" }}
+              >
+                <div className="flex items-start justify-between gap-3">
+                  <div>
+                    <div className="text-sm font-semibold">
+                      Timeline Task Checklist
+                    </div>
+                    <div
+                      className="text-xs"
+                      style={{ color: "var(--text-muted)" }}
+                    >
+                      Show interactive task checklist items below the entry body
+                      on the Timeline (saved per device).
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    role="switch"
+                    aria-checked={timelineLocalPrefs.showTaskChecklist}
+                    aria-label="Toggle Timeline Task Checklist"
+                    onClick={() =>
+                      updateTimelineLocalPrefs({
+                        showTaskChecklist: !timelineLocalPrefs.showTaskChecklist,
+                      })
+                    }
+                    className="relative inline-flex h-6 w-11 shrink-0 items-center rounded-full transition-colors cursor-pointer"
+                    style={{
+                      backgroundColor: timelineLocalPrefs.showTaskChecklist
+                        ? "var(--accent)"
+                        : "var(--border-strong)",
+                    }}
+                  >
+                    <span
+                      className={`inline-block h-4 w-4 rounded-full bg-white shadow transition-transform ${
+                        timelineLocalPrefs.showTaskChecklist
+                          ? "translate-x-6"
+                          : "translate-x-1"
+                      }`}
+                    />
+                  </button>
+                </div>
+                {timelineLocalPrefs.showTaskChecklist && (
+                  <div
+                    className="grid grid-cols-3 sm:inline-flex items-center gap-1 p-1 rounded-lg border w-full sm:w-auto self-start"
+                    style={{
+                      backgroundColor: "var(--bg-surface-subtle)",
+                      borderColor: "var(--border-subtle)",
+                    }}
+                  >
+                    {(
+                      [
+                        { id: "capped", label: "Capped (3)" },
+                        { id: "expanded", label: "Show All" },
+                        { id: "badge", label: "Badge Only" },
+                      ] as const
+                    ).map((opt) => {
+                      const active =
+                        timelineLocalPrefs.checklistDisplayMode === opt.id;
+                      return (
+                        <button
+                          key={opt.id}
+                          type="button"
+                          onClick={() =>
+                            updateTimelineLocalPrefs({
+                              checklistDisplayMode: opt.id,
+                            })
+                          }
+                          className="min-h-[40px] sm:min-h-0 px-2.5 py-1.5 sm:py-1 rounded-md text-xs font-medium cursor-pointer whitespace-nowrap"
+                          style={{
+                            backgroundColor: active
+                              ? "var(--bg-surface)"
+                              : "transparent",
+                            color: active
+                              ? "var(--text-primary)"
+                              : "var(--text-muted)",
+                          }}
+                        >
+                          {opt.label}
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+
               {/* Log Entry Timestamps Mode */}
               <div
                 className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pt-4 border-t"

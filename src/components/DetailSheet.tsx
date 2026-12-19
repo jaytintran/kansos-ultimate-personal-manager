@@ -57,13 +57,16 @@ import { useEntryContent, useListItemContent } from "../lib/bodyStore";
 import {
   AUTOFOCUS_TYPE_META,
   AUTOFOCUS_TYPE_ORDER,
+  canHoldTaskChecklist,
   formatDurationMinutesCompact,
   getAutofocusBucket,
   getAutofocusEntryType,
+  getTaskSubtaskCounts,
   isAutofocusDurationEligibleType,
   parseDurationTextInput,
   resolveEntryCompletedAt,
 } from "../lib/autofocusUtils";
+import { TaskChecklistEditor } from "./tasks/TaskChecklistEditor";
 import { AutofocusTypeIcon } from "./focus/AutofocusTypeIcon";
 import {
   AutofocusDeletePromptState,
@@ -250,6 +253,11 @@ const DetailSheetInner: React.FC<DetailSheetInnerProps> = ({
     addAutofocusLogNote,
     updateAutofocusLog,
     deleteAutofocusLog,
+    addTaskSubtask,
+    toggleTaskSubtask,
+    updateTaskSubtask,
+    deleteTaskSubtask,
+    popOutTaskSubtask,
     deleteAutofocusItemWithUndo,
     createEntry,
     updateEntry,
@@ -3515,6 +3523,82 @@ const DetailSheetInner: React.FC<DetailSheetInnerProps> = ({
                   />
                 </div>
               )}
+
+              {/* Inner Task Checklist inside Main Canvas */}
+              {liveEntry && canHoldTaskChecklist(liveEntry) && (() => {
+                const subtaskCounts = getTaskSubtaskCounts(liveEntry.subtasks);
+                return (
+                  <div
+                    className="mt-6 pt-5 border-t space-y-3"
+                    style={{ borderColor: "var(--border-subtle)" }}
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="inline-flex items-center gap-2">
+                        <ListChecks
+                          className="w-4 h-4 shrink-0"
+                          style={{ color: "var(--accent)" }}
+                        />
+                        <h3
+                          className="text-xs font-semibold uppercase tracking-wider font-mono"
+                          style={{ color: "var(--text-secondary)" }}
+                        >
+                          Checklist
+                        </h3>
+                        {subtaskCounts.total > 0 && (
+                          <span
+                            className="px-1.5 py-0.5 rounded-md font-mono tabular-nums text-[10px] font-medium"
+                            style={{
+                              backgroundColor:
+                                subtaskCounts.open === 0
+                                  ? "color-mix(in srgb, var(--success) 14%, transparent)"
+                                  : "var(--bg-surface-subtle)",
+                              color:
+                                subtaskCounts.open === 0
+                                  ? "var(--success)"
+                                  : "var(--text-muted)",
+                            }}
+                          >
+                            {subtaskCounts.done}/{subtaskCounts.total}
+                          </span>
+                        )}
+                      </div>
+                      {subtaskCounts.dismissed > 0 && (
+                        <span
+                          className="text-[11px] font-mono tabular-nums"
+                          style={{ color: "var(--text-muted)" }}
+                        >
+                          {subtaskCounts.dismissed} dismissed
+                        </span>
+                      )}
+                    </div>
+                    <div
+                      className="rounded-xl border p-3"
+                      style={{
+                        backgroundColor: "var(--bg-surface)",
+                        borderColor: "var(--border-subtle)",
+                      }}
+                    >
+                      <TaskChecklistEditor
+                        subtasks={liveEntry.subtasks ?? []}
+                        onToggle={(subId) =>
+                          toggleTaskSubtask(liveEntry.id, subId)
+                        }
+                        onAdd={(text) => addTaskSubtask(liveEntry.id, text)}
+                        onUpdate={(subId, text) =>
+                          updateTaskSubtask(liveEntry.id, subId, text)
+                        }
+                        onDelete={(subId) =>
+                          deleteTaskSubtask(liveEntry.id, subId)
+                        }
+                        onPopOut={(subId, asType) =>
+                          popOutTaskSubtask(liveEntry.id, subId, asType)
+                        }
+                        addPlaceholder="Add checklist step..."
+                      />
+                    </div>
+                  </div>
+                );
+              })()}
 
               {/* Autofocus Session History Timeline Cards inside Main Canvas */}
               {isAutofocusEntry && liveEntry && (afLogs.length > 0 || afCanReenter) && (() => {

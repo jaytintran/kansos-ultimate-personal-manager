@@ -20,6 +20,7 @@ import {
   Flame,
   Layers,
   LayoutGrid,
+  ListChecks,
   ListFilter,
   MapPin,
   Minus,
@@ -40,13 +41,16 @@ import { InlineTitleEdit } from "../components/InlineTitleEdit";
 import { NlpInputBar } from "../components/NlpInputBar";
 import { RichContent } from "../components/RichContent";
 import { JournalInlineBodyEditor } from "../components/timeline/JournalInlineBodyEditor";
+import { TimelineDisplayMenu } from "../components/timeline/TimelineDisplayMenu";
 import { TimelineHabitStrip } from "../components/timeline/TimelineHabitStrip";
 import { TimelineInspector } from "../components/timeline/TimelineInspector";
 import { TimestampFieldFocus } from "../components/TimestampsModal";
 import { BottomSheet } from "../components/ui/BottomSheet";
 import { useWorkspace } from "../context/WorkspaceContext";
 import {
+  canHoldTaskChecklist,
   formatDurationMinutesCompact,
+  getTaskSubtaskCounts,
   isAutofocusDurationEligibleType,
 } from "../lib/autofocusUtils";
 import {
@@ -58,7 +62,6 @@ import {
   getTimeOfDayBucket,
   normalizeTimelineDisplayMode,
   TIME_OF_DAY_SECTIONS,
-  TIMELINE_DISPLAY_MODES,
   TimeOfDayBucket,
 } from "../lib/timelineDisplayModes";
 import {
@@ -270,6 +273,7 @@ export const TimelineView: React.FC<TimelineViewProps> = ({
     addTimelineEntry,
     updateEntry,
     toggleEntryCompleted,
+    toggleTaskSubtask,
     moveEntryToDate,
     setHabitDayStatus,
   } = useWorkspace();
@@ -288,6 +292,9 @@ export const TimelineView: React.FC<TimelineViewProps> = ({
   });
   const [selectedDateKey, setSelectedDateKey] = useState<string>(todayKey);
   const [calendarPopoverOpen, setCalendarPopoverOpen] = useState(false);
+  const [expandedChecklistTaskIds, setExpandedChecklistTaskIds] = useState<
+    Record<string, boolean>
+  >({});
   const [searchQuery, setSearchQuery] = useState("");
   const [typeFilter, setTypeFilter] = useState<TimelineFilter>("all");
   const [filterMenuOpen, setFilterMenuOpen] = useState(false);
@@ -370,9 +377,6 @@ export const TimelineView: React.FC<TimelineViewProps> = ({
   useBackHandler(filterMenuOpen, BACK_PRIORITY.POPOVER, () => {
     setFilterMenuOpen(false);
   });
-  useBackHandler(displayMenuOpen, BACK_PRIORITY.POPOVER, () => {
-    setDisplayMenuOpen(false);
-  });
   useBackHandler(Boolean(editingBodyId), BACK_PRIORITY.SUBSCREEN, () => {
     setEditingBodyId(null);
   });
@@ -408,7 +412,6 @@ export const TimelineView: React.FC<TimelineViewProps> = ({
 
   const searchInputRef = useRef<HTMLInputElement | null>(null);
   const filterMenuRef = useRef<HTMLDivElement | null>(null);
-  const displayMenuRef = useRef<HTMLDivElement | null>(null);
   const timeFormat = workspace.settings.timeFormat;
   const displayMode = normalizeTimelineDisplayMode(
     timelineLocalPrefs.displayMode,
@@ -416,6 +419,51 @@ export const TimelineView: React.FC<TimelineViewProps> = ({
   const showSpineRail = displayMode === "default" || displayMode === "compact";
   const contentLength: TimelineContentLength =
     timelineLocalPrefs.contentLength || "4";
+  const textSize = timelineLocalPrefs.textSize;
+  const habitDisplayMode = timelineLocalPrefs.habitDisplayMode;
+  const showTaskChecklist = timelineLocalPrefs.showTaskChecklist;
+  const checklistDisplayMode = timelineLocalPrefs.checklistDisplayMode;
+  const showChecklistBadge = timelineLocalPrefs.showChecklistBadge;
+  const titleSizeDefaultClass =
+    textSize === "xs"
+      ? "text-xs leading-[1.35]"
+      : textSize === "sm"
+        ? "text-[13px] leading-[1.4]"
+        : textSize === "lg"
+          ? "text-base leading-[1.45]"
+          : "text-[14.5px] leading-snug";
+  const titleSizeCompactClass =
+    textSize === "xs"
+      ? "text-xs leading-[1.35]"
+      : textSize === "sm"
+        ? "text-[13px] leading-[1.4]"
+        : textSize === "lg"
+          ? "text-[15.5px] leading-[1.45]"
+          : "text-sm leading-snug";
+  const titleSizeJournalClass =
+    textSize === "xs"
+      ? "font-display text-[13px] sm:text-sm font-semibold tracking-tight leading-snug"
+      : textSize === "sm"
+        ? "font-display text-sm sm:text-[15px] font-semibold tracking-tight leading-snug"
+        : textSize === "lg"
+          ? "font-display text-[17px] sm:text-lg font-semibold tracking-tight leading-snug"
+          : "font-display text-[15.5px] sm:text-base font-semibold tracking-tight leading-snug";
+  const previewRichSizeClass =
+    textSize === "xs"
+      ? "kanso-timeline-preview-xs"
+      : textSize === "sm"
+        ? "kanso-timeline-preview-sm"
+        : textSize === "lg"
+          ? "kanso-timeline-preview-lg"
+          : "";
+  const previewPlainSizeClass =
+    textSize === "xs"
+      ? "text-[11px] leading-[1.4]"
+      : textSize === "sm"
+        ? "text-[11.5px] leading-[1.45]"
+        : textSize === "lg"
+          ? "text-sm leading-relaxed"
+          : "text-xs leading-relaxed";
   const logCreatedOnly =
     (workspace.settings.logTimestampMode ?? "created-only") === "created-only";
   const showCompletedHabitsOnTimeline =
@@ -464,28 +512,16 @@ export const TimelineView: React.FC<TimelineViewProps> = ({
   }, [selectedEntryId, selectedEntry]);
 
   useEffect(() => {
-    if (!filterMenuOpen && !displayMenuOpen) return;
+    if (!filterMenuOpen) return;
     const handlePointerDown = (e: MouseEvent | TouchEvent) => {
       const target = e.target as Node;
-      if (
-        filterMenuOpen &&
-        filterMenuRef.current &&
-        !filterMenuRef.current.contains(target)
-      ) {
+      if (filterMenuRef.current && !filterMenuRef.current.contains(target)) {
         setFilterMenuOpen(false);
-      }
-      if (
-        displayMenuOpen &&
-        displayMenuRef.current &&
-        !displayMenuRef.current.contains(target)
-      ) {
-        setDisplayMenuOpen(false);
       }
     };
     const handleKey = (e: KeyboardEvent) => {
       if (e.key === "Escape") {
         setFilterMenuOpen(false);
-        setDisplayMenuOpen(false);
       }
     };
     document.addEventListener("mousedown", handlePointerDown);
@@ -496,7 +532,7 @@ export const TimelineView: React.FC<TimelineViewProps> = ({
       document.removeEventListener("touchstart", handlePointerDown);
       document.removeEventListener("keydown", handleKey);
     };
-  }, [filterMenuOpen, displayMenuOpen]);
+  }, [filterMenuOpen]);
 
   // Keyboard shortcuts: Cmd/Ctrl+K or '/' focuses search, Escape clears, A/D steps days
   useEffect(() => {
@@ -978,21 +1014,36 @@ export const TimelineView: React.FC<TimelineViewProps> = ({
         ? "var(--color-entity-blue)"
         : "var(--text-muted)";
 
+    const isChecklistEligible =
+      entry.type === "task" && canHoldTaskChecklist(entry);
+    const subtaskCounts = isChecklistEligible
+      ? getTaskSubtaskCounts(entry.subtasks)
+      : { total: 0, done: 0, dismissed: 0, open: 0 };
+    const showRowChecklistBadge =
+      isChecklistEligible &&
+      showTaskChecklist &&
+      showChecklistBadge &&
+      subtaskCounts.total > 0;
+    const showRowChecklistItems =
+      isChecklistEligible &&
+      showTaskChecklist &&
+      checklistDisplayMode !== "badge" &&
+      subtaskCounts.total > 0;
+    const isChecklistCappedExpanded = Boolean(
+      expandedChecklistTaskIds[entry.id],
+    );
+
     const renderContentPreview = (topMarginClass = "mt-1.5") =>
       showContentPreview ? (
         <div className={topMarginClass}>
           {hasRichHtml ? (
             <RichContent
               html={cachedHtml}
-              className={
-                clampClass
-                  ? `kanso-timeline-preview ${clampClass}`
-                  : "kanso-timeline-preview"
-              }
+              className={`kanso-timeline-preview ${previewRichSizeClass} ${clampClass}`.trim()}
             />
           ) : (
             <p
-              className={`text-xs leading-relaxed ${clampClass}`}
+              className={`${previewPlainSizeClass} ${clampClass}`}
               style={{ color: "var(--text-secondary)" }}
             >
               {entry.contentPreview}
@@ -1000,6 +1051,109 @@ export const TimelineView: React.FC<TimelineViewProps> = ({
           )}
         </div>
       ) : null;
+
+    const renderTaskChecklist = (topMarginClass = "mt-2") => {
+      if (!showRowChecklistItems) return null;
+      const allSubtasks = entry.subtasks ?? [];
+      const shouldCap =
+        checklistDisplayMode === "capped" &&
+        !isChecklistCappedExpanded &&
+        allSubtasks.length > 3;
+      const visibleSubtasks = shouldCap
+        ? allSubtasks.slice(0, 3)
+        : allSubtasks;
+      const remainingCount = allSubtasks.length - visibleSubtasks.length;
+      const itemSizeClass =
+        textSize === "xs"
+          ? "text-[11px] leading-[1.35]"
+          : textSize === "sm"
+            ? "text-xs leading-[1.4]"
+            : textSize === "lg"
+              ? "text-[14px] leading-[1.45]"
+              : "text-[12.5px] leading-[1.4]";
+
+      return (
+        <div
+          className={`${topMarginClass} space-y-1`}
+          onClick={(e) => e.stopPropagation()}
+        >
+          {visibleSubtasks.map((sub) => {
+            const isDismissed = Boolean(sub.dismissed);
+            const isChecked = sub.done && !isDismissed;
+            return (
+              <div key={sub.id} className="flex items-start gap-2 min-w-0">
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    toggleTaskSubtask(entry.id, sub.id);
+                  }}
+                  aria-label={
+                    isChecked
+                      ? `Uncheck ${sub.text}`
+                      : `Check ${sub.text}`
+                  }
+                  aria-checked={isChecked}
+                  role="checkbox"
+                  className="mt-0.5 w-3.5 h-3.5 rounded-[4px] border flex items-center justify-center shrink-0 cursor-pointer transition-colors"
+                  style={{
+                    backgroundColor: isChecked
+                      ? "var(--accent)"
+                      : "transparent",
+                    borderColor: isChecked
+                      ? "var(--accent)"
+                      : isDismissed
+                        ? "var(--border-subtle)"
+                        : "var(--border-strong)",
+                    color: "var(--accent-fg)",
+                  }}
+                >
+                  {isChecked && <Check className="w-2.5 h-2.5 stroke-[3]" />}
+                  {isDismissed && (
+                    <Minus
+                      className="w-2.5 h-2.5 stroke-[2.5]"
+                      style={{ color: "var(--text-muted)" }}
+                    />
+                  )}
+                </button>
+                <span
+                  className={`min-w-0 break-words ${itemSizeClass} ${
+                    isChecked || isDismissed ? "line-through" : ""
+                  }`}
+                  style={{
+                    color:
+                      isChecked || isDismissed
+                        ? "var(--text-muted)"
+                        : "var(--text-secondary)",
+                  }}
+                >
+                  {sub.text}
+                </span>
+              </div>
+            );
+          })}
+
+          {checklistDisplayMode === "capped" && allSubtasks.length > 3 && (
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                setExpandedChecklistTaskIds((prev) => ({
+                  ...prev,
+                  [entry.id]: !isChecklistCappedExpanded,
+                }));
+              }}
+              className="pl-5 text-[11px] font-medium cursor-pointer hover:underline"
+              style={{ color: "var(--accent)" }}
+            >
+              {isChecklistCappedExpanded
+                ? "Show less"
+                : `+${remainingCount} more`}
+            </button>
+          )}
+        </div>
+      );
+    };
 
     const renderTitleBlock = (
       titleClassName: string,
@@ -1051,6 +1205,7 @@ export const TimelineView: React.FC<TimelineViewProps> = ({
       entry.tags.length > 0 ||
       entry.source === "autofocus" ||
       Boolean(durationLabel) ||
+      showRowChecklistBadge ||
       primaryTimeField !== "created";
 
     const isJournal = displayMode === "journal";
@@ -1200,6 +1355,34 @@ export const TimelineView: React.FC<TimelineViewProps> = ({
           </span>
         )}
 
+        {showRowChecklistBadge && (
+          <span
+            className={`inline-flex items-center gap-1 ${
+              isJournal ? "px-2 py-0.5 rounded-full" : ""
+            }`}
+            style={{
+              color:
+                subtaskCounts.open === 0
+                  ? "var(--success)"
+                  : "var(--text-secondary)",
+              ...(isJournal
+                ? {
+                    backgroundColor:
+                      subtaskCounts.open === 0
+                        ? "color-mix(in srgb, var(--success) 12%, transparent)"
+                        : "var(--bg-surface-subtle)",
+                  }
+                : {}),
+            }}
+            title={`Checklist: ${subtaskCounts.done} of ${subtaskCounts.total} done`}
+          >
+            <ListChecks className="w-3 h-3 shrink-0" />
+            <span>
+              {subtaskCounts.done}/{subtaskCounts.total}
+            </span>
+          </span>
+        )}
+
         {entry.source === "autofocus" && (
           <span
             className="opacity-80"
@@ -1255,7 +1438,7 @@ export const TimelineView: React.FC<TimelineViewProps> = ({
           >
             <div className="flex items-center justify-between gap-2 sm:gap-3">
               <div className="flex items-center gap-1.5 min-w-0 flex-1">
-                {renderTitleBlock("text-sm font-medium leading-snug", true)}
+                {renderTitleBlock(`${titleSizeCompactClass} font-medium`, true)}
               </div>
               <div className="flex items-center gap-2 shrink-0">
                 {!hideDateChip && (
@@ -1282,6 +1465,23 @@ export const TimelineView: React.FC<TimelineViewProps> = ({
                     <span>{durationLabel}</span>
                   </span>
                 )}
+                {showRowChecklistBadge && (
+                  <span
+                    className="inline-flex items-center gap-0.5 text-[11px] font-mono tabular-nums"
+                    style={{
+                      color:
+                        subtaskCounts.open === 0
+                          ? "var(--success)"
+                          : "var(--text-muted)",
+                    }}
+                    title={`Checklist: ${subtaskCounts.done} of ${subtaskCounts.total} done`}
+                  >
+                    <ListChecks className="w-3 h-3 shrink-0" />
+                    <span>
+                      {subtaskCounts.done}/{subtaskCounts.total}
+                    </span>
+                  </span>
+                )}
                 <button
                   type="button"
                   onClick={(e) => {
@@ -1298,6 +1498,7 @@ export const TimelineView: React.FC<TimelineViewProps> = ({
               </div>
             </div>
             {renderContentPreview("mt-1")}
+            {renderTaskChecklist("mt-1.5")}
           </div>
         </div>
       );
@@ -1335,7 +1536,7 @@ export const TimelineView: React.FC<TimelineViewProps> = ({
           <div className="flex-1 min-w-0">
             <div className="flex flex-row items-start justify-between gap-2 sm:gap-3">
               <div className="flex-1 min-w-0">
-                {renderTitleBlock("text-[14.5px] font-medium leading-snug")}
+                {renderTitleBlock(`${titleSizeDefaultClass} font-medium`)}
                 {renderMetadataRow(false)}
               </div>
               <div className="flex items-center shrink-0">
@@ -1343,6 +1544,7 @@ export const TimelineView: React.FC<TimelineViewProps> = ({
               </div>
             </div>
             {renderContentPreview("mt-1.5")}
+            {renderTaskChecklist("mt-2")}
           </div>
         </div>
       );
@@ -1430,9 +1632,10 @@ export const TimelineView: React.FC<TimelineViewProps> = ({
             >
               <div className="flex flex-row items-start justify-between gap-2 sm:gap-3">
                 <div className="flex-1 min-w-0">
-                  {renderTitleBlock("text-[14.5px] font-medium leading-snug")}
+                  {renderTitleBlock(`${titleSizeDefaultClass} font-medium`)}
                   {renderMetadataRow(true)}
                   {renderContentPreview("mt-1.5")}
+                  {renderTaskChecklist("mt-2")}
                 </div>
                 <div className="flex items-center shrink-0">
                   {renderAlwaysVisibleActions(entry)}
@@ -1480,7 +1683,7 @@ export const TimelineView: React.FC<TimelineViewProps> = ({
             <div className="flex flex-row items-start justify-between gap-2 sm:gap-3">
               <div className="flex-1 min-w-0">
                 {renderTitleBlock(
-                  "font-display text-[15.5px] sm:text-base font-semibold tracking-tight leading-snug",
+                  titleSizeJournalClass,
                   false,
                   () => setEditingBodyId(entry.id),
                 )}
@@ -1523,6 +1726,7 @@ export const TimelineView: React.FC<TimelineViewProps> = ({
                     <span>Write your thoughts...</span>
                   </button>
                 ) : null}
+                {renderTaskChecklist("mt-2")}
               </div>
               <div className="flex items-center shrink-0">
                 {renderAlwaysVisibleActions(entry)}
@@ -1585,12 +1789,13 @@ export const TimelineView: React.FC<TimelineViewProps> = ({
             <div className="flex-1 min-w-0">
               {renderTitleBlock(
                 displayMode === "compact"
-                  ? "text-sm font-medium leading-snug"
-                  : "text-[14.5px] font-medium leading-snug",
+                  ? `${titleSizeCompactClass} font-medium`
+                  : `${titleSizeDefaultClass} font-medium`,
                 displayMode === "compact",
               )}
               {renderMetadataRow(false)}
               {renderContentPreview("mt-1.5")}
+              {renderTaskChecklist("mt-2")}
             </div>
 
             {/* Always-Visible Quick Action Triggers */}
@@ -1658,7 +1863,7 @@ export const TimelineView: React.FC<TimelineViewProps> = ({
                 style={{ color: "var(--accent)" }}
               />
               <span
-                className="text-sm font-semibold truncate"
+                className={`${titleSizeCompactClass} font-semibold truncate`}
                 style={{ color: "var(--text-primary)" }}
               >
                 {block.title}
@@ -2250,121 +2455,26 @@ export const TimelineView: React.FC<TimelineViewProps> = ({
                 </button>
               </div>
 
-              {/* Restyled Kanso Display Mode Popover */}
-              {(() => {
-                const activeDisplay =
-                  TIMELINE_DISPLAY_MODES.find((m) => m.id === displayMode) ??
-                  TIMELINE_DISPLAY_MODES[0];
-                const ActiveDisplayIcon =
-                  DISPLAY_MODE_ICONS[activeDisplay.id] || Layers;
-                const isCustomDisplay = displayMode !== "default";
-                return (
-                  <div className="relative shrink-0" ref={displayMenuRef}>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setFilterMenuOpen(false);
-                        setDisplayMenuOpen((v) => !v);
-                      }}
-                      aria-haspopup="listbox"
-                      aria-expanded={displayMenuOpen}
-                      aria-label="Timeline display mode"
-                      title={`Layout: ${activeDisplay.label}`}
-                      className="h-8 px-2 sm:px-2.5 rounded-lg border text-[11px] sm:text-xs font-medium inline-flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0 cursor-pointer hover:bg-[var(--bg-surface-hover)]"
-                      style={{
-                        backgroundColor:
-                          isCustomDisplay || displayMenuOpen
-                            ? "var(--accent-soft)"
-                            : "var(--bg-surface)",
-                        borderColor:
-                          isCustomDisplay || displayMenuOpen
-                            ? "var(--accent)"
-                            : "var(--border-subtle)",
-                        color:
-                          isCustomDisplay || displayMenuOpen
-                            ? "var(--accent)"
-                            : "var(--text-secondary)",
-                      }}
-                    >
-                      <ActiveDisplayIcon className="w-3.5 h-3.5 shrink-0" />
-                      <span className="hidden md:inline">
-                        {activeDisplay.label}
-                      </span>
-                      <ChevronDown
-                        className="w-3.5 h-3.5 opacity-60 shrink-0 transition-transform duration-150"
-                        style={{
-                          transform: displayMenuOpen
-                            ? "rotate(180deg)"
-                            : undefined,
-                        }}
-                      />
-                    </button>
-
-                    {displayMenuOpen && (
-                      <div
-                        role="listbox"
-                        aria-label="Timeline display modes"
-                        className="absolute right-0 top-full mt-1.5 w-56 rounded-xl border p-1 space-y-0.5 z-40"
-                        style={{
-                          backgroundColor: "var(--bg-elevated)",
-                          borderColor: "var(--border-strong)",
-                          boxShadow: "var(--shadow-popover)",
-                        }}
-                      >
-                        {TIMELINE_DISPLAY_MODES.map((opt) => {
-                          const Icon = DISPLAY_MODE_ICONS[opt.id] || Layers;
-                          const selected = opt.id === displayMode;
-                          return (
-                            <button
-                              key={opt.id}
-                              type="button"
-                              role="option"
-                              aria-selected={selected}
-                              onClick={() => {
-                                updateTimelineLocalPrefs({
-                                  displayMode: opt.id,
-                                });
-                                setDisplayMenuOpen(false);
-                              }}
-                              className="w-full flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg text-left transition-colors cursor-pointer hover:bg-[var(--bg-surface-subtle)]"
-                              style={{
-                                backgroundColor: selected
-                                  ? "var(--accent-soft)"
-                                  : "transparent",
-                                color: selected
-                                  ? "var(--accent)"
-                                  : "var(--text-primary)",
-                              }}
-                            >
-                              <span className="inline-flex items-start gap-2 min-w-0">
-                                <Icon className="w-3.5 h-3.5 shrink-0 mt-0.5" />
-                                <span className="min-w-0">
-                                  <span className="block text-xs font-medium leading-tight truncate">
-                                    {opt.label}
-                                  </span>
-                                  <span
-                                    className="block text-[10.5px] leading-tight truncate opacity-75"
-                                    style={{
-                                      color: selected
-                                        ? "var(--accent)"
-                                        : "var(--text-muted)",
-                                    }}
-                                  >
-                                    {opt.description}
-                                  </span>
-                                </span>
-                              </span>
-                              {selected && (
-                                <Check className="w-3.5 h-3.5 shrink-0" />
-                              )}
-                            </button>
-                          );
-                        })}
-                      </div>
-                    )}
-                  </div>
-                );
-              })()}
+              {/* Desktop Display Popover (tucks Display Modes, Text Size, Content Preview, Habits Strip) */}
+              {!isSmallViewport && (
+                <TimelineDisplayMenu
+                  open={displayMenuOpen}
+                  onToggleOpen={() => {
+                    setFilterMenuOpen(false);
+                    setDisplayMenuOpen((v) => !v);
+                  }}
+                  onClose={() => setDisplayMenuOpen(false)}
+                  displayMode={displayMode}
+                  textSize={textSize}
+                  contentLength={contentLength}
+                  habitDisplayMode={habitDisplayMode}
+                  showTaskChecklist={showTaskChecklist}
+                  checklistDisplayMode={checklistDisplayMode}
+                  showChecklistBadge={showChecklistBadge}
+                  displayModeIcons={DISPLAY_MODE_ICONS}
+                  onUpdatePrefs={updateTimelineLocalPrefs}
+                />
+              )}
 
               {/* Desktop Split Inspector Toggle (next to Display Mode) */}
               <button
@@ -2540,15 +2650,37 @@ export const TimelineView: React.FC<TimelineViewProps> = ({
                 )}
               </div>
 
+              {isSmallViewport && (
+                <TimelineDisplayMenu
+                  open={displayMenuOpen}
+                  onToggleOpen={() => {
+                    setCalendarPopoverOpen(false);
+                    setMobileControlOpen(false);
+                    setDisplayMenuOpen((v) => !v);
+                  }}
+                  onClose={() => setDisplayMenuOpen(false)}
+                  displayMode={displayMode}
+                  textSize={textSize}
+                  contentLength={contentLength}
+                  habitDisplayMode={habitDisplayMode}
+                  showTaskChecklist={showTaskChecklist}
+                  checklistDisplayMode={checklistDisplayMode}
+                  showChecklistBadge={showChecklistBadge}
+                  displayModeIcons={DISPLAY_MODE_ICONS}
+                  onUpdatePrefs={updateTimelineLocalPrefs}
+                />
+              )}
+
               <button
                 type="button"
                 onClick={() => {
                   setCalendarPopoverOpen(false);
+                  setDisplayMenuOpen(false);
                   setMobileControlOpen(true);
                 }}
                 aria-label="Timeline controls"
                 aria-expanded={mobileControlOpen}
-                className="sm:hidden h-9 px-3 rounded-xl border text-xs font-medium inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 transition-colors hover:bg-[var(--bg-surface-hover)] cursor-pointer"
+                className="sm:hidden h-9 px-2.5 rounded-xl border text-xs font-medium inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 transition-colors hover:bg-[var(--bg-surface-hover)] cursor-pointer"
                 style={{
                   backgroundColor: "var(--bg-surface)",
                   borderColor: "var(--border-subtle)",
@@ -3089,70 +3221,7 @@ export const TimelineView: React.FC<TimelineViewProps> = ({
             </div>
           </div>
 
-          {/* 2. Display Mode 2-Column Grid */}
-          <div className="space-y-2">
-            <div
-              className="text-[11px] font-semibold uppercase tracking-wider"
-              style={{ color: "var(--text-muted)" }}
-            >
-              Display Mode
-            </div>
-            <div
-              role="listbox"
-              aria-label="Timeline display modes"
-              className="grid grid-cols-2 gap-2"
-            >
-              {TIMELINE_DISPLAY_MODES.map((opt) => {
-                const Icon = DISPLAY_MODE_ICONS[opt.id] || Layers;
-                const selected = opt.id === displayMode;
-                return (
-                  <button
-                    key={opt.id}
-                    type="button"
-                    role="option"
-                    aria-selected={selected}
-                    onClick={() =>
-                      updateTimelineLocalPrefs({ displayMode: opt.id })
-                    }
-                    className="flex items-start justify-between gap-2 px-3 py-2.5 rounded-xl border text-left transition-colors cursor-pointer"
-                    style={{
-                      backgroundColor: selected
-                        ? "var(--accent-soft)"
-                        : "var(--bg-surface)",
-                      borderColor: selected
-                        ? "var(--accent)"
-                        : "var(--border-subtle)",
-                      color: selected
-                        ? "var(--accent)"
-                        : "var(--text-primary)",
-                    }}
-                  >
-                    <span className="inline-flex items-start gap-2 min-w-0">
-                      <Icon className="w-3.5 h-3.5 shrink-0 mt-0.5" />
-                      <span className="min-w-0">
-                        <span className="block text-xs font-medium leading-tight truncate">
-                          {opt.label}
-                        </span>
-                        <span
-                          className="block text-[10.5px] leading-tight truncate opacity-75 mt-0.5"
-                          style={{
-                            color: selected
-                              ? "var(--accent)"
-                              : "var(--text-muted)",
-                          }}
-                        >
-                          {opt.description}
-                        </span>
-                      </span>
-                    </span>
-                    {selected && <Check className="w-3.5 h-3.5 shrink-0 mt-0.5" />}
-                  </button>
-                );
-              })}
-            </div>
-          </div>
-
-          {/* 3. Type Filter 2-Column Grid */}
+          {/* 2. Type Filter 2-Column Grid */}
           <div className="space-y-2">
             <div
               className="text-[11px] font-semibold uppercase tracking-wider"

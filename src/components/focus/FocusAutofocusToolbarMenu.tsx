@@ -7,6 +7,7 @@ import {
   CircleSlash,
   ExternalLink,
   Hash,
+  ListChecks,
   Loader,
   RotateCcw,
   SlidersHorizontal,
@@ -30,6 +31,7 @@ import {
 import type { AutofocusBucket } from "../../types";
 import { BACK_PRIORITY, useBackHandler } from "../../utils/androidBackNav";
 import type { AutofocusStatusFilter } from "./FocusAutofocusWorkspace";
+import { TextSizeSegmentedControl } from "../ui/TextSizeSegmentedControl";
 
 interface FocusAutofocusToolbarMenuProps {
   open: boolean;
@@ -225,6 +227,7 @@ export const FocusAutofocusToolbarMenu: React.FC<
     isMainBucket ? "actions" : "display",
   );
   const [fieldsExpanded, setFieldsExpanded] = useState(false);
+  const [checklistExpanded, setChecklistExpanded] = useState(false);
   const [activeZone, setActiveZone] = useState<AutofocusDisplayZone>("right");
 
   const anchorRef = useRef<HTMLDivElement | null>(null);
@@ -661,53 +664,16 @@ export const FocusAutofocusToolbarMenu: React.FC<
           >
             Text Size
           </div>
-          <div
-            className="grid grid-cols-4 p-0.5 rounded-lg border"
-            style={{
-              backgroundColor: "var(--bg-surface-subtle)",
-              borderColor: "var(--border-subtle)",
-            }}
-            role="radiogroup"
-            aria-label="Row title font size"
-          >
-            {(
-              [
-                { id: "xs", label: "XS" },
-                { id: "sm", label: "Small" },
-                { id: "default", label: "Default" },
-                { id: "lg", label: "Large" },
-              ] as { id: AutofocusRowTextSize; label: string }[]
-            ).map((opt) => {
-              const active = profile.rowTextSize === opt.id;
-              return (
-                <button
-                  key={opt.id}
-                  type="button"
-                  role="radio"
-                  aria-checked={active}
-                  onClick={() =>
-                    updateProfile((prev) => ({
-                      ...prev,
-                      rowTextSize: opt.id,
-                    }))
-                  }
-                  className="h-7 px-1 rounded-md text-[11px] whitespace-nowrap transition-colors cursor-pointer"
-                  style={{
-                    backgroundColor: active
-                      ? "var(--bg-elevated)"
-                      : "transparent",
-                    color: active
-                      ? "var(--text-primary)"
-                      : "var(--text-muted)",
-                    fontWeight: active ? 600 : 500,
-                    boxShadow: active ? "0 1px 2px rgba(0,0,0,0.08)" : "none",
-                  }}
-                >
-                  {opt.label}
-                </button>
-              );
-            })}
-          </div>
+          <TextSizeSegmentedControl
+            value={profile.rowTextSize}
+            ariaLabel="Row title font size"
+            onChange={(nextSize: AutofocusRowTextSize) =>
+              updateProfile((prev) => ({
+                ...prev,
+                rowTextSize: nextSize,
+              }))
+            }
+          />
         </div>
 
         <button
@@ -798,6 +764,146 @@ export const FocusAutofocusToolbarMenu: React.FC<
             <span>Group by Date</span>
             <ToggleSwitch checked={displaySettings.groupArchiveByDate} />
           </button>
+        )}
+      </div>
+
+      {/* Expandable Sub-group: Task Checklist */}
+      <div
+        className="rounded-xl border overflow-hidden"
+        style={{
+          backgroundColor: "var(--bg-surface)",
+          borderColor: "var(--border-subtle)",
+        }}
+      >
+        <button
+          type="button"
+          aria-expanded={checklistExpanded}
+          onClick={() => setChecklistExpanded((v) => !v)}
+          className="w-full min-h-[44px] sm:min-h-[38px] px-3 flex items-center justify-between gap-2 text-xs font-semibold cursor-pointer hover:bg-[var(--bg-surface-subtle)] transition-colors"
+          style={{ color: "var(--text-primary)" }}
+        >
+          <span className="inline-flex items-center gap-2">
+            <ListChecks
+              className="w-3.5 h-3.5 shrink-0"
+              style={{ color: "var(--accent)" }}
+            />
+            <span>Task Checklist</span>
+          </span>
+          <span className="inline-flex items-center gap-1.5 shrink-0">
+            <span
+              className="px-1.5 py-0.5 rounded-md font-mono tabular-nums text-[10px] font-medium"
+              style={{
+                backgroundColor: "var(--bg-surface-subtle)",
+                color: "var(--text-muted)",
+              }}
+            >
+              {
+                [
+                  profile.showChecklistBadge,
+                  profile.checklistExpandedByDefault,
+                  profile.showChecklistSection,
+                ].filter(Boolean).length
+              }
+              /3
+            </span>
+            <ChevronDown
+              className={`w-3.5 h-3.5 transition-transform duration-150 ${
+                checklistExpanded ? "rotate-180" : ""
+              }`}
+              style={{ color: "var(--text-muted)" }}
+            />
+          </span>
+        </button>
+
+        {checklistExpanded && (
+          <div
+            className="border-t divide-y"
+            style={{ borderColor: "var(--border-subtle)" }}
+          >
+            <button
+              type="button"
+              role="switch"
+              aria-checked={profile.showChecklistBadge}
+              onClick={() =>
+                updateProfile((prev) => ({
+                  ...prev,
+                  showChecklistBadge: !prev.showChecklistBadge,
+                }))
+              }
+              className="w-full min-h-[42px] sm:min-h-[36px] px-3 flex items-center justify-between gap-2 text-xs font-medium cursor-pointer hover:bg-[var(--bg-surface-subtle)] transition-colors"
+              style={{
+                color: "var(--text-primary)",
+                borderColor: "var(--border-subtle)",
+              }}
+            >
+              <div className="text-left">
+                <div>Show Progress Badge</div>
+                <div
+                  className="text-[10px] font-normal"
+                  style={{ color: "var(--text-muted)" }}
+                >
+                  Display done/total pill on task rows
+                </div>
+              </div>
+              <ToggleSwitch checked={profile.showChecklistBadge} />
+            </button>
+
+            <button
+              type="button"
+              role="switch"
+              aria-checked={profile.checklistExpandedByDefault}
+              onClick={() =>
+                updateProfile((prev) => ({
+                  ...prev,
+                  checklistExpandedByDefault: !prev.checklistExpandedByDefault,
+                }))
+              }
+              className="w-full min-h-[42px] sm:min-h-[36px] px-3 flex items-center justify-between gap-2 text-xs font-medium cursor-pointer hover:bg-[var(--bg-surface-subtle)] transition-colors"
+              style={{
+                color: "var(--text-primary)",
+                borderColor: "var(--border-subtle)",
+              }}
+            >
+              <div className="text-left">
+                <div>Expanded by Default</div>
+                <div
+                  className="text-[10px] font-normal"
+                  style={{ color: "var(--text-muted)" }}
+                >
+                  Open checklist section on task rows
+                </div>
+              </div>
+              <ToggleSwitch checked={profile.checklistExpandedByDefault} />
+            </button>
+
+            <button
+              type="button"
+              role="switch"
+              aria-checked={profile.showChecklistSection}
+              onClick={() =>
+                updateProfile((prev) => ({
+                  ...prev,
+                  showChecklistSection: !prev.showChecklistSection,
+                }))
+              }
+              className="w-full min-h-[42px] sm:min-h-[36px] px-3 flex items-center justify-between gap-2 text-xs font-medium cursor-pointer hover:bg-[var(--bg-surface-subtle)] transition-colors"
+              style={{
+                color: "var(--text-primary)",
+                borderColor: "var(--border-subtle)",
+              }}
+            >
+              <div className="text-left">
+                <div>Show Expand Section</div>
+                <div
+                  className="text-[10px] font-normal"
+                  style={{ color: "var(--text-muted)" }}
+                >
+                  Hide or reveal inline checklists on rows
+                </div>
+              </div>
+              <ToggleSwitch checked={profile.showChecklistSection} />
+            </button>
+          </div>
         )}
       </div>
 

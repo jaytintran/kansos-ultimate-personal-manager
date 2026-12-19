@@ -8,6 +8,7 @@ import {
   CheckCircle2,
   CheckSquare,
   CircleSlash,
+  CornerDownRight,
   Edit3,
   ExternalLink,
   FileText,
@@ -50,6 +51,7 @@ interface FocusAutofocusContextMenuProps {
   onEnterSelectMode: (entry: Entry) => void;
   onOpenSchedule: (entry: Entry) => void;
   onStartReentry: (entryId: string) => void;
+  onStartNest?: (entry: Entry) => void;
   onStartToList: (entry: Entry) => void;
   onPromoteToNote: (entry: Entry) => void;
   onPromoteToCommonplacing: (entry: Entry) => void;
@@ -75,6 +77,7 @@ export const FocusAutofocusContextMenu: React.FC<
   onEnterSelectMode,
   onOpenSchedule,
   onStartReentry,
+  onStartNest,
   onStartToList,
   onPromoteToNote,
   onPromoteToCommonplacing,
@@ -448,6 +451,24 @@ export const FocusAutofocusContextMenu: React.FC<
                 style={{ color: "var(--accent)" }}
               />
               <span>Re-enter</span>
+            </button>
+          )}
+
+          {onStartNest && !isCompleted && (afType === "t" || afType === "i") && (
+            <button
+              type="button"
+              onClick={() => {
+                onStartNest(freshEntry);
+                onClose();
+              }}
+              className={btnCls}
+              style={{ color: "var(--text-primary)" }}
+            >
+              <CornerDownRight
+                className="w-3.5 h-3.5 shrink-0"
+                style={{ color: "var(--accent)" }}
+              />
+              <span>Nest into task…</span>
             </button>
           )}
 

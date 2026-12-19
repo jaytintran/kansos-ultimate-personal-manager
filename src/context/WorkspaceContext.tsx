@@ -90,6 +90,7 @@ import {
   StreamPreset,
   StreamViewMode,
   StreamerState,
+  TaskSubtask,
   ToastMessage,
   WorkspaceSettings,
   WorkspaceSyncProvider,
@@ -1729,6 +1730,23 @@ interface WorkspaceContextValue {
     updates: { text?: string; loggedAt?: string },
   ) => void;
   deleteAutofocusLog: (entryId: string, logId: string) => void;
+  nestAutofocusItemsIntoTask: (
+    sourceIds: string[],
+    targetId: string,
+  ) => number;
+  addTaskSubtask: (
+    entryId: string,
+    text: string,
+    sourceType?: "t" | "i",
+  ) => void;
+  toggleTaskSubtask: (entryId: string, subtaskId: string) => void;
+  updateTaskSubtask: (entryId: string, subtaskId: string, text: string) => void;
+  deleteTaskSubtask: (entryId: string, subtaskId: string) => void;
+  popOutTaskSubtask: (
+    entryId: string,
+    subtaskId: string,
+    asType?: "t" | "i",
+  ) => Entry | null;
   promoteAutofocusItem: (
     entryId: string,
     options: { target: "list" | "note" | "commonplacing"; listId?: string },
@@ -4242,6 +4260,13 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
         const liveNextLogs: AutofocusLogEntry[] = nextLogEntry
           ? [...(liveTarget.autofocusLogs ?? []), nextLogEntry]
           : [...(liveTarget.autofocusLogs ?? [])];
+        const existingSubtasks = liveTarget.subtasks ?? [];
+        const keptOnOld = existingSubtasks.filter(
+          (s) => s.done || s.dismissed,
+        );
+        const movedToNew = existingSubtasks
+          .filter((s) => !s.done && !s.dismissed)
+          .map((s) => ({ ...s, done: false, dismissed: false }));
         const liveCrossedOut = prepareEntryForState(
           {
             ...liveTarget,
@@ -4250,6 +4275,7 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
             autofocusResolution: "reentered",
             autofocusLineageId: liveLineageId,
             autofocusLogs: liveNextLogs,
+            subtasks: keptOnOld.length > 0 ? keptOnOld : undefined,
             content: trimmedLog
               ? textToAutofocusHtml(trimmedLog)
               : liveTarget.content,
@@ -4290,6 +4316,7 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
           autofocusSeq: maxSeq + 1,
           autofocusLineageId: liveLineageId,
           autofocusLogs: liveNextLogs,
+          ...(movedToNew.length > 0 ? { subtasks: movedToNew } : {}),
           ...(liveTarget.autofocusAttribution
             ? { autofocusAttribution: liveTarget.autofocusAttribution }
             : {}),
@@ -4342,6 +4369,11 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
               { id: uid("aflog"), text: trimmedNote, loggedAt: nowIso },
             ]
           : liveTarget.autofocusLogs ?? [];
+        const nextSubtasks = liveTarget.subtasks?.length
+          ? liveTarget.subtasks.map((s) =>
+              s.done || s.dismissed ? s : { ...s, done: true },
+            )
+          : liveTarget.subtasks;
         const updated = prepareEntryForState(
           {
             ...liveTarget,
@@ -4349,6 +4381,7 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
             completedAt: liveCompletedAtIso,
             autofocusResolution: "completed",
             autofocusLogs: liveLogs,
+            ...(nextSubtasks ? { subtasks: nextSubtasks } : {}),
             ...(trimmedNote
               ? {
                   content: textToAutofocusHtml(trimmedNote),
@@ -4403,12 +4436,18 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
         entries: prev.entries.map((e) => {
           if (!matchedIds.has(e.id)) return e;
           const { completedAtIso } = resolveAutofocusCompletedAt(e, nowDate);
+          const nextSubtasks = e.subtasks?.length
+            ? e.subtasks.map((s) =>
+                s.done || s.dismissed ? s : { ...s, done: true },
+              )
+            : e.subtasks;
           return prepareEntryForState(
             {
               ...e,
               completed: true,
               completedAt: completedAtIso,
               autofocusResolution: "completed",
+              ...(nextSubtasks ? { subtasks: nextSubtasks } : {}),
               updatedAt: nowIso,
             },
             true,
@@ -4433,6 +4472,7 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
         endAt: target.endAt ?? null,
         completedAt: target.completedAt ?? null,
         autofocusResolution: target.autofocusResolution,
+        subtasks: target.subtasks ? target.subtasks.map((s) => ({ ...s })) : undefined,
       };
       const nowIso = new Date().toISOString();
 
@@ -4447,6 +4487,13 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
                 scheduledAt: null,
                 endAt: null,
                 autofocusResolution: "dismissed" as const,
+                ...(e.subtasks?.length
+                  ? {
+                      subtasks: e.subtasks.map((s) =>
+                        s.done || s.dismissed ? s : { ...s, dismissed: true },
+                      ),
+                    }
+                  : {}),
                 updatedAt: nowIso,
               }
             : e,
@@ -4474,6 +4521,7 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
                       scheduledAt: snapshot.scheduledAt,
                       endAt: snapshot.endAt,
                       autofocusResolution: snapshot.autofocusResolution,
+                      subtasks: snapshot.subtasks,
                       updatedAt: undoIso,
                     }
                   : e,
@@ -4499,6 +4547,7 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
           endAt: string | null;
           completedAt: string | null;
           autofocusResolution: Entry["autofocusResolution"];
+          subtasks: TaskSubtask[] | undefined;
         }
       >();
       for (const e of currentWs.entries) {
@@ -4508,6 +4557,7 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
             endAt: e.endAt ?? null,
             completedAt: e.completedAt ?? null,
             autofocusResolution: e.autofocusResolution,
+            subtasks: e.subtasks ? e.subtasks.map((s) => ({ ...s })) : undefined,
           });
         }
       }
@@ -4526,6 +4576,13 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
                 scheduledAt: null,
                 endAt: null,
                 autofocusResolution: "dismissed" as const,
+                ...(e.subtasks?.length
+                  ? {
+                      subtasks: e.subtasks.map((s) =>
+                        s.done || s.dismissed ? s : { ...s, dismissed: true },
+                      ),
+                    }
+                  : {}),
                 updatedAt: nowIso,
               }
             : e,
@@ -4552,6 +4609,7 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
                     scheduledAt: snap.scheduledAt,
                     endAt: snap.endAt,
                     autofocusResolution: snap.autofocusResolution,
+                    subtasks: snap.subtasks,
                     updatedAt: undoIso,
                   };
                 }),
@@ -4565,6 +4623,233 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
         },
       );
       return dismissedCount;
+    },
+    [mutateWorkspace, pushToast],
+  );
+
+  const nestAutofocusItemsIntoTask = useCallback(
+    (sourceIds: string[], targetId: string): number => {
+      const uniqueSourceIds = Array.from(
+        new Set(sourceIds.filter((id) => id && id !== targetId)),
+      );
+      if (uniqueSourceIds.length === 0) return 0;
+      const nowIso = new Date().toISOString();
+      let absorbedCount = 0;
+      const removedIds: string[] = [];
+
+      mutateWorkspace((prev) => {
+        const target = prev.entries.find(
+          (e) =>
+            e.id === targetId &&
+            e.source === "autofocus" &&
+            !e.completed &&
+            (e.autofocusType ?? "t") === "t",
+        );
+        if (!target) return prev;
+
+        const absorbed: TaskSubtask[] = [];
+        for (const id of uniqueSourceIds) {
+          const src = prev.entries.find((e) => e.id === id);
+          if (!src || src.source !== "autofocus" || src.completed) continue;
+          const afType = src.autofocusType ?? "t";
+          if (afType !== "t" && afType !== "i") continue;
+          const cleanTitle = src.title.trim();
+          if (cleanTitle) {
+            absorbed.push({
+              id: uid("sub"),
+              text: cleanTitle,
+              done: false,
+              sourceType: afType,
+            });
+          }
+          removedIds.push(id);
+        }
+        if (removedIds.length === 0) return prev;
+        absorbedCount = absorbed.length;
+        const removeSet = new Set(removedIds);
+        const nextSubtasks = [...(target.subtasks ?? []), ...absorbed];
+        return {
+          ...prev,
+          entries: prev.entries
+            .filter((e) => !removeSet.has(e.id))
+            .map((e) =>
+              e.id === targetId
+                ? {
+                    ...e,
+                    subtasks: nextSubtasks.length > 0 ? nextSubtasks : undefined,
+                    updatedAt: nowIso,
+                  }
+                : e,
+            ),
+        };
+      });
+
+      if (removedIds.length > 0) {
+        queueMicrotask(() => {
+          for (const doomedId of removedIds) deleteCachedNoteBody(doomedId);
+          void noteBodiesDb.deleteBodies(removedIds);
+        });
+      }
+      return absorbedCount;
+    },
+    [mutateWorkspace],
+  );
+
+  const addTaskSubtask = useCallback(
+    (entryId: string, text: string, sourceType: "t" | "i" = "t") => {
+      const clean = text.trim();
+      if (!clean) return;
+      const nowIso = new Date().toISOString();
+      mutateWorkspace((prev) => ({
+        ...prev,
+        entries: prev.entries.map((e) => {
+          if (e.id !== entryId) return e;
+          const nextSubtasks: TaskSubtask[] = [
+            ...(e.subtasks ?? []),
+            {
+              id: uid("sub"),
+              text: clean,
+              done: false,
+              sourceType,
+            },
+          ];
+          return { ...e, subtasks: nextSubtasks, updatedAt: nowIso };
+        }),
+      }));
+    },
+    [mutateWorkspace],
+  );
+
+  const toggleTaskSubtask = useCallback(
+    (entryId: string, subtaskId: string) => {
+      const nowIso = new Date().toISOString();
+      mutateWorkspace((prev) => ({
+        ...prev,
+        entries: prev.entries.map((e) => {
+          if (e.id !== entryId || !e.subtasks?.length) return e;
+          const nextSubtasks = e.subtasks.map((s) =>
+            s.id === subtaskId
+              ? { ...s, done: !s.done, dismissed: false }
+              : s,
+          );
+          return { ...e, subtasks: nextSubtasks, updatedAt: nowIso };
+        }),
+      }));
+    },
+    [mutateWorkspace],
+  );
+
+  const updateTaskSubtask = useCallback(
+    (entryId: string, subtaskId: string, text: string) => {
+      const clean = text.trim();
+      if (!clean) return;
+      const nowIso = new Date().toISOString();
+      mutateWorkspace((prev) => ({
+        ...prev,
+        entries: prev.entries.map((e) => {
+          if (e.id !== entryId || !e.subtasks?.length) return e;
+          const nextSubtasks = e.subtasks.map((s) =>
+            s.id === subtaskId ? { ...s, text: clean } : s,
+          );
+          return { ...e, subtasks: nextSubtasks, updatedAt: nowIso };
+        }),
+      }));
+    },
+    [mutateWorkspace],
+  );
+
+  const deleteTaskSubtask = useCallback(
+    (entryId: string, subtaskId: string) => {
+      const nowIso = new Date().toISOString();
+      mutateWorkspace((prev) => ({
+        ...prev,
+        entries: prev.entries.map((e) => {
+          if (e.id !== entryId || !e.subtasks?.length) return e;
+          const nextSubtasks = e.subtasks.filter((s) => s.id !== subtaskId);
+          return {
+            ...e,
+            subtasks: nextSubtasks.length > 0 ? nextSubtasks : undefined,
+            updatedAt: nowIso,
+          };
+        }),
+      }));
+    },
+    [mutateWorkspace],
+  );
+
+  const popOutTaskSubtask = useCallback(
+    (
+      entryId: string,
+      subtaskId: string,
+      asType?: "t" | "i",
+    ): Entry | null => {
+      const nowIso = new Date().toISOString();
+      let created: Entry | null = null;
+      mutateWorkspace((prev) => {
+        const parent = prev.entries.find((e) => e.id === entryId);
+        const sub = parent?.subtasks?.find((s) => s.id === subtaskId);
+        if (!parent || !sub) return prev;
+        const resolvedType: "t" | "i" = asType ?? sub.sourceType ?? "t";
+        const existingAf = prev.entries.filter((e) => e.source === "autofocus");
+        const maxSeq = existingAf.reduce((max, item, idx) => {
+          const seq =
+            typeof item.autofocusSeq === "number" &&
+            Number.isFinite(item.autofocusSeq)
+              ? item.autofocusSeq
+              : idx + 1;
+          return Math.max(max, seq);
+        }, 0);
+        const newEntry: Entry = {
+          id: uid("ent"),
+          type: "task",
+          title: sub.text,
+          content: "",
+          contentPreview: "",
+          createdAt: nowIso,
+          updatedAt: nowIso,
+          scheduledAt: null,
+          completedAt: null,
+          endAt: null,
+          durationMinutes: null,
+          completed: false,
+          focusBucket: null,
+          source: "autofocus",
+          tags: [],
+          listIds: [],
+          autofocusType: resolvedType,
+          autofocusSeq: maxSeq + 1,
+          autofocusLineageId: uid("af"),
+          autofocusBucket: "main",
+          autofocusLogs: [],
+        };
+        created = newEntry;
+        const nextSubtasks = (parent.subtasks ?? []).filter(
+          (s) => s.id !== subtaskId,
+        );
+        return {
+          ...prev,
+          entries: [
+            ...prev.entries.map((e) =>
+              e.id === entryId
+                ? {
+                    ...e,
+                    subtasks: nextSubtasks.length > 0 ? nextSubtasks : undefined,
+                    updatedAt: nowIso,
+                  }
+                : e,
+            ),
+            newEntry,
+          ],
+        };
+      });
+      if (created) {
+        const outEntry: Entry = created;
+        pushToast(
+          `Popped out as [${outEntry.autofocusType}] "${outEntry.title}"`,
+          "success",
+        );
+      }
+      return created;
     },
     [mutateWorkspace, pushToast],
   );
@@ -5919,6 +6204,13 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
             completedAt: liveCompletedAtIso,
             // Un-completing a task auto-clears isAchievement
             isAchievement: nextCompleted ? e.isAchievement : false,
+            ...(nextCompleted && e.subtasks?.length
+              ? {
+                  subtasks: e.subtasks.map((s) =>
+                    s.done || s.dismissed ? s : { ...s, done: true },
+                  ),
+                }
+              : {}),
             ...(e.source === "autofocus"
               ? {
                   autofocusResolution: nextCompleted
@@ -15235,6 +15527,12 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
       addAutofocusLogNote,
       updateAutofocusLog,
       deleteAutofocusLog,
+      nestAutofocusItemsIntoTask,
+      addTaskSubtask,
+      toggleTaskSubtask,
+      updateTaskSubtask,
+      deleteTaskSubtask,
+      popOutTaskSubtask,
       promoteAutofocusItem,
       reorderAutofocusItem,
       moveAutofocusItemToTarget,
@@ -15500,6 +15798,12 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
       addAutofocusLogNote,
       updateAutofocusLog,
       deleteAutofocusLog,
+      nestAutofocusItemsIntoTask,
+      addTaskSubtask,
+      toggleTaskSubtask,
+      updateTaskSubtask,
+      deleteTaskSubtask,
+      popOutTaskSubtask,
       promoteAutofocusItem,
       reorderAutofocusItem,
       moveAutofocusItemToTarget,

@@ -15,9 +15,11 @@ import {
   CircleSlash,
   Clock,
   CornerDownLeft,
+  CornerDownRight,
   ExternalLink,
   GripVertical,
   History,
+  ListChecks,
   ListFilter,
   Loader,
   Maximize2,
@@ -36,12 +38,15 @@ import {
   AUTOFOCUS_TYPE_META,
   AUTOFOCUS_TYPE_ORDER,
   AutofocusDisplaySettings,
+  canAbsorbIntoAutofocusTask,
+  canHoldTaskChecklist,
   clampAutofocusPageSize,
   computeAutofocusVirtualPages,
   detectAutofocusPrefix,
   formatDurationMinutesCompact,
   getAutofocusEntryType,
   getSortedAutofocusEntries,
+  getTaskSubtaskCounts,
   isAutofocusDurationEligibleType,
   parseDurationTextInput,
   readAutofocusDisplaySettings,
@@ -84,12 +89,17 @@ import {
   AutofocusLogsModalState,
   FocusAutofocusLogsModal,
 } from "./FocusAutofocusLogsModal";
+import {
+  AutofocusNestModalState,
+  FocusAutofocusNestModal,
+} from "./FocusAutofocusNestModal";
 import { FocusAutofocusScheduleModal } from "./FocusAutofocusScheduleModal";
 import {
   AutofocusOpenSwipeTray,
   FocusAutofocusSwipeableRow,
 } from "./FocusAutofocusSwipeableRow";
 import { FocusAutofocusToolbarMenu } from "./FocusAutofocusToolbarMenu";
+import { TaskChecklistEditor } from "../tasks/TaskChecklistEditor";
 import { useRowTouchLongPress } from "./useRowLongPress";
 
 const HIDE_CROSSED_STORAGE_KEY = "kanso:autofocus-hide-crossed";
@@ -597,6 +607,12 @@ export const FocusAutofocusWorkspace: React.FC<FocusAutofocusWorkspaceProps> = (
     promoteAutofocusItem,
     reorderAutofocusItem,
     moveAutofocusItemToTarget,
+    nestAutofocusItemsIntoTask,
+    addTaskSubtask,
+    toggleTaskSubtask,
+    updateTaskSubtask,
+    deleteTaskSubtask,
+    popOutTaskSubtask,
     deleteAutofocusItemWithUndo,
     toggleEntryAchievement,
     addList,
@@ -691,6 +707,12 @@ export const FocusAutofocusWorkspace: React.FC<FocusAutofocusWorkspaceProps> = (
   const [bulkScheduleEntries, setBulkScheduleEntries] = useState<Entry[] | null>(
     null,
   );
+  const [nestModal, setNestModal] = useState<AutofocusNestModalState | null>(
+    null,
+  );
+  const [expandedChecklistIds, setExpandedChecklistIds] = useState<
+    Record<string, boolean>
+  >({});
 
   // Post-promotion prompt (keep crossed out or delete from Autofocus)
   const [postPromotePrompt, setPostPromotePrompt] = useState<{
@@ -703,6 +725,7 @@ export const FocusAutofocusWorkspace: React.FC<FocusAutofocusWorkspaceProps> = (
   const [draggingEntryId, setDraggingEntryId] = useState<string | null>(null);
   const [dropTarget, setDropTarget] = useState<
     | { kind: "row"; entryId: string; position: "before" | "after" }
+    | { kind: "nest"; entryId: string }
     | { kind: "page"; pageNumber: number }
     | null
   >(null);
@@ -1221,6 +1244,7 @@ export const FocusAutofocusWorkspace: React.FC<FocusAutofocusWorkspaceProps> = (
         !deletePrompt &&
         !logsModal &&
         !bulkScheduleEntries &&
+        !nestModal &&
         !sendPositionDialog &&
         !quickEditSession &&
         !afContextMenu &&
@@ -1238,6 +1262,7 @@ export const FocusAutofocusWorkspace: React.FC<FocusAutofocusWorkspaceProps> = (
     deletePrompt,
     logsModal,
     bulkScheduleEntries,
+    nestModal,
     sendPositionDialog,
     quickEditSession,
     afContextMenu,
@@ -1274,6 +1299,14 @@ export const FocusAutofocusWorkspace: React.FC<FocusAutofocusWorkspaceProps> = (
     () =>
       selectedEntries.length > 0 &&
       selectedEntries.every(
+        (e) => !e.completed && getAutofocusEntryType(e) === "t",
+      ),
+    [selectedEntries],
+  );
+
+  const bulkNestableTEntries = useMemo(
+    () =>
+      selectedEntries.filter(
         (e) => !e.completed && getAutofocusEntryType(e) === "t",
       ),
     [selectedEntries],
@@ -1355,8 +1388,10 @@ export const FocusAutofocusWorkspace: React.FC<FocusAutofocusWorkspaceProps> = (
     clientX: number,
     clientY: number,
     dragId: string,
+    dragOffsetX = 0,
   ):
     | { kind: "row"; entryId: string; position: "before" | "after" }
+    | { kind: "nest"; entryId: string }
     | { kind: "page"; pageNumber: number }
     | null => {
     if (filteredVirtualPages.length > 1) {
@@ -1373,6 +1408,12 @@ export const FocusAutofocusWorkspace: React.FC<FocusAutofocusWorkspaceProps> = (
       }
     }
 
+    const draggedEntry =
+      workspace.entries.find((item) => item.id === dragId) ?? null;
+    const canNestDragged = Boolean(
+      draggedEntry && canAbsorbIntoAutofocusTask(draggedEntry),
+    );
+
     let closest: {
       entryId: string;
       position: "before" | "after";
@@ -1384,6 +1425,14 @@ export const FocusAutofocusWorkspace: React.FC<FocusAutofocusWorkspaceProps> = (
       if (!el) continue;
       const rect = el.getBoundingClientRect();
       if (clientY >= rect.top && clientY <= rect.bottom) {
+        if (
+          canNestDragged &&
+          dragOffsetX >= 28 &&
+          !rowMeta.entry.completed &&
+          getAutofocusEntryType(rowMeta.entry) === "t"
+        ) {
+          return { kind: "nest", entryId: rowMeta.entry.id };
+        }
         const midY = rect.top + rect.height / 2;
         return {
           kind: "row",
@@ -1655,6 +1704,25 @@ export const FocusAutofocusWorkspace: React.FC<FocusAutofocusWorkspaceProps> = (
             >
               <Calendar className="w-3.5 h-3.5 shrink-0" />
               <span>Schedule</span>
+            </button>
+          )}
+
+          {bulkNestableTEntries.length > 0 && (
+            <button
+              type="button"
+              onClick={() =>
+                setNestModal({
+                  sourceIds: bulkNestableTEntries.map((e) => e.id),
+                  skippedCount:
+                    selectedEntries.length - bulkNestableTEntries.length,
+                })
+              }
+              className="h-9 px-2.5 rounded-xl text-xs font-medium inline-flex items-center justify-center gap-1.5 hover:bg-[var(--bg-surface-hover)] cursor-pointer shrink-0 whitespace-nowrap"
+              style={{ color: "var(--accent)" }}
+              title="Nest selected tasks into another task's checklist"
+            >
+              <CornerDownRight className="w-3.5 h-3.5 shrink-0" />
+              <span>Nest</span>
             </button>
           )}
 
@@ -2445,6 +2513,17 @@ export const FocusAutofocusWorkspace: React.FC<FocusAutofocusWorkspaceProps> = (
             dropTarget?.kind === "row" && dropTarget.entryId === entry.id
               ? dropTarget.position
               : null;
+          const isNestTarget =
+            dropTarget?.kind === "nest" && dropTarget.entryId === entry.id;
+          const canChecklist = canHoldTaskChecklist(entry);
+          const subtaskCounts = getTaskSubtaskCounts(entry.subtasks);
+          const hasChecklistOverride = Object.prototype.hasOwnProperty.call(
+            expandedChecklistIds,
+            entry.id,
+          );
+          const isChecklistExpanded = hasChecklistOverride
+            ? expandedChecklistIds[entry.id]
+            : activeDisplayProfile.checklistExpandedByDefault;
           const resolutionLabel = renderResolutionLabel(entry);
           const isDismissed =
             entry.completed && entry.autofocusResolution === "dismissed";
@@ -2650,11 +2729,14 @@ export const FocusAutofocusWorkspace: React.FC<FocusAutofocusWorkspaceProps> = (
               }`}
               style={{
                 borderColor: "var(--border-subtle)",
-                backgroundColor: isSelected
-                  ? "color-mix(in srgb, var(--accent) 10%, transparent)"
-                  : undefined,
-                boxShadow:
-                  rowDropPosition === "before"
+                backgroundColor: isNestTarget
+                  ? "var(--accent-soft)"
+                  : isSelected
+                    ? "color-mix(in srgb, var(--accent) 10%, transparent)"
+                    : undefined,
+                boxShadow: isNestTarget
+                  ? "inset 0 0 0 2px var(--accent)"
+                  : rowDropPosition === "before"
                     ? "inset 0 2.5px 0 var(--accent)"
                     : rowDropPosition === "after"
                       ? "inset 0 -2.5px 0 var(--accent)"
@@ -2729,7 +2811,12 @@ export const FocusAutofocusWorkspace: React.FC<FocusAutofocusWorkspaceProps> = (
                       }
                       e.preventDefault();
                       setDropTarget(
-                        resolvePointerDropTarget(e.clientX, e.clientY, entry.id),
+                        resolvePointerDropTarget(
+                          e.clientX,
+                          e.clientY,
+                          entry.id,
+                          e.clientX - pending.startX,
+                        ),
                       );
                     }}
                     onPointerUp={(e) => {
@@ -2742,6 +2829,7 @@ export const FocusAutofocusWorkspace: React.FC<FocusAutofocusWorkspaceProps> = (
                             e.clientX,
                             e.clientY,
                             entry.id,
+                            e.clientX - pending.startX,
                           ) ?? dropTarget;
                         clearDragState();
                         if (finalDrop?.kind === "page") {
@@ -2752,6 +2840,14 @@ export const FocusAutofocusWorkspace: React.FC<FocusAutofocusWorkspaceProps> = (
                               pageNumber: finalDrop.pageNumber,
                             },
                             filteredIds,
+                          );
+                        } else if (
+                          finalDrop?.kind === "nest" &&
+                          finalDrop.entryId !== entry.id
+                        ) {
+                          nestAutofocusItemsIntoTask(
+                            [entry.id],
+                            finalDrop.entryId,
                           );
                         } else if (
                           finalDrop?.kind === "row" &&
@@ -3002,6 +3098,92 @@ export const FocusAutofocusWorkspace: React.FC<FocusAutofocusWorkspaceProps> = (
                       </span>
                     ))}
 
+                  {isNestTarget && (
+                    <span
+                      className="h-6 px-2 rounded-md inline-flex items-center gap-1 text-[11px] font-semibold whitespace-nowrap"
+                      style={{
+                        backgroundColor: "var(--accent)",
+                        color: "var(--accent-fg)",
+                      }}
+                    >
+                      <CornerDownRight className="w-3 h-3 shrink-0" />
+                      <span>Nest as checklist</span>
+                    </span>
+                  )}
+
+                  {canChecklist &&
+                    subtaskCounts.total > 0 &&
+                    activeDisplayProfile.showChecklistBadge && (
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          if (selectionMode) return;
+                          e.stopPropagation();
+                          if (activeDisplayProfile.showChecklistSection) {
+                            setExpandedChecklistIds((prev) => ({
+                              ...prev,
+                              [entry.id]: !isChecklistExpanded,
+                            }));
+                          } else {
+                            openQuickEdit(entry);
+                          }
+                        }}
+                        title={`Checklist: ${subtaskCounts.done} of ${subtaskCounts.total} done`}
+                        aria-label={`Checklist: ${subtaskCounts.done} of ${subtaskCounts.total} done`}
+                        className="h-6 px-1.5 rounded-md inline-flex items-center gap-1 font-mono tabular-nums text-[11px] font-medium transition-colors hover:opacity-85 cursor-pointer"
+                        style={{
+                          backgroundColor:
+                            subtaskCounts.open === 0
+                              ? "color-mix(in srgb, var(--success) 14%, transparent)"
+                              : "var(--bg-surface-subtle)",
+                          color:
+                            subtaskCounts.open === 0
+                              ? "var(--success)"
+                              : "var(--text-secondary)",
+                        }}
+                      >
+                        <ListChecks className="w-3 h-3 shrink-0" />
+                        <span>
+                          {subtaskCounts.done}/{subtaskCounts.total}
+                        </span>
+                      </button>
+                    )}
+
+                  {canChecklist &&
+                    subtaskCounts.total > 0 &&
+                    activeDisplayProfile.showChecklistSection &&
+                    !activeDisplayProfile.showChecklistBadge && (
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          if (selectionMode) return;
+                          e.stopPropagation();
+                          setExpandedChecklistIds((prev) => ({
+                            ...prev,
+                            [entry.id]: !isChecklistExpanded,
+                          }));
+                        }}
+                        title={
+                          isChecklistExpanded
+                            ? "Collapse checklist"
+                            : "Expand checklist"
+                        }
+                        aria-label={
+                          isChecklistExpanded
+                            ? "Collapse checklist"
+                            : "Expand checklist"
+                        }
+                        className="h-6 w-6 rounded-md inline-flex items-center justify-center transition-colors hover:bg-[var(--bg-surface-subtle)] cursor-pointer"
+                        style={{ color: "var(--text-muted)" }}
+                      >
+                        <ChevronDown
+                          className={`w-3.5 h-3.5 transition-transform duration-150 ${
+                            isChecklistExpanded ? "rotate-180" : ""
+                          }`}
+                        />
+                      </button>
+                    )}
+
                   {logs.length > 0 && (
                     <button
                       type="button"
@@ -3115,6 +3297,32 @@ export const FocusAutofocusWorkspace: React.FC<FocusAutofocusWorkspaceProps> = (
                   )}
                 </div>
               </div>
+
+              {canChecklist &&
+                activeDisplayProfile.showChecklistSection &&
+                isChecklistExpanded &&
+                (subtaskCounts.total > 0 ||
+                  activeDisplayProfile.checklistExpandedByDefault) && (
+                  <div
+                    className="pl-7 sm:pl-10 pr-2 sm:pr-3 pb-2.5 pt-0.5"
+                    onClick={(e) => e.stopPropagation()}
+                  >
+                    <TaskChecklistEditor
+                      subtasks={entry.subtasks ?? []}
+                      compact
+                      onToggle={(subId) => toggleTaskSubtask(entry.id, subId)}
+                      onAdd={(text) => addTaskSubtask(entry.id, text)}
+                      onUpdate={(subId, text) =>
+                        updateTaskSubtask(entry.id, subId, text)
+                      }
+                      onDelete={(subId) => deleteTaskSubtask(entry.id, subId)}
+                      onPopOut={(subId, asType) =>
+                        popOutTaskSubtask(entry.id, subId, asType)
+                      }
+                      addPlaceholder="Add step..."
+                    />
+                  </div>
+                )}
             </div>
             </FocusAutofocusSwipeableRow>
           );
@@ -3595,6 +3803,78 @@ export const FocusAutofocusWorkspace: React.FC<FocusAutofocusWorkspaceProps> = (
                           }}
                         />
                       </div>
+
+                      {quickEditEntry &&
+                        canHoldTaskChecklist({
+                          type: quickEditEntry.type,
+                          source: quickEditEntry.source,
+                          autofocusType: editType,
+                        }) && (
+                          <div className="space-y-1.5">
+                            <div className="flex items-center justify-between gap-2">
+                              <span
+                                className="text-xs font-medium inline-flex items-center gap-1.5"
+                                style={{ color: "var(--text-secondary)" }}
+                              >
+                                <ListChecks
+                                  className="w-3.5 h-3.5 shrink-0"
+                                  style={{ color: "var(--accent)" }}
+                                />
+                                <span>Checklist</span>
+                              </span>
+                              {(() => {
+                                const counts = getTaskSubtaskCounts(
+                                  quickEditEntry.subtasks,
+                                );
+                                if (counts.total === 0) return null;
+                                return (
+                                  <span
+                                    className="font-mono tabular-nums text-[11px]"
+                                    style={{ color: "var(--text-muted)" }}
+                                  >
+                                    {counts.done}/{counts.total} done
+                                  </span>
+                                );
+                              })()}
+                            </div>
+                            <div
+                              className="p-2.5 rounded-xl border"
+                              style={{
+                                backgroundColor: "var(--bg-surface)",
+                                borderColor: "var(--border-subtle)",
+                              }}
+                            >
+                              <TaskChecklistEditor
+                                subtasks={quickEditEntry.subtasks ?? []}
+                                compact
+                                onToggle={(subId) =>
+                                  toggleTaskSubtask(quickEditEntry.id, subId)
+                                }
+                                onAdd={(text) =>
+                                  addTaskSubtask(quickEditEntry.id, text)
+                                }
+                                onUpdate={(subId, text) =>
+                                  updateTaskSubtask(
+                                    quickEditEntry.id,
+                                    subId,
+                                    text,
+                                  )
+                                }
+                                onDelete={(subId) =>
+                                  deleteTaskSubtask(quickEditEntry.id, subId)
+                                }
+                                onPopOut={(subId, asType) =>
+                                  popOutTaskSubtask(
+                                    quickEditEntry.id,
+                                    subId,
+                                    asType,
+                                  )
+                                }
+                                addPlaceholder="Add checklist step..."
+                              />
+                            </div>
+                          </div>
+                        )}
                     </div>
 
                     {/* Right Column: Entry Type, Duration Dropdown + Custom, Actions */}
@@ -4119,6 +4399,34 @@ export const FocusAutofocusWorkspace: React.FC<FocusAutofocusWorkspaceProps> = (
                             </>
                           )}
 
+                          {quickEditEntry &&
+                            canAbsorbIntoAutofocusTask({
+                              source: quickEditEntry.source,
+                              completed: isEntryCompleted,
+                              autofocusType: editType,
+                            }) && (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  const targetId = quickEditSession.entryId;
+                                  commitQuickEditDraft();
+                                  quickEditEntryIdRef.current = null;
+                                  setQuickEditSession(null);
+                                  setNestModal({ sourceIds: [targetId] });
+                                }}
+                                className="h-10 sm:h-8 px-2.5 rounded-lg text-xs font-medium inline-flex items-center justify-center gap-1.5 whitespace-nowrap cursor-pointer transition-colors hover:opacity-90"
+                                style={{
+                                  backgroundColor: "var(--bg-surface)",
+                                  color: "var(--text-primary)",
+                                  boxShadow: "0 1px 2px rgba(0,0,0,0.05)",
+                                }}
+                                title="Absorb this item into another task's checklist"
+                              >
+                                <CornerDownRight className="w-3.5 h-3.5 shrink-0" />
+                                <span>Nest into task…</span>
+                              </button>
+                            )}
+
                           {onOpenTimestamps && (
                             <button
                               type="button"
@@ -4255,6 +4563,7 @@ export const FocusAutofocusWorkspace: React.FC<FocusAutofocusWorkspaceProps> = (
         }}
         onOpenSchedule={(entry) => setScheduleModalEntry(entry)}
         onStartReentry={openReentryPrompt}
+        onStartNest={(entry) => setNestModal({ sourceIds: [entry.id] })}
         onStartToList={(entry) => {
           setListSearch("");
           setNewListTitle("");
@@ -4773,6 +5082,16 @@ export const FocusAutofocusWorkspace: React.FC<FocusAutofocusWorkspaceProps> = (
               keepOnTimeline: true,
             });
           }
+        }}
+      />
+
+      <FocusAutofocusNestModal
+        state={nestModal}
+        entries={workspace.entries}
+        onClose={() => setNestModal(null)}
+        onSelectTarget={(sourceIds, targetId) => {
+          nestAutofocusItemsIntoTask(sourceIds, targetId);
+          clearSelection();
         }}
       />
 

@@ -61,6 +61,16 @@ export interface AutofocusLogEntry {
   loggedAt: string;
 }
 
+export interface TaskSubtask {
+  id: string;
+  text: string;
+  done: boolean;
+  dismissed?: boolean;
+  sourceType?: "t" | "i";
+}
+
+export type TimelineChecklistDisplayMode = "capped" | "expanded" | "badge";
+
 export interface AutofocusPromotedTarget {
   kind: "list_item" | "note";
   id: string;
@@ -236,6 +246,7 @@ export interface Entry {
   durationMinutes?: number | null;
   autofocusAttribution?: string;
   autofocusPromotedTarget?: AutofocusPromotedTarget | null;
+  subtasks?: TaskSubtask[];
   updatedAt?: string;
 }
 

@@ -1222,6 +1222,21 @@ div[data-type="column"]:focus-within,
   pointer-events: none;
 }
 
+.kanso-timeline-preview-xs {
+  font-size: 0.72rem;
+  line-height: 1.4;
+}
+
+.kanso-timeline-preview-sm {
+  font-size: 0.77rem;
+  line-height: 1.45;
+}
+
+.kanso-timeline-preview-lg {
+  font-size: 0.9rem;
+  line-height: 1.55;
+}
+
 .kanso-timeline-preview-faded {
   max-height: 4.9rem;
   overflow: hidden;
@@ -1233,7 +1248,7 @@ div[data-type="column"]:focus-within,
 .kanso-timeline-preview h2,
 .kanso-timeline-preview h3 {
   font-family: var(--kanso-font-display, 'Plus Jakarta Sans', sans-serif);
-  font-size: 0.84rem;
+  font-size: 1.04em;
   font-weight: 600;
   color: var(--text-primary);
   margin: 0.15rem 0 0.2rem;

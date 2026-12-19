@@ -1,9 +1,14 @@
 import { useCallback, useEffect, useState } from "react";
 import {
+  normalizeRowTextSize,
+  type RowTextSize,
+} from "../components/ui/TextSizeSegmentedControl";
+import {
   normalizeTimelineDisplayMode,
   normalizeTimelineHabitDisplayMode,
 } from "../lib/timelineDisplayModes";
 import type {
+  TimelineChecklistDisplayMode,
   TimelineContentLength,
   TimelineDisplayMode,
   TimelineHabitDisplayMode,
@@ -17,12 +22,20 @@ export interface TimelineLocalPrefs {
   displayMode: TimelineDisplayMode;
   contentLength: TimelineContentLength;
   habitDisplayMode: TimelineHabitDisplayMode;
+  textSize: RowTextSize;
+  showTaskChecklist: boolean;
+  checklistDisplayMode: TimelineChecklistDisplayMode;
+  showChecklistBadge: boolean;
 }
 
 export const DEFAULT_TIMELINE_LOCAL_PREFS: TimelineLocalPrefs = {
   displayMode: "default",
   contentLength: "4",
   habitDisplayMode: "circles",
+  textSize: "default",
+  showTaskChecklist: true,
+  checklistDisplayMode: "capped",
+  showChecklistBadge: true,
 };
 
 const VALID_CONTENT_LENGTHS = new Set<TimelineContentLength>([
@@ -33,6 +46,24 @@ const VALID_CONTENT_LENGTHS = new Set<TimelineContentLength>([
   "8",
   "full",
 ]);
+
+const VALID_CHECKLIST_MODES = new Set<TimelineChecklistDisplayMode>([
+  "capped",
+  "expanded",
+  "badge",
+]);
+
+export function normalizeTimelineChecklistDisplayMode(
+  value: unknown,
+): TimelineChecklistDisplayMode {
+  if (
+    typeof value === "string" &&
+    VALID_CHECKLIST_MODES.has(value as TimelineChecklistDisplayMode)
+  ) {
+    return value as TimelineChecklistDisplayMode;
+  }
+  return DEFAULT_TIMELINE_LOCAL_PREFS.checklistDisplayMode;
+}
 
 export function normalizeTimelineContentLength(
   value: unknown,
@@ -84,6 +115,21 @@ export function loadTimelineLocalPrefs(): TimelineLocalPrefs {
         parsed.habitDisplayMode !== undefined
           ? normalizeTimelineHabitDisplayMode(parsed.habitDisplayMode)
           : readLegacyHabitStripMode(),
+      textSize: normalizeRowTextSize(
+        parsed.textSize,
+        DEFAULT_TIMELINE_LOCAL_PREFS.textSize,
+      ),
+      showTaskChecklist:
+        typeof parsed.showTaskChecklist === "boolean"
+          ? parsed.showTaskChecklist
+          : DEFAULT_TIMELINE_LOCAL_PREFS.showTaskChecklist,
+      checklistDisplayMode: normalizeTimelineChecklistDisplayMode(
+        parsed.checklistDisplayMode,
+      ),
+      showChecklistBadge:
+        typeof parsed.showChecklistBadge === "boolean"
+          ? parsed.showChecklistBadge
+          : DEFAULT_TIMELINE_LOCAL_PREFS.showChecklistBadge,
     };
   } catch {
     return { ...DEFAULT_TIMELINE_LOCAL_PREFS };
@@ -107,6 +153,22 @@ export function setTimelineLocalPrefs(
       patch.habitDisplayMode !== undefined
         ? normalizeTimelineHabitDisplayMode(patch.habitDisplayMode)
         : current.habitDisplayMode,
+    textSize:
+      patch.textSize !== undefined
+        ? normalizeRowTextSize(patch.textSize, current.textSize)
+        : current.textSize,
+    showTaskChecklist:
+      patch.showTaskChecklist !== undefined
+        ? Boolean(patch.showTaskChecklist)
+        : current.showTaskChecklist,
+    checklistDisplayMode:
+      patch.checklistDisplayMode !== undefined
+        ? normalizeTimelineChecklistDisplayMode(patch.checklistDisplayMode)
+        : current.checklistDisplayMode,
+    showChecklistBadge:
+      patch.showChecklistBadge !== undefined
+        ? Boolean(patch.showChecklistBadge)
+        : current.showChecklistBadge,
   };
   if (typeof localStorage !== "undefined") {
     try {
