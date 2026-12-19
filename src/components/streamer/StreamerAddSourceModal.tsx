@@ -1,9 +1,15 @@
-import React, { useCallback, useEffect, useMemo, useState } from "react";
+import React, {
+  useCallback,
+  useDeferredValue,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import {
   AlertTriangle,
-  ArrowLeft,
   Check,
-  ChevronRight,
+  ClipboardPaste,
   FolderKanban,
   Headphones,
   Layers,
@@ -18,18 +24,31 @@ import {
   Tv,
   X,
 } from "lucide-react";
+import { formatAudioDuration } from "../../lib/audioFormatters";
 import type { StreamChannelMeta, StreamItem } from "../../types";
-import type { AudioTrackRecord } from "../../types/audio";
+import type {
+  AudioFolderRecord,
+  AudioPlaylistRecord,
+  AudioTrackRecord,
+} from "../../types/audio";
 import { BACK_PRIORITY, useBackHandler } from "../../utils/androidBackNav";
 import {
   findMatchedAudioTrack,
   isAudioStreamItem,
 } from "../../utils/streamerAudio";
-import { formatMediaTimestamp } from "../../utils/youtube";
+import {
+  formatMediaTimestamp,
+  parseBatchYouTubeUrls,
+} from "../../utils/youtube";
 import { AudioArtwork } from "../audio/AudioArtwork";
 import { DynamicIcon } from "../IconLibrary";
 
 type AddSourceTab = "vault" | "url" | "audio";
+
+const VAULT_PAGE_SIZE = 36;
+const AUDIO_PAGE_SIZE = 36;
+const LONG_PRESS_MS = 420;
+const LONG_PRESS_MOVE_PX = 10;
 
 interface ChannelGroup {
   name: string;
@@ -48,10 +67,16 @@ interface StreamerAddSourceModalProps {
   audioTrackById: Map<string, AudioTrackRecord>;
   availableAudioTrackIds: Set<string>;
   audioTracksCount: number;
+  audioTracks?: AudioTrackRecord[];
+  audioFolders?: AudioFolderRecord[];
+  audioPlaylists?: AudioPlaylistRecord[];
+  existingAudioStreamTrackIds?: Set<string>;
+  activeTabTrackIds?: Set<string>;
   onClose: () => void;
   onQuickAddUrl: (rawUrl: string) => Promise<boolean>;
   onPickVaultStream: (streamId: string) => void;
   onPickVaultStreams?: (streamIds: string[]) => void;
+  onImportAudioTracks?: (tracks: AudioTrackRecord[]) => void;
   onOpenAudioPicker: () => void;
 }
 
@@ -96,7 +121,7 @@ function compareCustomChannelGroups(a: ChannelGroup, b: ChannelGroup): number {
 
 function renderChannelGlyph(
   meta: StreamChannelMeta,
-  sizeClass = "w-4 h-4",
+  sizeClass = "w-3.5 h-3.5",
   fallbackColor = "var(--accent)",
 ) {
   const iconColor = meta.color || fallbackColor;
@@ -112,116 +137,229 @@ function renderChannelGlyph(
   return <Tv className={`${sizeClass} shrink-0`} style={{ color: iconColor }} />;
 }
 
-interface VaultStreamCardProps {
+function useItemLongPress(onLongPress: () => void) {
+  const timerRef = useRef<number | null>(null);
+  const startRef = useRef<{ x: number; y: number } | null>(null);
+  const triggeredRef = useRef(false);
+
+  const clearTimer = useCallback(() => {
+    if (timerRef.current !== null) {
+      window.clearTimeout(timerRef.current);
+      timerRef.current = null;
+    }
+    startRef.current = null;
+  }, []);
+
+  useEffect(() => clearTimer, [clearTimer]);
+
+  const onPointerDown = useCallback(
+    (e: React.PointerEvent) => {
+      if (e.pointerType !== "touch") return;
+      triggeredRef.current = false;
+      startRef.current = { x: e.clientX, y: e.clientY };
+      timerRef.current = window.setTimeout(() => {
+        triggeredRef.current = true;
+        timerRef.current = null;
+        onLongPress();
+      }, LONG_PRESS_MS);
+    },
+    [onLongPress],
+  );
+
+  const onPointerMove = useCallback(
+    (e: React.PointerEvent) => {
+      const start = startRef.current;
+      if (!start || timerRef.current === null) return;
+      const dist = Math.hypot(e.clientX - start.x, e.clientY - start.y);
+      if (dist > LONG_PRESS_MOVE_PX) clearTimer();
+    },
+    [clearTimer],
+  );
+
+  const consumeLongPress = useCallback(() => {
+    if (triggeredRef.current) {
+      triggeredRef.current = false;
+      return true;
+    }
+    return false;
+  }, []);
+
+  return {
+    onPointerDown,
+    onPointerMove,
+    onPointerUp: clearTimer,
+    onPointerCancel: clearTimer,
+    consumeLongPress,
+  };
+}
+
+interface VaultItemProps {
   stream: StreamItem;
   inTab: boolean;
   isSelected: boolean;
+  selectionActive: boolean;
   isBrokenThumb: boolean;
   audioTrackById: Map<string, AudioTrackRecord>;
   availableAudioTrackIds: Set<string>;
   onBrokenThumb: (streamId: string) => void;
+  onPrimaryTap: (streamId: string) => void;
   onToggleSelect: (streamId: string) => void;
-  onQuickAdd: (streamId: string) => void;
 }
 
-const VaultStreamCard: React.FC<VaultStreamCardProps> = ({
-  stream,
-  inTab,
-  isSelected,
-  isBrokenThumb,
-  audioTrackById,
-  availableAudioTrackIds,
-  onBrokenThumb,
-  onToggleSelect,
-  onQuickAdd,
-}) => {
-  const title = stream.customLabel || stream.title;
-  const isAudio = isAudioStreamItem(stream);
-  const matchedTrack = isAudio
-    ? findMatchedAudioTrack(stream, [], audioTrackById)
-    : null;
-  const isAudioAvailable = matchedTrack
-    ? availableAudioTrackIds.has(matchedTrack.id)
-    : stream.audioTrackId
-      ? availableAudioTrackIds.has(stream.audioTrackId)
-      : false;
-  const durationLabel =
-    typeof stream.durationSeconds === "number" && stream.durationSeconds > 0
-      ? formatMediaTimestamp(stream.durationSeconds)
+const VaultStreamRow = React.memo<VaultItemProps>(
+  ({
+    stream,
+    inTab,
+    isSelected,
+    selectionActive,
+    isBrokenThumb,
+    audioTrackById,
+    availableAudioTrackIds,
+    onBrokenThumb,
+    onPrimaryTap,
+    onToggleSelect,
+  }) => {
+    const title = stream.customLabel || stream.title;
+    const isAudio = isAudioStreamItem(stream);
+    const matchedTrack = isAudio
+      ? findMatchedAudioTrack(stream, [], audioTrackById)
       : null;
+    const isAudioAvailable = matchedTrack
+      ? availableAudioTrackIds.has(matchedTrack.id)
+      : stream.audioTrackId
+        ? availableAudioTrackIds.has(stream.audioTrackId)
+        : false;
+    const durationLabel =
+      typeof stream.durationSeconds === "number" && stream.durationSeconds > 0
+        ? formatMediaTimestamp(stream.durationSeconds)
+        : null;
 
-  return (
-    <div
-      role="button"
-      tabIndex={0}
-      aria-pressed={isSelected}
-      aria-label={`${isSelected ? "Deselect" : "Select"} ${title}`}
-      onClick={() => onToggleSelect(stream.id)}
-      onKeyDown={(e) => {
-        if (e.key === "Enter" || e.key === " ") {
-          e.preventDefault();
-          onToggleSelect(stream.id);
-        }
-      }}
-      className={`group rounded-xl border overflow-hidden flex flex-col text-left transition-colors cursor-pointer select-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] ${
-        isSelected
-          ? "ring-2 ring-[var(--accent)] border-[var(--accent)]"
-          : "hover:border-[var(--border-strong)]"
-      }`}
-      style={{
-        backgroundColor: isSelected
-          ? "var(--accent-soft)"
-          : "var(--bg-surface-subtle)",
-        borderColor: isSelected ? "var(--accent)" : "var(--border-subtle)",
-      }}
-    >
-      {/* 16:9 Media Preview */}
+    const handleLongPress = useCallback(
+      () => onToggleSelect(stream.id),
+      [onToggleSelect, stream.id],
+    );
+    const lp = useItemLongPress(handleLongPress);
+
+    return (
       <div
-        className="relative aspect-video w-full overflow-hidden flex items-center justify-center"
-        style={{ backgroundColor: "var(--bg-canvas)" }}
+        role="button"
+        tabIndex={0}
+        onPointerDown={lp.onPointerDown}
+        onPointerMove={lp.onPointerMove}
+        onPointerUp={lp.onPointerUp}
+        onPointerCancel={lp.onPointerCancel}
+        onClick={() => {
+          if (lp.consumeLongPress()) return;
+          if (selectionActive) onToggleSelect(stream.id);
+          else onPrimaryTap(stream.id);
+        }}
+        onKeyDown={(e) => {
+          if (e.key === "Enter" || e.key === " ") {
+            e.preventDefault();
+            if (selectionActive) onToggleSelect(stream.id);
+            else onPrimaryTap(stream.id);
+          }
+        }}
+        className="flex items-center gap-2.5 px-3 py-2 border-b cursor-pointer select-none active:bg-[var(--bg-surface-hover)]"
+        style={{
+          backgroundColor: isSelected ? "var(--accent-soft)" : undefined,
+          borderColor: "var(--border-subtle)",
+        }}
       >
-        {isAudio ? (
-          <AudioArtwork
-            title={matchedTrack?.title || title}
-            artist={matchedTrack?.artist || stream.channel || "Audio Studio"}
-            format={matchedTrack?.format || stream.audioFormat || "mp3"}
-            coverDataUrl={matchedTrack?.coverDataUrl ?? null}
-            paletteIndex={matchedTrack?.coverPaletteIndex ?? 0}
-            aspect="video"
-            size="md"
-            className="w-full h-full rounded-none border-0"
-          />
-        ) : stream.thumbnailUrl && !isBrokenThumb ? (
-          <img
-            src={stream.thumbnailUrl}
-            alt={title}
-            loading="lazy"
-            referrerPolicy="no-referrer"
-            onError={() => onBrokenThumb(stream.id)}
-            className="w-full h-full object-cover transition-transform duration-200 group-hover:scale-[1.02]"
-          />
-        ) : (
-          <div className="w-full h-full flex flex-col items-center justify-center gap-1.5 px-3 text-center bg-gradient-to-br from-[var(--bg-surface)] to-[var(--bg-surface-subtle)]">
+        {/* Compact 16:9 thumbnail */}
+        <div
+          className="relative w-[84px] aspect-video rounded-lg overflow-hidden shrink-0 flex items-center justify-center border"
+          style={{
+            backgroundColor: "var(--bg-canvas)",
+            borderColor: "var(--border-subtle)",
+          }}
+        >
+          {isAudio ? (
+            <AudioArtwork
+              title={matchedTrack?.title || title}
+              artist={matchedTrack?.artist || stream.channel || "Audio Studio"}
+              format={matchedTrack?.format || stream.audioFormat || "mp3"}
+              coverDataUrl={matchedTrack?.coverDataUrl ?? null}
+              paletteIndex={matchedTrack?.coverPaletteIndex ?? 0}
+              aspect="video"
+              size="sm"
+              className="w-full h-full rounded-none border-0"
+            />
+          ) : stream.thumbnailUrl && !isBrokenThumb ? (
+            <img
+              src={stream.thumbnailUrl}
+              alt=""
+              loading="lazy"
+              decoding="async"
+              referrerPolicy="no-referrer"
+              onError={() => onBrokenThumb(stream.id)}
+              className="w-full h-full object-cover"
+            />
+          ) : (
             <MonitorPlay
-              className="w-6 h-6 opacity-70"
+              className="w-4 h-4 opacity-65"
               style={{ color: "var(--text-muted)" }}
             />
+          )}
+          {durationLabel && (
             <span
-              className="text-[11px] font-medium line-clamp-1"
-              style={{ color: "var(--text-muted)" }}
+              className="absolute bottom-0.5 right-0.5 px-1 py-0 rounded text-[9px] font-mono tabular-nums leading-tight"
+              style={{
+                backgroundColor: "rgba(0,0,0,0.78)",
+                color: "#fff",
+              }}
             >
-              {stream.channel || "YouTube Stream"}
+              {durationLabel}
+            </span>
+          )}
+        </div>
+
+        {/* Text info */}
+        <div className="min-w-0 flex-1 space-y-0.5">
+          <div className="flex items-center gap-1.5 min-w-0">
+            <span
+              className="text-[13px] font-medium leading-snug line-clamp-2"
+              style={{ color: "var(--text-primary)" }}
+            >
+              {title}
             </span>
           </div>
-        )}
+          <div
+            className="flex items-center gap-1.5 text-[11px] min-w-0"
+            style={{ color: "var(--text-muted)" }}
+          >
+            {stream.favorite && (
+              <Star
+                className="w-3 h-3 shrink-0 fill-current"
+                style={{ color: "var(--warning)" }}
+              />
+            )}
+            <span className="truncate">
+              {stream.channel || (isAudio ? "Audio Studio" : "YouTube")}
+            </span>
+            {inTab && (
+              <span
+                className="shrink-0 font-mono text-[10px] font-semibold px-1.5 py-0.5 rounded"
+                style={{
+                  backgroundColor:
+                    "color-mix(in srgb, var(--success) 14%, transparent)",
+                  color: "var(--success)",
+                }}
+              >
+                In Tab
+              </span>
+            )}
+            {isAudio && !isAudioAvailable && (
+              <AlertTriangle
+                className="w-3 h-3 shrink-0"
+                style={{ color: "var(--warning)" }}
+                aria-label="Local audio file missing"
+              />
+            )}
+          </div>
+        </div>
 
-        {/* Scrim for contrast */}
-        <div
-          aria-hidden="true"
-          className="pointer-events-none absolute inset-x-0 bottom-0 h-10 bg-gradient-to-t from-black/75 via-black/30 to-transparent"
-        />
-
-        {/* Multi-select Checkbox */}
+        {/* Multi-select checkbox */}
         <button
           type="button"
           aria-label={isSelected ? `Deselect ${title}` : `Select ${title}`}
@@ -230,119 +368,368 @@ const VaultStreamCard: React.FC<VaultStreamCardProps> = ({
             e.stopPropagation();
             onToggleSelect(stream.id);
           }}
-          className="absolute top-0 left-0 w-11 h-11 flex items-start justify-start p-2 cursor-pointer focus-visible:outline-none"
+          className="w-9 h-9 -mr-1 rounded-lg flex items-center justify-center shrink-0 cursor-pointer"
         >
           <span
-            className="w-5 h-5 rounded-md border flex items-center justify-center shadow-sm transition-colors"
+            className="w-5 h-5 rounded-md border flex items-center justify-center"
             style={{
               backgroundColor: isSelected
                 ? "var(--accent)"
-                : "rgba(15, 23, 42, 0.72)",
+                : "var(--bg-surface)",
               borderColor: isSelected
                 ? "var(--accent)"
-                : "rgba(255, 255, 255, 0.55)",
-              color: isSelected ? "var(--accent-fg)" : "#ffffff",
+                : "var(--border-strong)",
+              color: "var(--accent-fg)",
             }}
           >
-            {isSelected && <Check className="w-3.5 h-3.5 stroke-[2.5]" />}
+            {isSelected && <Check className="w-3.5 h-3.5 stroke-[2.75]" />}
           </span>
         </button>
+      </div>
+    );
+  },
+);
+VaultStreamRow.displayName = "VaultStreamRow";
 
-        {/* Bottom Metadata Overlay (plain readable text, no pills) */}
-        <div className="pointer-events-none absolute inset-x-2 bottom-1.5 flex items-center justify-between gap-2 text-[11px] font-medium text-white">
-          <span className="truncate flex items-center gap-1">
+const VaultStreamCard = React.memo<VaultItemProps>(
+  ({
+    stream,
+    inTab,
+    isSelected,
+    selectionActive,
+    isBrokenThumb,
+    audioTrackById,
+    availableAudioTrackIds,
+    onBrokenThumb,
+    onPrimaryTap,
+    onToggleSelect,
+  }) => {
+    const title = stream.customLabel || stream.title;
+    const isAudio = isAudioStreamItem(stream);
+    const matchedTrack = isAudio
+      ? findMatchedAudioTrack(stream, [], audioTrackById)
+      : null;
+    const isAudioAvailable = matchedTrack
+      ? availableAudioTrackIds.has(matchedTrack.id)
+      : stream.audioTrackId
+        ? availableAudioTrackIds.has(stream.audioTrackId)
+        : false;
+    const durationLabel =
+      typeof stream.durationSeconds === "number" && stream.durationSeconds > 0
+        ? formatMediaTimestamp(stream.durationSeconds)
+        : null;
+
+    return (
+      <div
+        role="button"
+        tabIndex={0}
+        onClick={() => {
+          if (selectionActive) onToggleSelect(stream.id);
+          else onPrimaryTap(stream.id);
+        }}
+        onKeyDown={(e) => {
+          if (e.key === "Enter" || e.key === " ") {
+            e.preventDefault();
+            if (selectionActive) onToggleSelect(stream.id);
+            else onPrimaryTap(stream.id);
+          }
+        }}
+        className={`group rounded-xl border overflow-hidden flex flex-col text-left cursor-pointer select-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] ${
+          isSelected
+            ? "ring-2 ring-[var(--accent)] border-[var(--accent)]"
+            : "hover:border-[var(--border-strong)]"
+        }`}
+        style={{
+          backgroundColor: isSelected
+            ? "var(--accent-soft)"
+            : "var(--bg-surface-subtle)",
+          borderColor: isSelected ? "var(--accent)" : "var(--border-subtle)",
+        }}
+      >
+        {/* 16:9 Media Preview */}
+        <div
+          className="relative aspect-video w-full overflow-hidden flex items-center justify-center"
+          style={{ backgroundColor: "var(--bg-canvas)" }}
+        >
+          {isAudio ? (
+            <AudioArtwork
+              title={matchedTrack?.title || title}
+              artist={matchedTrack?.artist || stream.channel || "Audio Studio"}
+              format={matchedTrack?.format || stream.audioFormat || "mp3"}
+              coverDataUrl={matchedTrack?.coverDataUrl ?? null}
+              paletteIndex={matchedTrack?.coverPaletteIndex ?? 0}
+              aspect="video"
+              size="md"
+              className="w-full h-full rounded-none border-0"
+            />
+          ) : stream.thumbnailUrl && !isBrokenThumb ? (
+            <img
+              src={stream.thumbnailUrl}
+              alt=""
+              loading="lazy"
+              decoding="async"
+              referrerPolicy="no-referrer"
+              onError={() => onBrokenThumb(stream.id)}
+              className="w-full h-full object-cover"
+            />
+          ) : (
+            <MonitorPlay
+              className="w-6 h-6 opacity-65"
+              style={{ color: "var(--text-muted)" }}
+            />
+          )}
+
+          {/* Top-left selection checkbox */}
+          <button
+            type="button"
+            aria-label={isSelected ? `Deselect ${title}` : `Select ${title}`}
+            aria-pressed={isSelected}
+            onClick={(e) => {
+              e.stopPropagation();
+              onToggleSelect(stream.id);
+            }}
+            className="absolute top-2 left-2 w-7 h-7 rounded-lg flex items-center justify-center cursor-pointer"
+            style={{
+              backgroundColor: isSelected
+                ? "var(--accent)"
+                : "rgba(0,0,0,0.58)",
+              color: "#fff",
+              border: isSelected
+                ? "1px solid var(--accent)"
+                : "1px solid rgba(255,255,255,0.45)",
+            }}
+          >
+            {isSelected && <Check className="w-4 h-4 stroke-[2.75]" />}
+          </button>
+
+          {/* Top-right In Tab / Favorite */}
+          <div className="absolute top-2 right-2 flex items-center gap-1">
             {inTab && (
-              <>
-                <Check className="w-3 h-3 text-emerald-400 shrink-0" />
-                <span>In tab</span>
-              </>
+              <span
+                className="px-1.5 py-0.5 rounded-md text-[10px] font-semibold"
+                style={{
+                  backgroundColor: "rgba(16,185,129,0.9)",
+                  color: "#fff",
+                }}
+              >
+                In Tab
+              </span>
             )}
-          </span>
+            {stream.favorite && (
+              <span
+                className="w-5 h-5 rounded-md flex items-center justify-center"
+                style={{
+                  backgroundColor: "rgba(0,0,0,0.62)",
+                  color: "#fbbf24",
+                }}
+              >
+                <Star className="w-3 h-3 fill-current" />
+              </span>
+            )}
+          </div>
+
           {durationLabel && (
-            <span className="font-mono tabular-nums shrink-0 text-white/95">
+            <span
+              className="absolute bottom-1.5 right-1.5 px-1.5 py-0.5 rounded text-[10px] font-mono tabular-nums"
+              style={{ backgroundColor: "rgba(0,0,0,0.78)", color: "#fff" }}
+            >
               {durationLabel}
             </span>
           )}
-        </div>
-      </div>
 
-      {/* Card Body & Quick Add */}
-      <div className="p-2.5 flex-1 flex flex-col justify-between gap-2">
-        <div className="space-y-1 min-w-0">
+          {isAudio && !isAudioAvailable && (
+            <span
+              className="absolute bottom-1.5 left-1.5 px-1.5 py-0.5 rounded text-[10px] font-medium inline-flex items-center gap-1"
+              style={{ backgroundColor: "rgba(0,0,0,0.78)", color: "#fbbf24" }}
+            >
+              <AlertTriangle className="w-2.5 h-2.5" />
+              <span>Missing file</span>
+            </span>
+          )}
+        </div>
+
+        {/* Details */}
+        <div className="p-2.5 flex-1 flex flex-col justify-between gap-1 min-w-0">
           <div
-            className="text-xs sm:text-[13px] font-semibold leading-snug line-clamp-2"
+            className="text-xs font-semibold leading-snug line-clamp-2"
             style={{ color: "var(--text-primary)" }}
-            title={title}
           >
             {title}
           </div>
           <div
-            className="text-[11px] flex items-center gap-1.5 min-w-0 truncate"
+            className="flex items-center justify-between gap-2 text-[11px]"
             style={{ color: "var(--text-muted)" }}
           >
-            {stream.favorite && (
-              <Star
-                className="w-3 h-3 shrink-0 fill-amber-400 text-amber-400"
-                aria-label="Favorite"
-              />
-            )}
             <span className="truncate">
-              {stream.channel.trim() || (isAudio ? "Audio Studio" : "YouTube")}
+              {stream.channel || (isAudio ? "Audio Studio" : "YouTube")}
             </span>
-            {stream.category && (
-              <>
-                <span aria-hidden="true">·</span>
-                <span className="truncate">{stream.category}</span>
-              </>
+            {!selectionActive && (
+              <span
+                className="inline-flex items-center gap-0.5 text-[10px] font-semibold opacity-0 group-hover:opacity-100 shrink-0"
+                style={{ color: "var(--accent)" }}
+              >
+                <Plus className="w-3 h-3" />
+                <span>Add</span>
+              </span>
             )}
-            {isAudio && !isAudioAvailable && (
-              <>
-                <span aria-hidden="true">·</span>
-                <span
-                  className="inline-flex items-center gap-0.5 shrink-0 font-medium"
-                  style={{ color: "var(--warning)" }}
-                >
-                  <AlertTriangle className="w-3 h-3" />
-                  Missing file
-                </span>
-              </>
+          </div>
+        </div>
+      </div>
+    );
+  },
+);
+VaultStreamCard.displayName = "VaultStreamCard";
+
+interface AudioTrackRowProps {
+  track: AudioTrackRecord;
+  isAvailable: boolean;
+  inTab: boolean;
+  inVault: boolean;
+  isSelected: boolean;
+  selectionActive: boolean;
+  onPrimaryTap: (track: AudioTrackRecord) => void;
+  onToggleSelect: (trackId: string) => void;
+}
+
+const AudioTrackRow = React.memo<AudioTrackRowProps>(
+  ({
+    track,
+    isAvailable,
+    inTab,
+    inVault,
+    isSelected,
+    selectionActive,
+    onPrimaryTap,
+    onToggleSelect,
+  }) => {
+    const handleLongPress = useCallback(
+      () => onToggleSelect(track.id),
+      [onToggleSelect, track.id],
+    );
+    const lp = useItemLongPress(handleLongPress);
+
+    return (
+      <div
+        role="button"
+        tabIndex={0}
+        onPointerDown={lp.onPointerDown}
+        onPointerMove={lp.onPointerMove}
+        onPointerUp={lp.onPointerUp}
+        onPointerCancel={lp.onPointerCancel}
+        onClick={() => {
+          if (lp.consumeLongPress()) return;
+          if (selectionActive) onToggleSelect(track.id);
+          else onPrimaryTap(track);
+        }}
+        onKeyDown={(e) => {
+          if (e.key === "Enter" || e.key === " ") {
+            e.preventDefault();
+            if (selectionActive) onToggleSelect(track.id);
+            else onPrimaryTap(track);
+          }
+        }}
+        className="flex items-center gap-2.5 px-3 md:px-4 py-2 border-b cursor-pointer select-none hover:bg-[var(--bg-surface-hover)]"
+        style={{
+          backgroundColor: isSelected ? "var(--accent-soft)" : undefined,
+          borderColor: "var(--border-subtle)",
+        }}
+      >
+        <div className="w-11 h-11 rounded-lg overflow-hidden shrink-0">
+          <AudioArtwork
+            title={track.title}
+            artist={track.artist || "Audio Studio"}
+            format={track.format || "mp3"}
+            coverDataUrl={track.coverDataUrl ?? null}
+            paletteIndex={track.coverPaletteIndex ?? 0}
+            size="sm"
+            className="w-full h-full rounded-lg border-0"
+          />
+        </div>
+
+        <div className="min-w-0 flex-1 space-y-0.5">
+          <div
+            className="text-[13px] font-medium truncate"
+            style={{ color: "var(--text-primary)" }}
+          >
+            {track.title}
+          </div>
+          <div
+            className="flex items-center gap-1.5 text-[11px] min-w-0"
+            style={{ color: "var(--text-muted)" }}
+          >
+            <span className="truncate">
+              {track.artist || track.fileName || "Audio Track"}
+            </span>
+            {track.durationSeconds > 0 && (
+              <span className="font-mono tabular-nums shrink-0">
+                · {formatAudioDuration(track.durationSeconds)}
+              </span>
+            )}
+            {inTab && (
+              <span
+                className="shrink-0 font-mono text-[10px] font-semibold px-1.5 py-0.5 rounded"
+                style={{
+                  backgroundColor:
+                    "color-mix(in srgb, var(--success) 14%, transparent)",
+                  color: "var(--success)",
+                }}
+              >
+                In Tab
+              </span>
+            )}
+            {!inTab && inVault && (
+              <span
+                className="shrink-0 font-mono text-[10px] px-1.5 py-0.5 rounded"
+                style={{
+                  backgroundColor: "var(--bg-surface-subtle)",
+                  color: "var(--text-muted)",
+                }}
+              >
+                In Vault
+              </span>
+            )}
+            {!isAvailable && (
+              <AlertTriangle
+                className="w-3 h-3 shrink-0"
+                style={{ color: "var(--warning)" }}
+                aria-label="Local audio file missing"
+              />
             )}
           </div>
         </div>
 
-        <div className="flex items-center justify-between gap-2 pt-0.5">
+        <button
+          type="button"
+          aria-label={
+            isSelected ? `Deselect ${track.title}` : `Select ${track.title}`
+          }
+          aria-pressed={isSelected}
+          onClick={(e) => {
+            e.stopPropagation();
+            onToggleSelect(track.id);
+          }}
+          className="w-9 h-9 -mr-1 rounded-lg flex items-center justify-center shrink-0 cursor-pointer"
+        >
           <span
-            className="text-[11px] font-mono tabular-nums truncate"
-            style={{ color: "var(--text-muted)" }}
-          >
-            {(stream.listenCount ?? 0) > 0
-              ? `${stream.listenCount} plays`
-              : isAudio
-                ? "Audio"
-                : "YouTube"}
-          </span>
-          <button
-            type="button"
-            onClick={(e) => {
-              e.stopPropagation();
-              onQuickAdd(stream.id);
-            }}
-            className="h-8 px-2.5 rounded-lg border text-[11px] font-semibold inline-flex items-center gap-1 shrink-0 transition-colors cursor-pointer hover:border-[var(--accent)]"
+            className="w-5 h-5 rounded-md border flex items-center justify-center"
             style={{
-              backgroundColor: "var(--bg-surface)",
-              borderColor: "var(--border-subtle)",
-              color: "var(--accent)",
+              backgroundColor: isSelected
+                ? "var(--accent)"
+                : "var(--bg-surface)",
+              borderColor: isSelected
+                ? "var(--accent)"
+                : "var(--border-strong)",
+              color: "var(--accent-fg)",
             }}
-            title={inTab ? "Add another layer to tab" : "Quick add to tab"}
           >
-            <Plus className="w-3.5 h-3.5" />
-            <span>{inTab ? "Layer" : "Add"}</span>
-          </button>
-        </div>
+            {isSelected && <Check className="w-3.5 h-3.5 stroke-[2.75]" />}
+          </span>
+        </button>
       </div>
-    </div>
-  );
-};
+    );
+  },
+);
+AudioTrackRow.displayName = "AudioTrackRow";
 
 export const StreamerAddSourceModal: React.FC<StreamerAddSourceModalProps> = ({
   isOpen,
@@ -353,48 +740,73 @@ export const StreamerAddSourceModal: React.FC<StreamerAddSourceModalProps> = ({
   audioTrackById,
   availableAudioTrackIds,
   audioTracksCount,
+  audioTracks = [],
+  audioFolders = [],
+  audioPlaylists = [],
+  existingAudioStreamTrackIds = new Set<string>(),
+  activeTabTrackIds = new Set<string>(),
   onClose,
   onQuickAddUrl,
   onPickVaultStream,
   onPickVaultStreams,
+  onImportAudioTracks,
   onOpenAudioPicker,
 }) => {
   const [activeTab, setActiveTab] = useState<AddSourceTab>("vault");
+
+  // YouTube URL tab state
   const [urlInput, setUrlInput] = useState("");
   const [submittingUrl, setSubmittingUrl] = useState(false);
+  const [pasteError, setPasteError] = useState<string | null>(null);
 
   // Vault picker state
   const [vaultQuery, setVaultQuery] = useState("");
+  const deferredVaultQuery = useDeferredValue(vaultQuery);
   const [favoritesOnly, setFavoritesOnly] = useState(false);
   const [notInTabOnly, setNotInTabOnly] = useState(false);
-  const [desktopSelectedChannel, setDesktopSelectedChannel] =
-    useState<string>("__all__");
-  const [mobileDrillChannel, setMobileDrillChannel] = useState<string | null>(
-    null,
-  );
+  const [selectedChannel, setSelectedChannel] = useState<string>("__all__");
   const [selectedIds, setSelectedIds] = useState<Set<string>>(() => new Set());
+  const [vaultVisibleCount, setVaultVisibleCount] = useState(VAULT_PAGE_SIZE);
   const [brokenThumbs, setBrokenThumbs] = useState<Record<string, boolean>>({});
 
-  useBackHandler(isOpen, BACK_PRIORITY.MODAL, () => {
-    if (activeTab === "vault" && mobileDrillChannel !== null) {
-      setMobileDrillChannel(null);
-      return;
-    }
-    onClose();
-  });
+  // Audio inline tab state
+  const [audioQuery, setAudioQuery] = useState("");
+  const deferredAudioQuery = useDeferredValue(audioQuery);
+  const [audioLocalOnly, setAudioLocalOnly] = useState(false);
+  const [audioFilterScope, setAudioFilterScope] = useState<string>("all");
+  const [selectedAudioIds, setSelectedAudioIds] = useState<Set<string>>(
+    () => new Set(),
+  );
+  const [audioVisibleCount, setAudioVisibleCount] = useState(AUDIO_PAGE_SIZE);
+
+  useBackHandler(isOpen, BACK_PRIORITY.MODAL, onClose);
 
   useEffect(() => {
     if (!isOpen) return;
     setActiveTab("vault");
     setUrlInput("");
     setSubmittingUrl(false);
+    setPasteError(null);
     setVaultQuery("");
     setFavoritesOnly(false);
     setNotInTabOnly(false);
-    setDesktopSelectedChannel("__all__");
-    setMobileDrillChannel(null);
+    setSelectedChannel("__all__");
     setSelectedIds(new Set());
+    setVaultVisibleCount(VAULT_PAGE_SIZE);
+    setAudioQuery("");
+    setAudioLocalOnly(false);
+    setAudioFilterScope("all");
+    setSelectedAudioIds(new Set());
+    setAudioVisibleCount(AUDIO_PAGE_SIZE);
   }, [isOpen]);
+
+  useEffect(() => {
+    setVaultVisibleCount(VAULT_PAGE_SIZE);
+  }, [deferredVaultQuery, favoritesOnly, notInTabOnly, selectedChannel]);
+
+  useEffect(() => {
+    setAudioVisibleCount(AUDIO_PAGE_SIZE);
+  }, [deferredAudioQuery, audioLocalOnly, audioFilterScope]);
 
   useEffect(() => {
     if (!isOpen) return;
@@ -408,8 +820,23 @@ export const StreamerAddSourceModal: React.FC<StreamerAddSourceModalProps> = ({
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [isOpen, onClose]);
 
+  const parsedUrls = useMemo(
+    () => (activeTab === "url" ? parseBatchYouTubeUrls(urlInput) : []),
+    [activeTab, urlInput],
+  );
+
+  const quickCounts = useMemo(() => {
+    let favorites = 0;
+    let notInTab = 0;
+    for (const s of streams) {
+      if (s.favorite) favorites++;
+      if (!activeTabStreamIdSet.has(s.id)) notInTab++;
+    }
+    return { favorites, notInTab };
+  }, [streams, activeTabStreamIdSet]);
+
   const filteredVaultStreams = useMemo(() => {
-    const q = vaultQuery.trim().toLowerCase();
+    const q = deferredVaultQuery.trim().toLowerCase();
     return [...streams]
       .filter((s) => {
         if (favoritesOnly && !s.favorite) return false;
@@ -430,31 +857,20 @@ export const StreamerAddSourceModal: React.FC<StreamerAddSourceModalProps> = ({
       .sort(customStreamOrderCompare);
   }, [
     streams,
-    vaultQuery,
+    deferredVaultQuery,
     favoritesOnly,
     notInTabOnly,
     activeTabStreamIdSet,
   ]);
 
-  const quickCounts = useMemo(() => {
-    let favorites = 0;
-    let notInTab = 0;
-    for (const s of streams) {
-      if (s.favorite) favorites++;
-      if (!activeTabStreamIdSet.has(s.id)) notInTab++;
-    }
-    return { favorites, notInTab };
-  }, [streams, activeTabStreamIdSet]);
-
   const channelGroups = useMemo<ChannelGroup[]>(() => {
     const map = new Map<string, StreamItem[]>();
     for (const s of filteredVaultStreams) {
       const chName = s.channel.trim() || "Unknown Channel";
-      const list = map.get(chName) || [];
-      list.push(s);
-      map.set(chName, list);
+      const list = map.get(chName);
+      if (list) list.push(s);
+      else map.set(chName, [s]);
     }
-
     const groups: ChannelGroup[] = Array.from(map.entries()).map(
       ([name, chStreams]) => {
         let totalInTab = 0;
@@ -472,35 +888,89 @@ export const StreamerAddSourceModal: React.FC<StreamerAddSourceModalProps> = ({
         };
       },
     );
-
     groups.sort(compareCustomChannelGroups);
     return groups;
   }, [filteredVaultStreams, streamChannels, activeTabStreamIdSet]);
 
-  // Keep desktop selection valid if filters hide the currently focused channel
-  const effectiveDesktopChannel = useMemo(() => {
-    if (desktopSelectedChannel === "__all__") return "__all__";
-    if (channelGroups.some((g) => g.name === desktopSelectedChannel)) {
-      return desktopSelectedChannel;
-    }
-    return "__all__";
-  }, [desktopSelectedChannel, channelGroups]);
+  const effectiveChannel = useMemo(() => {
+    if (selectedChannel === "__all__") return "__all__";
+    return channelGroups.some((g) => g.name === selectedChannel)
+      ? selectedChannel
+      : "__all__";
+  }, [selectedChannel, channelGroups]);
 
-  const desktopActiveGroup = useMemo(
-    () =>
-      effectiveDesktopChannel === "__all__"
-        ? null
-        : channelGroups.find((g) => g.name === effectiveDesktopChannel) ?? null,
-    [effectiveDesktopChannel, channelGroups],
-  );
+  const displayedVaultStreams = useMemo(() => {
+    if (effectiveChannel === "__all__") return filteredVaultStreams;
+    return (
+      channelGroups.find((g) => g.name === effectiveChannel)?.streams ??
+      filteredVaultStreams
+    );
+  }, [effectiveChannel, channelGroups, filteredVaultStreams]);
 
-  const mobileActiveGroup = useMemo(
-    () =>
-      mobileDrillChannel && mobileDrillChannel !== "__all__"
-        ? channelGroups.find((g) => g.name === mobileDrillChannel) ?? null
-        : null,
-    [mobileDrillChannel, channelGroups],
+  const paginatedVaultStreams = useMemo(
+    () => displayedVaultStreams.slice(0, vaultVisibleCount),
+    [displayedVaultStreams, vaultVisibleCount],
   );
+  const vaultRemainingCount =
+    displayedVaultStreams.length - paginatedVaultStreams.length;
+
+  const filteredAudioTracks = useMemo(() => {
+    if (activeTab !== "audio" || audioTracks.length === 0) return [];
+    const q = deferredAudioQuery.trim().toLowerCase();
+    const playlistSet = audioFilterScope.startsWith("pl:")
+      ? new Set(
+          audioPlaylists.find((p) => p.id === audioFilterScope.slice(3))
+            ?.trackIds ?? [],
+        )
+      : null;
+    const folderId = audioFilterScope.startsWith("fl:")
+      ? audioFilterScope.slice(3)
+      : null;
+
+    return [...audioTracks]
+      .filter((tr) => {
+        if (audioLocalOnly && !availableAudioTrackIds.has(tr.id)) return false;
+        if (folderId) {
+          const fids = tr.folderIds?.length
+            ? tr.folderIds
+            : tr.folderId
+              ? [tr.folderId]
+              : [];
+          if (!fids.includes(folderId)) return false;
+        }
+        if (playlistSet && !playlistSet.has(tr.id)) return false;
+        if (!q) return true;
+        const haystack = [
+          tr.title,
+          tr.artist,
+          tr.album,
+          tr.fileName,
+          tr.genre,
+          tr.format,
+          ...(tr.tags ?? []),
+        ]
+          .filter(Boolean)
+          .join(" ")
+          .toLowerCase();
+        return haystack.includes(q);
+      })
+      .sort((a, b) => b.addedAt - a.addedAt);
+  }, [
+    activeTab,
+    audioTracks,
+    deferredAudioQuery,
+    audioLocalOnly,
+    audioFilterScope,
+    audioPlaylists,
+    availableAudioTrackIds,
+  ]);
+
+  const paginatedAudioTracks = useMemo(
+    () => filteredAudioTracks.slice(0, audioVisibleCount),
+    [filteredAudioTracks, audioVisibleCount],
+  );
+  const audioRemainingCount =
+    filteredAudioTracks.length - paginatedAudioTracks.length;
 
   const handleBrokenThumb = useCallback((streamId: string) => {
     setBrokenThumbs((prev) =>
@@ -517,45 +987,68 @@ export const StreamerAddSourceModal: React.FC<StreamerAddSourceModalProps> = ({
     });
   }, []);
 
-  const handleBatchAddSelected = useCallback(() => {
-    if (selectedIds.size === 0) return;
-    // Preserve displayed order
-    const orderedIds: string[] = [];
-    for (const grp of channelGroups) {
-      for (const st of grp.streams) {
-        if (selectedIds.has(st.id)) {
-          orderedIds.push(st.id);
-        }
-      }
-    }
-    if (orderedIds.length === 0) return;
+  const handlePrimaryTapStream = useCallback(
+    (streamId: string) => {
+      onPickVaultStream(streamId);
+    },
+    [onPickVaultStream],
+  );
 
+  const handleBatchAddVault = useCallback(() => {
+    const ids = Array.from(selectedIds);
+    if (ids.length === 0) return;
     if (onPickVaultStreams) {
-      onPickVaultStreams(orderedIds);
+      onPickVaultStreams(ids);
     } else {
-      for (const id of orderedIds) {
-        onPickVaultStream(id);
-      }
+      for (const id of ids) onPickVaultStream(id);
     }
     setSelectedIds(new Set());
-    onClose();
-  }, [
-    selectedIds,
-    channelGroups,
-    onPickVaultStreams,
-    onPickVaultStream,
-    onClose,
-  ]);
+  }, [selectedIds, onPickVaultStreams, onPickVaultStream]);
 
-  const selectAllVisible = useCallback((targetStreams: StreamItem[]) => {
-    setSelectedIds((prev) => {
+  const toggleSelectAudio = useCallback((trackId: string) => {
+    setSelectedAudioIds((prev) => {
       const next = new Set(prev);
-      for (const st of targetStreams) next.add(st.id);
+      if (next.has(trackId)) next.delete(trackId);
+      else next.add(trackId);
       return next;
     });
   }, []);
 
-  if (!isOpen) return null;
+  const handlePrimaryTapAudio = useCallback(
+    (track: AudioTrackRecord) => {
+      if (onImportAudioTracks) {
+        onImportAudioTracks([track]);
+      } else {
+        onClose();
+        onOpenAudioPicker();
+      }
+    },
+    [onImportAudioTracks, onClose, onOpenAudioPicker],
+  );
+
+  const handleBatchAddAudio = useCallback(() => {
+    if (!onImportAudioTracks || selectedAudioIds.size === 0) return;
+    const chosen = audioTracks.filter((tr) => selectedAudioIds.has(tr.id));
+    if (chosen.length === 0) return;
+    onImportAudioTracks(chosen);
+    setSelectedAudioIds(new Set());
+  }, [onImportAudioTracks, selectedAudioIds, audioTracks]);
+
+  const handlePasteClipboard = async () => {
+    setPasteError(null);
+    try {
+      const clipText = await navigator.clipboard.readText();
+      if (!clipText.trim()) {
+        setPasteError("Clipboard is empty.");
+        return;
+      }
+      setUrlInput((prev) =>
+        prev.trim() ? `${prev.trimEnd()}\n${clipText.trim()}` : clipText.trim(),
+      );
+    } catch {
+      setPasteError("Clipboard access blocked — paste directly into the box.");
+    }
+  };
 
   const handleUrlSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -563,82 +1056,66 @@ export const StreamerAddSourceModal: React.FC<StreamerAddSourceModalProps> = ({
     setSubmittingUrl(true);
     try {
       const ok = await onQuickAddUrl(urlInput.trim());
-      if (ok) {
-        onClose();
-      }
+      if (ok) onClose();
     } finally {
       setSubmittingUrl(false);
     }
   };
 
-  const hasActiveVaultFilter =
-    Boolean(vaultQuery.trim()) || favoritesOnly || notInTabOnly;
+  if (!isOpen) return null;
 
-  const renderCard = (stream: StreamItem) => (
-    <VaultStreamCard
-      key={stream.id}
-      stream={stream}
-      inTab={activeTabStreamIdSet.has(stream.id)}
-      isSelected={selectedIds.has(stream.id)}
-      isBrokenThumb={Boolean(brokenThumbs[stream.id])}
-      audioTrackById={audioTrackById}
-      availableAudioTrackIds={availableAudioTrackIds}
-      onBrokenThumb={handleBrokenThumb}
-      onToggleSelect={toggleSelectStream}
-      onQuickAdd={onPickVaultStream}
-    />
-  );
+  const vaultSelectionActive = selectedIds.size > 0;
+  const audioSelectionActive = selectedAudioIds.size > 0;
+  const hasVaultFilter =
+    Boolean(vaultQuery.trim()) ||
+    favoritesOnly ||
+    notInTabOnly ||
+    effectiveChannel !== "__all__";
+  const hasInlineAudio = Boolean(onImportAudioTracks) && audioTracks.length > 0;
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-end md:items-center justify-center p-0 md:p-5 overscroll-none"
+      className="fixed inset-0 z-50 flex items-stretch md:items-center justify-center p-0 md:p-5 overscroll-none"
       role="dialog"
       aria-modal="true"
       aria-label={`Add stream to ${targetTabLabel}`}
     >
+      {/* Solid overlay with NO blur for smooth performance over video iframes */}
       <div
-        className="fixed inset-0 bg-black/55 backdrop-blur-[2px]"
+        className="hidden md:block fixed inset-0 bg-black/60"
         onClick={onClose}
         aria-hidden="true"
       />
 
       <div
         onClick={(e) => e.stopPropagation()}
-        className="relative z-10 w-full h-[95dvh] max-h-[95dvh] md:max-w-5xl md:h-[84dvh] md:max-h-[84dvh] rounded-t-3xl md:rounded-2xl border-t border-x md:border flex flex-col overflow-hidden overscroll-none pb-safe md:pb-0 animate-folio-sheet-up md:animate-none"
+        className="relative z-10 w-full h-dvh md:max-w-5xl md:h-[84dvh] md:max-h-[84dvh] rounded-none md:rounded-2xl border-0 md:border flex flex-col overflow-hidden overscroll-none pt-[env(safe-area-inset-top,0px)] pb-[env(safe-area-inset-bottom,0px)] md:pt-0 md:pb-0"
         style={{
           backgroundColor: "var(--bg-surface)",
           borderColor: "var(--border-strong)",
           boxShadow: "var(--shadow-popover)",
         }}
       >
-        {/* Mobile Sheet Drag Handle */}
-        <div className="md:hidden pt-2.5 pb-1 flex justify-center shrink-0">
-          <div
-            className="w-10 h-1 rounded-full"
-            style={{ backgroundColor: "var(--border-strong)" }}
-          />
-        </div>
-
-        {/* Modal Header */}
+        {/* Header */}
         <div
-          className="px-4 md:px-6 py-3 border-b flex items-center justify-between gap-3 shrink-0"
+          className="px-4 md:px-5 py-2.5 md:py-3 border-b flex items-center justify-between gap-3 shrink-0"
           style={{ borderColor: "var(--border-subtle)" }}
         >
           <div className="min-w-0">
-            <h2 className="font-display text-base md:text-lg font-bold truncate">
+            <h2 className="font-display text-base font-bold truncate">
               Add to “{targetTabLabel}”
             </h2>
             <p
-              className="text-xs truncate mt-0.5"
+              className="text-[11px] truncate"
               style={{ color: "var(--text-muted)" }}
             >
-              Browse Vault by channel, paste YouTube URLs, or import Audio Studio tracks
+              Tap to add instantly · checkbox or long-press to select multiple
             </p>
           </div>
           <button
             type="button"
             onClick={onClose}
-            className="min-w-[40px] min-h-[40px] rounded-lg border flex items-center justify-center cursor-pointer shrink-0 transition-colors hover:bg-[var(--bg-surface-hover)]"
+            className="min-w-[38px] min-h-[38px] rounded-xl border flex items-center justify-center cursor-pointer shrink-0 hover:bg-[var(--bg-surface-hover)]"
             style={{
               backgroundColor: "var(--bg-surface-subtle)",
               borderColor: "var(--border-subtle)",
@@ -650,9 +1127,9 @@ export const StreamerAddSourceModal: React.FC<StreamerAddSourceModalProps> = ({
           </button>
         </div>
 
-        {/* Source Switcher — Vault First & Default */}
+        {/* Source Switcher */}
         <div
-          className="px-4 md:px-6 py-2.5 border-b grid grid-cols-3 gap-2 shrink-0"
+          className="px-3 md:px-5 py-2 border-b grid grid-cols-3 gap-1.5 shrink-0"
           style={{
             backgroundColor: "var(--bg-surface-subtle)",
             borderColor: "var(--border-subtle)",
@@ -660,130 +1137,103 @@ export const StreamerAddSourceModal: React.FC<StreamerAddSourceModalProps> = ({
           role="tablist"
           aria-label="Add source type"
         >
-          <button
-            type="button"
-            role="tab"
-            aria-selected={activeTab === "vault"}
-            onClick={() => setActiveTab("vault")}
-            className="h-10 md:h-9 px-3 rounded-lg border text-xs font-semibold inline-flex items-center justify-center gap-1.5 cursor-pointer transition-colors whitespace-nowrap"
-            style={{
-              backgroundColor:
-                activeTab === "vault"
-                  ? "var(--accent-soft)"
-                  : "var(--bg-surface)",
-              borderColor:
-                activeTab === "vault"
-                  ? "var(--accent)"
-                  : "var(--border-subtle)",
-              color:
-                activeTab === "vault"
-                  ? "var(--accent)"
-                  : "var(--text-secondary)",
-            }}
-          >
-            <FolderKanban className="w-3.5 h-3.5 shrink-0" />
-            <span className="truncate">
-              Vault{" "}
-              <span className="font-mono tabular-nums opacity-85">
-                ({streams.length})
-              </span>
-            </span>
-          </button>
-
-          <button
-            type="button"
-            role="tab"
-            aria-selected={activeTab === "url"}
-            onClick={() => setActiveTab("url")}
-            className="h-10 md:h-9 px-3 rounded-lg border text-xs font-semibold inline-flex items-center justify-center gap-1.5 cursor-pointer transition-colors whitespace-nowrap"
-            style={{
-              backgroundColor:
-                activeTab === "url" ? "var(--accent-soft)" : "var(--bg-surface)",
-              borderColor:
-                activeTab === "url" ? "var(--accent)" : "var(--border-subtle)",
-              color:
-                activeTab === "url" ? "var(--accent)" : "var(--text-secondary)",
-            }}
-          >
-            <Link2 className="w-3.5 h-3.5 shrink-0" />
-            <span className="truncate">YouTube URL</span>
-          </button>
-
-          <button
-            type="button"
-            role="tab"
-            aria-selected={activeTab === "audio"}
-            onClick={() => setActiveTab("audio")}
-            className="h-10 md:h-9 px-3 rounded-lg border text-xs font-semibold inline-flex items-center justify-center gap-1.5 cursor-pointer transition-colors whitespace-nowrap"
-            style={{
-              backgroundColor:
-                activeTab === "audio"
-                  ? "var(--accent-soft)"
-                  : "var(--bg-surface)",
-              borderColor:
-                activeTab === "audio"
-                  ? "var(--accent)"
-                  : "var(--border-subtle)",
-              color:
-                activeTab === "audio"
-                  ? "var(--accent)"
-                  : "var(--text-secondary)",
-            }}
-          >
-            <Headphones className="w-3.5 h-3.5 shrink-0" />
-            <span className="truncate">
-              Audio{" "}
-              <span className="font-mono tabular-nums opacity-85">
-                ({audioTracksCount})
-              </span>
-            </span>
-          </button>
+          {(
+            [
+              {
+                id: "vault",
+                label: "Vault",
+                count: streams.length,
+                Icon: FolderKanban,
+              },
+              {
+                id: "url",
+                label: "YouTube URL",
+                count: null,
+                Icon: Link2,
+              },
+              {
+                id: "audio",
+                label: "Audio",
+                count: audioTracksCount,
+                Icon: Headphones,
+              },
+            ] as const
+          ).map(({ id, label, count, Icon }) => {
+            const active = activeTab === id;
+            return (
+              <button
+                key={id}
+                type="button"
+                role="tab"
+                aria-selected={active}
+                onClick={() => setActiveTab(id)}
+                className="h-9 px-2.5 rounded-lg border text-xs font-semibold inline-flex items-center justify-center gap-1.5 cursor-pointer whitespace-nowrap"
+                style={{
+                  backgroundColor: active
+                    ? "var(--accent-soft)"
+                    : "var(--bg-surface)",
+                  borderColor: active
+                    ? "var(--accent)"
+                    : "var(--border-subtle)",
+                  color: active ? "var(--accent)" : "var(--text-secondary)",
+                }}
+              >
+                <Icon className="w-3.5 h-3.5 shrink-0" />
+                <span className="truncate">{label}</span>
+                {count !== null && (
+                  <span className="font-mono tabular-nums text-[11px] opacity-80">
+                    {count}
+                  </span>
+                )}
+              </button>
+            );
+          })}
         </div>
 
-        {/* TAB 1: VAULT CHANNEL-ORGANIZED PICKER */}
+        {/* TAB 1: VAULT */}
         {activeTab === "vault" && (
           <div className="flex-1 min-h-0 flex flex-col">
-            {/* Search & Quick Filter Toolbar */}
+            {/* Search & Quick Filters */}
             <div
-              className="px-4 md:px-6 py-3 border-b flex flex-col sm:flex-row sm:items-center gap-2.5 shrink-0"
+              className="px-3 md:px-5 py-2.5 border-b space-y-2 shrink-0"
               style={{ borderColor: "var(--border-subtle)" }}
             >
-              <div className="relative flex-1 min-w-0">
-                <Search
-                  className="w-4 h-4 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none"
-                  style={{ color: "var(--text-muted)" }}
-                />
-                <input
-                  type="text"
-                  value={vaultQuery}
-                  onChange={(e) => setVaultQuery(e.target.value)}
-                  placeholder="Search streams, channels, topics, or tags…"
-                  className="w-full h-10 md:h-9 pl-9 pr-9 rounded-xl border text-xs sm:text-sm outline-none focus:border-[var(--accent)]"
-                  style={{
-                    backgroundColor: "var(--bg-surface-subtle)",
-                    borderColor: "var(--border-subtle)",
-                    color: "var(--text-primary)",
-                  }}
-                />
-                {vaultQuery && (
-                  <button
-                    type="button"
-                    onClick={() => setVaultQuery("")}
-                    aria-label="Clear search"
-                    className="absolute right-1.5 top-1/2 -translate-y-1/2 w-7 h-7 rounded-md flex items-center justify-center hover:bg-[var(--bg-surface-hover)] cursor-pointer"
+              <div className="flex items-center gap-2">
+                <div className="relative flex-1 min-w-0">
+                  <Search
+                    className="w-4 h-4 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none"
                     style={{ color: "var(--text-muted)" }}
-                  >
-                    <X className="w-3.5 h-3.5" />
-                  </button>
-                )}
-              </div>
+                  />
+                  <input
+                    type="text"
+                    value={vaultQuery}
+                    onChange={(e) => setVaultQuery(e.target.value)}
+                    placeholder="Search streams, channels, or tags…"
+                    className="w-full h-9 pl-9 pr-8 rounded-xl border text-xs sm:text-sm outline-none focus:border-[var(--accent)]"
+                    style={{
+                      backgroundColor: "var(--bg-surface-subtle)",
+                      borderColor: "var(--border-subtle)",
+                      color: "var(--text-primary)",
+                    }}
+                  />
+                  {vaultQuery && (
+                    <button
+                      type="button"
+                      onClick={() => setVaultQuery("")}
+                      aria-label="Clear search"
+                      className="absolute right-1.5 top-1/2 -translate-y-1/2 w-6 h-6 rounded-md flex items-center justify-center hover:bg-[var(--bg-surface-hover)] cursor-pointer"
+                      style={{ color: "var(--text-muted)" }}
+                    >
+                      <X className="w-3.5 h-3.5" />
+                    </button>
+                  )}
+                </div>
 
-              <div className="flex items-center gap-2 overflow-x-auto shrink-0">
                 <button
                   type="button"
                   aria-pressed={favoritesOnly}
                   onClick={() => setFavoritesOnly((prev) => !prev)}
-                  className="h-9 px-3 rounded-lg border text-xs font-medium inline-flex items-center gap-1.5 shrink-0 whitespace-nowrap transition-colors cursor-pointer"
+                  className="h-9 px-2.5 rounded-xl border text-xs font-medium inline-flex items-center gap-1 shrink-0 cursor-pointer"
                   style={{
                     backgroundColor: favoritesOnly
                       ? "var(--accent-soft)"
@@ -795,13 +1245,14 @@ export const StreamerAddSourceModal: React.FC<StreamerAddSourceModalProps> = ({
                       ? "var(--accent)"
                       : "var(--text-secondary)",
                   }}
+                  title="Show favorites only"
                 >
                   <Star
                     className={`w-3.5 h-3.5 shrink-0 ${
                       favoritesOnly ? "fill-current" : ""
                     }`}
                   />
-                  <span>Favorites</span>
+                  <span className="hidden sm:inline">Favorites</span>
                   <span className="font-mono tabular-nums text-[11px] opacity-80">
                     {quickCounts.favorites}
                   </span>
@@ -811,7 +1262,7 @@ export const StreamerAddSourceModal: React.FC<StreamerAddSourceModalProps> = ({
                   type="button"
                   aria-pressed={notInTabOnly}
                   onClick={() => setNotInTabOnly((prev) => !prev)}
-                  className="h-9 px-3 rounded-lg border text-xs font-medium inline-flex items-center gap-1.5 shrink-0 whitespace-nowrap transition-colors cursor-pointer"
+                  className="h-9 px-2.5 rounded-xl border text-xs font-medium inline-flex items-center gap-1 shrink-0 cursor-pointer"
                   style={{
                     backgroundColor: notInTabOnly
                       ? "var(--accent-soft)"
@@ -823,43 +1274,88 @@ export const StreamerAddSourceModal: React.FC<StreamerAddSourceModalProps> = ({
                       ? "var(--accent)"
                       : "var(--text-secondary)",
                   }}
+                  title="Hide streams already in this tab"
                 >
                   <Layers className="w-3.5 h-3.5 shrink-0" />
-                  <span>Not in Tab</span>
+                  <span className="hidden sm:inline">Not in Tab</span>
                   <span className="font-mono tabular-nums text-[11px] opacity-80">
                     {quickCounts.notInTab}
                   </span>
                 </button>
+              </div>
 
-                {hasActiveVaultFilter && (
+              {/* Mobile Horizontal Channel Chips */}
+              {channelGroups.length > 0 && (
+                <div className="md:hidden flex items-center gap-1.5 overflow-x-auto pb-0.5 no-scrollbar">
                   <button
                     type="button"
-                    onClick={() => {
-                      setVaultQuery("");
-                      setFavoritesOnly(false);
-                      setNotInTabOnly(false);
+                    onClick={() => setSelectedChannel("__all__")}
+                    className="h-7 px-2.5 rounded-lg border text-[11px] font-medium inline-flex items-center gap-1 shrink-0 whitespace-nowrap cursor-pointer"
+                    style={{
+                      backgroundColor:
+                        effectiveChannel === "__all__"
+                          ? "var(--accent)"
+                          : "var(--bg-surface-subtle)",
+                      borderColor:
+                        effectiveChannel === "__all__"
+                          ? "var(--accent)"
+                          : "var(--border-subtle)",
+                      color:
+                        effectiveChannel === "__all__"
+                          ? "var(--accent-fg)"
+                          : "var(--text-secondary)",
                     }}
-                    className="h-9 px-2.5 text-xs font-medium shrink-0 whitespace-nowrap hover:underline cursor-pointer"
-                    style={{ color: "var(--accent)" }}
                   >
-                    Reset
+                    <span>All</span>
+                    <span className="font-mono tabular-nums opacity-80">
+                      {filteredVaultStreams.length}
+                    </span>
                   </button>
-                )}
-              </div>
+                  {channelGroups.map((group) => {
+                    const active = effectiveChannel === group.name;
+                    return (
+                      <button
+                        key={group.name}
+                        type="button"
+                        onClick={() => setSelectedChannel(group.name)}
+                        className="h-7 px-2.5 rounded-lg border text-[11px] font-medium inline-flex items-center gap-1 shrink-0 whitespace-nowrap cursor-pointer"
+                        style={{
+                          backgroundColor: active
+                            ? "var(--accent)"
+                            : "var(--bg-surface-subtle)",
+                          borderColor: active
+                            ? "var(--accent)"
+                            : "var(--border-subtle)",
+                          color: active
+                            ? "var(--accent-fg)"
+                            : "var(--text-secondary)",
+                        }}
+                      >
+                        {renderChannelGlyph(
+                          group.meta,
+                          "w-3 h-3",
+                          active ? "var(--accent-fg)" : "var(--text-muted)",
+                        )}
+                        <span className="max-w-[140px] truncate">
+                          {group.name}
+                        </span>
+                        <span className="font-mono tabular-nums opacity-80">
+                          {group.streams.length}
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
             </div>
 
-            {filteredVaultStreams.length === 0 ? (
+            {/* Body */}
+            {displayedVaultStreams.length === 0 ? (
               <div className="flex-1 min-h-0 flex flex-col items-center justify-center p-8 text-center space-y-3">
-                <div
-                  className="w-12 h-12 rounded-2xl border flex items-center justify-center"
-                  style={{
-                    backgroundColor: "var(--bg-surface-subtle)",
-                    borderColor: "var(--border-subtle)",
-                    color: "var(--text-muted)",
-                  }}
-                >
-                  <FolderKanban className="w-5 h-5" />
-                </div>
+                <FolderKanban
+                  className="w-7 h-7 opacity-60"
+                  style={{ color: "var(--text-muted)" }}
+                />
                 <div className="space-y-1 max-w-xs">
                   <p className="text-sm font-semibold">
                     {streams.length === 0
@@ -868,19 +1364,20 @@ export const StreamerAddSourceModal: React.FC<StreamerAddSourceModalProps> = ({
                   </p>
                   <p className="text-xs" style={{ color: "var(--text-muted)" }}>
                     {streams.length === 0
-                      ? "Save YouTube links or import Audio Studio tracks to build your reusable Vault catalog."
-                      : "Try clearing your search query or adjusting the Favorites / Not in Tab filters."}
+                      ? "Paste YouTube URLs or add Audio Studio tracks to build your Vault."
+                      : "Try clearing your search or switching channel filters."}
                   </p>
                 </div>
-                {hasActiveVaultFilter && (
+                {hasVaultFilter && (
                   <button
                     type="button"
                     onClick={() => {
                       setVaultQuery("");
                       setFavoritesOnly(false);
                       setNotInTabOnly(false);
+                      setSelectedChannel("__all__");
                     }}
-                    className="h-9 px-4 rounded-lg border text-xs font-semibold cursor-pointer"
+                    className="h-9 px-4 rounded-xl border text-xs font-semibold cursor-pointer"
                     style={{
                       backgroundColor: "var(--bg-surface-subtle)",
                       borderColor: "var(--border-subtle)",
@@ -892,490 +1389,178 @@ export const StreamerAddSourceModal: React.FC<StreamerAddSourceModalProps> = ({
                 )}
               </div>
             ) : (
-              <>
-                {/* DESKTOP: Channel Directory Sidebar + Thumbnail Card Grid */}
-                <div className="hidden md:flex flex-1 min-h-0 overflow-hidden">
-                  {/* Left Channel Sidebar */}
-                  <aside
-                    className="w-[260px] lg:w-[280px] shrink-0 border-r overflow-y-auto p-3 space-y-1"
+              <div className="flex-1 min-h-0 flex overflow-hidden">
+                {/* Desktop Left Channel Sidebar */}
+                <aside
+                  className="hidden md:block w-[236px] lg:w-[260px] shrink-0 border-r overflow-y-auto p-2.5 space-y-0.5"
+                  style={{
+                    backgroundColor: "var(--bg-surface-subtle)",
+                    borderColor: "var(--border-subtle)",
+                  }}
+                  aria-label="Vault channels"
+                >
+                  <button
+                    type="button"
+                    onClick={() => setSelectedChannel("__all__")}
+                    className="w-full px-2.5 py-2 rounded-xl flex items-center justify-between gap-2 text-left cursor-pointer"
                     style={{
-                      backgroundColor: "var(--bg-surface-subtle)",
-                      borderColor: "var(--border-subtle)",
+                      backgroundColor:
+                        effectiveChannel === "__all__"
+                          ? "var(--accent-soft)"
+                          : "transparent",
+                      color:
+                        effectiveChannel === "__all__"
+                          ? "var(--accent)"
+                          : "var(--text-primary)",
                     }}
-                    aria-label="Vault channels"
                   >
-                    <button
-                      type="button"
-                      onClick={() => setDesktopSelectedChannel("__all__")}
-                      className="w-full px-3 py-2.5 rounded-xl flex items-center justify-between gap-2.5 text-left transition-colors cursor-pointer"
-                      style={{
-                        backgroundColor:
-                          effectiveDesktopChannel === "__all__"
+                    <span className="flex items-center gap-2 min-w-0">
+                      <LayoutGrid className="w-3.5 h-3.5 shrink-0" />
+                      <span className="text-xs font-semibold truncate">
+                        All Channels
+                      </span>
+                    </span>
+                    <span className="text-[11px] font-mono tabular-nums opacity-75">
+                      {filteredVaultStreams.length}
+                    </span>
+                  </button>
+
+                  {channelGroups.map((group) => {
+                    const active = effectiveChannel === group.name;
+                    return (
+                      <button
+                        key={group.name}
+                        type="button"
+                        onClick={() => setSelectedChannel(group.name)}
+                        className="w-full px-2.5 py-1.5 rounded-xl flex items-center justify-between gap-2 text-left cursor-pointer hover:bg-[var(--bg-surface-hover)]"
+                        style={{
+                          backgroundColor: active
                             ? "var(--accent-soft)"
-                            : "transparent",
-                        color:
-                          effectiveDesktopChannel === "__all__"
+                            : undefined,
+                          color: active
                             ? "var(--accent)"
                             : "var(--text-primary)",
-                      }}
-                    >
-                      <span className="flex items-center gap-2.5 min-w-0">
-                        <LayoutGrid className="w-4 h-4 shrink-0" />
-                        <span className="text-xs font-semibold truncate">
-                          All Channels
-                        </span>
-                      </span>
-                      <span
-                        className="text-[11px] font-mono tabular-nums shrink-0"
-                        style={{
-                          color:
-                            effectiveDesktopChannel === "__all__"
-                              ? "var(--accent)"
-                              : "var(--text-muted)",
                         }}
                       >
-                        {filteredVaultStreams.length}
-                      </span>
-                    </button>
-
-                    <div
-                      className="pt-2.5 pb-1 px-2 flex items-center justify-between text-[11px] font-semibold"
-                      style={{ color: "var(--text-muted)" }}
-                    >
-                      <span>Channels</span>
-                      <span className="font-mono tabular-nums">
-                        {channelGroups.length}
-                      </span>
-                    </div>
-
-                    <div className="space-y-0.5">
-                      {channelGroups.map((group) => {
-                        const isActive = effectiveDesktopChannel === group.name;
-                        return (
-                          <button
-                            key={group.name}
-                            type="button"
-                            onClick={() => setDesktopSelectedChannel(group.name)}
-                            className="w-full px-3 py-2 rounded-xl flex items-center justify-between gap-2 text-left transition-colors cursor-pointer hover:bg-[var(--bg-surface-hover)]"
-                            style={{
-                              backgroundColor: isActive
-                                ? "var(--accent-soft)"
-                                : undefined,
-                              color: isActive
-                                ? "var(--accent)"
-                                : "var(--text-primary)",
-                            }}
-                          >
-                            <span className="flex items-center gap-2.5 min-w-0">
-                              {renderChannelGlyph(
-                                group.meta,
-                                "w-4 h-4",
-                                isActive ? "var(--accent)" : "var(--text-secondary)",
-                              )}
-                              <span className="text-xs font-medium truncate">
-                                {group.name}
-                              </span>
-                              {group.meta.pinned && (
-                                <Pin
-                                  className="w-3 h-3 shrink-0 opacity-75"
-                                  aria-label="Pinned channel"
-                                />
-                              )}
-                            </span>
-                            <span
-                              className="text-[11px] font-mono tabular-nums shrink-0"
-                              style={{
-                                color: isActive
-                                  ? "var(--accent)"
-                                  : "var(--text-muted)",
-                              }}
-                            >
-                              {group.streams.length}
-                            </span>
-                          </button>
-                        );
-                      })}
-                    </div>
-                  </aside>
-
-                  {/* Right Stream Grid Area */}
-                  <div className="flex-1 min-w-0 flex flex-col overflow-hidden">
-                    <div
-                      className="px-5 py-2.5 border-b flex items-center justify-between gap-3 shrink-0"
-                      style={{ borderColor: "var(--border-subtle)" }}
-                    >
-                      <div className="flex items-center gap-2 min-w-0">
-                        {desktopActiveGroup ? (
-                          renderChannelGlyph(
-                            desktopActiveGroup.meta,
-                            "w-4 h-4",
-                            "var(--accent)",
-                          )
-                        ) : (
-                          <LayoutGrid
-                            className="w-4 h-4 shrink-0"
-                            style={{ color: "var(--accent)" }}
-                          />
-                        )}
-                        <h3 className="font-display text-sm font-bold truncate">
-                          {desktopActiveGroup
-                            ? desktopActiveGroup.name
-                            : "All Channels"}
-                        </h3>
-                        <span
-                          className="text-xs font-mono tabular-nums shrink-0"
-                          style={{ color: "var(--text-muted)" }}
-                        >
-                          ·{" "}
-                          {desktopActiveGroup
-                            ? desktopActiveGroup.streams.length
-                            : filteredVaultStreams.length}{" "}
-                          streams
+                        <span className="flex items-center gap-2 min-w-0">
+                          {renderChannelGlyph(
+                            group.meta,
+                            "w-3.5 h-3.5",
+                            active ? "var(--accent)" : "var(--text-secondary)",
+                          )}
+                          <span className="text-xs font-medium truncate">
+                            {group.name}
+                          </span>
+                          {group.meta.pinned && (
+                            <Pin className="w-3 h-3 shrink-0 opacity-70" />
+                          )}
                         </span>
-                      </div>
+                        <span className="text-[11px] font-mono tabular-nums opacity-75 shrink-0">
+                          {group.streams.length}
+                        </span>
+                      </button>
+                    );
+                  })}
+                </aside>
 
-                      <div className="flex items-center gap-3 shrink-0">
-                        <button
-                          type="button"
-                          onClick={() =>
-                            selectAllVisible(
-                              desktopActiveGroup
-                                ? desktopActiveGroup.streams
-                                : filteredVaultStreams,
-                            )
-                          }
-                          className="text-xs font-medium hover:underline cursor-pointer whitespace-nowrap"
-                          style={{ color: "var(--accent)" }}
-                        >
-                          Select all shown
-                        </button>
-                      </div>
-                    </div>
-
-                    <div className="flex-1 min-h-0 overflow-y-auto p-5">
-                      {desktopActiveGroup ? (
-                        <div className="grid grid-cols-2 lg:grid-cols-3 gap-3.5">
-                          {desktopActiveGroup.streams.map(renderCard)}
-                        </div>
-                      ) : (
-                        <div className="space-y-7">
-                          {channelGroups.map((group) => (
-                            <section key={group.name} className="space-y-3">
-                              <div
-                                className="pb-2 border-b flex items-center justify-between gap-3"
-                                style={{ borderColor: "var(--border-subtle)" }}
-                              >
-                                <button
-                                  type="button"
-                                  onClick={() =>
-                                    setDesktopSelectedChannel(group.name)
-                                  }
-                                  className="flex items-center gap-2 min-w-0 text-left cursor-pointer group"
-                                >
-                                  {renderChannelGlyph(
-                                    group.meta,
-                                    "w-4 h-4",
-                                    "var(--accent)",
-                                  )}
-                                  <span className="font-display text-sm font-bold truncate group-hover:underline">
-                                    {group.name}
-                                  </span>
-                                  {group.meta.pinned && (
-                                    <Pin
-                                      className="w-3.5 h-3.5 shrink-0"
-                                      style={{ color: "var(--accent)" }}
-                                      aria-label="Pinned"
-                                    />
-                                  )}
-                                  <span
-                                    className="text-xs font-mono tabular-nums shrink-0"
-                                    style={{ color: "var(--text-muted)" }}
-                                  >
-                                    · {group.streams.length}
-                                  </span>
-                                </button>
-
-                                <button
-                                  type="button"
-                                  onClick={() => selectAllVisible(group.streams)}
-                                  className="text-xs font-medium hover:underline cursor-pointer shrink-0 whitespace-nowrap"
-                                  style={{ color: "var(--text-secondary)" }}
-                                >
-                                  Select channel
-                                </button>
-                              </div>
-
-                              <div className="grid grid-cols-2 lg:grid-cols-3 gap-3.5">
-                                {group.streams.map(renderCard)}
-                              </div>
-                            </section>
-                          ))}
-                        </div>
-                      )}
-                    </div>
+                {/* Scrollable Content: Compact Rows on Mobile, Cards on Desktop */}
+                <div className="flex-1 min-w-0 overflow-y-auto overscroll-contain">
+                  {/* Mobile Flat Rows */}
+                  <div className="md:hidden">
+                    {paginatedVaultStreams.map((stream) => (
+                      <VaultStreamRow
+                        key={stream.id}
+                        stream={stream}
+                        inTab={activeTabStreamIdSet.has(stream.id)}
+                        isSelected={selectedIds.has(stream.id)}
+                        selectionActive={vaultSelectionActive}
+                        isBrokenThumb={Boolean(brokenThumbs[stream.id])}
+                        audioTrackById={audioTrackById}
+                        availableAudioTrackIds={availableAudioTrackIds}
+                        onBrokenThumb={handleBrokenThumb}
+                        onPrimaryTap={handlePrimaryTapStream}
+                        onToggleSelect={toggleSelectStream}
+                      />
+                    ))}
                   </div>
-                </div>
 
-                {/* MOBILE: Two-Step Channel Drill-Down + 2-Col Thumbnail Grid */}
-                <div className="flex md:hidden flex-1 min-h-0 flex-col overflow-hidden">
-                  {mobileDrillChannel === null ? (
-                    <div className="flex-1 min-h-0 overflow-y-auto px-4 py-3 space-y-4">
-                      {/* Browse All Shortcut */}
+                  {/* Desktop Cards Grid */}
+                  <div className="hidden md:grid grid-cols-2 lg:grid-cols-3 gap-3 p-4">
+                    {paginatedVaultStreams.map((stream) => (
+                      <VaultStreamCard
+                        key={stream.id}
+                        stream={stream}
+                        inTab={activeTabStreamIdSet.has(stream.id)}
+                        isSelected={selectedIds.has(stream.id)}
+                        selectionActive={vaultSelectionActive}
+                        isBrokenThumb={Boolean(brokenThumbs[stream.id])}
+                        audioTrackById={audioTrackById}
+                        availableAudioTrackIds={availableAudioTrackIds}
+                        onBrokenThumb={handleBrokenThumb}
+                        onPrimaryTap={handlePrimaryTapStream}
+                        onToggleSelect={toggleSelectStream}
+                      />
+                    ))}
+                  </div>
+
+                  {/* Load More Chunk Button */}
+                  {vaultRemainingCount > 0 && (
+                    <div className="p-4 flex justify-center">
                       <button
                         type="button"
-                        onClick={() => setMobileDrillChannel("__all__")}
-                        className="w-full min-h-[56px] px-3.5 py-2.5 rounded-xl border flex items-center justify-between gap-3 text-left cursor-pointer transition-colors"
+                        onClick={() =>
+                          setVaultVisibleCount((c) => c + VAULT_PAGE_SIZE)
+                        }
+                        className="h-9 px-4 rounded-xl border text-xs font-semibold cursor-pointer hover:bg-[var(--bg-surface-hover)]"
                         style={{
                           backgroundColor: "var(--bg-surface-subtle)",
                           borderColor: "var(--border-subtle)",
+                          color: "var(--text-primary)",
                         }}
                       >
-                        <div className="flex items-center gap-3 min-w-0">
-                          <div
-                            className="w-9 h-9 rounded-lg flex items-center justify-center shrink-0"
-                            style={{
-                              backgroundColor: "var(--accent-soft)",
-                              color: "var(--accent)",
-                            }}
-                          >
-                            <LayoutGrid className="w-4 h-4" />
-                          </div>
-                          <div className="min-w-0">
-                            <div className="text-sm font-semibold truncate">
-                              All Channels
-                            </div>
-                            <div
-                              className="text-xs font-mono tabular-nums truncate"
-                              style={{ color: "var(--text-muted)" }}
-                            >
-                              {filteredVaultStreams.length} streams across{" "}
-                              {channelGroups.length} channels
-                            </div>
-                          </div>
-                        </div>
-                        <ChevronRight
-                          className="w-4 h-4 shrink-0"
-                          style={{ color: "var(--text-muted)" }}
-                        />
+                        Load more ({vaultRemainingCount} remaining)
                       </button>
-
-                      {/* Channels Directory */}
-                      <div className="space-y-2">
-                        <div
-                          className="flex items-center justify-between text-xs font-semibold px-0.5"
-                          style={{ color: "var(--text-muted)" }}
-                        >
-                          <span>Channels</span>
-                          <span className="font-mono tabular-nums">
-                            {channelGroups.length}
-                          </span>
-                        </div>
-
-                        <div className="space-y-1.5">
-                          {channelGroups.map((group) => (
-                            <button
-                              key={group.name}
-                              type="button"
-                              onClick={() => setMobileDrillChannel(group.name)}
-                              className="w-full min-h-[58px] px-3.5 py-2.5 rounded-xl border flex items-center justify-between gap-3 text-left cursor-pointer transition-colors hover:bg-[var(--bg-surface-hover)]"
-                              style={{
-                                backgroundColor: "var(--bg-surface)",
-                                borderColor: "var(--border-subtle)",
-                              }}
-                            >
-                              <div className="flex items-center gap-3 min-w-0">
-                                <div
-                                  className="w-9 h-9 rounded-lg border flex items-center justify-center shrink-0"
-                                  style={{
-                                    backgroundColor: "var(--bg-surface-subtle)",
-                                    borderColor: "var(--border-subtle)",
-                                  }}
-                                >
-                                  {renderChannelGlyph(
-                                    group.meta,
-                                    "w-4 h-4",
-                                    "var(--accent)",
-                                  )}
-                                </div>
-                                <div className="min-w-0">
-                                  <div className="flex items-center gap-1.5 min-w-0">
-                                    <span className="text-sm font-semibold truncate">
-                                      {group.name}
-                                    </span>
-                                    {group.meta.pinned && (
-                                      <Pin
-                                        className="w-3 h-3 shrink-0"
-                                        style={{ color: "var(--accent)" }}
-                                        aria-label="Pinned"
-                                      />
-                                    )}
-                                  </div>
-                                  <div
-                                    className="text-xs font-mono tabular-nums truncate"
-                                    style={{ color: "var(--text-muted)" }}
-                                  >
-                                    {group.streams.length}{" "}
-                                    {group.streams.length === 1
-                                      ? "stream"
-                                      : "streams"}
-                                    {group.totalInTab > 0
-                                      ? ` · ${group.totalInTab} in tab`
-                                      : ""}
-                                  </div>
-                                </div>
-                              </div>
-                              <ChevronRight
-                                className="w-4 h-4 shrink-0"
-                                style={{ color: "var(--text-muted)" }}
-                              />
-                            </button>
-                          ))}
-                        </div>
-                      </div>
-
-                      {/* Instant Search Results Preview when user types a query */}
-                      {vaultQuery.trim().length > 0 && (
-                        <div className="space-y-2.5 pt-2">
-                          <div
-                            className="flex items-center justify-between text-xs font-semibold px-0.5"
-                            style={{ color: "var(--text-muted)" }}
-                          >
-                            <span>Matching Streams</span>
-                            <span className="font-mono tabular-nums">
-                              {filteredVaultStreams.length}
-                            </span>
-                          </div>
-                          <div className="grid grid-cols-2 gap-2.5">
-                            {filteredVaultStreams.map(renderCard)}
-                          </div>
-                        </div>
-                      )}
-                    </div>
-                  ) : (
-                    /* Mobile Level 2: Channel Detail Thumbnail Card Grid */
-                    <div className="flex-1 min-h-0 flex flex-col overflow-hidden">
-                      <div
-                        className="px-3 py-2 border-b flex items-center justify-between gap-2 shrink-0"
-                        style={{
-                          backgroundColor: "var(--bg-surface-subtle)",
-                          borderColor: "var(--border-subtle)",
-                        }}
-                      >
-                        <button
-                          type="button"
-                          onClick={() => setMobileDrillChannel(null)}
-                          className="min-h-[40px] px-2.5 rounded-lg border text-xs font-semibold inline-flex items-center gap-1.5 shrink-0 cursor-pointer"
-                          style={{
-                            backgroundColor: "var(--bg-surface)",
-                            borderColor: "var(--border-subtle)",
-                            color: "var(--text-primary)",
-                          }}
-                        >
-                          <ArrowLeft className="w-3.5 h-3.5" />
-                          <span>Channels</span>
-                        </button>
-
-                        <div className="min-w-0 flex-1 flex items-center justify-center gap-1.5">
-                          {mobileActiveGroup &&
-                            renderChannelGlyph(
-                              mobileActiveGroup.meta,
-                              "w-3.5 h-3.5",
-                              "var(--accent)",
-                            )}
-                          <span className="text-xs font-bold truncate">
-                            {mobileActiveGroup
-                              ? mobileActiveGroup.name
-                              : "All Channels"}
-                          </span>
-                        </div>
-
-                        <button
-                          type="button"
-                          onClick={() =>
-                            selectAllVisible(
-                              mobileActiveGroup
-                                ? mobileActiveGroup.streams
-                                : filteredVaultStreams,
-                            )
-                          }
-                          className="min-h-[40px] px-2 text-xs font-semibold shrink-0 cursor-pointer whitespace-nowrap"
-                          style={{ color: "var(--accent)" }}
-                        >
-                          Select all
-                        </button>
-                      </div>
-
-                      <div className="flex-1 min-h-0 overflow-y-auto p-3">
-                        {mobileActiveGroup ? (
-                          <div className="grid grid-cols-2 gap-2.5">
-                            {mobileActiveGroup.streams.map(renderCard)}
-                          </div>
-                        ) : (
-                          <div className="space-y-5">
-                            {channelGroups.map((group) => (
-                              <section key={group.name} className="space-y-2">
-                                <div
-                                  className="pb-1.5 border-b flex items-center justify-between gap-2"
-                                  style={{ borderColor: "var(--border-subtle)" }}
-                                >
-                                  <div className="flex items-center gap-1.5 min-w-0">
-                                    {renderChannelGlyph(
-                                      group.meta,
-                                      "w-3.5 h-3.5",
-                                      "var(--accent)",
-                                    )}
-                                    <span className="text-xs font-bold truncate">
-                                      {group.name}
-                                    </span>
-                                    <span
-                                      className="text-[11px] font-mono tabular-nums shrink-0"
-                                      style={{ color: "var(--text-muted)" }}
-                                    >
-                                      · {group.streams.length}
-                                    </span>
-                                  </div>
-                                  <button
-                                    type="button"
-                                    onClick={() => selectAllVisible(group.streams)}
-                                    className="text-[11px] font-semibold shrink-0 cursor-pointer"
-                                    style={{ color: "var(--accent)" }}
-                                  >
-                                    Select
-                                  </button>
-                                </div>
-                                <div className="grid grid-cols-2 gap-2.5">
-                                  {group.streams.map(renderCard)}
-                                </div>
-                              </section>
-                            ))}
-                          </div>
-                        )}
-                      </div>
                     </div>
                   )}
                 </div>
-              </>
+              </div>
             )}
 
-            {/* Sticky Bottom Multi-Select Action Footer */}
-            {selectedIds.size > 0 && (
+            {/* Sticky Bottom Bar for Multi-select */}
+            {vaultSelectionActive && (
               <div
-                className="px-4 md:px-6 py-3 border-t flex items-center justify-between gap-3 shrink-0"
+                className="px-3 md:px-5 py-2.5 border-t flex items-center justify-between gap-2 shrink-0"
                 style={{
                   backgroundColor: "var(--bg-elevated)",
                   borderColor: "var(--border-strong)",
                 }}
               >
-                <div className="flex items-center gap-3 min-w-0">
-                  <span className="text-xs sm:text-sm font-semibold tabular-nums truncate">
-                    {selectedIds.size}{" "}
-                    {selectedIds.size === 1 ? "stream" : "streams"} selected
+                <div className="flex items-center gap-2 min-w-0">
+                  <span
+                    className="text-xs font-semibold tabular-nums whitespace-nowrap"
+                    style={{ color: "var(--text-primary)" }}
+                  >
+                    {selectedIds.size} selected
                   </span>
                   <button
                     type="button"
+                    onClick={() =>
+                      setSelectedIds((prev) => {
+                        const next = new Set(prev);
+                        for (const s of paginatedVaultStreams) next.add(s.id);
+                        return next;
+                      })
+                    }
+                    className="text-xs font-medium hover:underline cursor-pointer whitespace-nowrap"
+                    style={{ color: "var(--accent)" }}
+                  >
+                    Select visible
+                  </button>
+                  <button
+                    type="button"
                     onClick={() => setSelectedIds(new Set())}
-                    className="h-9 px-2.5 rounded-lg text-xs font-medium cursor-pointer hover:underline shrink-0"
-                    style={{ color: "var(--text-secondary)" }}
+                    className="text-xs font-medium hover:underline cursor-pointer whitespace-nowrap"
+                    style={{ color: "var(--text-muted)" }}
                   >
                     Clear
                   </button>
@@ -1383,17 +1568,15 @@ export const StreamerAddSourceModal: React.FC<StreamerAddSourceModalProps> = ({
 
                 <button
                   type="button"
-                  onClick={handleBatchAddSelected}
-                  className="h-11 md:h-10 px-5 rounded-xl text-xs sm:text-sm font-semibold inline-flex items-center gap-1.5 shrink-0 cursor-pointer shadow-sm"
+                  onClick={handleBatchAddVault}
+                  className="h-9 px-4 rounded-xl text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer shrink-0 whitespace-nowrap"
                   style={{
                     backgroundColor: "var(--accent)",
                     color: "var(--accent-fg)",
                   }}
                 >
-                  <Plus className="w-4 h-4" />
-                  <span className="tabular-nums">
-                    Add {selectedIds.size} to Tab
-                  </span>
+                  <Plus className="w-3.5 h-3.5" />
+                  <span>Add {selectedIds.size} to Tab</span>
                 </button>
               </div>
             )}
@@ -1405,40 +1588,137 @@ export const StreamerAddSourceModal: React.FC<StreamerAddSourceModalProps> = ({
           <div className="flex-1 min-h-0 overflow-y-auto flex items-start md:items-center justify-center p-4 md:p-8">
             <form
               onSubmit={handleUrlSubmit}
-              className="w-full max-w-xl space-y-4"
+              className="w-full max-w-xl space-y-3.5"
             >
-              <div className="space-y-1.5">
-                <label
-                  className="text-xs sm:text-sm font-semibold block"
-                  style={{ color: "var(--text-primary)" }}
+              <div className="flex items-center justify-between gap-2">
+                <div>
+                  <label
+                    htmlFor="streamer-url-input"
+                    className="text-sm font-semibold block"
+                    style={{ color: "var(--text-primary)" }}
+                  >
+                    YouTube URLs
+                  </label>
+                  <p
+                    className="text-xs"
+                    style={{ color: "var(--text-muted)" }}
+                  >
+                    One link per line or space-separated. Timestamps like{" "}
+                    <span className="font-mono">?t=120</span> are preserved.
+                  </p>
+                </div>
+
+                <span
+                  className="px-2 py-1 rounded-lg font-mono tabular-nums text-[11px] font-semibold shrink-0"
+                  style={{
+                    backgroundColor:
+                      parsedUrls.length > 0
+                        ? "var(--accent-soft)"
+                        : "var(--bg-surface-subtle)",
+                    color:
+                      parsedUrls.length > 0
+                        ? "var(--accent)"
+                        : "var(--text-muted)",
+                  }}
                 >
-                  YouTube URL or multiple URLs
-                </label>
-                <p
-                  className="text-xs"
-                  style={{ color: "var(--text-muted)" }}
-                >
-                  Paste one link per line or space-separated. Timestamps such as
-                  {" "}
-                  <span className="font-mono">?t=120</span> are automatically
-                  preserved.
-                </p>
-                <textarea
-                  autoFocus
-                  rows={5}
-                  value={urlInput}
-                  onChange={(e) => setUrlInput(e.target.value)}
-                  placeholder="https://youtube.com/watch?v=... (supports ?t= timestamps)"
-                  className="w-full px-3.5 py-3 rounded-xl border text-xs sm:text-sm font-mono outline-none resize-y focus:border-[var(--accent)]"
+                  {parsedUrls.length}{" "}
+                  {parsedUrls.length === 1 ? "link" : "links"}
+                </span>
+              </div>
+
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={handlePasteClipboard}
+                  className="h-8 px-3 rounded-lg border text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer hover:bg-[var(--bg-surface-hover)]"
                   style={{
                     backgroundColor: "var(--bg-surface-subtle)",
                     borderColor: "var(--border-subtle)",
                     color: "var(--text-primary)",
                   }}
-                />
+                >
+                  <ClipboardPaste className="w-3.5 h-3.5 shrink-0" />
+                  <span>Paste</span>
+                </button>
+                {urlInput && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setUrlInput("");
+                      setPasteError(null);
+                    }}
+                    className="h-8 px-2.5 rounded-lg text-xs font-medium cursor-pointer hover:bg-[var(--bg-surface-subtle)]"
+                    style={{ color: "var(--text-muted)" }}
+                  >
+                    Clear
+                  </button>
+                )}
               </div>
 
-              <div className="flex items-center justify-end gap-2.5">
+              <textarea
+                id="streamer-url-input"
+                autoFocus
+                rows={6}
+                value={urlInput}
+                onChange={(e) => {
+                  setUrlInput(e.target.value);
+                  if (pasteError) setPasteError(null);
+                }}
+                placeholder="https://youtube.com/watch?v=... (supports multiple links & ?t= timestamps)"
+                className="w-full px-3.5 py-3 rounded-xl border text-xs sm:text-sm font-mono outline-none resize-y focus:border-[var(--accent)]"
+                style={{
+                  backgroundColor: "var(--bg-surface-subtle)",
+                  borderColor: "var(--border-subtle)",
+                  color: "var(--text-primary)",
+                }}
+              />
+
+              {pasteError && (
+                <p className="text-xs" style={{ color: "var(--warning)" }}>
+                  {pasteError}
+                </p>
+              )}
+
+              {parsedUrls.length > 0 && (
+                <div
+                  className="rounded-xl border divide-y overflow-hidden"
+                  style={{
+                    backgroundColor: "var(--bg-surface-subtle)",
+                    borderColor: "var(--border-subtle)",
+                  }}
+                >
+                  {parsedUrls.slice(0, 5).map((item, idx) => (
+                    <div
+                      key={`${item.videoId}-${idx}`}
+                      className="px-3 py-1.5 flex items-center justify-between gap-2 text-[11px] font-mono"
+                      style={{ borderColor: "var(--border-subtle)" }}
+                    >
+                      <span
+                        className="truncate"
+                        style={{ color: "var(--text-secondary)" }}
+                      >
+                        {item.videoId}
+                      </span>
+                      {typeof item.startSeconds === "number" &&
+                        item.startSeconds > 0 && (
+                          <span style={{ color: "var(--accent)" }}>
+                            @{formatMediaTimestamp(item.startSeconds)}
+                          </span>
+                        )}
+                    </div>
+                  ))}
+                  {parsedUrls.length > 5 && (
+                    <div
+                      className="px-3 py-1.5 text-[11px] font-mono"
+                      style={{ color: "var(--text-muted)" }}
+                    >
+                      +{parsedUrls.length - 5} more links
+                    </div>
+                  )}
+                </div>
+              )}
+
+              <div className="flex items-center justify-end gap-2 pt-1">
                 <button
                   type="button"
                   onClick={onClose}
@@ -1465,61 +1745,297 @@ export const StreamerAddSourceModal: React.FC<StreamerAddSourceModalProps> = ({
                   ) : (
                     <Plus className="w-4 h-4" />
                   )}
-                  <span>{submittingUrl ? "Adding…" : "Add to Tab"}</span>
+                  <span>
+                    {submittingUrl
+                      ? "Adding…"
+                      : parsedUrls.length > 1
+                        ? `Add ${parsedUrls.length} Links`
+                        : "Add to Tab"}
+                  </span>
                 </button>
               </div>
             </form>
           </div>
         )}
 
-        {/* TAB 3: AUDIO STUDIO IMPORT */}
+        {/* TAB 3: INLINE AUDIO STUDIO BROWSER */}
         {activeTab === "audio" && (
-          <div className="flex-1 min-h-0 overflow-y-auto flex items-center justify-center p-6 md:p-10">
-            <div className="text-center space-y-4 max-w-md mx-auto">
-              <div
-                className="w-14 h-14 rounded-2xl border flex items-center justify-center mx-auto"
-                style={{
-                  backgroundColor: "var(--bg-surface-subtle)",
-                  borderColor: "var(--border-subtle)",
-                  color: "var(--accent)",
-                }}
-              >
-                <Headphones className="w-6 h-6" />
+          <>
+            {!hasInlineAudio ? (
+              <div className="flex-1 min-h-0 flex items-center justify-center p-6 md:p-10">
+                <div className="text-center space-y-4 max-w-sm mx-auto">
+                  <div
+                    className="w-12 h-12 rounded-2xl border flex items-center justify-center mx-auto"
+                    style={{
+                      backgroundColor: "var(--bg-surface-subtle)",
+                      borderColor: "var(--border-subtle)",
+                      color: "var(--accent)",
+                    }}
+                  >
+                    <Headphones className="w-5 h-5" />
+                  </div>
+                  <div className="space-y-1">
+                    <h3 className="font-display text-sm font-bold">
+                      {audioTracksCount === 0
+                        ? "No Audio Studio tracks yet"
+                        : "Import Audio Studio Tracks"}
+                    </h3>
+                    <p
+                      className="text-xs leading-relaxed"
+                      style={{ color: "var(--text-muted)" }}
+                    >
+                      {audioTracksCount === 0
+                        ? "Add tracks in Audio Studio first, then they will appear right here to stack into your tab."
+                        : "Browse your Audio Studio library and add tracks straight into this tab."}
+                    </p>
+                  </div>
+                  {audioTracksCount > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        onClose();
+                        onOpenAudioPicker();
+                      }}
+                      className="h-10 px-4 rounded-xl text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer"
+                      style={{
+                        backgroundColor: "var(--accent)",
+                        color: "var(--accent-fg)",
+                      }}
+                    >
+                      <Headphones className="w-4 h-4" />
+                      <span>Open Audio Library ({audioTracksCount})</span>
+                    </button>
+                  )}
+                </div>
               </div>
-              <div className="space-y-1.5">
-                <h3 className="font-display text-base font-bold">
-                  Import Audio Studio Tracks
-                </h3>
-                <p
-                  className="text-xs sm:text-sm leading-relaxed"
-                  style={{ color: "var(--text-secondary)" }}
+            ) : (
+              <div className="flex-1 min-h-0 flex flex-col">
+                <div
+                  className="px-3 md:px-5 py-2.5 border-b space-y-2 shrink-0"
+                  style={{ borderColor: "var(--border-subtle)" }}
                 >
-                  Pick one or multiple tracks from Audio Studio to save into
-                  Streamer Vault and stack straight into “{targetTabLabel}” with
-                  independent volume, speed, and loop controls.
-                </p>
+                  <div className="flex items-center gap-2">
+                    <div className="relative flex-1 min-w-0">
+                      <Search
+                        className="w-4 h-4 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none"
+                        style={{ color: "var(--text-muted)" }}
+                      />
+                      <input
+                        type="text"
+                        value={audioQuery}
+                        onChange={(e) => setAudioQuery(e.target.value)}
+                        placeholder="Search audio tracks, artists, or tags…"
+                        className="w-full h-9 pl-9 pr-8 rounded-xl border text-xs sm:text-sm outline-none focus:border-[var(--accent)]"
+                        style={{
+                          backgroundColor: "var(--bg-surface-subtle)",
+                          borderColor: "var(--border-subtle)",
+                          color: "var(--text-primary)",
+                        }}
+                      />
+                      {audioQuery && (
+                        <button
+                          type="button"
+                          onClick={() => setAudioQuery("")}
+                          aria-label="Clear audio search"
+                          className="absolute right-1.5 top-1/2 -translate-y-1/2 w-6 h-6 rounded-md flex items-center justify-center hover:bg-[var(--bg-surface-hover)] cursor-pointer"
+                          style={{ color: "var(--text-muted)" }}
+                        >
+                          <X className="w-3.5 h-3.5" />
+                        </button>
+                      )}
+                    </div>
+
+                    <button
+                      type="button"
+                      aria-pressed={audioLocalOnly}
+                      onClick={() => setAudioLocalOnly((v) => !v)}
+                      className="h-9 px-2.5 rounded-xl border text-xs font-medium shrink-0 cursor-pointer whitespace-nowrap"
+                      style={{
+                        backgroundColor: audioLocalOnly
+                          ? "var(--accent-soft)"
+                          : "var(--bg-surface-subtle)",
+                        borderColor: audioLocalOnly
+                          ? "var(--accent)"
+                          : "var(--border-subtle)",
+                        color: audioLocalOnly
+                          ? "var(--accent)"
+                          : "var(--text-secondary)",
+                      }}
+                    >
+                      Available Only
+                    </button>
+                  </div>
+
+                  {(audioFolders.length > 0 || audioPlaylists.length > 0) && (
+                    <div className="flex items-center gap-1.5 overflow-x-auto pb-0.5 no-scrollbar">
+                      <button
+                        type="button"
+                        onClick={() => setAudioFilterScope("all")}
+                        className="h-7 px-2.5 rounded-lg border text-[11px] font-medium shrink-0 whitespace-nowrap cursor-pointer"
+                        style={{
+                          backgroundColor:
+                            audioFilterScope === "all"
+                              ? "var(--accent)"
+                              : "var(--bg-surface-subtle)",
+                          borderColor:
+                            audioFilterScope === "all"
+                              ? "var(--accent)"
+                              : "var(--border-subtle)",
+                          color:
+                            audioFilterScope === "all"
+                              ? "var(--accent-fg)"
+                              : "var(--text-secondary)",
+                        }}
+                      >
+                        All ({audioTracks.length})
+                      </button>
+                      {audioFolders.map((fl) => {
+                        const key = `fl:${fl.id}`;
+                        const active = audioFilterScope === key;
+                        return (
+                          <button
+                            key={key}
+                            type="button"
+                            onClick={() => setAudioFilterScope(key)}
+                            className="h-7 px-2.5 rounded-lg border text-[11px] font-medium shrink-0 whitespace-nowrap cursor-pointer"
+                            style={{
+                              backgroundColor: active
+                                ? "var(--accent)"
+                                : "var(--bg-surface-subtle)",
+                              borderColor: active
+                                ? "var(--accent)"
+                                : "var(--border-subtle)",
+                              color: active
+                                ? "var(--accent-fg)"
+                                : "var(--text-secondary)",
+                            }}
+                          >
+                            {fl.name}
+                          </button>
+                        );
+                      })}
+                      {audioPlaylists.map((pl) => {
+                        const key = `pl:${pl.id}`;
+                        const active = audioFilterScope === key;
+                        return (
+                          <button
+                            key={key}
+                            type="button"
+                            onClick={() => setAudioFilterScope(key)}
+                            className="h-7 px-2.5 rounded-lg border text-[11px] font-medium shrink-0 whitespace-nowrap cursor-pointer"
+                            style={{
+                              backgroundColor: active
+                                ? "var(--accent)"
+                                : "var(--bg-surface-subtle)",
+                              borderColor: active
+                                ? "var(--accent)"
+                                : "var(--border-subtle)",
+                              color: active
+                                ? "var(--accent-fg)"
+                                : "var(--text-secondary)",
+                            }}
+                          >
+                            {pl.name}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  )}
+                </div>
+
+                <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain">
+                  {filteredAudioTracks.length === 0 ? (
+                    <div className="p-10 text-center space-y-2">
+                      <p className="text-sm font-semibold">
+                        No matching audio tracks
+                      </p>
+                      <p
+                        className="text-xs"
+                        style={{ color: "var(--text-muted)" }}
+                      >
+                        Try adjusting your search or filter chips.
+                      </p>
+                    </div>
+                  ) : (
+                    <>
+                      {paginatedAudioTracks.map((track) => (
+                        <AudioTrackRow
+                          key={track.id}
+                          track={track}
+                          isAvailable={availableAudioTrackIds.has(track.id)}
+                          inTab={activeTabTrackIds.has(track.id)}
+                          inVault={existingAudioStreamTrackIds.has(track.id)}
+                          isSelected={selectedAudioIds.has(track.id)}
+                          selectionActive={audioSelectionActive}
+                          onPrimaryTap={handlePrimaryTapAudio}
+                          onToggleSelect={toggleSelectAudio}
+                        />
+                      ))}
+
+                      {audioRemainingCount > 0 && (
+                        <div className="p-4 flex justify-center">
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setAudioVisibleCount((c) => c + AUDIO_PAGE_SIZE)
+                            }
+                            className="h-9 px-4 rounded-xl border text-xs font-semibold cursor-pointer hover:bg-[var(--bg-surface-hover)]"
+                            style={{
+                              backgroundColor: "var(--bg-surface-subtle)",
+                              borderColor: "var(--border-subtle)",
+                              color: "var(--text-primary)",
+                            }}
+                          >
+                            Load more ({audioRemainingCount} remaining)
+                          </button>
+                        </div>
+                      )}
+                    </>
+                  )}
+                </div>
+
+                {audioSelectionActive && (
+                  <div
+                    className="px-3 md:px-5 py-2.5 border-t flex items-center justify-between gap-2 shrink-0"
+                    style={{
+                      backgroundColor: "var(--bg-elevated)",
+                      borderColor: "var(--border-strong)",
+                    }}
+                  >
+                    <div className="flex items-center gap-2 min-w-0">
+                      <span
+                        className="text-xs font-semibold tabular-nums whitespace-nowrap"
+                        style={{ color: "var(--text-primary)" }}
+                      >
+                        {selectedAudioIds.size} selected
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => setSelectedAudioIds(new Set())}
+                        className="text-xs font-medium hover:underline cursor-pointer whitespace-nowrap"
+                        style={{ color: "var(--text-muted)" }}
+                      >
+                        Clear
+                      </button>
+                    </div>
+
+                    <button
+                      type="button"
+                      onClick={handleBatchAddAudio}
+                      className="h-9 px-4 rounded-xl text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer shrink-0 whitespace-nowrap"
+                      style={{
+                        backgroundColor: "var(--accent)",
+                        color: "var(--accent-fg)",
+                      }}
+                    >
+                      <Plus className="w-3.5 h-3.5" />
+                      <span>Add {selectedAudioIds.size} Tracks</span>
+                    </button>
+                  </div>
+                )}
               </div>
-              <div className="flex items-center justify-center gap-2 pt-2">
-                <button
-                  type="button"
-                  onClick={() => {
-                    onClose();
-                    onOpenAudioPicker();
-                  }}
-                  className="h-11 px-5 rounded-xl text-xs sm:text-sm font-semibold inline-flex items-center gap-2 cursor-pointer"
-                  style={{
-                    backgroundColor: "var(--accent)",
-                    color: "var(--accent-fg)",
-                  }}
-                >
-                  <Headphones className="w-4 h-4" />
-                  <span className="tabular-nums">
-                    Browse Audio Library ({audioTracksCount})
-                  </span>
-                </button>
-              </div>
-            </div>
-          </div>
+            )}
+          </>
         )}
       </div>
     </div>

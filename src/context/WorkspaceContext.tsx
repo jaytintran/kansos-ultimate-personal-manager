@@ -877,7 +877,7 @@ function normalizeStreamerWorkspace(params: {
         : null;
       return {
         ...p,
-        name: (p.name || "Untitled Playlist").trim() || "Untitled Playlist",
+        name: (p.name || "Untitled").trim() || "Untitled",
         icon: typeof p.icon === "string" && p.icon.trim() ? p.icon.trim() : undefined,
         folderId: resolvedFolderId,
         layoutMode: localLayout ? localLayout.layoutMode : p.layoutMode || "auto",
@@ -11175,9 +11175,7 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
       playerMode?: "clean" | "native";
     }): StreamPreset => {
       const ws = latestWorkspaceRef.current;
-      const baseNum = ws.streamPresets.length + 1;
-      const resolvedName =
-        options?.name?.trim() || `Untitled Playlist ${baseNum}`;
+      const resolvedName = options?.name?.trim() || "Untitled";
       const scratch = ws.streamerState;
       const createdId = uid("preset");
       const localAudio = loadStreamerLocalAudioPrefs();
@@ -11365,7 +11363,7 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
         removeStreamerLocalSlotsForTab("scratch");
       }
 
-      const trimmed = name.trim() || "Untitled Playlist";
+      const trimmed = name.trim() || "Untitled";
       let resolvedFolderId: string | null = null;
       if (folderIdOrCategory) {
         const folders = ws.streamPlaylistFolders ?? [];

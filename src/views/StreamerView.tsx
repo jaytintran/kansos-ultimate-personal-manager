@@ -134,6 +134,7 @@ export interface StreamerViewProps {
 
 const STREAMER_SIDEBAR_WIDTH_KEY = "kanso_streamer_left_sidebar_width_v1";
 const MAX_MOUNTED_STREAMER_TABS = 6;
+const MAX_MOUNTED_STREAMER_TABS_MOBILE = 3;
 
 interface TabCanvasDescriptor {
   tabKey: string;
@@ -977,7 +978,7 @@ export const StreamerView = forwardRef<
   );
 
   // Mounted tab keys:
-  // - Mobile: strictly 1 tab at a time (activeTabKey only) so switching tabs unmounts the previous tab and preloads the new tab cleanly.
+  // - Mobile: strict LRU up to MAX_MOUNTED_STREAMER_TABS_MOBILE (3) recently visited open tabs so up to 3 tabs can play simultaneously; switching to a 4th evicts the least recently used, and closing unmounts immediately.
   // - Desktop: Active tab + any inactive open tab with active playback + up to MAX_MOUNTED_STREAMER_TABS (6) recently visited open tabs.
   const openTabKeySet = useMemo(() => {
     const set = new Set<string>(
@@ -992,10 +993,6 @@ export const StreamerView = forwardRef<
   );
 
   useEffect(() => {
-    if (isMobileDevice) {
-      setLruTabKeys((prev) => (prev.length === 0 ? prev : []));
-      return;
-    }
     setLruTabKeys((prev) => {
       const next: string[] = [];
       const seen = new Set<string>();
@@ -1005,21 +1002,27 @@ export const StreamerView = forwardRef<
         next.push(k);
       };
 
+      const maxMounted = isMobileDevice
+        ? MAX_MOUNTED_STREAMER_TABS_MOBILE
+        : MAX_MOUNTED_STREAMER_TABS;
+
       if (activeTabKey) pushUnique(activeTabKey);
 
-      for (const k of prev) {
-        if ((tabRuntimeMap[k]?.playingCount ?? 0) > 0) {
-          pushUnique(k);
+      if (!isMobileDevice) {
+        for (const k of prev) {
+          if ((tabRuntimeMap[k]?.playingCount ?? 0) > 0) {
+            pushUnique(k);
+          }
         }
-      }
-      for (const k of openTabKeySet) {
-        if ((tabRuntimeMap[k]?.playingCount ?? 0) > 0) {
-          pushUnique(k);
+        for (const k of openTabKeySet) {
+          if ((tabRuntimeMap[k]?.playingCount ?? 0) > 0) {
+            pushUnique(k);
+          }
         }
       }
 
       for (const k of prev) {
-        if (next.length >= MAX_MOUNTED_STREAMER_TABS) break;
+        if (next.length >= maxMounted) break;
         pushUnique(k);
       }
 
@@ -1042,6 +1045,10 @@ export const StreamerView = forwardRef<
       keys.push(k);
     };
 
+    const maxMounted = isMobileDevice
+      ? MAX_MOUNTED_STREAMER_TABS_MOBILE
+      : MAX_MOUNTED_STREAMER_TABS;
+
     if (activeTabKey) addKey(activeTabKey);
     if (!isMobileDevice) {
       for (const k of openTabKeySet) {
@@ -1049,10 +1056,10 @@ export const StreamerView = forwardRef<
           addKey(k);
         }
       }
-      for (const k of lruTabKeys) {
-        if (keys.length >= MAX_MOUNTED_STREAMER_TABS) break;
-        addKey(k);
-      }
+    }
+    for (const k of lruTabKeys) {
+      if (keys.length >= maxMounted) break;
+      addKey(k);
     }
 
     // Sort deterministically by tabKey so switching between already-mounted tabs
@@ -2457,6 +2464,17 @@ export const StreamerView = forwardRef<
           audioTrackById={audioTrackById}
           availableAudioTrackIds={availableAudioTrackIds}
           audioTracksCount={audioTracks.length}
+          audioTracks={audioTracks}
+          audioFolders={audioFolders}
+          audioPlaylists={audioPlaylists}
+          existingAudioStreamTrackIds={existingAudioStreamTrackIds}
+          activeTabTrackIds={
+            new Set(
+              activeTabStreams
+                .filter((s) => isAudioStreamItem(s) && s.audioTrackId)
+                .map((s) => s.audioTrackId!),
+            )
+          }
           onClose={() => setAddSourceModalOpen(false)}
           onQuickAddUrl={handleQuickAddUrl}
           onPickVaultStream={(streamId) => {
@@ -2493,6 +2511,16 @@ export const StreamerView = forwardRef<
                 "success",
               );
             }
+          }}
+          onImportAudioTracks={(selectedTracks) => {
+            if (selectedTracks.length === 0) return;
+            if (activeTabKey) {
+              promoteIfPreview(activeTabKey);
+            }
+            importAudioTracksToStreamer(selectedTracks, {
+              addToGrid: true,
+              targetTabKey: activeTabKey,
+            });
           }}
           onOpenAudioPicker={() => {
             setAudioPickerDefaultAddToGrid(true);
