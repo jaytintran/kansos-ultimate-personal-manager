@@ -10,11 +10,12 @@ import {
   Hash,
   Info,
   Link2,
+  Loader,
   Slash,
   Timer,
 } from 'lucide-react';
 import { useWorkspace } from '../context/WorkspaceContext';
-import { EntryType } from '../types';
+import { CompletionParserRules, EntryType } from '../types';
 import { extractUrlFromListInput, parseNlpInput } from '../utils/nlp';
 
 export interface NlpTypeOption {
@@ -93,6 +94,7 @@ interface NlpInputBarProps {
   showTimeblockTip?: boolean;
   parseUrls?: boolean;
   enableCompletionForTypes?: EntryType[];
+  parserRules?: CompletionParserRules;
   secondaryInputRef?: React.RefObject<HTMLTextAreaElement | HTMLInputElement | null>;
   composerFooterSlot?:
     | React.ReactNode
@@ -120,6 +122,7 @@ export const NlpInputBar: React.FC<NlpInputBarProps> = ({
   showTimeblockTip = true,
   parseUrls = false,
   enableCompletionForTypes,
+  parserRules,
   secondaryInputRef,
   composerFooterSlot,
 }) => {
@@ -201,7 +204,9 @@ export const NlpInputBar: React.FC<NlpInputBarProps> = ({
     detectedLeadingPrefix?.type ?? typeSwitcher?.value;
 
   const isCompletionEnabled = Boolean(
-    activeInputType && enableCompletionForTypes?.includes(activeInputType),
+    activeInputType &&
+      enableCompletionForTypes?.includes(activeInputType) &&
+      (parserRules?.completionEnabled ?? true),
   );
 
   const parsed = useMemo(
@@ -211,10 +216,20 @@ export const NlpInputBar: React.FC<NlpInputBarProps> = ({
         baseDateKey,
         workspace.settings.timeFormat,
         {
+          disableDateTime: parserRules ? !parserRules.dateTimeParserEnabled : false,
           disableDuration:
             activeInputType === 'note' || activeInputType === 'log',
           enableCompletion: isCompletionEnabled,
-          backcalculateDurationFromUntimedDone: isCompletionEnabled,
+          enableTimedCompletion: parserRules?.timedSuffixEnabled,
+          enableUntimedLowercaseCompletion: parserRules?.untimedLowercaseEnabled,
+          enableCapitalizedRetainedCompletion:
+            parserRules?.capitalizedRetainedEnabled,
+          backcalculateDurationFromTimedDone:
+            parserRules?.backcalculateTimedDuration,
+          backcalculateDurationFromUntimedDone:
+            parserRules?.backcalculateUntimedDuration ?? isCompletionEnabled,
+          autoDeriveGapDuration: parserRules?.autoDeriveGapDuration,
+          createdAtMode: parserRules?.createdAtMode,
         },
       ),
     [
@@ -225,6 +240,7 @@ export const NlpInputBar: React.FC<NlpInputBarProps> = ({
       workspace.settings.timeFormat,
       activeInputType,
       isCompletionEnabled,
+      parserRules,
     ],
   );
 
@@ -373,13 +389,17 @@ export const NlpInputBar: React.FC<NlpInputBarProps> = ({
                   ? 'var(--color-entity-violet)'
                   : tok.kind === 'done'
                     ? 'var(--success)'
-                    : tok.kind === 'tag'
+                    : tok.kind === 'created'
                       ? 'var(--text-secondary)'
-                      : 'var(--accent)',
+                      : tok.kind === 'tag'
+                        ? 'var(--text-secondary)'
+                        : 'var(--accent)',
             }}
           >
             {tok.kind === 'done' ? (
               <CheckCircle2 className="w-3 h-3 shrink-0" />
+            ) : tok.kind === 'created' ? (
+              <Loader className="w-3 h-3 shrink-0 opacity-75" />
             ) : tok.kind === 'duration' ? (
               <Timer className="w-3 h-3 shrink-0" />
             ) : tok.kind === 'time' || tok.kind === 'date' ? (

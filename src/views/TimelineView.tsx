@@ -58,6 +58,11 @@ import {
   useNoteBodiesSearchCache,
 } from "../lib/bodyStore";
 import {
+  DEFAULT_TIMELINE_PARSER_RULES,
+  getTimelineCompletionTypes,
+  resolveTimelineParserRules,
+} from "../lib/completionParserRules";
+import {
   formatTimeOfDayRange,
   getTimeOfDayBucket,
   normalizeTimelineDisplayMode,
@@ -71,8 +76,10 @@ import {
   Entry,
   EntryType,
   Habit,
+  LogTimestampMode,
   TimelineContentLength,
   TimelineDisplayMode,
+  TimelineParserRules,
 } from "../types";
 import {
   addDaysToKey,
@@ -276,7 +283,37 @@ export const TimelineView: React.FC<TimelineViewProps> = ({
     toggleTaskSubtask,
     moveEntryToDate,
     setHabitDayStatus,
+    updateSettings,
   } = useWorkspace();
+
+  const timelineParserRules = useMemo(
+    () => resolveTimelineParserRules(workspace.settings.timelineParserRules),
+    [workspace.settings.timelineParserRules],
+  );
+  const timelineCompletionTypes = useMemo(
+    () => getTimelineCompletionTypes(timelineParserRules),
+    [timelineParserRules],
+  );
+  const logTimestampMode: LogTimestampMode =
+    workspace.settings.logTimestampMode ?? "created-only";
+  const handleUpdateTimelineParserRules = (
+    patch: Partial<TimelineParserRules>,
+  ) => {
+    updateSettings({
+      timelineParserRules: {
+        ...timelineParserRules,
+        ...patch,
+      },
+    });
+  };
+  const handleResetTimelineParserRules = () => {
+    updateSettings({
+      timelineParserRules: { ...DEFAULT_TIMELINE_PARSER_RULES },
+    });
+  };
+  const handleUpdateLogTimestampMode = (mode: LogTimestampMode) => {
+    updateSettings({ logTimestampMode: mode });
+  };
 
   const [timelineLocalPrefs, updateTimelineLocalPrefs] =
     useTimelineLocalPrefs();
@@ -2473,6 +2510,11 @@ export const TimelineView: React.FC<TimelineViewProps> = ({
                   showChecklistBadge={showChecklistBadge}
                   displayModeIcons={DISPLAY_MODE_ICONS}
                   onUpdatePrefs={updateTimelineLocalPrefs}
+                  parserRules={timelineParserRules}
+                  onUpdateParserRules={handleUpdateTimelineParserRules}
+                  onResetParserRules={handleResetTimelineParserRules}
+                  logTimestampMode={logTimestampMode}
+                  onUpdateLogTimestampMode={handleUpdateLogTimestampMode}
                 />
               )}
 
@@ -2668,6 +2710,11 @@ export const TimelineView: React.FC<TimelineViewProps> = ({
                   showChecklistBadge={showChecklistBadge}
                   displayModeIcons={DISPLAY_MODE_ICONS}
                   onUpdatePrefs={updateTimelineLocalPrefs}
+                  parserRules={timelineParserRules}
+                  onUpdateParserRules={handleUpdateTimelineParserRules}
+                  onResetParserRules={handleResetTimelineParserRules}
+                  logTimestampMode={logTimestampMode}
+                  onUpdateLogTimestampMode={handleUpdateLogTimestampMode}
                 />
               )}
 
@@ -3023,7 +3070,8 @@ export const TimelineView: React.FC<TimelineViewProps> = ({
             availableTags={availableTags}
             previewPosition="top"
             elevated
-            enableCompletionForTypes={["task", "event"]}
+            enableCompletionForTypes={timelineCompletionTypes}
+            parserRules={timelineParserRules}
             typeSwitcher={{
               value: composerType,
               onChange: setComposerType,

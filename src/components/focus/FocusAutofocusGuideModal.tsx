@@ -749,7 +749,7 @@ export const FocusAutofocusGuideModal: React.FC<
                   items: [
                     "Start typing with t, m, i, w, or c followed by a space or colon to switch types inline.",
                     "Capital 'I ' without a colon stays ignored so sentences like 'I need to call Sam' keep your current type.",
-                    "Add #tags (with autocomplete) or natural dates like 'tomorrow 3pm' on tasks—or toggle Time/Date Parser Off in Page Actions while keeping #tags and prefixes.",
+                    "Add #tags (with autocomplete) or natural dates like 'tomorrow 3pm' on tasks—or configure/toggle parsers in Page Actions → Rules while keeping #tags and prefixes.",
                     "Use ' — Author' or ' -- Source' on Media [m] or Commonplace [c] entries to auto-split attribution.",
                   ],
                 },
@@ -761,7 +761,7 @@ export const FocusAutofocusGuideModal: React.FC<
                     "Use a leading colon ('done: Buy milk') or trailing marker ('Buy milk done', '— done', '(done)') to stamp it done right now without false triggers inside titles like 'Review completed drafts'.",
                     "Start with capitalized 'Done', 'Completed', or 'Finished' (with a space or colon, e.g. 'Finished reading Dune at 3pm' or 'Done: Buy milk') to keep that wording in the title while applying the same completion rules—a single clock time sets Done time, and any explicit 'done at <time>' suffix is stripped.",
                     "On duration-eligible types (t, m, i), pairing 'done at 5pm' with '2h' back-calculates a 3:00–5:00 PM block; untimed 'done' + '2h' saves duration only without inventing a start time.",
-                    "Combine with a start time or range ('at 2pm done at 2:30pm', 'from 2pm to 4pm done at 4:30pm') to keep both timestamps as typed with no auto-derived duration. Works across all 5 types, blocks empty titles, and turns off when Time/Date Parser is Off.",
+                    "Combine with a start time or range ('at 2pm done at 2:30pm', 'from 2pm to 4pm done at 4:30pm') to keep both timestamps as typed with no auto-derived duration. Works across all 5 types, blocks empty titles, and respects every toggle under Page Actions → Rules (synced via Gist).",
                   ],
                 },
                 {
@@ -770,7 +770,7 @@ export const FocusAutofocusGuideModal: React.FC<
                   items: [
                     "Promote Media [m] and Info [i] via To List, or send Info [i], Notes [w], and Quotes [c] via To Note (plus To Commonplacing for [c]).",
                     "Use the All | Crossed | Dismissed filter and type filter together, then use Dismiss Page when retiring open items on the current page.",
-                    "Open Page Actions to toggle Hide Crossed Out, Hide Dismissed, Time/Date Parser, or sweep items to the Crossed and Dismissed sub-tabs.",
+                    "Open Page Actions to toggle Hide Crossed Out, Hide Dismissed, customize Display fields (all 3 timestamps show on crossed/dismissed rows too), or tweak Parser & Done Rules in the Rules tab.",
                   ],
                 },
               ].map((section) => {

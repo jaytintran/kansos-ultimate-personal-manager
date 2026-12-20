@@ -646,6 +646,40 @@ export type TimelineContentLength =
 
 export type LogTimestampMode = "created-only" | "full";
 
+export type BornCompletedCreatedAtMode =
+  | "now"
+  | "explicit-start"
+  | "any-start"
+  | "completed-at";
+
+export interface CompletionParserRules {
+  /** Master toggle for date/time/duration NLP parsing (independent from completion shorthand). */
+  dateTimeParserEnabled: boolean;
+  /** Master toggle for done/completed/finished shorthand parsing. */
+  completionEnabled: boolean;
+  /** Timed suffix: "done at <time>", "completed at <time>", "finished at <time>". */
+  timedSuffixEnabled: boolean;
+  /** Untimed lowercase: "done: ...", "completed: ...", trailing "done"/"completed". */
+  untimedLowercaseEnabled: boolean;
+  /** Capitalized retained leading: "Done ...", "Completed ...", "Finished ...". */
+  capitalizedRetainedEnabled: boolean;
+  /** Timed "done at 5pm" + "2h" back-calculates a 3:00–5:00 PM window instead of duration only. */
+  backcalculateTimedDuration: boolean;
+  /** Untimed "done" + "2h" back-calculates now - 2h to now instead of duration only. */
+  backcalculateUntimedDuration: boolean;
+  /** Explicit "at 2pm done at 2:30pm" auto-derives durationMinutes from the gap. */
+  autoDeriveGapDuration: boolean;
+  /** Which timestamp drives createdAt for born-completed items. */
+  createdAtMode: BornCompletedCreatedAtMode;
+}
+
+export interface TimelineParserRules extends CompletionParserRules {
+  /** Allow completion shorthand on Timeline timeblock entries. */
+  allowTimeblockCompletion: boolean;
+  /** When a Timeline task has "done at <time>" and no start time, also set scheduledAt = completedAt. */
+  mirrorCompletedToScheduledForTask: boolean;
+}
+
 export interface WorkspaceSettings {
   theme: ThemeId;
   colorMode: ColorMode;
@@ -656,6 +690,8 @@ export interface WorkspaceSettings {
   timelineDisplayMode?: TimelineDisplayMode;
   timelineContentLength?: TimelineContentLength;
   logTimestampMode?: LogTimestampMode;
+  autofocusParserRules?: Partial<CompletionParserRules>;
+  timelineParserRules?: Partial<TimelineParserRules>;
   defaultView?: ViewId;
   showNavCounts?: boolean;
   defaultTimelineType?: EntryType;

@@ -28,8 +28,12 @@ import {
   createDefaultTabDisplayProfile,
   hasAnyTimestampEnabled,
 } from "../../lib/autofocusUtils";
-import type { AutofocusBucket } from "../../types";
+import type {
+  AutofocusBucket,
+  CompletionParserRules,
+} from "../../types";
 import { BACK_PRIORITY, useBackHandler } from "../../utils/androidBackNav";
+import { ParserRulesPanel } from "../ParserRulesPanel";
 import type { AutofocusStatusFilter } from "./FocusAutofocusWorkspace";
 import { TextSizeSegmentedControl } from "../ui/TextSizeSegmentedControl";
 
@@ -44,8 +48,9 @@ interface FocusAutofocusToolbarMenuProps {
   onToggleHideCrossed: () => void;
   hideDismissed: boolean;
   onToggleHideDismissed: () => void;
-  dateTimeParserDisabled: boolean;
-  onToggleDateTimeParser: () => void;
+  parserRules: CompletionParserRules;
+  onUpdateParserRules: (patch: Partial<CompletionParserRules>) => void;
+  onResetParserRules: () => void;
   visibleOpenCount: number;
   mainSweepCounts: { crossed: number; dismissed: number };
   onOpenDismissPageModal: () => void;
@@ -214,8 +219,9 @@ export const FocusAutofocusToolbarMenu: React.FC<
   onToggleHideCrossed,
   hideDismissed,
   onToggleHideDismissed,
-  dateTimeParserDisabled,
-  onToggleDateTimeParser,
+  parserRules,
+  onUpdateParserRules,
+  onResetParserRules,
   visibleOpenCount,
   mainSweepCounts,
   onOpenDismissPageModal,
@@ -223,7 +229,7 @@ export const FocusAutofocusToolbarMenu: React.FC<
   displaySettings,
   onUpdateDisplaySettings,
 }) => {
-  const [activeTab, setActiveTab] = useState<"actions" | "display">(
+  const [activeTab, setActiveTab] = useState<"actions" | "display" | "rules">(
     isMainBucket ? "actions" : "display",
   );
   const [fieldsExpanded, setFieldsExpanded] = useState(false);
@@ -476,29 +482,6 @@ export const FocusAutofocusToolbarMenu: React.FC<
               <ToggleSwitch checked={hideDismissed} />
             </button>
           )}
-
-          <button
-            type="button"
-            role="switch"
-            aria-checked={!dateTimeParserDisabled}
-            onClick={onToggleDateTimeParser}
-            className="w-full min-h-[42px] sm:min-h-[36px] px-3 flex items-center justify-between gap-2 text-xs font-medium cursor-pointer hover:bg-[var(--bg-surface-subtle)] transition-colors"
-            style={{
-              color: "var(--text-primary)",
-              borderColor: "var(--border-subtle)",
-            }}
-          >
-            <div className="text-left">
-              <div>Time/Date &amp; Duration Parser</div>
-              <div
-                className="text-[11px] font-normal"
-                style={{ color: "var(--text-muted)" }}
-              >
-                Auto-detect dates &amp; durations while capturing
-              </div>
-            </div>
-            <ToggleSwitch checked={!dateTimeParserDisabled} />
-          </button>
         </div>
       </div>
     </div>
@@ -1118,7 +1101,7 @@ export const FocusAutofocusToolbarMenu: React.FC<
   const renderMainSegmentedTabs = (compact: boolean) =>
     isMainBucket ? (
       <div
-        className="grid grid-cols-2 p-0.5 rounded-xl border"
+        className="grid grid-cols-3 p-0.5 rounded-xl border"
         style={{
           backgroundColor: "var(--bg-surface-subtle)",
           borderColor: "var(--border-subtle)",
@@ -1130,6 +1113,7 @@ export const FocusAutofocusToolbarMenu: React.FC<
           [
             { id: "actions", label: "Actions" },
             { id: "display", label: "Display" },
+            { id: "rules", label: "Rules" },
           ] as const
         ).map((tab) => {
           const active = activeTab === tab.id;
@@ -1156,9 +1140,18 @@ export const FocusAutofocusToolbarMenu: React.FC<
     ) : null;
 
   const menuBody =
-    isMainBucket && activeTab === "actions"
-      ? renderActionsSection()
-      : renderDisplaySection();
+    isMainBucket && activeTab === "actions" ? (
+      renderActionsSection()
+    ) : isMainBucket && activeTab === "rules" ? (
+      <ParserRulesPanel
+        scope="autofocus"
+        rules={parserRules}
+        onChange={onUpdateParserRules}
+        onReset={onResetParserRules}
+      />
+    ) : (
+      renderDisplaySection()
+    );
 
   return (
     <div ref={anchorRef} className="order-3 sm:order-2 relative shrink-0">

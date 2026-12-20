@@ -9,21 +9,25 @@ import {
   SlidersHorizontal,
   X,
 } from "lucide-react";
+import { areTimelineParserRulesCustomized } from "../../lib/completionParserRules";
 import {
   TIMELINE_DISPLAY_MODES,
   TIMELINE_HABIT_DISPLAY_MODES,
 } from "../../lib/timelineDisplayModes";
 import type {
+  LogTimestampMode,
   TimelineChecklistDisplayMode,
   TimelineContentLength,
   TimelineDisplayMode,
   TimelineHabitDisplayMode,
+  TimelineParserRules,
 } from "../../types";
 import { BACK_PRIORITY, useBackHandler } from "../../utils/androidBackNav";
 import {
   DEFAULT_TIMELINE_LOCAL_PREFS,
   type TimelineLocalPrefs,
 } from "../../utils/timelineLocalPrefs";
+import { ParserRulesPanel } from "../ParserRulesPanel";
 import {
   TextSizeSegmentedControl,
   type RowTextSize,
@@ -45,6 +49,11 @@ interface TimelineDisplayMenuProps {
     React.ComponentType<{ className?: string; style?: React.CSSProperties }>
   >;
   onUpdatePrefs: (patch: Partial<TimelineLocalPrefs>) => void;
+  parserRules: TimelineParserRules;
+  onUpdateParserRules: (patch: Partial<TimelineParserRules>) => void;
+  onResetParserRules: () => void;
+  logTimestampMode: LogTimestampMode;
+  onUpdateLogTimestampMode: (mode: LogTimestampMode) => void;
 }
 
 const CONTENT_LENGTH_OPTIONS: { id: TimelineContentLength; label: string }[] = [
@@ -78,7 +87,13 @@ export const TimelineDisplayMenu: React.FC<TimelineDisplayMenuProps> = ({
   showChecklistBadge,
   displayModeIcons,
   onUpdatePrefs,
+  parserRules,
+  onUpdateParserRules,
+  onResetParserRules,
+  logTimestampMode,
+  onUpdateLogTimestampMode,
 }) => {
+  const [activeTab, setActiveTab] = useState<"display" | "controls">("display");
   const [habitsExpanded, setHabitsExpanded] = useState(false);
   const anchorRef = useRef<HTMLDivElement | null>(null);
   const mobileSheetRef = useRef<HTMLDivElement | null>(null);
@@ -107,7 +122,7 @@ export const TimelineDisplayMenu: React.FC<TimelineDisplayMenuProps> = ({
     };
   }, [open, onClose]);
 
-  const isCustomized =
+  const isDisplayCustomized =
     displayMode !== DEFAULT_TIMELINE_LOCAL_PREFS.displayMode ||
     textSize !== DEFAULT_TIMELINE_LOCAL_PREFS.textSize ||
     contentLength !== DEFAULT_TIMELINE_LOCAL_PREFS.contentLength ||
@@ -116,6 +131,10 @@ export const TimelineDisplayMenu: React.FC<TimelineDisplayMenuProps> = ({
     checklistDisplayMode !==
       DEFAULT_TIMELINE_LOCAL_PREFS.checklistDisplayMode ||
     showChecklistBadge !== DEFAULT_TIMELINE_LOCAL_PREFS.showChecklistBadge;
+  const isControlsCustomized =
+    areTimelineParserRulesCustomized(parserRules) ||
+    logTimestampMode !== "created-only";
+  const isCustomized = isDisplayCustomized || isControlsCustomized;
 
   const activeHabitMode =
     TIMELINE_HABIT_DISPLAY_MODES.find((m) => m.id === habitDisplayMode) ??
@@ -125,6 +144,129 @@ export const TimelineDisplayMenu: React.FC<TimelineDisplayMenuProps> = ({
     onUpdatePrefs({ ...DEFAULT_TIMELINE_LOCAL_PREFS });
   };
 
+  const renderTabSwitcher = () => (
+    <div
+      role="tablist"
+      aria-label="Timeline display and controls tabs"
+      className="grid grid-cols-2 p-0.5 rounded-lg border"
+      style={{
+        backgroundColor: "var(--bg-surface-subtle)",
+        borderColor: "var(--border-subtle)",
+      }}
+    >
+      {(
+        [
+          { id: "display", label: "Display" },
+          { id: "controls", label: "Controls" },
+        ] as const
+      ).map((tab) => {
+        const active = activeTab === tab.id;
+        return (
+          <button
+            key={tab.id}
+            type="button"
+            role="tab"
+            aria-selected={active}
+            onClick={() => setActiveTab(tab.id)}
+            className="h-7 rounded-md text-xs whitespace-nowrap transition-colors cursor-pointer"
+            style={{
+              backgroundColor: active ? "var(--bg-elevated)" : "transparent",
+              color: active ? "var(--text-primary)" : "var(--text-muted)",
+              fontWeight: active ? 600 : 500,
+              boxShadow: active ? "0 1px 2px rgba(0,0,0,0.08)" : "none",
+            }}
+          >
+            {tab.label}
+          </button>
+        );
+      })}
+    </div>
+  );
+
+  const renderControlsBody = () => (
+    <div className="space-y-3">
+      {/* Log Entry Timestamps (synced via workspace.settings) */}
+      <div
+        className="rounded-xl border p-2.5 space-y-2"
+        style={{
+          backgroundColor: "var(--bg-surface)",
+          borderColor: "var(--border-subtle)",
+        }}
+      >
+        <div className="flex items-center justify-between gap-2">
+          <div className="min-w-0">
+            <div
+              className="text-[11px] font-semibold"
+              style={{ color: "var(--text-primary)" }}
+            >
+              Log Entry Timestamps
+            </div>
+            <div
+              className="text-[10px] leading-snug"
+              style={{ color: "var(--text-muted)" }}
+            >
+              Track Created only, or also allow Scheduled &amp; Completed on
+              Logs.
+            </div>
+          </div>
+          <span
+            className="text-[10px] font-mono shrink-0"
+            style={{ color: "var(--text-muted)" }}
+          >
+            Synced
+          </span>
+        </div>
+        <div
+          className="grid grid-cols-2 p-0.5 rounded-lg border"
+          style={{
+            backgroundColor: "var(--bg-surface-subtle)",
+            borderColor: "var(--border-subtle)",
+          }}
+          role="radiogroup"
+          aria-label="Log entry timestamps mode"
+        >
+          {(
+            [
+              { id: "created-only", label: "Created only" },
+              { id: "full", label: "Full" },
+            ] as const
+          ).map((opt) => {
+            const active = logTimestampMode === opt.id;
+            return (
+              <button
+                key={opt.id}
+                type="button"
+                role="radio"
+                aria-checked={active}
+                onClick={() => onUpdateLogTimestampMode(opt.id)}
+                className="h-7 rounded-md text-[11px] whitespace-nowrap transition-colors cursor-pointer"
+                style={{
+                  backgroundColor: active
+                    ? "var(--bg-elevated)"
+                    : "transparent",
+                  color: active ? "var(--text-primary)" : "var(--text-muted)",
+                  fontWeight: active ? 600 : 500,
+                  boxShadow: active ? "0 1px 2px rgba(0,0,0,0.08)" : "none",
+                }}
+              >
+                {opt.label}
+              </button>
+            );
+          })}
+        </div>
+      </div>
+
+      {/* Synced Parser & Completion Rules */}
+      <ParserRulesPanel
+        scope="timeline"
+        rules={parserRules}
+        onChange={onUpdateParserRules}
+        onReset={onResetParserRules}
+        compact
+      />
+    </div>
+  );
+
   const renderMenuBody = () => (
     <div className="space-y-3">
       {/* Header + Reset */}
@@ -133,12 +275,12 @@ export const TimelineDisplayMenu: React.FC<TimelineDisplayMenuProps> = ({
           className="text-[10px] font-mono uppercase tracking-wider"
           style={{ color: "var(--text-muted)" }}
         >
-          Timeline Layout
+          Timeline Layout · Local
         </span>
         <button
           type="button"
           onClick={handleReset}
-          disabled={!isCustomized}
+          disabled={!isDisplayCustomized}
           className="inline-flex items-center gap-1 text-[11px] font-medium px-1.5 py-0.5 rounded-md hover:bg-[var(--bg-surface-subtle)] disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer transition-colors"
           style={{ color: "var(--text-muted)" }}
           title="Reset Timeline display settings"
@@ -500,7 +642,7 @@ export const TimelineDisplayMenu: React.FC<TimelineDisplayMenuProps> = ({
         type="button"
         aria-haspopup="dialog"
         aria-expanded={open}
-        aria-label="Timeline display options"
+        aria-label="Timeline display and controls"
         onClick={onToggleOpen}
         className="h-9 sm:h-8 px-2.5 rounded-xl sm:rounded-lg border text-xs font-medium inline-flex items-center gap-1.5 whitespace-nowrap transition-colors hover:bg-[var(--bg-surface-hover)] cursor-pointer"
         style={{
@@ -519,7 +661,7 @@ export const TimelineDisplayMenu: React.FC<TimelineDisplayMenuProps> = ({
           className="w-3.5 h-3.5 shrink-0"
           style={{ color: "var(--accent)" }}
         />
-        <span>Display</span>
+        <span>D/C</span>
         <ChevronDown
           className={`hidden sm:inline w-3.5 h-3.5 transition-transform duration-150 ${
             open ? "rotate-180" : ""
@@ -534,8 +676,8 @@ export const TimelineDisplayMenu: React.FC<TimelineDisplayMenuProps> = ({
       {open && (
         <div
           role="dialog"
-          aria-label="Timeline display options"
-          className="hidden sm:flex flex-col absolute right-0 top-full mt-1.5 w-[340px] max-h-[min(78vh,640px)] rounded-xl border overflow-hidden z-40 animate-in fade-in zoom-in-95 duration-150"
+          aria-label="Timeline display and controls"
+          className="hidden sm:flex flex-col absolute right-0 top-full mt-1.5 w-[356px] max-h-[min(80vh,680px)] rounded-xl border overflow-hidden z-40 animate-in fade-in zoom-in-95 duration-150"
           style={{
             backgroundColor: "var(--bg-elevated)",
             borderColor: "var(--border-strong)",
@@ -543,22 +685,31 @@ export const TimelineDisplayMenu: React.FC<TimelineDisplayMenuProps> = ({
           }}
         >
           <div
-            className="px-3 py-2.5 border-b shrink-0 flex items-center justify-between"
+            className="px-3 py-2.5 border-b shrink-0 space-y-2"
             style={{ borderColor: "var(--border-subtle)" }}
           >
-            <span
-              className="text-xs font-semibold inline-flex items-center gap-1.5"
-              style={{ color: "var(--text-primary)" }}
-            >
-              <SlidersHorizontal
-                className="w-3.5 h-3.5"
-                style={{ color: "var(--accent)" }}
-              />
-              <span>Display</span>
-            </span>
+            <div className="flex items-center justify-between">
+              <span
+                className="text-xs font-semibold inline-flex items-center gap-1.5"
+                style={{ color: "var(--text-primary)" }}
+              >
+                <SlidersHorizontal
+                  className="w-3.5 h-3.5"
+                  style={{ color: "var(--accent)" }}
+                />
+                <span>D/C</span>
+              </span>
+              <span
+                className="text-[10px] font-mono"
+                style={{ color: "var(--text-muted)" }}
+              >
+                Display &amp; Controls
+              </span>
+            </div>
+            {renderTabSwitcher()}
           </div>
           <div className="flex-1 min-h-0 overflow-y-auto p-2.5">
-            {renderMenuBody()}
+            {activeTab === "display" ? renderMenuBody() : renderControlsBody()}
           </div>
         </div>
       )}
@@ -577,7 +728,7 @@ export const TimelineDisplayMenu: React.FC<TimelineDisplayMenuProps> = ({
               ref={mobileSheetRef}
               role="dialog"
               aria-modal="true"
-              aria-label="Timeline display options"
+              aria-label="Timeline display and controls"
               className="relative z-10 w-full max-h-[85dvh] rounded-t-2xl border-t flex flex-col overflow-hidden animate-in slide-in-from-bottom duration-200"
               style={{
                 backgroundColor: "var(--bg-elevated)",
@@ -596,35 +747,40 @@ export const TimelineDisplayMenu: React.FC<TimelineDisplayMenuProps> = ({
 
               {/* Header */}
               <div
-                className="px-4 pb-2.5 border-b shrink-0 flex items-center justify-between gap-2"
+                className="px-4 pb-2.5 border-b shrink-0 space-y-2.5"
                 style={{ borderColor: "var(--border-subtle)" }}
               >
-                <div className="flex items-center gap-2 min-w-0">
-                  <SlidersHorizontal
-                    className="w-4 h-4 shrink-0"
-                    style={{ color: "var(--accent)" }}
-                  />
-                  <h3
-                    className="text-sm font-semibold truncate"
-                    style={{ color: "var(--text-primary)" }}
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-2 min-w-0">
+                    <SlidersHorizontal
+                      className="w-4 h-4 shrink-0"
+                      style={{ color: "var(--accent)" }}
+                    />
+                    <h3
+                      className="text-sm font-semibold truncate"
+                      style={{ color: "var(--text-primary)" }}
+                    >
+                      D/C · Display &amp; Controls
+                    </h3>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={onClose}
+                    className="w-8 h-8 rounded-lg flex items-center justify-center hover:bg-[var(--bg-surface-subtle)] cursor-pointer shrink-0"
+                    style={{ color: "var(--text-muted)" }}
+                    aria-label="Close"
                   >
-                    Display
-                  </h3>
+                    <X className="w-4 h-4" />
+                  </button>
                 </div>
-                <button
-                  type="button"
-                  onClick={onClose}
-                  className="w-8 h-8 rounded-lg flex items-center justify-center hover:bg-[var(--bg-surface-subtle)] cursor-pointer shrink-0"
-                  style={{ color: "var(--text-muted)" }}
-                  aria-label="Close"
-                >
-                  <X className="w-4 h-4" />
-                </button>
+                {renderTabSwitcher()}
               </div>
 
               {/* Scrollable Sheet Body */}
               <div className="flex-1 min-h-0 overflow-y-auto px-4 py-3 pb-[calc(1rem+env(safe-area-inset-bottom,0px))]">
-                {renderMenuBody()}
+                {activeTab === "display"
+                  ? renderMenuBody()
+                  : renderControlsBody()}
               </div>
             </div>
           </div>,

@@ -1,8 +1,8 @@
-import { EntryType } from '../types';
+import { BornCompletedCreatedAtMode, EntryType } from '../types';
 import { formatShortDate, formatTime, parseLocalDateKey, toLocalDateKey } from './date';
 
 export interface NlpTokenBadge {
-  kind: 'type' | 'date' | 'time' | 'range' | 'duration' | 'tag' | 'done';
+  kind: 'type' | 'date' | 'time' | 'range' | 'duration' | 'tag' | 'done' | 'created';
   label: string;
 }
 
@@ -16,6 +16,7 @@ export interface NlpParseResult {
   durationMinutes: number | null;
   completed: boolean;
   completedAt: string | null;
+  suggestedCreatedAt: string | null;
   hasExplicitCompletionTime: boolean;
   titleIsEmpty: boolean;
   hasExplicitDate: boolean;
@@ -197,7 +198,13 @@ export function parseNlpInput(
     disableDateTime?: boolean;
     disableDuration?: boolean;
     enableCompletion?: boolean;
+    enableTimedCompletion?: boolean;
+    enableUntimedLowercaseCompletion?: boolean;
+    enableCapitalizedRetainedCompletion?: boolean;
+    backcalculateDurationFromTimedDone?: boolean;
     backcalculateDurationFromUntimedDone?: boolean;
+    autoDeriveGapDuration?: boolean;
+    createdAtMode?: BornCompletedCreatedAtMode;
   }
 ): NlpParseResult {
   const raw = input;
@@ -212,6 +219,7 @@ export function parseNlpInput(
       durationMinutes: null,
       completed: false,
       completedAt: null,
+      suggestedCreatedAt: null,
       hasExplicitCompletionTime: false,
       titleIsEmpty: true,
       hasExplicitDate: false,
@@ -272,6 +280,7 @@ export function parseNlpInput(
   let completedClock: { hours: number; minutes: number } | null = null;
   let hasExplicitCompletionTime = false;
   let retainedLeadingCompletion = false;
+  let blockedTrailingTimedDone = false;
 
   if (!options?.disableDateTime) {
 
@@ -441,7 +450,7 @@ export function parseNlpInput(
   // "done at 3pm", "completed at 14:00", "finished at noon", "done yesterday at 3pm"
   // Runs after date extraction (so dates before/inside/after combine with targetDate)
   // and before normal time/range extraction (so remaining "at 2pm" or "from 2pm to 4pm" sets scheduledAt/endAt).
-  if (options?.enableCompletion) {
+  if (options?.enableCompletion && options?.enableTimedCompletion !== false) {
     const timedDoneRe =
       /\b(?:done|completed|finished)\s+at\s+(?:(noon|midnight)|(\d{1,2})(?::(\d{2}))?\s*(am|pm)?(\d{2})?)\b/i;
     const timedDoneMatch = working.match(timedDoneRe);
@@ -463,9 +472,20 @@ export function parseNlpInput(
         working = working.replace(timedDoneMatch[0], ' ');
       }
     }
+  } else if (options?.enableCompletion && options?.enableTimedCompletion === false) {
+    // Prevent "Read ch 3 done at 4pm" from losing "at 4pm" in step 4b and then
+    // falsely triggering the trailing untimed "done" rule in step 6.5.
+    blockedTrailingTimedDone =
+      /\b(?:done|completed|finished)\s+at\s+(?:noon|midnight|\d{1,2}(?::\d{2})?\s*(?:am|pm)?\d{0,2})[.,]?\s*$/i.test(
+        working,
+      );
+  }
 
-    // 2.5b. Case-sensitive leading "Done ...", "Completed ...", "Finished ..." (with space or colon).
-    // Marks the item completed while retaining the leading keyword in the title.
+  // 2.5b. Case-sensitive leading "Done ...", "Completed ...", "Finished ..." (when Date/Time is enabled)
+  if (
+    options?.enableCompletion &&
+    options?.enableCapitalizedRetainedCompletion !== false
+  ) {
     const retainedLeadingRe = /^(?:Done|Completed|Finished)(?::\s*|\s+)(?=\S)/;
     if (retainedLeadingRe.test(working.trimStart())) {
       retainedLeadingCompletion = true;
@@ -596,11 +616,34 @@ export function parseNlpInput(
     hasExplicitCompletionTime = true;
     startClock = null;
   }
+  }
 
-  // 6.5. Opt-in untimed completion keywords:
+  // Independent completion triggers when Date/Time parser is disabled:
+  if (
+    options?.disableDateTime &&
+    options?.enableCompletion &&
+    options?.enableCapitalizedRetainedCompletion !== false &&
+    !retainedLeadingCompletion
+  ) {
+    const retainedLeadingRe = /^(?:Done|Completed|Finished)(?::\s*|\s+)(?=\S)/;
+    if (retainedLeadingRe.test(working.trimStart())) {
+      retainedLeadingCompletion = true;
+      isCompleted = true;
+      const m = working.trimStart().match(retainedLeadingRe);
+      if (m) {
+        matchedPhrases.push(m[0].trim());
+      }
+    }
+  }
+
+  // 6.5. Opt-in untimed completion keywords (runs independently of Date/Time parser toggle):
   // Trigger only when leading with a colon ("done: Buy milk", "completed: Send report")
   // or sitting at the end ("Buy milk done", "Read Dune 2h done", "Buy milk — done", "Buy milk (done)").
-  if (options?.enableCompletion && !completedClock) {
+  if (
+    options?.enableCompletion &&
+    options?.enableUntimedLowercaseCompletion !== false &&
+    !completedClock
+  ) {
     const trimmedForDone = working.trim();
     const leadingDoneRe = /^(?:done|completed)\s*:\s*/i;
     const trailingDoneRe = /(?:^|\s|,\s*)(?:[—–-]\s*)?\(?(?:done|completed)\)?[.,]?\s*$/i;
@@ -611,7 +654,10 @@ export function parseNlpInput(
       isCompleted = true;
       matchedPhrases.push(leadingMatch[0].trim());
       working = trimmedForDone.replace(leadingDoneRe, ' ');
-    } else if (!isCompleted || !retainedLeadingCompletion || trailingDoneRe.test(working)) {
+    } else if (
+      !blockedTrailingTimedDone &&
+      (!isCompleted || !retainedLeadingCompletion || trailingDoneRe.test(working))
+    ) {
       const trailingMatch = working.match(trailingDoneRe);
       if (trailingMatch) {
         isCompleted = true;
@@ -619,7 +665,6 @@ export function parseNlpInput(
         working = working.replace(trailingDoneRe, ' ');
       }
     }
-  }
   }
 
   let scheduledAt: string | null = null;
@@ -683,11 +728,18 @@ export function parseNlpInput(
       endAt = endDate.toISOString();
     } else if (durationMinutes) {
       endAt = new Date(startDate.getTime() + durationMinutes * 60 * 1000).toISOString();
+    } else if (options?.autoDeriveGapDuration && isCompleted && completedDate) {
+      const diffMins = Math.round((completedDate.getTime() - startDate.getTime()) / 60_000);
+      if (diffMins > 0 && diffMins <= 24 * 60) {
+        durationMinutes = diffMins;
+      }
     }
   } else if (isCompleted && completedDate) {
+    const allowBackcalcTimed = options?.backcalculateDurationFromTimedDone !== false;
+    const allowBackcalcUntimed = Boolean(options?.backcalculateDurationFromUntimedDone);
     const shouldBackcalculate =
       Boolean(durationMinutes) &&
-      (hasExplicitCompletionTime || Boolean(options?.backcalculateDurationFromUntimedDone));
+      (hasExplicitCompletionTime ? allowBackcalcTimed : allowBackcalcUntimed);
     if (shouldBackcalculate && durationMinutes) {
       endAt = completedDate.toISOString();
       scheduledAt = new Date(
@@ -707,6 +759,18 @@ export function parseNlpInput(
     scheduledAt = startDate.toISOString();
     if (durationMinutes) {
       endAt = new Date(startDate.getTime() + durationMinutes * 60 * 1000).toISOString();
+    }
+  }
+
+  let suggestedCreatedAt: string | null = null;
+  if (isCompleted) {
+    const mode: BornCompletedCreatedAtMode = options?.createdAtMode ?? 'now';
+    if (mode === 'explicit-start' && hasExplicitTime && scheduledAt) {
+      suggestedCreatedAt = scheduledAt;
+    } else if (mode === 'any-start' && scheduledAt) {
+      suggestedCreatedAt = scheduledAt;
+    } else if (mode === 'completed-at' && completedAt) {
+      suggestedCreatedAt = completedAt;
     }
   }
 
@@ -759,6 +823,15 @@ export function parseNlpInput(
       previewLabel = doneLabel;
     }
   }
+  if (isCompleted && suggestedCreatedAt) {
+    const createdKey = toLocalDateKey(suggestedCreatedAt);
+    const createdTimeStr = formatTime(suggestedCreatedAt, timeFormat);
+    const createdLabel =
+      createdKey === todayKey
+        ? `Created · ${createdTimeStr}`
+        : `Created · ${formatShortDate(createdKey)} ${createdTimeStr}`;
+    tokens.push({ kind: 'created', label: createdLabel });
+  }
   if (durationMinutes && !endClock) {
     const hrs = Math.floor(durationMinutes / 60);
     const mins = durationMinutes % 60;
@@ -779,6 +852,7 @@ export function parseNlpInput(
     durationMinutes,
     completed: isCompleted,
     completedAt,
+    suggestedCreatedAt,
     hasExplicitCompletionTime,
     titleIsEmpty,
     hasExplicitDate: hasExplicitDay,

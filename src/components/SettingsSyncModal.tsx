@@ -67,6 +67,10 @@ import {
 import { resolveWorkspaceFontStacks } from "../lib/fonts";
 import { formatFileSize } from "../lib/formatters";
 import {
+  DEFAULT_TIMELINE_PARSER_RULES,
+  resolveTimelineParserRules,
+} from "../lib/completionParserRules";
+import {
   normalizeTimelineDisplayMode,
   normalizeTimelineHabitDisplayMode,
   TIMELINE_DISPLAY_MODES,
@@ -118,6 +122,7 @@ import { AudioSyncSettingsSection } from "./audio/AudioSyncSettingsSection";
 import { BookSyncSettingsSection } from "./library/BookSyncSettingsSection";
 import { R2SetupGuideModal } from "./R2SetupGuideModal";
 import { EventComposerStylePicker } from "./events/EventComposerStylePicker";
+import { ParserRulesPanel } from "./ParserRulesPanel";
 import {
   THEME_DESCRIPTORS,
   ThemeSettingsPanel,
@@ -4695,15 +4700,26 @@ export const SettingsSyncModal: React.FC<SettingsSyncModalProps> = ({
               >
                 <div className="flex flex-col sm:flex-row sm:items-baseline justify-between gap-1">
                   <div>
-                    <div className="text-sm font-semibold">
-                      Timeline Display Mode
+                    <div className="flex items-center gap-2">
+                      <div className="text-sm font-semibold">
+                        Timeline Display Mode
+                      </div>
+                      <span
+                        className="text-[10px] font-mono px-1.5 py-0.5 rounded"
+                        style={{
+                          backgroundColor: "var(--bg-surface-subtle)",
+                          color: "var(--text-muted)",
+                        }}
+                      >
+                        Local · not synced
+                      </span>
                     </div>
                     <div
                       className="text-xs"
                       style={{ color: "var(--text-muted)" }}
                     >
                       Choose row layout and density in Timeline view (saved per
-                      device).
+                      device; also in Timeline D/C → Display).
                     </div>
                   </div>
                   <div
@@ -5027,15 +5043,27 @@ export const SettingsSyncModal: React.FC<SettingsSyncModalProps> = ({
                 style={{ borderColor: "var(--border-subtle)" }}
               >
                 <div>
-                  <div className="text-sm font-semibold">
-                    Log Entry Timestamps
+                  <div className="flex items-center gap-2">
+                    <div className="text-sm font-semibold">
+                      Log Entry Timestamps
+                    </div>
+                    <span
+                      className="text-[10px] font-mono px-1.5 py-0.5 rounded"
+                      style={{
+                        backgroundColor: "var(--accent-soft)",
+                        color: "var(--accent)",
+                      }}
+                    >
+                      Synced
+                    </span>
                   </div>
                   <div
                     className="text-xs"
                     style={{ color: "var(--text-muted)" }}
                   >
                     Choose whether Log entries only track Created At, or also
-                    allow Scheduled and Completed timestamps.
+                    allow Scheduled and Completed timestamps. Also editable in
+                    Timeline D/C → Controls.
                   </div>
                 </div>
                 <div
@@ -5069,6 +5097,59 @@ export const SettingsSyncModal: React.FC<SettingsSyncModalProps> = ({
                     );
                   })}
                 </div>
+              </div>
+
+              {/* Timeline Parser & Completion Rules (synced) */}
+              <div
+                className="flex flex-col gap-3 pt-4 border-t"
+                style={{ borderColor: "var(--border-subtle)" }}
+              >
+                <div>
+                  <div className="flex items-center gap-2">
+                    <div className="text-sm font-semibold">
+                      Timeline Parser &amp; Completion Rules
+                    </div>
+                    <span
+                      className="text-[10px] font-mono px-1.5 py-0.5 rounded"
+                      style={{
+                        backgroundColor: "var(--accent-soft)",
+                        color: "var(--accent)",
+                      }}
+                    >
+                      Synced
+                    </span>
+                  </div>
+                  <div
+                    className="text-xs"
+                    style={{ color: "var(--text-muted)" }}
+                  >
+                    Configure how Timeline parses dates, durations, done
+                    shorthand, and Created Time (also in Timeline D/C →
+                    Controls).
+                  </div>
+                </div>
+                <ParserRulesPanel
+                  scope="timeline"
+                  compact={false}
+                  rules={resolveTimelineParserRules(
+                    workspace.settings.timelineParserRules,
+                  )}
+                  onChange={(patch) =>
+                    updateSettings({
+                      timelineParserRules: {
+                        ...resolveTimelineParserRules(
+                          workspace.settings.timelineParserRules,
+                        ),
+                        ...patch,
+                      },
+                    })
+                  }
+                  onReset={() =>
+                    updateSettings({
+                      timelineParserRules: { ...DEFAULT_TIMELINE_PARSER_RULES },
+                    })
+                  }
+                />
               </div>
 
               {/* Show Sidebar Item Counts */}

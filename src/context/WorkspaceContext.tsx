@@ -186,6 +186,11 @@ import {
   textToAutofocusHtml,
 } from "../lib/autofocusUtils";
 import {
+  getTimelineCompletionTypes,
+  resolveAutofocusParserRules,
+  resolveTimelineParserRules,
+} from "../lib/completionParserRules";
+import {
   deleteAudioTracksFromR2,
   isAudioSyncConfigured,
   loadAudioSyncConfig,
@@ -4144,15 +4149,29 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
       const afType: AutofocusEntryType =
         detectedType ?? options?.typeOverride ?? "t";
       const isDurationEligible = isAutofocusDurationEligibleType(afType);
+      const afRules = resolveAutofocusParserRules(
+        currentWs.settings.autofocusParserRules,
+      );
+      const effectiveDisableDateTime =
+        Boolean(options?.disableDateTimeParser) || !afRules.dateTimeParserEnabled;
       const parsed = parseNlpInput(
         effectiveText,
         getTodayKey(),
         currentWs.settings.timeFormat,
         {
-          disableDateTime: Boolean(options?.disableDateTimeParser),
+          disableDateTime: effectiveDisableDateTime,
           disableDuration: !isDurationEligible,
-          enableCompletion: true,
-          backcalculateDurationFromUntimedDone: false,
+          enableCompletion: afRules.completionEnabled,
+          enableTimedCompletion: afRules.timedSuffixEnabled,
+          enableUntimedLowercaseCompletion: afRules.untimedLowercaseEnabled,
+          enableCapitalizedRetainedCompletion:
+            afRules.capitalizedRetainedEnabled,
+          backcalculateDurationFromTimedDone:
+            afRules.backcalculateTimedDuration,
+          backcalculateDurationFromUntimedDone:
+            afRules.backcalculateUntimedDuration,
+          autoDeriveGapDuration: afRules.autoDeriveGapDuration,
+          createdAtMode: afRules.createdAtMode,
         },
       );
       if (parsed.completed && parsed.titleIsEmpty) return null;
@@ -4164,6 +4183,10 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
       if (!cleanBody) return null;
 
       const nowIso = new Date().toISOString();
+      const createdAtIso =
+        parsed.completed && parsed.suggestedCreatedAt
+          ? parsed.suggestedCreatedAt
+          : nowIso;
       const existingAf = currentWs.entries.filter(
         (e) => e.source === "autofocus",
       );
@@ -4180,7 +4203,7 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
         type: "task",
         title: cleanBody,
         content: "",
-        createdAt: nowIso,
+        createdAt: createdAtIso,
         updatedAt: nowIso,
         scheduledAt: parsed.scheduledAt,
         completedAt: parsed.completed ? parsed.completedAt ?? nowIso : null,
@@ -5878,16 +5901,22 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
       const trimmed = rawText.trim();
       if (!trimmed) return null;
 
+      const tlRules = resolveTimelineParserRules(
+        latestWorkspaceRef.current.settings.timelineParserRules,
+      );
       const initialParsed = parseNlpInput(
         trimmed,
         activeDateKey,
         latestWorkspaceRef.current.settings.timeFormat,
+        {
+          disableDateTime: !tlRules.dateTimeParserEnabled,
+        },
       );
       const effectiveType: EntryType = initialParsed.detectedType || type;
       const isDurationBlocked =
         effectiveType === "note" || effectiveType === "log";
-      const isCompletionEnabled =
-        effectiveType === "task" || effectiveType === "event";
+      const allowedCompletionTypes = getTimelineCompletionTypes(tlRules);
+      const isCompletionEnabled = allowedCompletionTypes.includes(effectiveType);
       const parsed =
         isDurationBlocked || isCompletionEnabled
           ? parseNlpInput(
@@ -5895,9 +5924,20 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
               activeDateKey,
               latestWorkspaceRef.current.settings.timeFormat,
               {
+                disableDateTime: !tlRules.dateTimeParserEnabled,
                 disableDuration: isDurationBlocked,
                 enableCompletion: isCompletionEnabled,
-                backcalculateDurationFromUntimedDone: isCompletionEnabled,
+                enableTimedCompletion: tlRules.timedSuffixEnabled,
+                enableUntimedLowercaseCompletion:
+                  tlRules.untimedLowercaseEnabled,
+                enableCapitalizedRetainedCompletion:
+                  tlRules.capitalizedRetainedEnabled,
+                backcalculateDurationFromTimedDone:
+                  tlRules.backcalculateTimedDuration,
+                backcalculateDurationFromUntimedDone:
+                  tlRules.backcalculateUntimedDuration,
+                autoDeriveGapDuration: tlRules.autoDeriveGapDuration,
+                createdAtMode: tlRules.createdAtMode,
               },
             )
           : initialParsed;
@@ -5925,12 +5965,20 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
       let endAt = parsed.endAt;
 
       if (effectiveType === "timeblock") {
-        scheduledAt = scheduledAt || defaultIsoForDay;
-        if (!endAt) {
-          endAt = new Date(
-            new Date(scheduledAt).getTime() +
+        if (isBornCompleted && bornCompletedAt && !scheduledAt) {
+          endAt = endAt || bornCompletedAt;
+          scheduledAt = new Date(
+            new Date(endAt).getTime() -
               (parsed.durationMinutes ?? 60) * 60 * 1000,
           ).toISOString();
+        } else {
+          scheduledAt = scheduledAt || defaultIsoForDay;
+          if (!endAt) {
+            endAt = new Date(
+              new Date(scheduledAt).getTime() +
+                (parsed.durationMinutes ?? 60) * 60 * 1000,
+            ).toISOString();
+          }
         }
       } else if (effectiveType === "event") {
         if (isBornCompleted) {
@@ -5943,6 +5991,13 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
             ).toISOString();
           }
         }
+      } else if (
+        effectiveType === "task" &&
+        isBornCompleted &&
+        tlRules.mirrorCompletedToScheduledForTask &&
+        !scheduledAt
+      ) {
+        scheduledAt = bornCompletedAt;
       }
 
       const isLog = effectiveType === "log";
@@ -5959,12 +6014,18 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
                 )
             : defaultIsoForDay;
 
+      const entryCreatedAt = isLog
+        ? logCreatedAt
+        : isBornCompleted && parsed.suggestedCreatedAt
+          ? parsed.suggestedCreatedAt
+          : defaultIsoForDay;
+
       const newEntry: Entry = {
         id: uid("ent"),
         type: effectiveType,
         title: parsed.cleanTitle,
         content: "",
-        createdAt: isLog ? logCreatedAt : defaultIsoForDay,
+        createdAt: entryCreatedAt,
         updatedAt: nowIso,
         scheduledAt: isLog ? null : scheduledAt,
         completedAt: isLog

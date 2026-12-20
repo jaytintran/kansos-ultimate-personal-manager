@@ -62,10 +62,15 @@ import {
   AutofocusBucket,
   AutofocusEntryType,
   AutofocusPromotedTarget,
+  CompletionParserRules,
   DetailSheetTarget,
   Entry,
   ViewId,
 } from "../../types";
+import {
+  DEFAULT_AUTOFOCUS_PARSER_RULES,
+  resolveAutofocusParserRules,
+} from "../../lib/completionParserRules";
 import { BACK_PRIORITY, useBackHandler } from "../../utils/androidBackNav";
 import {
   formatCompactDayHeading,
@@ -106,31 +111,7 @@ const HIDE_CROSSED_STORAGE_KEY = "kanso:autofocus-hide-crossed";
 const HIDE_DISMISSED_STORAGE_KEY = "kanso:autofocus-hide-dismissed";
 const STATUS_FILTER_STORAGE_KEY = "kanso:autofocus-status-filter";
 const TYPE_FILTER_STORAGE_KEY = "kanso:autofocus-type-filter";
-const DATETIME_PARSER_STORAGE_KEY = "kanso:autofocus-datetime-parser";
-const DATETIME_PARSER_CHANGE_EVENT = "kanso:autofocus-parser-change";
-
 export type AutofocusStatusFilter = "all" | "crossed" | "dismissed";
-
-export function isAutofocusDateTimeParserDisabled(): boolean {
-  try {
-    return localStorage.getItem(DATETIME_PARSER_STORAGE_KEY) === "0";
-  } catch {
-    return false;
-  }
-}
-
-export function setAutofocusDateTimeParserDisabled(disabled: boolean): void {
-  try {
-    localStorage.setItem(DATETIME_PARSER_STORAGE_KEY, disabled ? "0" : "1");
-  } catch {
-    // Ignore storage error
-  }
-  if (typeof window !== "undefined") {
-    window.dispatchEvent(
-      new CustomEvent(DATETIME_PARSER_CHANGE_EVENT, { detail: { disabled } }),
-    );
-  }
-}
 
 function readStoredStatusFilter(): AutofocusStatusFilter {
   try {
@@ -195,23 +176,11 @@ export const FocusAutofocusCaptureBar: React.FC<
   const inputRef = useRef<HTMLTextAreaElement | null>(null);
   const justSubmittedAtRef = useRef(0);
 
-  const [parserDisabled, setParserDisabled] = useState<boolean>(() =>
-    isAutofocusDateTimeParserDisabled(),
+  const parserRules = useMemo(
+    () => resolveAutofocusParserRules(workspace.settings.autofocusParserRules),
+    [workspace.settings.autofocusParserRules],
   );
-
-  useEffect(() => {
-    const onParserChange = (ev: Event) => {
-      const detail = (ev as CustomEvent<{ disabled?: boolean }>).detail;
-      if (typeof detail?.disabled === "boolean") {
-        setParserDisabled(detail.disabled);
-      } else {
-        setParserDisabled(isAutofocusDateTimeParserDisabled());
-      }
-    };
-    window.addEventListener(DATETIME_PARSER_CHANGE_EVENT, onParserChange);
-    return () =>
-      window.removeEventListener(DATETIME_PARSER_CHANGE_EVENT, onParserChange);
-  }, []);
+  const parserDisabled = !parserRules.dateTimeParserEnabled;
 
   const prefixInfo = useMemo(() => detectAutofocusPrefix(value), [value]);
   const effectiveType: AutofocusEntryType =
@@ -227,8 +196,17 @@ export const FocusAutofocusCaptureBar: React.FC<
         {
           disableDateTime: parserDisabled,
           disableDuration: !isAutofocusDurationEligibleType(effectiveType),
-          enableCompletion: true,
-          backcalculateDurationFromUntimedDone: false,
+          enableCompletion: parserRules.completionEnabled,
+          enableTimedCompletion: parserRules.timedSuffixEnabled,
+          enableUntimedLowercaseCompletion: parserRules.untimedLowercaseEnabled,
+          enableCapitalizedRetainedCompletion:
+            parserRules.capitalizedRetainedEnabled,
+          backcalculateDurationFromTimedDone:
+            parserRules.backcalculateTimedDuration,
+          backcalculateDurationFromUntimedDone:
+            parserRules.backcalculateUntimedDuration,
+          autoDeriveGapDuration: parserRules.autoDeriveGapDuration,
+          createdAtMode: parserRules.createdAtMode,
         },
       ),
     [
@@ -236,6 +214,7 @@ export const FocusAutofocusCaptureBar: React.FC<
       workspace.settings.timeFormat,
       parserDisabled,
       effectiveType,
+      parserRules,
     ],
   );
 
@@ -357,13 +336,16 @@ export const FocusAutofocusCaptureBar: React.FC<
                 color:
                   tok.kind === "done"
                     ? "var(--success)"
-                    : tok.kind === "tag"
+                    : tok.kind === "created" || tok.kind === "tag"
                       ? "var(--text-secondary)"
                       : "var(--accent)",
               }}
             >
               {tok.kind === "done" && (
                 <CheckCircle2 className="w-3 h-3 shrink-0" />
+              )}
+              {tok.kind === "created" && (
+                <Loader className="w-3 h-3 shrink-0 opacity-75" />
               )}
               {tok.kind === "duration" && <Timer className="w-3 h-3 shrink-0" />}
               <span>
@@ -665,6 +647,7 @@ export const FocusAutofocusWorkspace: React.FC<FocusAutofocusWorkspaceProps> = (
     deleteAutofocusItemWithUndo,
     toggleEntryAchievement,
     addList,
+    updateSettings,
   } = useWorkspace();
 
   const isMainBucket = bucket === "main";
@@ -691,9 +674,23 @@ export const FocusAutofocusWorkspace: React.FC<FocusAutofocusWorkspaceProps> = (
       return false;
     }
   });
-  const [dateTimeParserDisabled, setDateTimeParserDisabled] = useState<boolean>(
-    () => isAutofocusDateTimeParserDisabled(),
+  const autofocusParserRules = useMemo(
+    () => resolveAutofocusParserRules(workspace.settings.autofocusParserRules),
+    [workspace.settings.autofocusParserRules],
   );
+  const handleUpdateParserRules = (patch: Partial<CompletionParserRules>) => {
+    updateSettings({
+      autofocusParserRules: {
+        ...autofocusParserRules,
+        ...patch,
+      },
+    });
+  };
+  const handleResetParserRules = () => {
+    updateSettings({
+      autofocusParserRules: { ...DEFAULT_AUTOFOCUS_PARSER_RULES },
+    });
+  };
   const [displaySettings, setDisplaySettings] =
     useState<AutofocusDisplaySettings>(() => readAutofocusDisplaySettings());
   const [collapsedArchiveDates, setCollapsedArchiveDates] = useState<
@@ -830,20 +827,6 @@ export const FocusAutofocusWorkspace: React.FC<FocusAutofocusWorkspaceProps> = (
       // Ignore storage error
     }
   }, [hideDismissed]);
-
-  useEffect(() => {
-    const onParserChange = (ev: Event) => {
-      const detail = (ev as CustomEvent<{ disabled?: boolean }>).detail;
-      if (typeof detail?.disabled === "boolean") {
-        setDateTimeParserDisabled(detail.disabled);
-      } else {
-        setDateTimeParserDisabled(isAutofocusDateTimeParserDisabled());
-      }
-    };
-    window.addEventListener(DATETIME_PARSER_CHANGE_EVENT, onParserChange);
-    return () =>
-      window.removeEventListener(DATETIME_PARSER_CHANGE_EVENT, onParserChange);
-  }, []);
 
   useEffect(() => {
     saveAutofocusDisplaySettings(displaySettings);
@@ -1925,10 +1908,9 @@ export const FocusAutofocusWorkspace: React.FC<FocusAutofocusWorkspaceProps> = (
         onToggleHideCrossed={() => setHideCrossed((v) => !v)}
         hideDismissed={hideDismissed}
         onToggleHideDismissed={() => setHideDismissed((v) => !v)}
-        dateTimeParserDisabled={dateTimeParserDisabled}
-        onToggleDateTimeParser={() =>
-          setAutofocusDateTimeParserDisabled(!dateTimeParserDisabled)
-        }
+        parserRules={autofocusParserRules}
+        onUpdateParserRules={handleUpdateParserRules}
+        onResetParserRules={handleResetParserRules}
         visibleOpenCount={visibleOpenItemsOnPage.length}
         mainSweepCounts={mainSweepCounts}
         onOpenDismissPageModal={() => setDismissPageModalOpen(true)}
@@ -2581,10 +2563,9 @@ export const FocusAutofocusWorkspace: React.FC<FocusAutofocusWorkspaceProps> = (
           const createdLabel = entry.createdAt
             ? formatRowTimestampLabel(entry.createdAt)
             : null;
-          const scheduledLabel =
-            !entry.completed && entry.scheduledAt
-              ? formatRowTimestampLabel(entry.scheduledAt)
-              : null;
+          const scheduledLabel = entry.scheduledAt
+            ? formatRowTimestampLabel(entry.scheduledAt)
+            : null;
           const crossedLabel =
             isCrossed && entry.completedAt
               ? formatRowTimestampLabel(entry.completedAt)
