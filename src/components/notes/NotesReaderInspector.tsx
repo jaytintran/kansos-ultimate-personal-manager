@@ -212,14 +212,18 @@ export const NotesReaderInspector: React.FC<NotesReaderInspectorProps> = ({
       <div
         className="h-11 py-1.5 px-2.5 flex items-center justify-between gap-1.5 border-b shrink-0"
         style={{
-          backgroundColor: "var(--bg-canvas)",
+          backgroundColor: "var(--bg-sidebar)",
           borderColor: "var(--border-subtle)",
         }}
       >
         <div
           role="tablist"
           aria-label="Inspector sections"
-          className="flex items-center gap-1 min-w-0"
+          className="inline-flex items-center p-0.5 rounded-lg border min-w-0"
+          style={{
+            backgroundColor: "var(--bg-surface-subtle)",
+            borderColor: "var(--border-subtle)",
+          }}
         >
           {(
             [
@@ -256,21 +260,16 @@ export const NotesReaderInspector: React.FC<NotesReaderInspectorProps> = ({
                 role="tab"
                 aria-selected={active}
                 onClick={() => onTabChange(id)}
-                className="h-7 px-1.5 xl:px-2 rounded-lg border text-[11px] xl:text-xs font-medium inline-flex items-center gap-1 cursor-pointer whitespace-nowrap shrink-0 transition-colors hover:bg-[var(--bg-surface-subtle)]"
+                className="px-2 py-1 rounded-md text-[11px] font-medium inline-flex items-center gap-1 cursor-pointer whitespace-nowrap shrink-0 transition-colors"
                 style={{
-                  backgroundColor: active
-                    ? "var(--accent-soft)"
-                    : "var(--bg-surface)",
-                  borderColor: active
-                    ? "var(--accent)"
-                    : "var(--border-subtle)",
-                  color: active ? "var(--accent)" : "var(--text-secondary)",
+                  backgroundColor: active ? "var(--bg-surface)" : "transparent",
+                  color: active ? "var(--accent)" : "var(--text-muted)",
                 }}
               >
                 <Icon className="w-3 h-3 shrink-0" />
                 <span>{label}</span>
                 {typeof count === "number" && (
-                  <span className="font-mono tabular-nums text-[10px] opacity-80">
+                  <span className="font-mono tabular-nums text-[10px] opacity-75">
                     {count}
                   </span>
                 )}

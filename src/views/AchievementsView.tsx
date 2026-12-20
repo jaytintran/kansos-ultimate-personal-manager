@@ -858,43 +858,60 @@ export const AchievementsView: React.FC<AchievementsViewProps> = ({
                 </div>
               </div>
 
-              {/* Row 2: View Switcher Tabs */}
-              <div className="flex items-center gap-1 overflow-x-auto no-scrollbar pb-0.5">
-                <div
-                  className="inline-flex items-center gap-0.5 p-1 rounded-lg border"
-                  style={{
-                    backgroundColor: "var(--bg-surface)",
-                    borderColor: "var(--border-subtle)",
-                  }}
-                  role="tablist"
-                  aria-label="Achievements display modes"
-                >
-                  {VIEW_MODE_OPTIONS.map((opt) => {
-                    const Icon = opt.icon;
-                    const active = viewMode === opt.id;
-                    return (
+              {/* Row 2: View Switcher Tabs (matches Focus View browser-style strip) */}
+              <div
+                className="flex h-8 items-center gap-1 overflow-x-auto no-scrollbar select-none shrink-0"
+                role="tablist"
+                aria-label="Achievements display modes"
+              >
+                {VIEW_MODE_OPTIONS.map((opt, idx) => {
+                  const Icon = opt.icon;
+                  const active = viewMode === opt.id;
+                  const prevActive =
+                    idx > 0 && viewMode === VIEW_MODE_OPTIONS[idx - 1].id;
+                  const showDividerBefore = idx > 0 && !active && !prevActive;
+                  return (
+                    <React.Fragment key={opt.id}>
+                      {idx > 0 && (
+                        <span
+                          aria-hidden="true"
+                          className={`h-3.5 w-px bg-[var(--border-subtle)] shrink-0 transition-opacity ${
+                            showDividerBefore ? "opacity-100" : "opacity-0"
+                          }`}
+                        />
+                      )}
                       <button
-                        key={opt.id}
                         type="button"
                         role="tab"
                         aria-selected={active}
                         onClick={() => setViewMode(opt.id)}
-                        className="h-7 px-2.5 rounded-md text-xs font-medium inline-flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-                        style={{
-                          backgroundColor: active
-                            ? "var(--accent-soft)"
-                            : "transparent",
-                          color: active
-                            ? "var(--accent)"
-                            : "var(--text-secondary)",
-                        }}
+                        className={`h-7 px-2.5 rounded-lg inline-flex items-center gap-1.5 text-xs font-medium transition-colors whitespace-nowrap shrink-0 border cursor-pointer ${
+                          active
+                            ? "bg-[var(--bg-elevated)]"
+                            : "bg-transparent text-[var(--text-secondary)] border-transparent hover:text-[var(--text-primary)] hover:bg-[var(--bg-surface-hover)]/70"
+                        }`}
+                        style={
+                          active
+                            ? {
+                                color: "var(--text-primary)",
+                                borderColor:
+                                  "color-mix(in srgb, var(--accent) 32%, var(--border-subtle))",
+                              }
+                            : undefined
+                        }
                       >
-                        <Icon className="w-3.5 h-3.5 shrink-0" />
+                        <Icon
+                          className={`w-3.5 h-3.5 shrink-0 ${
+                            active
+                              ? "text-[var(--accent)]"
+                              : "text-[var(--text-muted)]"
+                          }`}
+                        />
                         <span>{opt.label}</span>
                       </button>
-                    );
-                  })}
-                </div>
+                    </React.Fragment>
+                  );
+                })}
               </div>
 
               {/* Row 3: Search & Filters */}

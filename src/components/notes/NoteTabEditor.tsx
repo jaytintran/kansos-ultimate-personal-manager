@@ -1484,7 +1484,7 @@ export const NoteTabEditor: React.FC<NoteTabEditorProps> = ({
       <header
         className="min-h-11 lg:h-11 py-1.5 px-3 sm:px-6 border-b flex items-center justify-between gap-2 sm:gap-3 shrink-0"
         style={{
-          backgroundColor: "var(--bg-canvas)",
+          backgroundColor: "var(--bg-sidebar)",
           borderColor: "var(--border-subtle)",
         }}
       >
