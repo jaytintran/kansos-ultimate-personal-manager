@@ -4938,7 +4938,10 @@ export const ListsView: React.FC<ListsViewProps> = ({
           {/* Tier 1: Title Bar + Sub-Tabs / Space Actions + Inspector + + New Item */}
           <header
             className="flex flex-wrap items-center justify-between gap-2.5 px-4 sm:px-6 pt-3 pb-2.5 border-b"
-            style={{ borderColor: "var(--border-subtle)" }}
+            style={{
+              backgroundColor: "var(--bg-sidebar)",
+              borderColor: "var(--border-subtle)",
+            }}
           >
             {currentSpace && currentSpaceResolved ? (
               <>

@@ -14,6 +14,7 @@ import {
   PanelLeftOpen,
   Pause,
   Play,
+  Plus,
   RotateCcw,
   Rows3,
   Settings2,
@@ -69,6 +70,7 @@ interface StreamerTransportBarProps {
   lowPowerActive?: boolean;
   autoLowPowerActive?: boolean;
   onToggleLowPower?: () => void;
+  onAddStream?: () => void;
 }
 
 const LAYOUT_PRESETS: { id: StreamLayoutMode; label: string }[] = [
@@ -156,6 +158,7 @@ export const StreamerTransportBar: React.FC<StreamerTransportBarProps> = ({
   lowPowerActive = false,
   autoLowPowerActive = false,
   onToggleLowPower,
+  onAddStream,
 }) => {
   const [openPopover, setOpenPopover] = useState<
     "layout" | "audio" | "view" | "sleep" | "save" | "clear" | "volume" | null
@@ -235,9 +238,9 @@ export const StreamerTransportBar: React.FC<StreamerTransportBarProps> = ({
   return (
     <div
       ref={barRef}
-      className="relative px-3 pt-2 pb-3 md:px-6 md:py-4 border-b shrink-0"
+      className="relative px-3 py-2.5 md:px-6 md:py-4 border-b shrink-0"
       style={{
-        backgroundColor: "var(--bg-canvas)",
+        backgroundColor: "var(--bg-sidebar)",
         borderColor: "var(--border-subtle)",
       }}
     >
@@ -444,6 +447,26 @@ export const StreamerTransportBar: React.FC<StreamerTransportBarProps> = ({
             <Settings2 className="w-3.5 h-3.5 shrink-0" />
             <span className="hidden min-[400px]:inline">Controls</span>
           </button>
+
+          {onAddStream && (
+            <button
+              type="button"
+              onClick={() => {
+                setOpenPopover(null);
+                onAddStream();
+              }}
+              className="w-8 h-8 rounded-lg border inline-flex items-center justify-center shrink-0 transition-colors hover:bg-[var(--bg-surface-hover)] cursor-pointer"
+              style={{
+                backgroundColor: "var(--bg-surface)",
+                borderColor: "var(--border-subtle)",
+                color: "var(--accent)",
+              }}
+              title="Add stream to current tab"
+              aria-label="Add stream to current tab"
+            >
+              <Plus className="w-4 h-4 shrink-0" />
+            </button>
+          )}
         </div>
       </div>
 

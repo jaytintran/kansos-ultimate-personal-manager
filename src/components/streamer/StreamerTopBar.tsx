@@ -39,7 +39,7 @@ export const StreamerTopBar: React.FC<StreamerTopBarProps> = ({
     <header
       className="px-3 py-3 md:min-h-[52px] md:px-6 md:py-4 border-b flex flex-col md:flex-row md:flex-wrap md:items-center md:justify-between gap-2.5 shrink-0"
       style={{
-        backgroundColor: "var(--bg-canvas)",
+        backgroundColor: "var(--bg-sidebar)",
         borderColor: "var(--border-subtle)",
       }}
     >
@@ -153,11 +153,9 @@ export const StreamerTopBar: React.FC<StreamerTopBarProps> = ({
         </button>
       </div>
 
-      {/* Row 2 on mobile (hidden only in Vault where header +Add exists; visible on Streamer & Playlists) / Right on desktop */}
+      {/* Hidden on mobile (< md); Right on desktop */}
       <div
-        className={`${
-          subView === "vault" ? "hidden md:flex" : "flex"
-        } w-full md:w-auto md:flex-1 flex-wrap items-center justify-end gap-1.5 md:min-w-[240px] pt-2.5 md:pt-0 border-t md:border-t-0`}
+        className="hidden md:flex w-full md:w-auto md:flex-1 flex-wrap items-center justify-end gap-1.5 md:min-w-[240px] pt-0 border-t-0"
         style={{ borderColor: "var(--border-subtle)" }}
       >
         <form

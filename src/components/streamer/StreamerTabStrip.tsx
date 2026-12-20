@@ -1,11 +1,12 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
+  AppWindow,
   ChevronDown,
   ChevronLeft,
   ChevronRight,
   CopyPlus,
-  Library,
   ListMusic,
+  PanelLeft,
   Pencil,
   Pin,
   PinOff,
@@ -437,32 +438,28 @@ export const StreamerTabStrip: React.FC<StreamerTabStripProps> = ({
       <div
         role="tablist"
         aria-label="Open playlist tabs"
-        className="border-b border-[var(--border-subtle)] bg-[var(--bg-sidebar)] select-none shrink-0"
+        className="order-2 md:order-1 border-t border-[var(--border-subtle)] bg-[var(--bg-surface)] md:border-t-0 md:bg-[var(--bg-canvas)] select-none shrink-0"
       >
-        {/* Mobile-only (< md): Compact Bar replacing horizontal tab strip with Chrome/Brave-style Tab Switcher button */}
-        <div className="md:hidden h-10 px-2 flex items-center gap-1.5">
+        {/* Mobile-only (< md): Compact Bar with sidebar drawer icon + active tab switcher showing count */}
+        <div className="md:hidden px-3.5 py-2 flex items-center gap-1.5">
           {onOpenPlaylistSheet && (
             <button
               type="button"
               onClick={onOpenPlaylistSheet}
-              aria-label={`Browse library (${presets.length})`}
+              aria-label={`Open library drawer (${presets.length})`}
               title="Open library"
-              className="h-8 px-2.5 rounded-lg border inline-flex items-center gap-1.5 text-xs font-semibold shrink-0 transition-colors hover:bg-[var(--bg-surface-hover)] cursor-pointer"
+              className="h-8 w-8 rounded-lg border inline-flex items-center justify-center shrink-0 transition-colors hover:bg-[var(--bg-surface-hover)] cursor-pointer"
               style={{
                 backgroundColor: "var(--bg-surface)",
                 borderColor: "var(--border-subtle)",
-                color: "var(--text-primary)",
+                color: "var(--accent)",
               }}
             >
-              <Library
-                className="w-3.5 h-3.5 shrink-0"
-                style={{ color: "var(--accent)" }}
-              />
-              <span>Library</span>
+              <PanelLeft className="w-4 h-4 shrink-0" />
             </button>
           )}
 
-          {/* Current Active Tab Label (tappable to open Tab Switcher) */}
+          {/* Current Active Tab Label (tappable to open Tab Switcher / manage & create tabs) */}
           {(() => {
             const activePreset =
               activeTabKey && activeTabKey !== "scratch"
@@ -472,6 +469,9 @@ export const StreamerTabStrip: React.FC<StreamerTabStripProps> = ({
             const activePlaying = activeTabKey
               ? playingCountByTab[activeTabKey] || 0
               : 0;
+            const anyPlaying = Object.values(playingCountByTab).some(
+              (count) => count > 0,
+            );
             const label = isScratch
               ? "Scratch Mix"
               : activePreset
@@ -480,7 +480,11 @@ export const StreamerTabStrip: React.FC<StreamerTabStripProps> = ({
             return (
               <button
                 type="button"
-                onClick={onOpenMobileTabSwitcher || onOpenPlaylistSheet || onCreateNewTab}
+                onClick={
+                  onOpenMobileTabSwitcher ||
+                  onOpenPlaylistSheet ||
+                  onCreateNewTab
+                }
                 className="flex-1 min-w-0 h-8 px-2.5 rounded-lg border inline-flex items-center gap-1.5 text-xs font-medium text-left transition-colors hover:bg-[var(--bg-surface-hover)] cursor-pointer"
                 style={{
                   backgroundColor: "var(--bg-elevated)",
@@ -489,7 +493,7 @@ export const StreamerTabStrip: React.FC<StreamerTabStripProps> = ({
                     ? "var(--text-primary)"
                     : "var(--text-muted)",
                 }}
-                aria-label={`Active tab: ${label}. Tap to view all tabs.`}
+                aria-label={`Active tab: ${label} (${totalTabCount} open). Tap to manage tabs.`}
               >
                 {isScratch ? (
                   <SlidersHorizontal
@@ -520,69 +524,23 @@ export const StreamerTabStrip: React.FC<StreamerTabStripProps> = ({
                     aria-label="Playing"
                   />
                 )}
-              </button>
-            );
-          })()}
-
-          {/* Brave / Chrome Mobile-style Square Tab Counter Button */}
-          {onOpenMobileTabSwitcher && (() => {
-            const anyPlaying = Object.values(playingCountByTab).some(
-              (count) => count > 0,
-            );
-            return (
-              <button
-                type="button"
-                onClick={onOpenMobileTabSwitcher}
-                title={`Switch tabs (${totalTabCount} open)`}
-                aria-label={`Open tab switcher (${totalTabCount} open)`}
-                className="relative h-8 w-8 rounded-lg border inline-flex items-center justify-center shrink-0 transition-colors hover:bg-[var(--bg-surface-hover)] cursor-pointer"
-                style={{
-                  backgroundColor: "var(--bg-surface)",
-                  borderColor: "var(--border-subtle)",
-                  color: "var(--text-primary)",
-                }}
-              >
                 <span
-                  className="min-w-[18px] h-[18px] px-1 rounded-[5px] border-[1.75px] inline-flex items-center justify-center text-[10px] font-bold tabular-nums leading-none"
+                  className="inline-flex items-center gap-1 pl-1.5 ml-0.5 border-l font-mono tabular-nums text-[11px] shrink-0"
                   style={{
-                    borderColor: anyPlaying
-                      ? "var(--accent)"
-                      : "var(--text-secondary)",
-                    color: anyPlaying
-                      ? "var(--accent)"
-                      : "var(--text-primary)",
+                    borderColor: "var(--border-subtle)",
+                    color: anyPlaying ? "var(--accent)" : "var(--text-muted)",
                   }}
                 >
-                  {totalTabCount}
+                  <span>{totalTabCount}</span>
+                  <AppWindow className="w-3.5 h-3.5 shrink-0" />
                 </span>
-                {anyPlaying && (
-                  <span
-                    className="w-1.5 h-1.5 rounded-full absolute top-1 right-1 animate-pulse"
-                    style={{ backgroundColor: "var(--accent)" }}
-                    aria-hidden="true"
-                  />
-                )}
               </button>
             );
           })()}
-
-          <button
-            type="button"
-            onClick={onCreateNewTab}
-            title="New playlist tab"
-            aria-label="New playlist tab"
-            className="h-8 w-8 rounded-lg border inline-flex items-center justify-center shrink-0 transition-colors text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-surface-hover)] cursor-pointer"
-            style={{
-              backgroundColor: "var(--bg-surface)",
-              borderColor: "var(--border-subtle)",
-            }}
-          >
-            <Plus className="w-4 h-4" />
-          </button>
         </div>
 
         {/* Tablet & Desktop (>= md): Horizontal Draggable Tab Strip */}
-        <div className="hidden md:flex h-10 lg:h-9 px-2 items-center gap-1">
+        <div className="hidden md:flex px-5 pt-5 items-center gap-1">
           {/* Left Scroll Overflow Arrow */}
           {canScrollLeft && (
             <button
@@ -600,7 +558,7 @@ export const StreamerTabStrip: React.FC<StreamerTabStripProps> = ({
           <div
             ref={scrollerRef}
             onScroll={updateScrollState}
-            className="flex-1 min-w-0 h-full flex items-center gap-1 overflow-x-auto no-scrollbar"
+            className="flex-1 min-w-0 flex items-center gap-1 overflow-x-auto no-scrollbar"
           >
             {/* Optional Scratch Mix Tab */}
             {scratchTabOpen && (() => {

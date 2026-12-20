@@ -1805,6 +1805,7 @@ export const StreamerView = forwardRef<
               });
             }
           }}
+          onAddStream={() => setAddSourceModalOpen(true)}
         />
       )}
 
@@ -1915,7 +1916,7 @@ export const StreamerView = forwardRef<
           )}
 
           {/* Mounted Active & Background-Playing Tab Canvases */}
-          <div className="relative flex-1 min-h-0 flex overflow-hidden">
+          <div className="order-1 md:order-2 relative flex-1 min-h-0 flex overflow-hidden">
             {mountedTabDescriptors.map((tab) => (
               <StreamerTabCanvas
                 key={tab.tabKey}
