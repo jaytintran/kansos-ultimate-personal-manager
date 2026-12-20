@@ -4657,6 +4657,77 @@ export const SettingsSyncModal: React.FC<SettingsSyncModalProps> = ({
                 </div>
               </div>
 
+              {/* Focus View Habit Strip Display Mode */}
+              <div
+                className="space-y-2.5 pt-4 border-t"
+                style={{ borderColor: "var(--border-subtle)" }}
+              >
+                <div className="flex flex-col sm:flex-row sm:items-baseline sm:justify-between gap-1">
+                  <div>
+                    <div className="text-sm font-semibold">
+                      Habit Strip Display
+                    </div>
+                    <div
+                      className="text-xs"
+                      style={{ color: "var(--text-muted)" }}
+                    >
+                      Choose how habits appear in Focus view (separate from Timeline).
+                    </div>
+                  </div>
+                  <div
+                    className="text-[11px]"
+                    style={{ color: "var(--text-muted)" }}
+                  >
+                    {
+                      (
+                        TIMELINE_HABIT_DISPLAY_MODES.find(
+                          (m) =>
+                            m.id ===
+                            normalizeTimelineHabitDisplayMode(
+                              workspace.settings.focusHabitDisplayMode,
+                            ),
+                        ) ?? TIMELINE_HABIT_DISPLAY_MODES[0]
+                      ).description.replace("in Timeline", "in Focus")
+                    }
+                  </div>
+                </div>
+                <div
+                  className="grid grid-cols-2 sm:grid-cols-3 gap-1 p-1 rounded-xl border w-full"
+                  style={{
+                    backgroundColor: "var(--bg-surface-subtle)",
+                    borderColor: "var(--border-subtle)",
+                  }}
+                >
+                  {TIMELINE_HABIT_DISPLAY_MODES.map((mode) => {
+                    const active =
+                      normalizeTimelineHabitDisplayMode(
+                        workspace.settings.focusHabitDisplayMode,
+                      ) === mode.id;
+                    return (
+                      <button
+                        key={mode.id}
+                        type="button"
+                        onClick={() =>
+                          updateSettings({ focusHabitDisplayMode: mode.id })
+                        }
+                        title={mode.description.replace("in Timeline", "in Focus")}
+                        className="min-h-[38px] sm:min-h-0 px-2.5 py-1.5 rounded-lg text-xs font-medium cursor-pointer transition-colors whitespace-nowrap truncate"
+                        style={{
+                          backgroundColor: active
+                            ? "var(--bg-surface)"
+                            : "transparent",
+                          color: active
+                            ? "var(--text-primary)"
+                            : "var(--text-muted)",
+                        }}
+                      >
+                        {mode.label}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
               {/* Default Startup View */}
               <div
                 className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pt-4 border-t"

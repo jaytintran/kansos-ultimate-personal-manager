@@ -41,6 +41,7 @@ import { InlineTitleEdit } from "../components/InlineTitleEdit";
 import { NlpInputBar } from "../components/NlpInputBar";
 import { RichContent } from "../components/RichContent";
 import { JournalInlineBodyEditor } from "../components/timeline/JournalInlineBodyEditor";
+import { TimelineCarryOverCard } from "../components/timeline/TimelineCarryOverCard";
 import { TimelineDisplayMenu } from "../components/timeline/TimelineDisplayMenu";
 import { TimelineHabitStrip } from "../components/timeline/TimelineHabitStrip";
 import { TimelineInspector } from "../components/timeline/TimelineInspector";
@@ -282,6 +283,7 @@ export const TimelineView: React.FC<TimelineViewProps> = ({
     toggleEntryCompleted,
     toggleTaskSubtask,
     moveEntryToDate,
+    deleteEntry,
     setHabitDayStatus,
     updateSettings,
   } = useWorkspace();
@@ -352,7 +354,54 @@ export const TimelineView: React.FC<TimelineViewProps> = ({
     }
   });
   const [selectedEntryId, setSelectedEntryId] = useState<string | null>(null);
-  const [carryOverCollapsed, setCarryOverCollapsed] = useState(false);
+  const [snoozedCarryOverIds, setSnoozedCarryOverIds] = useState<string[]>(
+    () => {
+      try {
+        const raw = localStorage.getItem(
+          "kanso_timeline_carryover_snoozed_v1",
+        );
+        if (!raw) return [];
+        const parsed = JSON.parse(raw) as {
+          dateKey?: string;
+          ids?: unknown;
+        };
+        if (parsed.dateKey !== getTodayKey() || !Array.isArray(parsed.ids)) {
+          return [];
+        }
+        return parsed.ids.filter((id): id is string => typeof id === "string");
+      } catch {
+        return [];
+      }
+    },
+  );
+  const snoozedCarryOverSet = useMemo(
+    () => new Set(snoozedCarryOverIds),
+    [snoozedCarryOverIds],
+  );
+  const persistSnoozedCarryOver = (nextIds: string[]) => {
+    setSnoozedCarryOverIds(nextIds);
+    try {
+      localStorage.setItem(
+        "kanso_timeline_carryover_snoozed_v1",
+        JSON.stringify({ dateKey: todayKey, ids: nextIds }),
+      );
+    } catch {
+      // Ignore storage errors
+    }
+  };
+  useEffect(() => {
+    try {
+      const raw = localStorage.getItem("kanso_timeline_carryover_snoozed_v1");
+      if (!raw) return;
+      const parsed = JSON.parse(raw) as { dateKey?: string };
+      if (parsed.dateKey && parsed.dateKey !== todayKey) {
+        setSnoozedCarryOverIds([]);
+        localStorage.removeItem("kanso_timeline_carryover_snoozed_v1");
+      }
+    } catch {
+      // Ignore storage errors
+    }
+  }, [todayKey]);
 
   const secondaryInputRef = useRef<HTMLTextAreaElement | null>(null);
   const [isSmallViewport, setIsSmallViewport] = useState<boolean>(() =>
@@ -783,15 +832,27 @@ export const TimelineView: React.FC<TimelineViewProps> = ({
 
   // Unfinished carry-over tasks from earlier days (shown on Today only in Day subview)
   const carryOverTasks = useMemo(() => {
-    if (subview !== "day" || selectedDateKey !== todayKey || trimmedSearch)
+    if (
+      subview !== "day" ||
+      selectedDateKey !== todayKey ||
+      trimmedSearch ||
+      (typeFilter !== "all" && typeFilter !== "task")
+    ) {
       return [];
+    }
     return visibleEntries
-      .filter(
-        (e) =>
-          e.type === "task" &&
-          !e.completed &&
-          getEntryDayKey(e, { logCreatedOnly }) < todayKey,
-      )
+      .filter((e) => {
+        if (e.type !== "task" || e.completed) return false;
+        // Exclude already-resolved Autofocus items that only linger due to a past scheduledAt
+        if (
+          e.source === "autofocus" &&
+          (e.autofocusResolution === "reentered" ||
+            e.autofocusResolution === "promoted")
+        ) {
+          return false;
+        }
+        return getEntryDayKey(e, { logCreatedOnly }) < todayKey;
+      })
       .sort((a, b) =>
         getEntryDayKey(b, { logCreatedOnly }).localeCompare(
           getEntryDayKey(a, { logCreatedOnly }),
@@ -803,8 +864,71 @@ export const TimelineView: React.FC<TimelineViewProps> = ({
     selectedDateKey,
     todayKey,
     trimmedSearch,
+    typeFilter,
     logCreatedOnly,
   ]);
+
+  const buildSmartTodayPatch = (task: Entry): Partial<Entry> => {
+    const now = new Date();
+    const baseIso = task.scheduledAt || task.createdAt;
+    const oldDate = new Date(baseIso);
+    const candidate = parseLocalDateKey(todayKey);
+    candidate.setHours(
+      oldDate.getHours(),
+      oldDate.getMinutes(),
+      0,
+      0,
+    );
+    if (candidate.getTime() <= now.getTime()) {
+      const nextHour = now.getHours() + 1;
+      if (nextHour <= 23) {
+        candidate.setHours(nextHour, 0, 0, 0);
+      } else {
+        candidate.setHours(23, 55, 0, 0);
+      }
+    }
+    const nextIso = candidate.toISOString();
+    const patch: Partial<Entry> = {};
+    if (task.scheduledAt) {
+      patch.scheduledAt = nextIso;
+      if (task.endAt) {
+        const duration =
+          new Date(task.endAt).getTime() -
+          new Date(task.scheduledAt).getTime();
+        patch.endAt = new Date(
+          candidate.getTime() + Math.max(duration, 15 * 60 * 1000),
+        ).toISOString();
+      }
+    } else {
+      patch.createdAt = nextIso;
+    }
+    return patch;
+  };
+
+  const handleSmartMoveCarryOverToToday = (task: Entry) => {
+    updateEntry(task.id, buildSmartTodayPatch(task));
+  };
+
+  const handleMoveAllCarryOverToToday = (tasksToMove: Entry[]) => {
+    for (const task of tasksToMove) {
+      updateEntry(task.id, buildSmartTodayPatch(task));
+    }
+  };
+
+  const handleSnoozeCarryOverTask = (taskId: string) => {
+    if (snoozedCarryOverSet.has(taskId)) return;
+    persistSnoozedCarryOver([...snoozedCarryOverIds, taskId]);
+  };
+
+  const handleUnsnoozeAllCarryOver = () => {
+    persistSnoozedCarryOver([]);
+  };
+
+  const handleDeleteAllCarryOver = (taskIds: string[]) => {
+    for (const id of taskIds) {
+      deleteEntry(id);
+    }
+  };
 
   // Structure day entries so Time Blocks wrap entries occurring inside their [start, end] range
   const structuredDayItems = useMemo(
@@ -2755,89 +2879,24 @@ export const TimelineView: React.FC<TimelineViewProps> = ({
         />
       )}
 
-      {/* Unfinished Carry-Over Strip (Today only) */}
-      {carryOverTasks.length > 0 && (
-        <section
-          className="rounded-xl border overflow-hidden"
-          style={{
-            backgroundColor: "rgba(217, 119, 6, 0.06)",
-            borderColor: "rgba(217, 119, 6, 0.28)",
-          }}
-        >
-          <button
-            type="button"
-            onClick={() => setCarryOverCollapsed((v) => !v)}
-            className="w-full flex items-center justify-between px-4 py-2.5 text-xs font-semibold"
-            style={{ color: "var(--warning)" }}
-          >
-            <span className="flex items-center gap-2">
-              <AlertTriangle className="w-4 h-4 shrink-0" />
-              <span>Unfinished carry-over ({carryOverTasks.length})</span>
-            </span>
-            {carryOverCollapsed ? (
-              <ChevronRight className="w-4 h-4" />
-            ) : (
-              <ChevronDown className="w-4 h-4" />
-            )}
-          </button>
-
-          {!carryOverCollapsed && (
-            <div
-              className="divide-y border-t"
-              style={{ borderColor: "rgba(217, 119, 6, 0.18)" }}
-            >
-              {carryOverTasks.map((task) => (
-                <div
-                  key={task.id}
-                  className="flex flex-wrap sm:flex-nowrap items-center justify-between gap-2 px-4 py-2.5"
-                >
-                  <div className="min-w-0">
-                    <div className="text-xs font-medium truncate">
-                      {task.title}
-                    </div>
-                    <div
-                      className="text-[11px] tabular-nums"
-                      style={{ color: "var(--text-muted)" }}
-                    >
-                      From{" "}
-                      {formatCompactDayHeading(
-                        getEntryDayKey(task, { logCreatedOnly }),
-                      )}
-                    </div>
-                  </div>
-                  <div className="flex items-center gap-1.5 shrink-0">
-                    <button
-                      type="button"
-                      onClick={() => moveEntryToDate(task.id, todayKey)}
-                      className="h-7 px-2.5 rounded-lg border text-[11px] font-medium inline-flex items-center gap-1"
-                      style={{
-                        backgroundColor: "var(--bg-surface)",
-                        borderColor: "var(--border-subtle)",
-                        color: "var(--text-primary)",
-                      }}
-                    >
-                      <ArrowRight className="w-3 h-3" />
-                      <span>Move to today</span>
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => toggleEntryCompleted(task.id)}
-                      className="h-7 px-2.5 rounded-lg text-[11px] font-semibold inline-flex items-center gap-1"
-                      style={{
-                        backgroundColor: "var(--success)",
-                        color: "#fff",
-                      }}
-                    >
-                      <CheckCircle2 className="w-3 h-3" />
-                      <span>Mark complete</span>
-                    </button>
-                  </div>
-                </div>
-              ))}
-            </div>
-          )}
-        </section>
-      )}
+      {/* Unfinished Carry-Over Banner & Triage Card (Today only) */}
+      <TimelineCarryOverCard
+        tasks={carryOverTasks}
+        snoozedIds={snoozedCarryOverSet}
+        todayKey={todayKey}
+        timeFormat={workspace.settings.timeFormat}
+        logTimestampMode={logTimestampMode}
+        onOpenTask={openEntryModal}
+        onCompleteTask={toggleEntryCompleted}
+        onMoveToToday={handleSmartMoveCarryOverToToday}
+        onMoveAllToToday={handleMoveAllCarryOverToToday}
+        onMoveToDate={moveEntryToDate}
+        onJumpToDate={(dateKey) => setSelectedDateKey(dateKey)}
+        onSnoozeTask={handleSnoozeCarryOverTask}
+        onUnsnoozeAll={handleUnsnoozeAllCarryOver}
+        onDeleteTask={deleteEntry}
+        onDeleteAll={handleDeleteAllCarryOver}
+      />
 
       {/* All-Dates Spine Subview vs Search Results vs Single-Day Spine */}
       {subview === "all-dates" ? (

@@ -44,6 +44,7 @@ import {
   ContextMenuTriggerEvent,
   useRowTouchLongPress,
 } from "../components/focus/useRowLongPress";
+import { TimelineHabitStrip } from "../components/timeline/TimelineHabitStrip";
 import type { TimestampFieldFocus } from "../components/TimestampsModal";
 import { useWorkspace } from "../context/WorkspaceContext";
 import {
@@ -155,6 +156,7 @@ export const FocusView: React.FC<FocusViewProps> = ({
     deleteCustomTab,
     deleteEntry,
     reorderNoteEntries,
+    setHabitDayStatus,
     pushToast,
   } = useWorkspace();
 
@@ -1098,21 +1100,33 @@ export const FocusView: React.FC<FocusViewProps> = ({
           >
           {/* ================= TODAY / AUTOFOCUS TAB ================= */}
           {activeTab === "today" && isAutofocusMode && (
-            <FocusAutofocusWorkspace
-              bucket="main"
-              onOpenDetail={onOpenDetail}
-              onOpenTimestamps={onOpenTimestamps}
-              onNavigateView={onNavigateView}
-              onJumpToNote={onJumpToNote}
-              onJumpToListItem={onJumpToListItem}
-              jumpTargetId={autofocusJumpId}
-              onJumpTargetHandled={() => setAutofocusJumpId(null)}
-              selectedPage={autofocusPage}
-              onSelectedPageChange={setAutofocusPage}
-              bulkDockContainer={autofocusBulkDockEl}
-              stickyToolbarContainer={autofocusToolbarHostEl}
-              onSelectionModeChange={setAutofocusSelectionActive}
-            />
+            <div className="space-y-4">
+              <TimelineHabitStrip
+                habits={workspace.habits}
+                selectedDateKey={todayKey}
+                todayKey={todayKey}
+                displayMode={workspace.settings.focusHabitDisplayMode ?? "circles"}
+                onSetHabitStatus={setHabitDayStatus}
+                onOpenHabitDetail={(habitId) =>
+                  onOpenDetail({ mode: "habit", id: habitId })
+                }
+              />
+              <FocusAutofocusWorkspace
+                bucket="main"
+                onOpenDetail={onOpenDetail}
+                onOpenTimestamps={onOpenTimestamps}
+                onNavigateView={onNavigateView}
+                onJumpToNote={onJumpToNote}
+                onJumpToListItem={onJumpToListItem}
+                jumpTargetId={autofocusJumpId}
+                onJumpTargetHandled={() => setAutofocusJumpId(null)}
+                selectedPage={autofocusPage}
+                onSelectedPageChange={setAutofocusPage}
+                bulkDockContainer={autofocusBulkDockEl}
+                stickyToolbarContainer={autofocusToolbarHostEl}
+                onSelectionModeChange={setAutofocusSelectionActive}
+              />
+            </div>
           )}
 
           {activeTab === "af-crossed" && isAutofocusMode && (
@@ -1258,7 +1272,27 @@ export const FocusView: React.FC<FocusViewProps> = ({
                 })}
               </div>
 
-              {/* 4. 50/50 Side-by-Side Cockpit on Desktop (X-Active + Daily Anchors), Stacked on Mobile */}
+              {/* 4. Habits Strip (independent Focus View setting) */}
+              <div
+                className={
+                  mobileSection === "all" ? "block" : "hidden lg:block"
+                }
+              >
+                <TimelineHabitStrip
+                  habits={workspace.habits}
+                  selectedDateKey={todayKey}
+                  todayKey={todayKey}
+                  displayMode={
+                    workspace.settings.focusHabitDisplayMode ?? "circles"
+                  }
+                  onSetHabitStatus={setHabitDayStatus}
+                  onOpenHabitDetail={(habitId) =>
+                    onOpenDetail({ mode: "habit", id: habitId })
+                  }
+                />
+              </div>
+
+              {/* 5. 50/50 Side-by-Side Cockpit on Desktop (X-Active + Daily Anchors), Stacked on Mobile */}
               <div
                 className={`${
                   !showActiveSection && !showAnchorsSection

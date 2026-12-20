@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import { Check, ChevronRight, X } from "lucide-react";
-import { Habit } from "../../types";
+import { Habit, TimelineHabitDisplayMode } from "../../types";
 import {
   addDaysToKey,
   computeHabitStreak,
@@ -21,6 +21,7 @@ interface TimelineHabitStripProps {
     status: "done" | "missed" | "empty",
   ) => void;
   onOpenHabitDetail: (habitId: string) => void;
+  displayMode?: TimelineHabitDisplayMode;
 }
 
 const POPOVER_WIDTH = 256;
@@ -112,8 +113,10 @@ export const TimelineHabitStrip: React.FC<TimelineHabitStripProps> = ({
   todayKey,
   onSetHabitStatus,
   onOpenHabitDetail,
+  displayMode,
 }) => {
-  const [{ habitDisplayMode }] = useTimelineLocalPrefs();
+  const [timelinePrefs] = useTimelineLocalPrefs();
+  const habitDisplayMode = displayMode ?? timelinePrefs.habitDisplayMode;
   const [openHabitId, setOpenHabitId] = useState<string | null>(null);
   const [popoverLeft, setPopoverLeft] = useState<number>(0);
 

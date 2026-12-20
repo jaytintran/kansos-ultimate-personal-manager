@@ -686,6 +686,7 @@ export interface WorkspaceSettings {
   xActiveLimit: number;
   focusMode?: FocusMode;
   autofocusPageSize?: number;
+  focusHabitDisplayMode?: TimelineHabitDisplayMode;
   timeFormat: "12h" | "24h";
   timelineDisplayMode?: TimelineDisplayMode;
   timelineContentLength?: TimelineContentLength;
