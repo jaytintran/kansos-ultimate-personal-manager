@@ -850,336 +850,221 @@ export const FocusView: React.FC<FocusViewProps> = ({
         <div className="max-w-6xl mx-auto px-4 sm:px-6 lg:px-8 pt-0 pb-20 lg:pb-12">
           {/* Pinned Header + Shelf Tab Bar + Docked Sticky Autofocus Toolbar */}
           <div className="sticky top-0 z-20 -mx-4 sm:-mx-6 lg:-mx-8 bg-[var(--bg-canvas)]">
-            <header
-              className="px-4 sm:px-6 lg:px-8 pt-3 sm:pt-4 pb-3 border-b bg-[var(--bg-canvas)] space-y-2"
+            <div
+              className="border-b pb-2.5 bg-[var(--bg-canvas)]"
               style={{ borderColor: "var(--border-subtle)" }}
             >
-            <div className="flex flex-wrap items-baseline justify-between gap-2 pb-1">
-              <div className="flex items-baseline gap-2 min-w-0">
-                <h1 className="font-display text-lg sm:text-[20px] font-semibold tracking-tight leading-tight">
-                  Focus
-                </h1>
-                {isAutofocusMode && (
-                  <button
-                    type="button"
-                    onClick={() => setAutofocusGuideOpen(true)}
-                    className="relative before:content-[''] before:absolute before:-inset-2 sm:before:inset-0 inline-flex items-center justify-center w-6 h-6 rounded-full border transition-colors cursor-pointer hover:bg-[var(--bg-surface-hover)] self-center shrink-0"
-                    style={{
-                      borderColor: "var(--border-subtle)",
-                      backgroundColor: "var(--bg-surface)",
-                      color: "var(--text-muted)",
-                    }}
-                    title="Autofocus Quick Guide"
-                    aria-label="Open Autofocus Quick Guide"
+            <header className="px-4 sm:px-6 lg:px-8 pt-3 sm:pt-4 pb-2 bg-[var(--bg-canvas)]">
+              <div className="flex flex-wrap items-baseline justify-between gap-2">
+                <div className="flex items-baseline gap-2 min-w-0">
+                  <h1 className="font-display text-lg sm:text-[20px] font-semibold tracking-tight leading-tight">
+                    Focus
+                  </h1>
+                  {isAutofocusMode && (
+                    <button
+                      type="button"
+                      onClick={() => setAutofocusGuideOpen(true)}
+                      className="relative before:content-[''] before:absolute before:-inset-2 sm:before:inset-0 inline-flex items-center justify-center w-6 h-6 rounded-full border transition-colors cursor-pointer hover:bg-[var(--bg-surface-hover)] self-center shrink-0"
+                      style={{
+                        borderColor: "var(--border-subtle)",
+                        backgroundColor: "var(--bg-surface)",
+                        color: "var(--text-muted)",
+                      }}
+                      title="Autofocus Quick Guide"
+                      aria-label="Open Autofocus Quick Guide"
+                    >
+                      <HelpCircle className="w-3.5 h-3.5" />
+                    </button>
+                  )}
+                  <span
+                    className="text-xs font-mono tabular-nums truncate"
+                    style={{ color: "var(--text-muted)" }}
                   >
-                    <HelpCircle className="w-3.5 h-3.5" />
-                  </button>
-                )}
-                <span
-                  className="text-xs font-mono tabular-nums truncate"
+                    {formatCompactDayHeading(todayKey)}
+                  </span>
+                </div>
+
+                <div
+                  className="hidden sm:flex items-center gap-2 text-xs font-mono tabular-nums"
                   style={{ color: "var(--text-muted)" }}
                 >
-                  {formatCompactDayHeading(todayKey)}
-                </span>
+                  {isAutofocusMode ? (
+                    <>
+                      <span>{autofocusStats.openCount} open</span>
+                      <span aria-hidden="true">·</span>
+                      <span>
+                        {autofocusStats.pageCount}{" "}
+                        {autofocusStats.pageCount === 1 ? "page" : "pages"}
+                      </span>
+                      <span aria-hidden="true">·</span>
+                      <span>{autofocusStats.crossedCount} crossed</span>
+                    </>
+                  ) : (
+                    <>
+                      <span>
+                        {xActiveTasks.length}/{xLimit} active
+                      </span>
+                      <span aria-hidden="true">·</span>
+                      <span>{anchors.length} anchors</span>
+                      <span aria-hidden="true">·</span>
+                      <span>{totalCompletedCount} done</span>
+                    </>
+                  )}
+                </div>
               </div>
+            </header>
 
-              <div
-                className="hidden sm:flex items-center gap-2 text-xs font-mono tabular-nums"
-                style={{ color: "var(--text-muted)" }}
-              >
-                {isAutofocusMode ? (
-                  <>
-                    <span>{autofocusStats.openCount} open</span>
-                    <span aria-hidden="true">·</span>
-                    <span>
-                      {autofocusStats.pageCount}{" "}
-                      {autofocusStats.pageCount === 1 ? "page" : "pages"}
-                    </span>
-                    <span aria-hidden="true">·</span>
-                    <span>{autofocusStats.crossedCount} crossed</span>
-                  </>
-                ) : (
-                  <>
-                    <span>
-                      {xActiveTasks.length}/{xLimit} active
-                    </span>
-                    <span aria-hidden="true">·</span>
-                    <span>{anchors.length} anchors</span>
-                    <span aria-hidden="true">·</span>
-                    <span>{totalCompletedCount} done</span>
-                  </>
-                )}
-              </div>
-            </div>
-
-            {/* Borderless Floating Segmented Pill Bar */}
+            {/* Browser-style Tab Strip (matches Notes View SingleTabStrip) */}
             <nav
+              role="tablist"
               aria-label="Focus tabs"
-              className="flex items-center gap-1.5 overflow-x-auto no-scrollbar py-1 shrink-0"
+              className="flex h-8 px-4 sm:px-6 lg:px-8 bg-[var(--bg-canvas)] items-center gap-1 overflow-x-auto no-scrollbar select-none shrink-0"
             >
-              {/* Today / Autofocus */}
-              <button
-                type="button"
-                onClick={() => setActiveTab("today")}
-                className="h-8 px-3 rounded-full inline-flex items-center gap-1.5 text-xs font-medium shrink-0 transition-all duration-150 whitespace-nowrap cursor-pointer hover:bg-[var(--bg-surface-hover)]"
-                style={{
-                  color:
-                    activeTab === "today"
-                      ? "var(--text-primary)"
-                      : "var(--text-secondary)",
-                  backgroundColor:
-                    activeTab === "today"
-                      ? "var(--bg-elevated)"
-                      : "transparent",
-                  boxShadow:
-                    activeTab === "today"
-                      ? "0 1px 3px rgba(0,0,0,0.08), 0 0 0 1px color-mix(in srgb, var(--accent) 28%, transparent)"
-                      : undefined,
-                }}
-              >
-                <Target
-                  className="w-3.5 h-3.5 shrink-0"
-                  style={{
-                    color:
-                      activeTab === "today"
-                        ? "var(--accent)"
-                        : "var(--text-muted)",
-                  }}
-                />
-                <span className={activeTab === "today" ? "font-semibold" : ""}>
-                  {isAutofocusMode ? "Autofocus" : "Today"}
-                </span>
-                <span
-                  className="px-1.5 py-0.5 rounded-full font-mono tabular-nums text-[10px] leading-none"
-                  style={{
-                    backgroundColor:
-                      activeTab === "today"
-                        ? "color-mix(in srgb, var(--accent) 14%, transparent)"
-                        : "var(--bg-surface-subtle)",
-                    color:
-                      activeTab === "today"
-                        ? "var(--accent)"
-                        : "var(--text-muted)",
-                  }}
-                >
-                  {isAutofocusMode
-                    ? autofocusStats.openCount
-                    : anchors.length + xActiveTasks.length}
-                </span>
-              </button>
+              {(() => {
+                const focusTabs: Array<{
+                  id: string;
+                  label: string;
+                  icon: React.ReactNode;
+                  accentColor: string;
+                  activeBorderColor: string;
+                }> = [
+                  {
+                    id: "today",
+                    label: isAutofocusMode ? "Autofocus" : "Today",
+                    icon: (
+                      <Target
+                        className="w-3.5 h-3.5 shrink-0"
+                        style={{
+                          color:
+                            activeTab === "today"
+                              ? "var(--accent)"
+                              : "var(--text-muted)",
+                        }}
+                      />
+                    ),
+                    accentColor: "var(--text-primary)",
+                    activeBorderColor:
+                      "color-mix(in srgb, var(--accent) 32%, var(--border-subtle))",
+                  },
+                  ...(isAutofocusMode
+                    ? [
+                        {
+                          id: "af-crossed",
+                          label: "Crossed",
+                          icon: (
+                            <CheckCircle2
+                              className="w-3.5 h-3.5 shrink-0"
+                              style={{
+                                color:
+                                  activeTab === "af-crossed"
+                                    ? "var(--success)"
+                                    : "var(--text-muted)",
+                              }}
+                            />
+                          ),
+                          accentColor: "var(--success)",
+                          activeBorderColor:
+                            "color-mix(in srgb, var(--success) 38%, var(--border-subtle))",
+                        },
+                        {
+                          id: "af-dismissed",
+                          label: "Dismissed",
+                          icon: (
+                            <CircleSlash
+                              className="w-3.5 h-3.5 shrink-0"
+                              style={{
+                                color:
+                                  activeTab === "af-dismissed"
+                                    ? "var(--text-primary)"
+                                    : "var(--text-muted)",
+                              }}
+                            />
+                          ),
+                          accentColor: "var(--text-primary)",
+                          activeBorderColor: "var(--border-strong)",
+                        },
+                      ]
+                    : []),
+                  {
+                    id: "scratchpad",
+                    label: "Scratchpad",
+                    icon: (
+                      <StickyNote
+                        className="w-3.5 h-3.5 shrink-0"
+                        style={{
+                          color:
+                            activeTab === "scratchpad"
+                              ? "var(--accent)"
+                              : "var(--text-muted)",
+                        }}
+                      />
+                    ),
+                    accentColor: "var(--text-primary)",
+                    activeBorderColor:
+                      "color-mix(in srgb, var(--accent) 32%, var(--border-subtle))",
+                  },
+                  ...activeCustomTabs.map((ct) => ({
+                    id: ct.id,
+                    label: ct.name,
+                    icon: (
+                      <span
+                        className="w-2 h-2 rounded-full shrink-0"
+                        style={{
+                          backgroundColor: ct.color,
+                          opacity: activeTab === ct.id ? 1 : 0.75,
+                        }}
+                      />
+                    ),
+                    accentColor: "var(--text-primary)",
+                    activeBorderColor: `color-mix(in srgb, ${ct.color} 42%, var(--border-subtle))`,
+                  })),
+                ];
 
-              {/* Autofocus Dedicated Crossed & Dismissed Sub-View Tabs */}
-              {isAutofocusMode && (
-                <>
-                  <button
-                    type="button"
-                    onClick={() => setActiveTab("af-crossed")}
-                    className="h-8 px-3 rounded-full inline-flex items-center gap-1.5 text-xs font-medium shrink-0 transition-all duration-150 whitespace-nowrap cursor-pointer hover:bg-[var(--bg-surface-hover)]"
-                    style={{
-                      color:
-                        activeTab === "af-crossed"
-                          ? "var(--text-primary)"
-                          : "var(--text-secondary)",
-                      backgroundColor:
-                        activeTab === "af-crossed"
-                          ? "var(--bg-elevated)"
-                          : "transparent",
-                      boxShadow:
-                        activeTab === "af-crossed"
-                          ? "0 1px 3px rgba(0,0,0,0.08), 0 0 0 1px color-mix(in srgb, var(--success) 32%, transparent)"
-                          : undefined,
-                    }}
-                  >
-                    <CheckCircle2
-                      className="w-3.5 h-3.5 shrink-0"
-                      style={{
-                        color:
-                          activeTab === "af-crossed"
-                            ? "var(--success)"
-                            : "var(--text-muted)",
-                      }}
-                    />
-                    <span
-                      className={
-                        activeTab === "af-crossed" ? "font-semibold" : ""
-                      }
-                    >
-                      Crossed
-                    </span>
-                    <span
-                      className="px-1.5 py-0.5 rounded-full font-mono tabular-nums text-[10px] leading-none"
-                      style={{
-                        backgroundColor:
-                          activeTab === "af-crossed"
-                            ? "color-mix(in srgb, var(--success) 15%, transparent)"
-                            : "var(--bg-surface-subtle)",
-                        color:
-                          activeTab === "af-crossed"
-                            ? "var(--success)"
-                            : "var(--text-muted)",
-                      }}
-                    >
-                      {autofocusStats.crossedArchiveCount}
-                    </span>
-                  </button>
+                return focusTabs.map((tab, tabIdx) => {
+                  const isActive = activeTab === tab.id;
+                  const prevIsActive =
+                    tabIdx > 0 && activeTab === focusTabs[tabIdx - 1].id;
+                  const showDividerBefore =
+                    tabIdx > 0 && !isActive && !prevIsActive;
 
-                  <button
-                    type="button"
-                    onClick={() => setActiveTab("af-dismissed")}
-                    className="h-8 px-3 rounded-full inline-flex items-center gap-1.5 text-xs font-medium shrink-0 transition-all duration-150 whitespace-nowrap cursor-pointer hover:bg-[var(--bg-surface-hover)]"
-                    style={{
-                      color:
-                        activeTab === "af-dismissed"
-                          ? "var(--text-primary)"
-                          : "var(--text-secondary)",
-                      backgroundColor:
-                        activeTab === "af-dismissed"
-                          ? "var(--bg-elevated)"
-                          : "transparent",
-                      boxShadow:
-                        activeTab === "af-dismissed"
-                          ? "0 1px 3px rgba(0,0,0,0.08), 0 0 0 1px color-mix(in srgb, var(--accent) 28%, transparent)"
-                          : undefined,
-                    }}
-                  >
-                    <CircleSlash
-                      className="w-3.5 h-3.5 shrink-0"
-                      style={{
-                        color:
-                          activeTab === "af-dismissed"
-                            ? "var(--text-primary)"
-                            : "var(--text-muted)",
-                      }}
-                    />
-                    <span
-                      className={
-                        activeTab === "af-dismissed" ? "font-semibold" : ""
-                      }
-                    >
-                      Dismissed
-                    </span>
-                    <span
-                      className="px-1.5 py-0.5 rounded-full font-mono tabular-nums text-[10px] leading-none"
-                      style={{
-                        backgroundColor: "var(--bg-surface-subtle)",
-                        color:
-                          activeTab === "af-dismissed"
-                            ? "var(--text-primary)"
-                            : "var(--text-muted)",
-                      }}
-                    >
-                      {autofocusStats.dismissedArchiveCount}
-                    </span>
-                  </button>
-                </>
-              )}
+                  return (
+                    <React.Fragment key={tab.id}>
+                      {tabIdx > 0 && (
+                        <span
+                          aria-hidden="true"
+                          className={`h-3.5 w-px bg-[var(--border-subtle)] shrink-0 transition-opacity ${
+                            showDividerBefore ? "opacity-100" : "opacity-0"
+                          }`}
+                        />
+                      )}
+                      <button
+                        type="button"
+                        role="tab"
+                        aria-selected={isActive}
+                        onClick={() => setActiveTab(tab.id)}
+                        className={`h-7 px-2.5 rounded-lg inline-flex items-center gap-1.5 text-xs font-medium transition-colors whitespace-nowrap shrink-0 border cursor-pointer ${
+                          isActive
+                            ? "bg-[var(--bg-elevated)]"
+                            : "bg-transparent text-[var(--text-secondary)] border-transparent hover:text-[var(--text-primary)] hover:bg-[var(--bg-surface-hover)]/70"
+                        }`}
+                        style={
+                          isActive
+                            ? {
+                                color: tab.accentColor,
+                                borderColor: tab.activeBorderColor,
+                              }
+                            : undefined
+                        }
+                      >
+                        {tab.icon}
+                        <span>{tab.label}</span>
+                      </button>
+                    </React.Fragment>
+                  );
+                });
+              })()}
 
-              {/* Scratchpad */}
-              <button
-                type="button"
-                onClick={() => setActiveTab("scratchpad")}
-                className="h-8 px-3 rounded-full inline-flex items-center gap-1.5 text-xs font-medium shrink-0 transition-all duration-150 whitespace-nowrap cursor-pointer hover:bg-[var(--bg-surface-hover)]"
-                style={{
-                  color:
-                    activeTab === "scratchpad"
-                      ? "var(--text-primary)"
-                      : "var(--text-secondary)",
-                  backgroundColor:
-                    activeTab === "scratchpad"
-                      ? "var(--bg-elevated)"
-                      : "transparent",
-                  boxShadow:
-                    activeTab === "scratchpad"
-                      ? "0 1px 3px rgba(0,0,0,0.08), 0 0 0 1px color-mix(in srgb, var(--accent) 28%, transparent)"
-                      : undefined,
-                }}
-              >
-                <StickyNote
-                  className="w-3.5 h-3.5 shrink-0"
-                  style={{
-                    color:
-                      activeTab === "scratchpad"
-                        ? "var(--accent)"
-                        : "var(--text-muted)",
-                  }}
-                />
-                <span
-                  className={
-                    activeTab === "scratchpad" ? "font-semibold" : ""
-                  }
-                >
-                  Scratchpad
-                </span>
-                <span
-                  className="px-1.5 py-0.5 rounded-full font-mono tabular-nums text-[10px] leading-none"
-                  style={{
-                    backgroundColor:
-                      activeTab === "scratchpad"
-                        ? "color-mix(in srgb, var(--accent) 14%, transparent)"
-                        : "var(--bg-surface-subtle)",
-                    color:
-                      activeTab === "scratchpad"
-                        ? "var(--accent)"
-                        : "var(--text-muted)",
-                  }}
-                >
-                  {activeScratchpadCount}
-                </span>
-              </button>
-
-              {/* Custom tabs */}
-              {activeCustomTabs.map((ct) => {
-                const active = activeTab === ct.id;
-                const count = activeEntries.filter(
-                  (e) =>
-                    e.source === "custom-tab" &&
-                    e.tabId === ct.id &&
-                    !e.completed,
-                ).length;
-                return (
-                  <button
-                    key={ct.id}
-                    type="button"
-                    onClick={() => setActiveTab(ct.id)}
-                    className="h-8 px-3 rounded-full inline-flex items-center gap-1.5 text-xs font-medium shrink-0 transition-all duration-150 whitespace-nowrap cursor-pointer hover:bg-[var(--bg-surface-hover)]"
-                    style={{
-                      color: active
-                        ? "var(--text-primary)"
-                        : "var(--text-secondary)",
-                      backgroundColor: active
-                        ? "var(--bg-elevated)"
-                        : "transparent",
-                      boxShadow: active
-                        ? `0 1px 3px rgba(0,0,0,0.08), 0 0 0 1px color-mix(in srgb, ${ct.color} 36%, transparent)`
-                        : undefined,
-                    }}
-                  >
-                    <span
-                      className="w-2 h-2 rounded-full shrink-0"
-                      style={{
-                        backgroundColor: ct.color,
-                        opacity: active ? 1 : 0.75,
-                      }}
-                    />
-                    <span className={active ? "font-semibold" : ""}>
-                      {ct.name}
-                    </span>
-                    <span
-                      className="px-1.5 py-0.5 rounded-full font-mono tabular-nums text-[10px] leading-none"
-                      style={{
-                        backgroundColor: active
-                          ? `color-mix(in srgb, ${ct.color} 15%, transparent)`
-                          : "var(--bg-surface-subtle)",
-                        color: active ? ct.color : "var(--text-muted)",
-                      }}
-                    >
-                      {count}
-                    </span>
-                  </button>
-                );
-              })}
-
-              {/* + New tab icon button */}
+              {/* + New custom tab button inside strip */}
               <button
                 type="button"
                 onClick={() =>
@@ -1190,15 +1075,14 @@ export const FocusView: React.FC<FocusViewProps> = ({
                       TAB_COLORS[activeCustomTabs.length % TAB_COLORS.length],
                   })
                 }
-                className="w-8 h-8 rounded-full inline-flex items-center justify-center shrink-0 transition-colors hover:bg-[var(--bg-surface-hover)] cursor-pointer"
-                style={{ color: "var(--text-muted)" }}
+                className="h-7 w-7 ml-0.5 rounded-lg inline-flex items-center justify-center shrink-0 transition-colors text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-surface-hover)] cursor-pointer"
                 title="New custom focus tab"
                 aria-label="New custom focus tab"
               >
                 <Plus className="w-3.5 h-3.5" />
               </button>
             </nav>
-            </header>
+            </div>
             {showAutofocusToolbarDock && (
               <div
                 ref={setAutofocusToolbarHostEl}
@@ -1313,9 +1197,9 @@ export const FocusView: React.FC<FocusViewProps> = ({
                 />
               )}
 
-              {/* 3. Mobile Quick Filter Pills (placed in Today body above stacked sections, outside sticky header) */}
+              {/* 3. Mobile Quick Filter Strip (aligned with browser-style tab strip) */}
               <div
-                className="lg:hidden flex items-center gap-1.5 overflow-x-auto no-scrollbar py-0.5"
+                className="lg:hidden inline-flex max-w-full h-8 px-0.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-sidebar)] items-center gap-0.5 overflow-x-auto no-scrollbar select-none"
                 role="tablist"
                 aria-label="Filter Today sections"
               >
@@ -1332,30 +1216,44 @@ export const FocusView: React.FC<FocusViewProps> = ({
                     },
                     { id: "done", label: `Done · ${totalCompletedCount}` },
                   ] as const
-                ).map((pill) => {
+                ).map((pill, pillIdx, list) => {
                   const selected = mobileSection === pill.id;
+                  const prevSelected =
+                    pillIdx > 0 && mobileSection === list[pillIdx - 1].id;
+                  const showDividerBefore =
+                    pillIdx > 0 && !selected && !prevSelected;
                   return (
-                    <button
-                      key={pill.id}
-                      type="button"
-                      role="tab"
-                      aria-selected={selected}
-                      onClick={() => setMobileSection(pill.id)}
-                      className="h-8 px-3 rounded-lg border text-xs font-medium whitespace-nowrap shrink-0 transition-colors cursor-pointer"
-                      style={{
-                        backgroundColor: selected
-                          ? "var(--accent-soft)"
-                          : "var(--bg-surface)",
-                        borderColor: selected
-                          ? "var(--accent)"
-                          : "var(--border-subtle)",
-                        color: selected
-                          ? "var(--accent)"
-                          : "var(--text-secondary)",
-                      }}
-                    >
-                      {pill.label}
-                    </button>
+                    <React.Fragment key={pill.id}>
+                      {pillIdx > 0 && (
+                        <span
+                          aria-hidden="true"
+                          className={`h-3.5 w-px bg-[var(--border-subtle)] shrink-0 transition-opacity ${
+                            showDividerBefore ? "opacity-100" : "opacity-0"
+                          }`}
+                        />
+                      )}
+                      <button
+                        type="button"
+                        role="tab"
+                        aria-selected={selected}
+                        onClick={() => setMobileSection(pill.id)}
+                        className={`h-7 px-2.5 rounded-md text-xs font-medium whitespace-nowrap shrink-0 border transition-colors cursor-pointer ${
+                          selected
+                            ? "bg-[var(--bg-elevated)] text-[var(--accent)]"
+                            : "bg-transparent border-transparent text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-surface-hover)]/70"
+                        }`}
+                        style={
+                          selected
+                            ? {
+                                borderColor:
+                                  "color-mix(in srgb, var(--accent) 32%, var(--border-subtle))",
+                              }
+                            : undefined
+                        }
+                      >
+                        {pill.label}
+                      </button>
+                    </React.Fragment>
                   );
                 })}
               </div>
