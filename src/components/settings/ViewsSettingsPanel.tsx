@@ -23,8 +23,10 @@ import type { ViewId, WorkspaceNavigationSettings } from "../../types";
 
 interface ViewsSettingsPanelProps {
   navigation?: WorkspaceNavigationSettings;
+  mobileTabStripStyle?: "bottom-cards" | "classic";
   defaultView?: ViewId;
   onUpdateNavigation: (next: WorkspaceNavigationSettings | undefined) => void;
+  onUpdateMobileTabStripStyle?: (next: "bottom-cards" | "classic") => void;
   onUpdateDefaultView?: (nextDefault: ViewId) => void;
   onToast: (text: string, tone?: "neutral" | "success" | "error") => void;
 }
@@ -33,8 +35,10 @@ type ViewsPanelScope = "desktop" | "mobile";
 
 export const ViewsSettingsPanel: React.FC<ViewsSettingsPanelProps> = ({
   navigation,
+  mobileTabStripStyle = "bottom-cards",
   defaultView = "focus",
   onUpdateNavigation,
+  onUpdateMobileTabStripStyle,
   onToast,
 }) => {
   const [scope, setScope] = useState<ViewsPanelScope>("desktop");
@@ -400,6 +404,79 @@ export const ViewsSettingsPanel: React.FC<ViewsSettingsPanelProps> = ({
       {/* ================= MOBILE BOTTOM BAR & MORE SHEET ================= */}
       {scope === "mobile" && (
         <div className="space-y-4">
+          {/* Mobile Tab Strip Style Switcher */}
+          {onUpdateMobileTabStripStyle && (
+            <section
+              className="rounded-xl border p-3.5 flex flex-wrap items-center justify-between gap-3"
+              style={{
+                backgroundColor: "var(--bg-surface)",
+                borderColor: "var(--border-subtle)",
+              }}
+            >
+              <div className="min-w-0">
+                <div className="text-xs font-semibold">
+                  Mobile Tab Strip Style
+                </div>
+                <div
+                  className="text-[11px] mt-0.5"
+                  style={{ color: "var(--text-muted)" }}
+                >
+                  Applies to Notes, AI Vault, and Lists on mobile
+                </div>
+              </div>
+
+              <div
+                className="grid grid-cols-2 sm:inline-flex items-center gap-1 p-1 rounded-xl border w-full sm:w-auto shrink-0"
+                style={{
+                  backgroundColor: "var(--bg-surface-subtle)",
+                  borderColor: "var(--border-subtle)",
+                }}
+                role="radiogroup"
+                aria-label="Mobile tab strip style"
+              >
+                {(
+                  [
+                    { id: "bottom-cards", label: "Bottom Strip + Cards" },
+                    { id: "classic", label: "Classic Top Bar" },
+                  ] as const
+                ).map((option) => {
+                  const selected = mobileTabStripStyle === option.id;
+                  return (
+                    <button
+                      key={option.id}
+                      type="button"
+                      role="radio"
+                      aria-checked={selected}
+                      onClick={() => {
+                        onUpdateMobileTabStripStyle(option.id);
+                        onToast(
+                          option.id === "bottom-cards"
+                            ? "Using bottom tab strip & card switcher on mobile"
+                            : "Using classic top bar & sheet on mobile",
+                          "success",
+                        );
+                      }}
+                      className="h-8 px-2.5 rounded-lg text-[11px] font-semibold transition-colors whitespace-nowrap cursor-pointer text-center"
+                      style={{
+                        backgroundColor: selected
+                          ? "var(--bg-surface)"
+                          : "transparent",
+                        color: selected
+                          ? "var(--accent)"
+                          : "var(--text-secondary)",
+                        boxShadow: selected
+                          ? "0 1px 2px rgba(0,0,0,0.06)"
+                          : "none",
+                      }}
+                    >
+                      {option.label}
+                    </button>
+                  );
+                })}
+              </div>
+            </section>
+          )}
+
           {/* Bottom Bar Capacity Selector */}
           <section
             className="rounded-xl border p-3.5 flex flex-wrap items-center justify-between gap-3"

@@ -1715,9 +1715,13 @@ export const SettingsSyncModal: React.FC<SettingsSyncModalProps> = ({
           {tab === "views" && (
             <ViewsSettingsPanel
               navigation={workspace.settings.navigation}
+              mobileTabStripStyle={workspace.settings.mobileTabStripStyle}
               defaultView={defaultView}
               onUpdateNavigation={(nextNav) =>
                 updateSettings({ navigation: nextNav })
+              }
+              onUpdateMobileTabStripStyle={(nextStyle) =>
+                updateSettings({ mobileTabStripStyle: nextStyle })
               }
               onToast={pushToast}
             />

@@ -3459,6 +3459,64 @@ export const AiVaultView: React.FC<AiVaultViewProps> = ({
   };
 
   const singleTabDisplayItems = useMemo<SingleTabDisplayItem[]>(() => {
+    type Bucket = { count: number; lines: string[] };
+    const pushBucket = (b: Bucket, title: string) => {
+      b.count += 1;
+      if (b.lines.length < 3 && title) b.lines.push(title);
+    };
+    const folderBuckets = new Map<string, Bucket>();
+    const modelBuckets = new Map<string, Bucket>();
+    const topicBuckets = new Map<string, Bucket>();
+    const tagBuckets = new Map<string, Bucket>();
+    const allBucket: Bucket = { count: 0, lines: [] };
+    const favBucket: Bucket = { count: 0, lines: [] };
+    const unfiledBucket: Bucket = { count: 0, lines: [] };
+    const hasScopeTab = tabs.some((t) => getActiveDestination(t)?.kind === "scope");
+    if (hasScopeTab) {
+      for (const c of chatById.values()) {
+        const label = c.title?.trim() || "Untitled AI Chat";
+        pushBucket(allBucket, label);
+        if (c.favorite) pushBucket(favBucket, label);
+        if (c.folderId) {
+          let fb = folderBuckets.get(c.folderId);
+          if (!fb) {
+            fb = { count: 0, lines: [] };
+            folderBuckets.set(c.folderId, fb);
+          }
+          pushBucket(fb, label);
+        } else {
+          pushBucket(unfiledBucket, label);
+        }
+        if (c.model) {
+          const mk = `${c.platform}::${c.model}`;
+          let mb = modelBuckets.get(mk);
+          if (!mb) {
+            mb = { count: 0, lines: [] };
+            modelBuckets.set(mk, mb);
+          }
+          pushBucket(mb, label);
+        }
+        if (c.topic) {
+          let tb = topicBuckets.get(c.topic);
+          if (!tb) {
+            tb = { count: 0, lines: [] };
+            topicBuckets.set(c.topic, tb);
+          }
+          pushBucket(tb, label);
+        }
+        for (const t of c.tags || []) {
+          let gb = tagBuckets.get(t);
+          if (!gb) {
+            gb = { count: 0, lines: [] };
+            tagBuckets.set(t, gb);
+          }
+          pushBucket(gb, label);
+        }
+      }
+    }
+    const formatChatCount = (count: number) =>
+      `${count} ${count === 1 ? "chat" : "chats"}`;
+
     return tabs.map((tab): SingleTabDisplayItem => {
       const dest = getActiveDestination(tab);
       if (!dest) {
@@ -3466,6 +3524,8 @@ export const AiVaultView: React.FC<AiVaultViewProps> = ({
           tabId: tab.id,
           title: "All AI Chats",
           icon: <Brain className="w-3.5 h-3.5 opacity-85" />,
+          previewLines: allBucket.lines,
+          previewBadge: allBucket.count > 0 ? formatChatCount(allBucket.count) : undefined,
         };
       }
       if (dest.kind === "chat") {
@@ -3474,6 +3534,10 @@ export const AiVaultView: React.FC<AiVaultViewProps> = ({
           ? AI_PLATFORM_META[c.platform] || AI_PLATFORM_META.other
           : AI_PLATFORM_META.other;
         const folderName = c?.folderId ? folderById.get(c.folderId)?.name : null;
+        const turnsLabel =
+          c && c.turnCount > 0
+            ? `${c.turnCount} ${c.turnCount === 1 ? "turn" : "turns"}`
+            : undefined;
         return {
           tabId: tab.id,
           title: c?.title?.trim() || "Untitled AI Chat",
@@ -3484,6 +3548,14 @@ export const AiVaultView: React.FC<AiVaultViewProps> = ({
               style={{ backgroundColor: pInfo.dotColor }}
             />
           ),
+          previewText: c?.previewPrompt?.trim() || undefined,
+          previewBadge: turnsLabel
+            ? c && c.annotationCount > 0
+              ? `${turnsLabel} · ${c.annotationCount}`
+              : turnsLabel
+            : c && c.annotationCount > 0
+              ? `${c.annotationCount} ${c.annotationCount === 1 ? "note" : "notes"}`
+              : pInfo.label,
           isSplitPartner: Boolean(
             splitChat && c && splitChat.id === c.id && activeChat?.id !== c.id,
           ),
@@ -3493,6 +3565,7 @@ export const AiVaultView: React.FC<AiVaultViewProps> = ({
       const sc = dest.scope;
       if (sc.kind === "folder") {
         const folder = folderById.get(sc.folderId);
+        const bucket = folderBuckets.get(sc.folderId);
         return {
           tabId: tab.id,
           title: folder?.name || "Folder",
@@ -3504,6 +3577,8 @@ export const AiVaultView: React.FC<AiVaultViewProps> = ({
               style={{ color: "var(--accent)" }}
             />
           ),
+          previewLines: bucket?.lines,
+          previewBadge: bucket ? formatChatCount(bucket.count) : undefined,
           dropTarget: {
             acceptsMimeTypes: [CHAT_DRAG_MIME, CHAT_MULTI_DRAG_MIME],
             onDropDataTransfer: (dt) => {
@@ -3521,6 +3596,8 @@ export const AiVaultView: React.FC<AiVaultViewProps> = ({
           tabId: tab.id,
           title: "Favorites",
           icon: <Star className="w-3.5 h-3.5 opacity-85" />,
+          previewLines: favBucket.lines,
+          previewBadge: formatChatCount(favBucket.count),
         };
       }
       if (sc.kind === "unfiled") {
@@ -3528,6 +3605,8 @@ export const AiVaultView: React.FC<AiVaultViewProps> = ({
           tabId: tab.id,
           title: "Unfiled",
           icon: <Inbox className="w-3.5 h-3.5 opacity-85" />,
+          previewLines: unfiledBucket.lines,
+          previewBadge: formatChatCount(unfiledBucket.count),
           dropTarget: {
             acceptsMimeTypes: [CHAT_DRAG_MIME, CHAT_MULTI_DRAG_MIME],
             onDropDataTransfer: (dt) => {
@@ -3541,33 +3620,44 @@ export const AiVaultView: React.FC<AiVaultViewProps> = ({
         };
       }
       if (sc.kind === "model") {
+        const bucket = modelBuckets.get(`${sc.platform}::${sc.modelName}`);
         return {
           tabId: tab.id,
           title: sc.modelName,
           subtitle: AI_PLATFORM_META[sc.platform]?.label,
           icon: <Cpu className="w-3.5 h-3.5 opacity-85" />,
+          previewLines: bucket?.lines,
+          previewBadge: bucket ? formatChatCount(bucket.count) : undefined,
         };
       }
       if (sc.kind === "topic") {
+        const bucket = topicBuckets.get(sc.topic);
         return {
           tabId: tab.id,
           title: `# ${sc.topic}`,
           subtitle: "Topic",
           icon: <Hash className="w-3.5 h-3.5 opacity-85" />,
+          previewLines: bucket?.lines,
+          previewBadge: bucket ? formatChatCount(bucket.count) : undefined,
         };
       }
       if (sc.kind === "tag") {
+        const bucket = tagBuckets.get(sc.tag);
         return {
           tabId: tab.id,
           title: `#${sc.tag}`,
           subtitle: "Tag",
           icon: <Tag className="w-3.5 h-3.5 opacity-85" />,
+          previewLines: bucket?.lines,
+          previewBadge: bucket ? formatChatCount(bucket.count) : undefined,
         };
       }
       return {
         tabId: tab.id,
         title: "All AI Chats",
         icon: <Layers className="w-3.5 h-3.5 opacity-85" />,
+        previewLines: allBucket.lines,
+        previewBadge: formatChatCount(allBucket.count),
       };
     });
   }, [

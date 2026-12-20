@@ -4010,6 +4010,34 @@ export const ListsView: React.FC<ListsViewProps> = ({
       activeDragItemIdRef.current ||
       null;
 
+    type Bucket = { count: number; lines: string[] };
+    const pushBucket = (b: Bucket, title: string) => {
+      b.count += 1;
+      if (b.lines.length < 3 && title) b.lines.push(title);
+    };
+    const listBuckets = new Map<string, Bucket>();
+    const statusBuckets = new Map<ListItemStatus, Bucket>();
+    const hasScopeTab = tabs.some((t) => getActiveDestination(t)?.kind === "scope");
+    if (hasScopeTab) {
+      for (const item of listItemById.values()) {
+        const label = item.title?.trim() || "Untitled Item";
+        let lb = listBuckets.get(item.listId);
+        if (!lb) {
+          lb = { count: 0, lines: [] };
+          listBuckets.set(item.listId, lb);
+        }
+        pushBucket(lb, label);
+        let sb = statusBuckets.get(item.status);
+        if (!sb) {
+          sb = { count: 0, lines: [] };
+          statusBuckets.set(item.status, sb);
+        }
+        pushBucket(sb, label);
+      }
+    }
+    const formatItemCount = (count: number) =>
+      `${count} ${count === 1 ? "item" : "items"}`;
+
     return tabs.map((tab): SingleTabDisplayItem => {
       const dest = getActiveDestination(tab);
       if (!dest) {
@@ -4017,6 +4045,7 @@ export const ListsView: React.FC<ListsViewProps> = ({
           tabId: tab.id,
           title: "Lists",
           icon: <ListIcon className="w-3.5 h-3.5 opacity-80" />,
+          previewBadge: `${listById.size} ${listById.size === 1 ? "list" : "lists"}`,
         };
       }
       if (dest.kind === "item") {
@@ -4037,6 +4066,12 @@ export const ListsView: React.FC<ListsViewProps> = ({
           ) : (
             <FileText className="w-3.5 h-3.5 opacity-80" />
           ),
+          previewText:
+            item?.subtitle?.trim() ||
+            item?.contentPreview?.trim() ||
+            item?.url ||
+            undefined,
+          previewBadge: item ? STATUS_META[item.status]?.label : undefined,
           isSplitPartner: Boolean(
             splitTabItem &&
               item &&
@@ -4065,6 +4100,11 @@ export const ListsView: React.FC<ListsViewProps> = ({
               style={{ color: "var(--accent)" }}
             />
           ),
+          previewText: sp?.description?.trim() || undefined,
+          previewBadge:
+            sp?.listIds && sp.listIds.length > 0
+              ? `${sp.listIds.length} ${sp.listIds.length === 1 ? "list" : "lists"}`
+              : undefined,
           dropTarget: sp
             ? {
                 acceptsMimeTypes: ["application/x-kanso-list-item-id"],
@@ -4082,6 +4122,7 @@ export const ListsView: React.FC<ListsViewProps> = ({
 
       if (sc.kind === "list") {
         const list = listById.get(sc.listId);
+        const bucket = listBuckets.get(sc.listId);
         return {
           tabId: tab.id,
           title: list?.title || "List",
@@ -4093,6 +4134,8 @@ export const ListsView: React.FC<ListsViewProps> = ({
               style={{ color: list?.color || DEFAULT_LIST_COLOR }}
             />
           ),
+          previewLines: bucket?.lines,
+          previewBadge: bucket ? formatItemCount(bucket.count) : undefined,
           dropTarget: list
             ? {
                 acceptsMimeTypes: ["application/x-kanso-list-item-id"],
@@ -4108,11 +4151,14 @@ export const ListsView: React.FC<ListsViewProps> = ({
 
       const sm = STATUS_META[sc.status];
       const StIcon = sm.icon;
+      const bucket = statusBuckets.get(sc.status);
       return {
         tabId: tab.id,
         title: `All ${sm.label}`,
         subtitle: "Smart view",
         icon: <StIcon className="w-3.5 h-3.5" style={{ color: sm.color }} />,
+        previewLines: bucket?.lines,
+        previewBadge: bucket ? formatItemCount(bucket.count) : undefined,
         dropTarget: {
           acceptsMimeTypes: ["application/x-kanso-list-item-id"],
           onDropDataTransfer: (dt) => {

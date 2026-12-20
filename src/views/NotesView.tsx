@@ -4113,6 +4113,57 @@ export const NotesView: React.FC<NotesViewProps> = ({
       return [];
     };
 
+    const stripNotePreview = (raw?: string): string | undefined => {
+      if (!raw) return undefined;
+      const cleaned = raw
+        .replace(/<[^>]+>/g, " ")
+        .replace(/[#*_`>~]+/g, " ")
+        .replace(/\s+/g, " ")
+        .trim();
+      return cleaned ? cleaned.slice(0, 180) : undefined;
+    };
+
+    type Bucket = { count: number; lines: string[] };
+    const pushBucket = (b: Bucket, title: string) => {
+      b.count += 1;
+      if (b.lines.length < 3 && title) b.lines.push(title);
+    };
+    const notebookBuckets = new Map<string, Bucket>();
+    const allBucket: Bucket = { count: 0, lines: [] };
+    const unfiledBucket: Bucket = { count: 0, lines: [] };
+    const bookBucket: Bucket = { count: 0, lines: [] };
+    const listBucket: Bucket = { count: 0, lines: [] };
+    const timelineBucket: Bucket = { count: 0, lines: [] };
+    const archiveBucket: Bucket = { count: 0, lines: [] };
+    const hasScopeTab = tabs.some((t) => getActiveDestination(t)?.kind === "scope");
+    if (hasScopeTab) {
+      for (const note of anyNoteById.values()) {
+        const label = note.title?.trim() || "Untitled Note";
+        if (note.archived) {
+          pushBucket(archiveBucket, label);
+          continue;
+        }
+        pushBucket(allBucket, label);
+        if (note.notebookId) {
+          let nbBucket = notebookBuckets.get(note.notebookId);
+          if (!nbBucket) {
+            nbBucket = { count: 0, lines: [] };
+            notebookBuckets.set(note.notebookId, nbBucket);
+          }
+          pushBucket(nbBucket, label);
+        } else {
+          pushBucket(unfiledBucket, label);
+        }
+        if (note.bookLink) pushBucket(bookBucket, label);
+        if (note.listItemLinks && note.listItemLinks.length > 0) {
+          pushBucket(listBucket, label);
+        }
+        if (note.syncToTimeline) pushBucket(timelineBucket, label);
+      }
+    }
+    const formatNoteCount = (count: number) =>
+      `${count} ${count === 1 ? "note" : "notes"}`;
+
     return tabs.map((tab): SingleTabDisplayItem => {
       const dest = getActiveDestination(tab);
       if (!dest) {
@@ -4120,6 +4171,8 @@ export const NotesView: React.FC<NotesViewProps> = ({
           tabId: tab.id,
           title: "All Notes",
           icon: <BookOpen className="w-3.5 h-3.5 opacity-80" />,
+          previewLines: allBucket.lines,
+          previewBadge: allBucket.count > 0 ? formatNoteCount(allBucket.count) : undefined,
         };
       }
       if (dest.kind === "note") {
@@ -4138,6 +4191,10 @@ export const NotesView: React.FC<NotesViewProps> = ({
             <FileText className="w-3.5 h-3.5 opacity-80" />
           ),
           strikethrough: Boolean(n?.archived),
+          previewText:
+            n?.contentPreview?.trim() || stripNotePreview(n?.content),
+          previewBadge:
+            n?.wordCount && n.wordCount > 0 ? `${n.wordCount} words` : undefined,
         };
       }
 
@@ -4147,6 +4204,7 @@ export const NotesView: React.FC<NotesViewProps> = ({
       const sc = dest.scope;
       if (sc.kind === "notebook") {
         const nb = notebookMap.get(sc.notebookId);
+        const bucket = notebookBuckets.get(sc.notebookId);
         return {
           tabId: tab.id,
           title: nb?.name || "Notebook",
@@ -4158,6 +4216,8 @@ export const NotesView: React.FC<NotesViewProps> = ({
               style={{ color: "var(--accent)" }}
             />
           ),
+          previewLines: bucket?.lines,
+          previewBadge: bucket ? formatNoteCount(bucket.count) : undefined,
           dropTarget: {
             acceptsMimeTypes: [
               "application/x-kanso-note-id",
@@ -4188,6 +4248,7 @@ export const NotesView: React.FC<NotesViewProps> = ({
               style={{ color: "var(--accent)" }}
             />
           ),
+          previewText: sp?.description?.trim() || undefined,
           dropTarget: {
             acceptsMimeTypes: [
               "application/x-kanso-note-id",
@@ -4209,6 +4270,8 @@ export const NotesView: React.FC<NotesViewProps> = ({
           title: "Unfiled",
           subtitle: drilled ? drilled.title || "Untitled Note" : undefined,
           icon: <FolderOpen className="w-3.5 h-3.5 opacity-80" />,
+          previewLines: unfiledBucket.lines,
+          previewBadge: formatNoteCount(unfiledBucket.count),
           dropTarget: {
             acceptsMimeTypes: [
               "application/x-kanso-note-id",
@@ -4231,6 +4294,10 @@ export const NotesView: React.FC<NotesViewProps> = ({
           tabId: tab.id,
           title: "Notebooks",
           icon: <FolderTree className="w-3.5 h-3.5 opacity-80" />,
+          previewLines: Array.from(notebookMap.values())
+            .slice(0, 3)
+            .map((nb) => nb.name),
+          previewBadge: `${notebookMap.size} ${notebookMap.size === 1 ? "notebook" : "notebooks"}`,
         };
       }
       if (sc.kind === "timeline") {
@@ -4239,6 +4306,8 @@ export const NotesView: React.FC<NotesViewProps> = ({
           title: "Timeline",
           subtitle: drilled ? drilled.title || "Untitled Note" : undefined,
           icon: <CalendarDays className="w-3.5 h-3.5 opacity-80" />,
+          previewLines: timelineBucket.lines,
+          previewBadge: formatNoteCount(timelineBucket.count),
         };
       }
       if (sc.kind === "book_notes") {
@@ -4246,6 +4315,8 @@ export const NotesView: React.FC<NotesViewProps> = ({
           tabId: tab.id,
           title: "Book Notes",
           icon: <Library className="w-3.5 h-3.5 opacity-80" />,
+          previewLines: bookBucket.lines,
+          previewBadge: formatNoteCount(bookBucket.count),
         };
       }
       if (sc.kind === "list_notes") {
@@ -4253,6 +4324,8 @@ export const NotesView: React.FC<NotesViewProps> = ({
           tabId: tab.id,
           title: "From Lists",
           icon: <ListChecks className="w-3.5 h-3.5 opacity-80" />,
+          previewLines: listBucket.lines,
+          previewBadge: formatNoteCount(listBucket.count),
         };
       }
       if (sc.kind === "archive") {
@@ -4260,6 +4333,8 @@ export const NotesView: React.FC<NotesViewProps> = ({
           tabId: tab.id,
           title: "Archive",
           icon: <Archive className="w-3.5 h-3.5 opacity-80" />,
+          previewLines: archiveBucket.lines,
+          previewBadge: formatNoteCount(archiveBucket.count),
         };
       }
       return {
@@ -4267,6 +4342,8 @@ export const NotesView: React.FC<NotesViewProps> = ({
         title: "All Notes",
         subtitle: drilled ? drilled.title || "Untitled Note" : undefined,
         icon: <BookOpen className="w-3.5 h-3.5 opacity-80" />,
+        previewLines: allBucket.lines,
+        previewBadge: formatNoteCount(allBucket.count),
       };
     });
   }, [

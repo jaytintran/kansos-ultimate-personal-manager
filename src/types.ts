@@ -699,6 +699,7 @@ export interface WorkspaceSettings {
   showCompletedHabitsOnTimeline?: boolean;
   epubPrefs?: EpubReaderPrefs;
   navigation?: WorkspaceNavigationSettings;
+  mobileTabStripStyle?: "bottom-cards" | "classic";
   fontBody?: AppFontId;
   fontDisplay?: DisplayFontId;
   fontNotes?: NotesFontId;

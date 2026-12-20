@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import {
+  AppWindow,
   ArrowLeft,
   ArrowRight,
   ChevronDown,
@@ -13,8 +14,10 @@ import {
   Search,
   X,
 } from "lucide-react";
+import { useWorkspace } from "../../context/WorkspaceContext";
 import { BACK_PRIORITY, useBackHandler } from "../../utils/androidBackNav";
 import { BottomSheet } from "../ui/BottomSheet";
+import { SingleTabMobileSwitcher } from "./SingleTabMobileSwitcher";
 
 export interface SingleTabDropTarget {
   acceptsMimeTypes: string[];
@@ -29,6 +32,12 @@ export interface SingleTabDisplayItem {
   isSplitPartner?: boolean;
   strikethrough?: boolean;
   dropTarget?: SingleTabDropTarget;
+  /** Optional rich snippet text shown in the mobile browser-style card preview */
+  previewText?: string;
+  /** Optional compact list of short lines (e.g., top items in a list or notebook) */
+  previewLines?: string[];
+  /** Optional short badge shown at bottom-left of the mobile card preview */
+  previewBadge?: string;
 }
 
 interface SingleTabStripProps {
@@ -88,7 +97,12 @@ export const SingleTabStrip: React.FC<SingleTabStripProps> = ({
   onToggleSplitTab,
   tabSheetTitle = "Open Tabs",
 }) => {
+  const { workspace } = useWorkspace();
+  const useBottomCardsMobile =
+    (workspace.settings.mobileTabStripStyle ?? "bottom-cards") ===
+    "bottom-cards";
   const totalTabCount = tabs.length;
+  const activeTabDisplay = tabs.find((t) => t.tabId === activeTabId) ?? null;
 
   const activeDragTabIdRef = useRef<string | null>(null);
   const [draggingTabId, setDraggingTabId] = useState<string | null>(null);
@@ -253,88 +267,182 @@ export const SingleTabStrip: React.FC<SingleTabStripProps> = ({
 
   return (
     <>
-      {/* Mobile Single Top Bar (< lg) */}
-      <header
-        aria-label={ariaLabel}
-        className="lg:hidden h-[52px] px-2 border-b border-[var(--border-subtle)] bg-[var(--bg-sidebar)] flex items-center gap-1 select-none shrink-0"
-      >
-        <button
-          type="button"
-          onClick={onOpenMobileTreeDrawer}
-          aria-label="Open workspace sidebar"
-          title="Workspace tree"
-          className="h-10 w-10 rounded-lg inline-flex items-center justify-center shrink-0 transition-colors text-[var(--text-primary)] hover:bg-[var(--bg-surface-hover)] cursor-pointer"
+      {/* Mobile Bar (< lg): Switchable between new Bottom Strip + Cards and Classic Top Bar */}
+      {useBottomCardsMobile ? (
+        <div
+          role="region"
+          aria-label={ariaLabel}
+          className="order-last lg:order-none lg:hidden border-t border-[var(--border-subtle)] bg-[var(--bg-surface)] select-none shrink-0"
         >
-          <Menu className="w-5 h-5" />
-        </button>
-
-        {mobileCanGoBack && onMobileGoBack && (
-          <button
-            type="button"
-            onClick={onMobileGoBack}
-            aria-label="Go back"
-            title="Back"
-            className="h-9 w-9 rounded-lg inline-flex items-center justify-center shrink-0 transition-colors text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-surface-hover)] cursor-pointer"
-          >
-            <ArrowLeft className="w-4 h-4" />
-          </button>
-        )}
-
-        <div className="flex-1 min-w-0 px-1 flex items-center">
-          <span
-            className="text-sm font-semibold truncate"
-            style={{ color: "var(--text-primary)" }}
-          >
-            {mobileTitle}
-          </span>
-        </div>
-
-        <div className="flex items-center gap-0.5 shrink-0">
-          {onOpenSearch && (
+          <div className="px-3.5 py-2 flex items-center gap-1.5">
             <button
               type="button"
-              onClick={onOpenSearch}
-              aria-label="Search workspace"
-              title="Search"
-              className="h-10 w-10 rounded-lg inline-flex items-center justify-center shrink-0 transition-colors text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-surface-hover)] cursor-pointer"
+              onClick={onOpenMobileTreeDrawer}
+              aria-label="Open workspace sidebar"
+              title="Workspace tree"
+              className="h-8 w-8 rounded-lg border inline-flex items-center justify-center shrink-0 transition-colors hover:bg-[var(--bg-surface-hover)] cursor-pointer"
+              style={{
+                backgroundColor: "var(--bg-surface)",
+                borderColor: "var(--border-subtle)",
+                color: "var(--accent)",
+              }}
             >
-              <Search className="w-4 h-4" />
+              <PanelLeft className="w-4 h-4 shrink-0" />
+            </button>
+
+            {mobileCanGoBack && onMobileGoBack && (
+              <button
+                type="button"
+                onClick={onMobileGoBack}
+                aria-label="Go back"
+                title="Back"
+                className="h-8 w-8 rounded-lg border inline-flex items-center justify-center shrink-0 transition-colors hover:bg-[var(--bg-surface-hover)] cursor-pointer"
+                style={{
+                  backgroundColor: "var(--bg-surface)",
+                  borderColor: "var(--border-subtle)",
+                  color: "var(--text-secondary)",
+                }}
+              >
+                <ArrowLeft className="w-4 h-4 shrink-0" />
+              </button>
+            )}
+
+            <button
+              type="button"
+              onClick={() => setMobileTabsSheetOpen(true)}
+              aria-label={`Active tab: ${mobileTitle} (${totalTabCount} open). Tap to manage tabs.`}
+              aria-expanded={mobileTabsSheetOpen}
+              className="flex-1 min-w-0 h-8 px-2.5 rounded-lg border inline-flex items-center gap-1.5 text-xs font-medium text-left transition-colors hover:bg-[var(--bg-surface-hover)] cursor-pointer"
+              style={{
+                backgroundColor: "var(--bg-elevated)",
+                borderColor: "var(--border-subtle)",
+                color: activeTabDisplay
+                  ? "var(--text-primary)"
+                  : "var(--text-muted)",
+              }}
+            >
+              {activeTabDisplay && (
+                <span
+                  className="shrink-0 inline-flex items-center justify-center"
+                  style={{ color: "var(--accent)" }}
+                >
+                  {activeTabDisplay.icon}
+                </span>
+              )}
+              <span className="truncate flex-1">{mobileTitle}</span>
+              <span
+                className="inline-flex items-center gap-1 pl-1.5 ml-0.5 border-l font-mono tabular-nums text-[11px] shrink-0"
+                style={{
+                  borderColor: "var(--border-subtle)",
+                  color: "var(--text-muted)",
+                }}
+              >
+                <span>{totalTabCount}</span>
+                <AppWindow className="w-3.5 h-3.5 shrink-0" />
+              </span>
+            </button>
+
+            {onOpenSearch && (
+              <button
+                type="button"
+                onClick={onOpenSearch}
+                aria-label="Search workspace"
+                title="Search"
+                className="h-8 w-8 rounded-lg border inline-flex items-center justify-center shrink-0 transition-colors hover:bg-[var(--bg-surface-hover)] cursor-pointer"
+                style={{
+                  backgroundColor: "var(--bg-surface)",
+                  borderColor: "var(--border-subtle)",
+                  color: "var(--text-secondary)",
+                }}
+              >
+                <Search className="w-4 h-4 shrink-0" />
+              </button>
+            )}
+          </div>
+        </div>
+      ) : (
+        <header
+          aria-label={ariaLabel}
+          className="lg:hidden h-[52px] px-2 border-b border-[var(--border-subtle)] bg-[var(--bg-sidebar)] flex items-center gap-1 select-none shrink-0"
+        >
+          <button
+            type="button"
+            onClick={onOpenMobileTreeDrawer}
+            aria-label="Open workspace sidebar"
+            title="Workspace tree"
+            className="h-10 w-10 rounded-lg inline-flex items-center justify-center shrink-0 transition-colors text-[var(--text-primary)] hover:bg-[var(--bg-surface-hover)] cursor-pointer"
+          >
+            <Menu className="w-5 h-5" />
+          </button>
+
+          {mobileCanGoBack && onMobileGoBack && (
+            <button
+              type="button"
+              onClick={onMobileGoBack}
+              aria-label="Go back"
+              title="Back"
+              className="h-9 w-9 rounded-lg inline-flex items-center justify-center shrink-0 transition-colors text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-surface-hover)] cursor-pointer"
+            >
+              <ArrowLeft className="w-4 h-4" />
             </button>
           )}
 
-          <button
-            type="button"
-            onClick={onOpenNewTabHub}
-            aria-label="New tab"
-            title="New tab"
-            className="h-10 w-10 rounded-lg inline-flex items-center justify-center shrink-0 transition-colors text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-surface-hover)] cursor-pointer"
-          >
-            <Plus className="w-4.5 h-4.5" />
-          </button>
+          <div className="flex-1 min-w-0 px-1 flex items-center">
+            <span
+              className="text-sm font-semibold truncate"
+              style={{ color: "var(--text-primary)" }}
+            >
+              {mobileTitle}
+            </span>
+          </div>
 
-          <button
-            type="button"
-            onClick={() => setMobileTabsSheetOpen(true)}
-            aria-label={`Open tabs (${totalTabCount})`}
-            aria-expanded={mobileTabsSheetOpen}
-            title="Open tabs"
-            className="h-9 min-w-[44px] px-2.5 ml-0.5 rounded-lg border inline-flex items-center justify-center gap-1 text-xs font-mono font-semibold tabular-nums shrink-0 transition-colors cursor-pointer"
-            style={{
-              backgroundColor: mobileTabsSheetOpen
-                ? "var(--accent-soft)"
-                : "var(--bg-canvas)",
-              borderColor: mobileTabsSheetOpen
-                ? "var(--accent)"
-                : "var(--border-subtle)",
-              color: mobileTabsSheetOpen
-                ? "var(--accent)"
-                : "var(--text-primary)",
-            }}
-          >
-            <span>{totalTabCount}</span>
-          </button>
-        </div>
-      </header>
+          <div className="flex items-center gap-0.5 shrink-0">
+            {onOpenSearch && (
+              <button
+                type="button"
+                onClick={onOpenSearch}
+                aria-label="Search workspace"
+                title="Search"
+                className="h-10 w-10 rounded-lg inline-flex items-center justify-center shrink-0 transition-colors text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-surface-hover)] cursor-pointer"
+              >
+                <Search className="w-4 h-4" />
+              </button>
+            )}
+
+            <button
+              type="button"
+              onClick={onOpenNewTabHub}
+              aria-label="New tab"
+              title="New tab"
+              className="h-10 w-10 rounded-lg inline-flex items-center justify-center shrink-0 transition-colors text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-surface-hover)] cursor-pointer"
+            >
+              <Plus className="w-4.5 h-4.5" />
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setMobileTabsSheetOpen(true)}
+              aria-label={`Open tabs (${totalTabCount})`}
+              aria-expanded={mobileTabsSheetOpen}
+              title="Open tabs"
+              className="h-9 min-w-[44px] px-2.5 ml-0.5 rounded-lg border inline-flex items-center justify-center gap-1 text-xs font-mono font-semibold tabular-nums shrink-0 transition-colors cursor-pointer"
+              style={{
+                backgroundColor: mobileTabsSheetOpen
+                  ? "var(--accent-soft)"
+                  : "var(--bg-canvas)",
+                borderColor: mobileTabsSheetOpen
+                  ? "var(--accent)"
+                  : "var(--border-subtle)",
+                color: mobileTabsSheetOpen
+                  ? "var(--accent)"
+                  : "var(--text-primary)",
+              }}
+            >
+              <span>{totalTabCount}</span>
+            </button>
+          </div>
+        </header>
+      )}
 
       {/* Desktop Unified 1-Row Tab Strip (lg+) */}
       <div
@@ -823,135 +931,150 @@ export const SingleTabStrip: React.FC<SingleTabStripProps> = ({
         </div>
       )}
 
-      {/* Mobile Open Tabs Vertical Switcher BottomSheet */}
-      <BottomSheet
-        isOpen={mobileTabsSheetOpen}
-        onClose={() => setMobileTabsSheetOpen(false)}
-        ariaLabel={tabSheetTitle}
-        title={tabSheetTitle}
-        subtitle={`${totalTabCount} open ${totalTabCount === 1 ? "tab" : "tabs"}`}
-        maxHeightClass="max-h-[85dvh]"
-        footer={
-          <div className="p-3 flex items-center gap-2">
-            <button
-              type="button"
-              onClick={() => {
-                setMobileTabsSheetOpen(false);
-                onOpenNewTabHub();
-              }}
-              className="flex-1 h-10 px-3 rounded-xl text-xs font-semibold inline-flex items-center justify-center gap-1.5 cursor-pointer"
-              style={{
-                backgroundColor: "var(--accent)",
-                color: "var(--accent-fg)",
-              }}
-            >
-              <Plus className="w-4 h-4" />
-              <span>New Tab</span>
-            </button>
-            {totalTabCount > 0 && (
+      {/* Mobile Open Tabs Switcher: Full-Screen Browser Cards vs Classic BottomSheet */}
+      {useBottomCardsMobile ? (
+        <SingleTabMobileSwitcher
+          open={mobileTabsSheetOpen}
+          onClose={() => setMobileTabsSheetOpen(false)}
+          title={tabSheetTitle}
+          tabs={tabs}
+          activeTabId={activeTabId}
+          onSelectTab={onSelectTab}
+          onCloseTab={onCloseTab}
+          onCloseAllTabs={onCloseAllTabs}
+          onCreateNewTab={onOpenNewTabHub}
+          onOpenSidebarDrawer={onOpenMobileTreeDrawer}
+        />
+      ) : (
+        <BottomSheet
+          isOpen={mobileTabsSheetOpen}
+          onClose={() => setMobileTabsSheetOpen(false)}
+          ariaLabel={tabSheetTitle}
+          title={tabSheetTitle}
+          subtitle={`${totalTabCount} open ${totalTabCount === 1 ? "tab" : "tabs"}`}
+          maxHeightClass="max-h-[85dvh]"
+          footer={
+            <div className="p-3 flex items-center gap-2">
               <button
                 type="button"
                 onClick={() => {
                   setMobileTabsSheetOpen(false);
-                  onCloseAllTabs();
+                  onOpenNewTabHub();
                 }}
-                className="h-10 px-4 rounded-xl border text-xs font-medium hover:bg-[var(--bg-surface-hover)] cursor-pointer"
+                className="flex-1 h-10 px-3 rounded-xl text-xs font-semibold inline-flex items-center justify-center gap-1.5 cursor-pointer"
                 style={{
-                  borderColor: "var(--border-subtle)",
-                  color: "var(--text-secondary)",
+                  backgroundColor: "var(--accent)",
+                  color: "var(--accent-fg)",
                 }}
               >
-                Close All
+                <Plus className="w-4 h-4" />
+                <span>New Tab</span>
               </button>
-            )}
-          </div>
-        }
-      >
-        <div className="p-3 space-y-2">
-          {tabs.length === 0 ? (
-            <div
-              className="py-10 px-4 text-center rounded-xl border text-xs"
-              style={{
-                backgroundColor: "var(--bg-surface)",
-                borderColor: "var(--border-subtle)",
-                color: "var(--text-muted)",
-              }}
-            >
-              No open tabs yet. Tap New Tab below to open a page or view.
-            </div>
-          ) : (
-            tabs.map((tab) => {
-              const isActive = activeTabId === tab.tabId;
-              return (
-                <div
-                  key={tab.tabId}
-                  className="min-h-[54px] px-3 py-2 rounded-xl border flex items-center gap-2.5 transition-colors"
+              {totalTabCount > 0 && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMobileTabsSheetOpen(false);
+                    onCloseAllTabs();
+                  }}
+                  className="h-10 px-4 rounded-xl border text-xs font-medium hover:bg-[var(--bg-surface-hover)] cursor-pointer"
                   style={{
-                    backgroundColor: isActive
-                      ? "var(--accent-soft)"
-                      : "var(--bg-surface)",
-                    borderColor: isActive
-                      ? "var(--accent)"
-                      : "var(--border-subtle)",
+                    borderColor: "var(--border-subtle)",
+                    color: "var(--text-secondary)",
                   }}
                 >
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setMobileTabsSheetOpen(false);
-                      onSelectTab(tab.tabId);
+                  Close All
+                </button>
+              )}
+            </div>
+          }
+        >
+          <div className="p-3 space-y-2">
+            {tabs.length === 0 ? (
+              <div
+                className="py-10 px-4 text-center rounded-xl border text-xs"
+                style={{
+                  backgroundColor: "var(--bg-surface)",
+                  borderColor: "var(--border-subtle)",
+                  color: "var(--text-muted)",
+                }}
+              >
+                No open tabs yet. Tap New Tab below to open a page or view.
+              </div>
+            ) : (
+              tabs.map((tab) => {
+                const isActive = activeTabId === tab.tabId;
+                return (
+                  <div
+                    key={tab.tabId}
+                    className="min-h-[54px] px-3 py-2 rounded-xl border flex items-center gap-2.5 transition-colors"
+                    style={{
+                      backgroundColor: isActive
+                        ? "var(--accent-soft)"
+                        : "var(--bg-surface)",
+                      borderColor: isActive
+                        ? "var(--accent)"
+                        : "var(--border-subtle)",
                     }}
-                    className="flex-1 min-w-0 min-h-[38px] flex items-center gap-3 text-left cursor-pointer"
                   >
-                    <div
-                      className="w-8 h-8 rounded-lg flex items-center justify-center shrink-0"
-                      style={{
-                        backgroundColor: "var(--bg-canvas)",
-                        color: isActive
-                          ? "var(--accent)"
-                          : "var(--text-secondary)",
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setMobileTabsSheetOpen(false);
+                        onSelectTab(tab.tabId);
                       }}
+                      className="flex-1 min-w-0 min-h-[38px] flex items-center gap-3 text-left cursor-pointer"
                     >
-                      {tab.icon}
-                    </div>
-                    <div className="min-w-0 flex-1">
                       <div
-                        className={`text-sm font-medium truncate ${
-                          tab.strikethrough ? "line-through opacity-75" : ""
-                        }`}
+                        className="w-8 h-8 rounded-lg flex items-center justify-center shrink-0"
                         style={{
+                          backgroundColor: "var(--bg-canvas)",
                           color: isActive
                             ? "var(--accent)"
-                            : "var(--text-primary)",
+                            : "var(--text-secondary)",
                         }}
                       >
-                        {tab.title}
+                        {tab.icon}
                       </div>
-                      {tab.subtitle && (
+                      <div className="min-w-0 flex-1">
                         <div
-                          className="text-xs truncate"
-                          style={{ color: "var(--text-muted)" }}
+                          className={`text-sm font-medium truncate ${
+                            tab.strikethrough ? "line-through opacity-75" : ""
+                          }`}
+                          style={{
+                            color: isActive
+                              ? "var(--accent)"
+                              : "var(--text-primary)",
+                          }}
                         >
-                          {tab.subtitle}
+                          {tab.title}
                         </div>
-                      )}
-                    </div>
-                  </button>
+                        {tab.subtitle && (
+                          <div
+                            className="text-xs truncate"
+                            style={{ color: "var(--text-muted)" }}
+                          >
+                            {tab.subtitle}
+                          </div>
+                        )}
+                      </div>
+                    </button>
 
-                  <button
-                    type="button"
-                    onClick={() => onCloseTab(tab.tabId)}
-                    aria-label={`Close ${tab.title}`}
-                    className="h-10 w-10 -mr-1 rounded-lg flex items-center justify-center text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-surface-hover)] shrink-0 cursor-pointer"
-                  >
-                    <X className="w-4 h-4" />
-                  </button>
-                </div>
-              );
-            })
-          )}
-        </div>
-      </BottomSheet>
+                    <button
+                      type="button"
+                      onClick={() => onCloseTab(tab.tabId)}
+                      aria-label={`Close ${tab.title}`}
+                      className="h-10 w-10 -mr-1 rounded-lg flex items-center justify-center text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-surface-hover)] shrink-0 cursor-pointer"
+                    >
+                      <X className="w-4 h-4" />
+                    </button>
+                  </div>
+                );
+              })
+            )}
+          </div>
+        </BottomSheet>
+      )}
     </>
   );
 };
