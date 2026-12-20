@@ -51,7 +51,6 @@ import {
 } from "../components/library/BulkEditModal";
 import { CommandPalette } from "../components/library/CommandPalette";
 import { ConfirmDeleteModal } from "../components/library/ConfirmDeleteModal";
-import { ContinueReadingShelf } from "../components/library/ContinueReadingShelf";
 import {
   DuplicateImportModal,
   type DuplicateResolutionAction,
@@ -3331,7 +3330,7 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
         {/* Center Library Workspace */}
         <div className="flex-1 min-w-0 flex flex-col overflow-hidden relative">
           {/* Bar 1: Compact Unified Header (52px) */}
-          <header className="h-[52px] px-4 sm:px-6 border-b border-[var(--border-subtle)] bg-[var(--bg-canvas)] flex items-center justify-between gap-2 sm:gap-3 shrink-0">
+          <header className="h-[52px] px-4 sm:px-6 border-b border-[var(--border-subtle)] bg-[var(--bg-sidebar)] flex items-center justify-between gap-2 sm:gap-3 shrink-0">
             {/* Left: Mobile Workspace Trigger / Desktop Sidebar Reopen + Active View Title + Inline Count */}
             <div className="flex items-center gap-2.5 min-w-0">
               <button
@@ -4085,25 +4084,6 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
               />
             ) : (
               <div className="p-4 sm:p-6 lg:p-7 pb-24 space-y-7 max-w-[1600px] mx-auto">
-                {/* Continue Reading Editorial Shelf (All Books top-level) */}
-                {activeFilter.kind === "smart" &&
-                  activeFilter.id === "all" &&
-                  !drilledViewFolder &&
-                  !hasActiveFilters && (
-                    <ContinueReadingShelf
-                      books={books}
-                      totalHighlightsCount={highlights.length}
-                      onOpenBook={(book) => handleOpenBook(book)}
-                      onInspectBook={(book) => {
-                        setInspectedBookId(book.id);
-                        setInspectorOpen(true);
-                      }}
-                      onOpenHighlightsHub={() =>
-                        setActiveFilter({ kind: "smart", id: "highlights" })
-                      }
-                    />
-                  )}
-
                 {/* Per-View Shelf Folders Section (when not drilled into a folder) */}
                 {!drilledViewFolder && (
                   <ViewFoldersSection
