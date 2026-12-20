@@ -21,6 +21,7 @@ import TaskList from '@tiptap/extension-task-list';
 import TaskItem from '@tiptap/extension-task-item';
 import CodeBlock from '@tiptap/extension-code-block';
 import { TableKit } from '@tiptap/extension-table';
+import { Selection } from '@tiptap/pm/state';
 import { selectedRect } from '@tiptap/pm/tables';
 import {
   AlignCenter,
@@ -589,6 +590,37 @@ const BlockBackspaceExitExtension = Extension.create({
         // 3. Blockquote at start -> lift back to normal paragraph
         if (this.editor.isActive('blockquote')) {
           return this.editor.chain().focus().lift('blockquote').run();
+        }
+
+        // 4. Empty top-level paragraph at the very top of the document when more blocks follow
+        // -> remove the empty row and move the caret into the next block (list, table, heading, etc.).
+        if (
+          this.editor.isEditable &&
+          $from.depth === 1 &&
+          $from.index(0) === 0 &&
+          $from.parent.type.name === 'paragraph' &&
+          $from.parent.content.size === 0 &&
+          this.editor.state.doc.childCount > 1
+        ) {
+          const firstNodeSize = $from.parent.nodeSize;
+          return this.editor
+            .chain()
+            .focus()
+            .command(({ tr, dispatch }) => {
+              if (dispatch) {
+                tr.delete(0, firstNodeSize);
+                const startPos = tr.doc.resolve(0);
+                const nextSel =
+                  Selection.findFrom(startPos, 1, true) ??
+                  Selection.near(startPos, 1);
+                if (nextSel) {
+                  tr.setSelection(nextSel);
+                }
+                dispatch(tr.scrollIntoView());
+              }
+              return true;
+            })
+            .run();
         }
 
         return false;
