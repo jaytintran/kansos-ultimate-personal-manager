@@ -286,7 +286,8 @@ export const ListsWorkspaceTree: React.FC<
     const totalCount = listItemCounts.get(list.id) || 0;
     const directCount = directListItemCounts?.get(list.id) ?? totalCount;
     const accentHex = list.color || DEFAULT_LIST_COLOR;
-    const selectedColor = "var(--accent)";
+    const selectedColor = accentHex;
+    const selectedBg = `color-mix(in srgb, ${accentHex} 13%, transparent)`;
     const isDefaultFolderIcon = !list.icon || list.icon === "Folder";
     const resolvedListIcon =
       isDefaultFolderIcon && (active || (hasChildren && isExpanded))
@@ -384,7 +385,9 @@ export const ListsWorkspaceTree: React.FC<
               y: e.clientY,
             });
           }}
-          className={`group relative flex items-center gap-1.5 pr-2 rounded-lg transition-colors hover:bg-[var(--bg-surface-hover)] ${
+          className={`group relative flex items-center gap-1.5 pr-2 rounded-lg transition-colors ${
+            active ? "" : "hover:bg-[var(--bg-surface-hover)]"
+          } ${
             isTab
               ? "min-h-[36px] py-1.5 text-[13px]"
               : "min-h-[28px] py-0.5 text-[12.5px]"
@@ -396,9 +399,11 @@ export const ListsWorkspaceTree: React.FC<
           style={{
             paddingLeft: `${(isTab ? 10 : 8) + Math.min(depth, 6) * (isTab ? 16 : 14)}px`,
             backgroundColor:
-              isItemDropHover || dropPos === "inside" || active
+              isItemDropHover || dropPos === "inside"
                 ? "var(--accent-soft)"
-                : undefined,
+                : active
+                  ? selectedBg
+                  : undefined,
             boxShadow:
               dropPos === "before"
                 ? "inset 0 2px 0 var(--accent)"
@@ -583,7 +588,7 @@ export const ListsWorkspaceTree: React.FC<
                 }
               >
                 <span
-                  className={`truncate ${active ? "font-medium" : "font-normal"}`}
+                  className={`truncate ${active ? "font-semibold" : "font-normal"}`}
                   style={{
                     color:
                       active || isItemDropHover

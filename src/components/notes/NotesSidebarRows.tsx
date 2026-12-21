@@ -423,6 +423,11 @@ export const SidebarNotebookRow = React.memo<SidebarNotebookRowProps>(
       nb.icon === "Folder" && (isActiveOnCanvas || (hasBranch && isNbExpanded))
         ? "FolderOpen"
         : nb.icon || "BookOpen";
+    const customColor = nb.color?.trim() || null;
+    const activeColor = customColor || "var(--accent)";
+    const selectedBg = customColor
+      ? `color-mix(in srgb, ${customColor} 13%, transparent)`
+      : "var(--accent-soft)";
 
     return (
       <div
@@ -433,7 +438,9 @@ export const SidebarNotebookRow = React.memo<SidebarNotebookRowProps>(
         onDragLeave={(e) => onDragLeaveRow(nb.id, e)}
         onDrop={(e) => onDropRow(nb, e)}
         onContextMenu={(e) => onContextMenuRow(nb, e)}
-        className={`group relative flex items-center gap-1 transition-colors hover:bg-[var(--bg-surface-hover)] rounded-lg ${
+        className={`group relative flex items-center gap-1 transition-colors ${
+          isActiveOnCanvas ? "" : "hover:bg-[var(--bg-surface-hover)]"
+        } rounded-lg ${
           isTab
             ? "min-h-[36px] pr-2 py-1.5 text-[13px]"
             : "min-h-[28px] pr-1.5 py-0.5 text-[12.5px]"
@@ -447,11 +454,15 @@ export const SidebarNotebookRow = React.memo<SidebarNotebookRowProps>(
           backgroundColor:
             isDropHover || dropMode === "nest"
               ? "var(--accent-soft)"
-              : undefined,
+              : isActiveOnCanvas
+                ? selectedBg
+                : undefined,
           color:
-            isDropHover || dropMode === "nest" || isActiveOnCanvas
+            isDropHover || dropMode === "nest"
               ? "var(--accent)"
-              : "var(--text-secondary)",
+              : isActiveOnCanvas
+                ? activeColor
+                : "var(--text-secondary)",
           boxShadow: nbBoxShadow,
         }}
       >
@@ -501,7 +512,9 @@ export const SidebarNotebookRow = React.memo<SidebarNotebookRowProps>(
                   name={resolvedNbIcon}
                   className={`${isTab ? "w-4 h-4" : "w-3.5 h-3.5"} shrink-0`}
                   style={{
-                    color: isActiveOnCanvas ? "var(--accent)" : undefined,
+                    color: isActiveOnCanvas
+                      ? activeColor
+                      : customColor || undefined,
                   }}
                 />
               </button>
@@ -510,7 +523,9 @@ export const SidebarNotebookRow = React.memo<SidebarNotebookRowProps>(
                 name={resolvedNbIcon}
                 className={isTab ? "w-4 h-4 shrink-0" : "w-3.5 h-3.5 shrink-0"}
                 style={{
-                  color: isActiveOnCanvas ? "var(--accent)" : undefined,
+                  color: isActiveOnCanvas
+                    ? activeColor
+                    : customColor || undefined,
                 }}
               />
             )}
@@ -597,10 +612,12 @@ export const SidebarNotebookRow = React.memo<SidebarNotebookRowProps>(
               }
             >
               <span
-                className="truncate font-medium"
+                className={`truncate ${
+                  isActiveOnCanvas ? "font-semibold" : "font-medium"
+                }`}
                 style={{
                   color: isActiveOnCanvas
-                    ? "var(--accent)"
+                    ? activeColor
                     : "var(--text-secondary)",
                 }}
               >

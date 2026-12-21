@@ -1916,6 +1916,7 @@ interface WorkspaceContextValue {
     name: string,
     icon?: string,
     parentId?: string | null,
+    color?: string,
   ) => NoteNotebook;
   updateNoteNotebook: (id: string, patch: Partial<NoteNotebook>) => void;
   deleteNoteNotebook: (id: string) => void;
@@ -7426,12 +7427,14 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
       name: string,
       icon = "📓",
       parentId: string | null = null,
+      color?: string,
     ): NoteNotebook => {
       const trimmed = name.trim() || "Untitled Notebook";
       const created: NoteNotebook = {
         id: uid("nb"),
         name: trimmed,
         icon,
+        ...(color ? { color } : {}),
         parentId: parentId ?? null,
         createdAt: new Date().toISOString(),
       };

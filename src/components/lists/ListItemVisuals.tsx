@@ -891,7 +891,7 @@ export const GridListCard: React.FC<CommonItemHandlersProps> = ({
                 }}
               >
                 <Play className="w-3 h-3 fill-current" />
-                <span>{resumeLabel ? "Resume" : "Play Course"}</span>
+                <span>{resumeLabel ? "Resume" : "Play"}</span>
               </span>
               {resumeLabel && (
                 <span className="text-[11px] font-mono tabular-nums text-white/95">

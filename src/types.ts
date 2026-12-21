@@ -97,6 +97,7 @@ export interface NoteNotebook {
   id: string;
   name: string;
   icon: string;
+  color?: string;
   parentId?: string | null;
   createdAt: string;
   updatedAt?: string;

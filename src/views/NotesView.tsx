@@ -104,6 +104,11 @@ import {
   NoteSpaceModal,
   type NoteSpaceDraftSubmit,
 } from "../components/notes/NoteSpaceModal";
+import {
+  DEFAULT_LIST_COLOR,
+  LIST_COLOR_SWATCHES,
+  normalizeHexColor,
+} from "../lib/listSpaceUtils";
 import type { NoteSearchHighlightRequest } from "../components/notes/searchHighlightExtension";
 import { TimelineNotesCanvas } from "../components/notes/TimelineNotesCanvas";
 import { NoteGridCard } from "../components/notes/NoteGridCard";
@@ -867,8 +872,10 @@ export const NotesView: React.FC<NotesViewProps> = ({
     notebook?: NoteNotebook;
     name: string;
     icon: string;
+    color?: string;
     parentId: string | null;
   } | null>(null);
+  const [notebookColorHexDraft, setNotebookColorHexDraft] = useState("");
   const [spaceModal, setSpaceModal] = useState<{
     mode: "create" | "edit";
     space?: NoteSpace;
@@ -2697,11 +2704,15 @@ export const NotesView: React.FC<NotesViewProps> = ({
   const handleSaveNotebookModal = (e: React.FormEvent) => {
     e.preventDefault();
     if (!notebookModal || !notebookModal.name.trim()) return;
+    const normalizedColor = notebookModal.color
+      ? normalizeHexColor(notebookModal.color) || undefined
+      : undefined;
     if (notebookModal.mode === "create") {
       const created = addNoteNotebook(
         notebookModal.name.trim(),
         notebookModal.icon,
         notebookModal.parentId ?? null,
+        normalizedColor,
       );
       handleSelectScope({ kind: "notebook", notebookId: created.id });
     } else if (notebookModal.notebook) {
@@ -2719,6 +2730,7 @@ export const NotesView: React.FC<NotesViewProps> = ({
       updateNoteNotebook(notebookModal.notebook.id, {
         name: notebookModal.name.trim(),
         icon: notebookModal.icon,
+        color: normalizedColor,
         parentId: notebookModal.parentId ?? null,
       });
     }
@@ -4375,13 +4387,16 @@ export const NotesView: React.FC<NotesViewProps> = ({
         id: "new-notebook",
         label: "New Notebook",
         icon: <FolderPlus className="w-3.5 h-3.5" />,
-        onTrigger: () =>
+        onTrigger: () => {
+          setNotebookColorHexDraft("");
           setNotebookModal({
             mode: "create",
             name: "",
             icon: "BookOpen",
+            color: undefined,
             parentId: null,
-          }),
+          });
+        },
       },
       {
         id: "new-template",
@@ -4543,13 +4558,16 @@ export const NotesView: React.FC<NotesViewProps> = ({
         label: "New Notebook",
         description: "Create a folder collection",
         icon: <FolderPlus className="w-4 h-4" />,
-        onClick: () =>
+        onClick: () => {
+          setNotebookColorHexDraft("");
           setNotebookModal({
             mode: "create",
             name: "",
             icon: "BookOpen",
+            color: undefined,
             parentId: null,
-          }),
+          });
+        },
       },
       {
         id: "picker-all-notes",
@@ -4682,23 +4700,27 @@ export const NotesView: React.FC<NotesViewProps> = ({
           pushToast(note.pinned ? "Note unpinned" : "Note pinned", "success");
         }}
         onDeleteNote={(note) => requestDeleteOrArchiveNote(note, "delete")}
-        onCreateNotebook={(parentId = null) =>
+        onCreateNotebook={(parentId = null) => {
+          setNotebookColorHexDraft("");
           setNotebookModal({
             mode: "create",
             name: "",
             icon: "BookOpen",
+            color: undefined,
             parentId,
-          })
-        }
-        onEditNotebook={(nb) =>
+          });
+        }}
+        onEditNotebook={(nb) => {
+          setNotebookColorHexDraft(nb.color || "");
           setNotebookModal({
             mode: "edit",
             notebook: nb,
             name: nb.name,
             icon: resolveNotebookIconName(nb.icon),
+            color: nb.color,
             parentId: nb.parentId ?? null,
-          })
-        }
+          });
+        }}
         onRenameNotebook={(nbId, name) => updateNoteNotebook(nbId, { name })}
         onUpdateNotebookIcon={(nbId, icon) => updateNoteNotebook(nbId, { icon })}
         onDeleteNotebook={handleDeleteNotebook}
@@ -5250,10 +5272,12 @@ export const NotesView: React.FC<NotesViewProps> = ({
                       type="button"
                       onClick={() => {
                         setHeaderMoreOpen(false);
+                        setNotebookColorHexDraft("");
                         setNotebookModal({
                           mode: "create",
                           name: "",
                           icon: "BookOpen",
+                          color: undefined,
                           parentId: null,
                         });
                       }}
@@ -5288,14 +5312,16 @@ export const NotesView: React.FC<NotesViewProps> = ({
               {effectiveScope.kind === "notebooks" ? (
                 <button
                   type="button"
-                  onClick={() =>
+                  onClick={() => {
+                    setNotebookColorHexDraft("");
                     setNotebookModal({
                       mode: "create",
                       name: "",
                       icon: "BookOpen",
+                      color: undefined,
                       parentId: null,
-                    })
-                  }
+                    });
+                  }}
                   className="h-8 px-3 rounded-lg text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0"
                   style={{
                     backgroundColor: "var(--accent)",
@@ -5694,10 +5720,12 @@ export const NotesView: React.FC<NotesViewProps> = ({
                           type="button"
                           onClick={() => {
                             setBreadcrumbMoreOpen(false);
+                            setNotebookColorHexDraft("");
                             setNotebookModal({
                               mode: "create",
                               name: "",
                               icon: "BookOpen",
+                              color: undefined,
                               parentId: activeNotebook.id,
                             });
                           }}
@@ -5714,11 +5742,13 @@ export const NotesView: React.FC<NotesViewProps> = ({
                           type="button"
                           onClick={() => {
                             setBreadcrumbMoreOpen(false);
+                            setNotebookColorHexDraft(activeNotebook.color || "");
                             setNotebookModal({
                               mode: "edit",
                               notebook: activeNotebook,
                               name: activeNotebook.name,
                               icon: resolveNotebookIconName(activeNotebook.icon),
+                              color: activeNotebook.color,
                               parentId: activeNotebook.parentId ?? null,
                             });
                           }}
@@ -7075,17 +7105,19 @@ export const NotesView: React.FC<NotesViewProps> = ({
                     <div className="flex items-center gap-1">
                       <button
                         type="button"
-                        onClick={() =>
+                        onClick={() => {
+                          setNotebookColorHexDraft("");
                           setNotebookModal({
                             mode: "create",
                             name: "",
                             icon: "BookOpen",
+                            color: undefined,
                             parentId:
                               isSubNbMode && activeNotebook
                                 ? activeNotebook.id
                                 : null,
-                          })
-                        }
+                          });
+                        }}
                         className="h-6 px-2 rounded-md text-[11px] font-medium inline-flex items-center gap-1 transition-colors hover:bg-[var(--bg-surface-subtle)] cursor-pointer"
                         style={{ color: "var(--text-secondary)" }}
                       >
@@ -7411,23 +7443,27 @@ export const NotesView: React.FC<NotesViewProps> = ({
                   onOpenNotebook={(notebookId) =>
                     handleSelectScope({ kind: "notebook", notebookId })
                   }
-                  onCreateNotebook={(parentId) =>
+                  onCreateNotebook={(parentId) => {
+                    setNotebookColorHexDraft("");
                     setNotebookModal({
                       mode: "create",
                       name: "",
                       icon: "BookOpen",
+                      color: undefined,
                       parentId,
-                    })
-                  }
-                  onEditNotebook={(nb) =>
+                    });
+                  }}
+                  onEditNotebook={(nb) => {
+                    setNotebookColorHexDraft(nb.color || "");
                     setNotebookModal({
                       mode: "edit",
                       notebook: nb,
                       name: nb.name,
                       icon: resolveNotebookIconName(nb.icon),
+                      color: nb.color,
                       parentId: nb.parentId ?? null,
-                    })
-                  }
+                    });
+                  }}
                   onDeleteNotebook={handleDeleteNotebook}
                 />
               );
@@ -8975,7 +9011,7 @@ export const NotesView: React.FC<NotesViewProps> = ({
                   <DynamicIcon
                     name={notebookModal.icon}
                     className="w-3.5 h-3.5"
-                    style={{ color: "var(--accent)" }}
+                    style={{ color: notebookModal.color || "var(--accent)" }}
                   />
                   <span>{notebookModal.icon}</span>
                 </span>
@@ -8986,6 +9022,142 @@ export const NotesView: React.FC<NotesViewProps> = ({
                   setNotebookModal({ ...notebookModal, icon: key })
                 }
               />
+            </div>
+
+            <div className="space-y-2">
+              <div className="flex items-center justify-between gap-2">
+                <label
+                  className="text-xs font-medium"
+                  style={{ color: "var(--text-secondary)" }}
+                >
+                  Color
+                </label>
+                <div className="flex items-center gap-2">
+                  {notebookModal.color && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setNotebookModal({ ...notebookModal, color: undefined });
+                        setNotebookColorHexDraft("");
+                      }}
+                      className="text-[11px] hover:underline cursor-pointer"
+                      style={{ color: "var(--text-muted)" }}
+                    >
+                      Use default accent
+                    </button>
+                  )}
+                  <span
+                    className="text-[11px] font-mono tabular-nums uppercase"
+                    style={{ color: "var(--text-muted)" }}
+                  >
+                    {notebookModal.color || "Default"}
+                  </span>
+                </div>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2">
+                {LIST_COLOR_SWATCHES.map((hex) => {
+                  const selected =
+                    (notebookModal.color || "").toLowerCase() ===
+                    hex.toLowerCase();
+                  return (
+                    <button
+                      key={hex}
+                      type="button"
+                      onClick={() => {
+                        setNotebookModal({ ...notebookModal, color: hex });
+                        setNotebookColorHexDraft(hex);
+                      }}
+                      aria-label={`Select color ${hex}`}
+                      aria-pressed={selected}
+                      className={`w-7 h-7 sm:w-6 sm:h-6 rounded-full flex items-center justify-center transition-transform cursor-pointer shrink-0 ${
+                        selected
+                          ? "ring-2 ring-offset-2 ring-[var(--accent)] ring-offset-[var(--bg-elevated)] scale-110"
+                          : "hover:scale-105"
+                      }`}
+                      style={{ backgroundColor: hex }}
+                    >
+                      {selected && (
+                        <Check className="w-3.5 h-3.5 sm:w-3 sm:h-3 text-white" />
+                      )}
+                    </button>
+                  );
+                })}
+              </div>
+
+              <div className="flex items-center gap-2 pt-0.5">
+                <label
+                  className="relative w-9 h-9 sm:w-8 sm:h-8 rounded-lg border overflow-hidden shrink-0 cursor-pointer"
+                  title="Pick custom color"
+                  style={{
+                    borderColor: "var(--border-subtle)",
+                    backgroundColor: notebookModal.color || "var(--accent)",
+                  }}
+                >
+                  <input
+                    type="color"
+                    aria-label="Custom color picker"
+                    value={
+                      normalizeHexColor(notebookModal.color || "") ||
+                      DEFAULT_LIST_COLOR
+                    }
+                    onChange={(e) => {
+                      const next = e.target.value.toLowerCase();
+                      setNotebookModal({ ...notebookModal, color: next });
+                      setNotebookColorHexDraft(next);
+                    }}
+                    className="absolute inset-0 w-full h-full opacity-0 cursor-pointer"
+                  />
+                </label>
+                <input
+                  type="text"
+                  value={notebookColorHexDraft}
+                  onChange={(e) => {
+                    const nextRaw = e.target.value;
+                    setNotebookColorHexDraft(nextRaw);
+                    if (!nextRaw.trim()) {
+                      setNotebookModal({ ...notebookModal, color: undefined });
+                      return;
+                    }
+                    const trimmed = nextRaw.trim();
+                    const withHash = trimmed.startsWith("#")
+                      ? trimmed
+                      : `#${trimmed}`;
+                    if (/^#[0-9a-fA-F]{6}$/.test(withHash)) {
+                      setNotebookModal({
+                        ...notebookModal,
+                        color: withHash.toLowerCase(),
+                      });
+                    }
+                  }}
+                  onBlur={() => {
+                    if (!notebookColorHexDraft.trim()) {
+                      setNotebookModal({ ...notebookModal, color: undefined });
+                      setNotebookColorHexDraft("");
+                      return;
+                    }
+                    const normalized = normalizeHexColor(notebookColorHexDraft);
+                    if (normalized) {
+                      setNotebookModal({
+                        ...notebookModal,
+                        color: normalized,
+                      });
+                      setNotebookColorHexDraft(normalized);
+                    } else {
+                      setNotebookColorHexDraft(notebookModal.color || "");
+                    }
+                  }}
+                  placeholder="Default accent (or #4f46e5)"
+                  maxLength={7}
+                  aria-label="Custom hex color"
+                  className="flex-1 min-w-0 h-9 sm:h-8 px-2.5 rounded-lg border text-xs font-mono outline-none focus:border-[var(--accent)]"
+                  style={{
+                    backgroundColor: "var(--bg-surface)",
+                    borderColor: "var(--border-subtle)",
+                    color: "var(--text-primary)",
+                  }}
+                />
+              </div>
             </div>
 
             <div className="flex justify-end gap-2 pt-1">
@@ -9058,10 +9230,12 @@ export const NotesView: React.FC<NotesViewProps> = ({
           <button
             type="button"
             onClick={() => {
+              setNotebookColorHexDraft("");
               setNotebookModal({
                 mode: "create",
                 name: "",
                 icon: "BookOpen",
+                color: undefined,
                 parentId: notebookCardMenu.notebook.id,
               });
               setNotebookCardMenu(null);
@@ -9075,11 +9249,13 @@ export const NotesView: React.FC<NotesViewProps> = ({
             type="button"
             onClick={() => {
               const nb = notebookCardMenu.notebook;
+              setNotebookColorHexDraft(nb.color || "");
               setNotebookModal({
                 mode: "edit",
                 notebook: nb,
                 name: nb.name,
                 icon: resolveNotebookIconName(nb.icon),
+                color: nb.color,
                 parentId: nb.parentId ?? null,
               });
               setNotebookCardMenu(null);
@@ -9315,20 +9491,24 @@ export const NotesView: React.FC<NotesViewProps> = ({
           }}
           onCreateNotebook={(parentId = null) => {
             setMobileTreeDrawerOpen(false);
+            setNotebookColorHexDraft("");
             setNotebookModal({
               mode: "create",
               name: "",
               icon: "BookOpen",
+              color: undefined,
               parentId,
             });
           }}
           onEditNotebook={(nb) => {
             setMobileTreeDrawerOpen(false);
+            setNotebookColorHexDraft(nb.color || "");
             setNotebookModal({
               mode: "edit",
               notebook: nb,
               name: nb.name,
               icon: resolveNotebookIconName(nb.icon),
+              color: nb.color,
               parentId: nb.parentId ?? null,
             });
           }}
