@@ -96,6 +96,8 @@ interface NlpInputBarProps {
   enableCompletionForTypes?: EntryType[];
   parserRules?: CompletionParserRules;
   secondaryInputRef?: React.RefObject<HTMLTextAreaElement | HTMLInputElement | null>;
+  autoFocus?: boolean;
+  alwaysShowTypeLabels?: boolean;
   composerFooterSlot?:
     | React.ReactNode
     | ((ctx: {
@@ -124,6 +126,8 @@ export const NlpInputBar: React.FC<NlpInputBarProps> = ({
   enableCompletionForTypes,
   parserRules,
   secondaryInputRef,
+  autoFocus = false,
+  alwaysShowTypeLabels = false,
   composerFooterSlot,
 }) => {
   const { workspace } = useWorkspace();
@@ -132,6 +136,14 @@ export const NlpInputBar: React.FC<NlpInputBarProps> = ({
   const [slashDismissed, setSlashDismissed] = useState(false);
   const formRef = useRef<HTMLFormElement | null>(null);
   const inputRef = useRef<HTMLInputElement | null>(null);
+
+  useEffect(() => {
+    if (!autoFocus || disabled) return;
+    const raf = requestAnimationFrame(() => {
+      inputRef.current?.focus();
+    });
+    return () => cancelAnimationFrame(raf);
+  }, [autoFocus, disabled]);
 
   const extractedUrlInfo = useMemo(
     () =>
@@ -597,7 +609,9 @@ export const NlpInputBar: React.FC<NlpInputBarProps> = ({
                       className="w-3.5 h-3.5 shrink-0"
                       style={{ color: active ? opt.colorVar : 'var(--text-muted)' }}
                     />
-                    <span className="hidden sm:inline">{opt.label}</span>
+                    <span className={alwaysShowTypeLabels ? 'inline' : 'hidden sm:inline'}>
+                      {opt.label}
+                    </span>
                   </button>
                 );
               })}
@@ -644,7 +658,9 @@ export const NlpInputBar: React.FC<NlpInputBarProps> = ({
                 : 'var(--text-muted)',
             }}
           >
-            <span className="hidden sm:inline">{submitLabel}</span>
+            <span className={alwaysShowTypeLabels ? 'inline' : 'hidden sm:inline'}>
+              {submitLabel}
+            </span>
             <CornerDownLeft className="w-3.5 h-3.5" />
           </button>
         </div>

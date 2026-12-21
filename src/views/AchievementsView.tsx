@@ -1,25 +1,23 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import {
   Award,
-  Calendar,
   CalendarDays,
   Check,
-  CheckSquare,
   FileText,
-  Flame,
   Info,
   LayoutGrid,
   List as ListIcon,
   PanelRight,
+  Plus,
   Search,
   Shield,
   SlidersHorizontal,
   Star,
   Table2,
-  Timer,
   Trophy,
   X,
 } from "lucide-react";
+import { AchievementComposerModal } from "../components/achievements/AchievementComposerModal";
 import {
   AchievementInspector,
 } from "../components/achievements/AchievementInspector";
@@ -38,7 +36,6 @@ import {
   AchievementTimeFilter,
   DEFAULT_EVIDENCE_CARD_VISIBILITY,
 } from "../components/achievements/achievementTypes";
-import { NlpInputBar, NlpTypeOption } from "../components/NlpInputBar";
 import { useWorkspace } from "../context/WorkspaceContext";
 import {
   useListItemBodiesSearchCache,
@@ -55,7 +52,6 @@ import {
   ContextMenuRecord,
   DetailSheetTarget,
   Entry,
-  EntryType,
   EvidenceCardFieldVisibility,
   ListItem,
 } from "../types";
@@ -105,42 +101,6 @@ const CARD_FIELD_LABELS: Array<{
   { key: "identitiesAndTags", label: "Identities & tags" },
   { key: "sourceAndTime", label: "Source & timestamp" },
   { key: "notesPreview", label: "Notes preview" },
-];
-
-const ACHIEVEMENT_TYPE_OPTIONS: NlpTypeOption[] = [
-  {
-    id: "log",
-    command: "/log",
-    label: "Log",
-    hint: "Standalone win or milestone",
-    icon: Flame,
-    colorVar: "var(--warning)",
-  },
-  {
-    id: "task",
-    command: "/task",
-    label: "Task",
-    hint: "Completed focus task",
-    icon: CheckSquare,
-    colorVar: "var(--color-entity-blue)",
-  },
-  {
-    id: "event",
-    command: "/event",
-    label: "Event",
-    hint: "Completed event or gathering",
-    icon: Calendar,
-    colorVar: "var(--success)",
-  },
-  {
-    id: "timeblock",
-    command: "/timeblock",
-    aliases: ["block"],
-    label: "Block",
-    hint: "Completed deep work session",
-    icon: Timer,
-    colorVar: "var(--accent)",
-  },
 ];
 
 function isSplitPreviewMode(mode: AchievementViewMode): boolean {
@@ -207,9 +167,7 @@ export const AchievementsView: React.FC<AchievementsViewProps> = ({
   const [withProofOnly, setWithProofOnly] = useState(false);
   const [searchQuery, setSearchQuery] = useState("");
 
-  const [composerType, setComposerType] = useState<EntryType>("log");
-  const [composerTakeaway, setComposerTakeaway] = useState("");
-  const [composerCoreProof, setComposerCoreProof] = useState(false);
+  const [composerOpen, setComposerOpen] = useState(false);
 
   const [infoOpen, setInfoOpen] = useState(false);
   const [fieldsMenuOpen, setFieldsMenuOpen] = useState(false);
@@ -619,8 +577,8 @@ export const AchievementsView: React.FC<AchievementsViewProps> = ({
           <div
             className={
               effectiveInspectorOpen
-                ? "max-w-5xl mx-auto px-4 sm:px-6 lg:px-8 pt-0 pb-6 space-y-5"
-                : "max-w-6xl mx-auto px-4 sm:px-6 lg:px-8 pt-0 pb-4 lg:pb-32 space-y-5"
+                ? "max-w-5xl mx-auto px-4 sm:px-6 lg:px-8 pt-0 pb-10 space-y-5"
+                : "max-w-6xl mx-auto px-4 sm:px-6 lg:px-8 pt-0 pb-10 space-y-5"
             }
           >
             {/* Header & View Controls */}
@@ -724,8 +682,21 @@ export const AchievementsView: React.FC<AchievementsViewProps> = ({
                   </span>
                 </div>
 
-                {/* Right Controls: Card Field Visibility + Inspector Toggle */}
-                <div className="flex items-center gap-1.5">
+                {/* Right Controls: Card Field Visibility + Inspector Toggle + New Achievement */}
+                <div className="flex items-center gap-1.5 flex-wrap">
+                  <button
+                    type="button"
+                    onClick={() => setComposerOpen(true)}
+                    className="inline-flex items-center gap-1.5 h-8 px-3 rounded-lg text-xs font-semibold whitespace-nowrap shrink-0 transition-opacity hover:opacity-90 cursor-pointer"
+                    style={{
+                      backgroundColor: "var(--accent)",
+                      color: "var(--accent-fg)",
+                    }}
+                  >
+                    <Plus className="w-3.5 h-3.5 shrink-0" />
+                    <span>New Achievement</span>
+                  </button>
+
                   {cardViewSupportsFieldConfig(viewMode) && (
                     <div className="relative" ref={fieldsPopoverRef}>
                       <button
@@ -1189,96 +1160,14 @@ export const AchievementsView: React.FC<AchievementsViewProps> = ({
           </div>
         </div>
 
-        {/* Bottom Composer Bar with Inline Takeaway Input */}
-        <div
-          className={
-            effectiveInspectorOpen
-              ? "shrink-0 border-t border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-3 py-2 lg:px-8 lg:py-3"
-              : "shrink-0 border-t border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-3 py-2 lg:border-t-0 lg:bg-transparent lg:fixed lg:bottom-4 lg:left-60 lg:right-0 lg:z-20 lg:px-6 lg:py-0 lg:pointer-events-none"
-          }
-        >
-          <div
-            className={
-              effectiveInspectorOpen
-                ? "max-w-5xl mx-auto"
-                : "max-w-6xl mx-auto lg:pointer-events-auto"
-            }
-          >
-            <NlpInputBar
-              placeholder='Record an achievement (type "/" for /log, /task, /event, /timeblock)...'
-              onSubmit={(raw) => {
-                const created = addAchievementEntry(raw, composerType, {
-                  proofTakeaway: composerTakeaway,
-                  coreProof: composerCoreProof,
-                  ...(identityFilter !== "all"
-                    ? { identityLabels: [identityFilter] }
-                    : {}),
-                });
-                if (created) {
-                  setComposerTakeaway("");
-                  setComposerCoreProof(false);
-                }
-                return Boolean(created);
-              }}
-              baseDateKey={todayKey}
-              availableTags={availableTags}
-              submitLabel="Record"
-              previewPosition="top"
-              elevated
-              showTimeblockTip={false}
-              typeSwitcher={{
-                value: composerType,
-                onChange: setComposerType,
-                options: ACHIEVEMENT_TYPE_OPTIONS,
-                menuHeading: "Record achievement",
-              }}
-              composerFooterSlot={
-                <div
-                  className="flex items-center gap-2 pt-1.5 border-t"
-                  style={{ borderColor: "var(--border-subtle)" }}
-                >
-                  <Award
-                    className="w-3.5 h-3.5 shrink-0 ml-1"
-                    style={{ color: "var(--warning)" }}
-                  />
-                  <input
-                    type="text"
-                    value={composerTakeaway}
-                    onChange={(e) => setComposerTakeaway(e.target.value)}
-                    placeholder="What did this prove about you? (optional 1-liner takeaway)"
-                    aria-label="What this proved takeaway"
-                    className="flex-1 min-w-0 bg-transparent text-xs outline-none placeholder:opacity-55 py-1"
-                    style={{ color: "var(--text-primary)" }}
-                  />
-                  <button
-                    type="button"
-                    onClick={() => setComposerCoreProof((v) => !v)}
-                    aria-pressed={composerCoreProof}
-                    title="Pin as Core Proof"
-                    className="h-7 px-2 rounded-md border text-[11px] font-medium inline-flex items-center gap-1 whitespace-nowrap shrink-0 transition-colors cursor-pointer"
-                    style={{
-                      backgroundColor: composerCoreProof
-                        ? "rgba(217, 119, 6, 0.14)"
-                        : "transparent",
-                      borderColor: composerCoreProof
-                        ? "var(--warning)"
-                        : "var(--border-subtle)",
-                      color: composerCoreProof
-                        ? "var(--warning)"
-                        : "var(--text-muted)",
-                    }}
-                  >
-                    <Star
-                      className="w-3 h-3 shrink-0"
-                      fill={composerCoreProof ? "currentColor" : "none"}
-                    />
-                    <span className="hidden sm:inline">Core Proof</span>
-                  </button>
-                </div>
-              }
-            />
-          </div>
-        </div>
+        <AchievementComposerModal
+          open={composerOpen}
+          onClose={() => setComposerOpen(false)}
+          baseDateKey={todayKey}
+          availableTags={availableTags}
+          activeIdentityLabel={identityFilter !== "all" ? identityFilter : null}
+          onSubmitEntry={addAchievementEntry}
+        />
       </div>
 
       {/* Desktop Right-Side Split-Pane Inspector (hidden in Split Preview views where cards open modal) */}
