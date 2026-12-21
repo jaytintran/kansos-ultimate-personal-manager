@@ -48,12 +48,32 @@ export function levelUpUid(prefix: string): string {
   return `${prefix}-${Date.now().toString(36)}-${rand}`;
 }
 
+export const DEFAULT_FAMILY_SLOT_LIMIT = 3;
+export const MIN_FAMILY_SLOT_LIMIT = 1;
+export const MAX_FAMILY_SLOT_LIMIT = 6;
+
+export function clampSlotLimit(value: unknown): number {
+  if (typeof value !== "number" || !Number.isFinite(value)) {
+    return DEFAULT_FAMILY_SLOT_LIMIT;
+  }
+  return Math.max(
+    MIN_FAMILY_SLOT_LIMIT,
+    Math.min(MAX_FAMILY_SLOT_LIMIT, Math.round(value)),
+  );
+}
+
 export function createDefaultLevelUpConfig(): LevelUpConfig {
+  const slotLimitByFamily: Record<string, number> = {};
+  for (const fam of LEVEL_UP_FAMILIES) {
+    slotLimitByFamily[fam] = DEFAULT_FAMILY_SLOT_LIMIT;
+  }
   return {
     quietDays: 7,
     staleDays: 14,
     splitView: false,
     customResourceFormats: [],
+    customFamilies: [],
+    slotLimitByFamily,
     domainsByFamily: {
       "AI & Technology": [...DEFAULT_DOMAINS_BY_FAMILY["AI & Technology"]],
       Supermale: [...DEFAULT_DOMAINS_BY_FAMILY.Supermale],
@@ -63,6 +83,45 @@ export function createDefaultLevelUpConfig(): LevelUpConfig {
       "Ace of All Trades": [...DEFAULT_DOMAINS_BY_FAMILY["Ace of All Trades"]],
     },
   };
+}
+
+export function getAllLevelUpFamilies(
+  config?: Partial<LevelUpConfig> | null,
+  skills?: LevelUpSkillNode[],
+  resources?: LevelUpResource[],
+): LevelUpFamily[] {
+  const seen = new Set<string>();
+  const ordered: string[] = [];
+  const push = (fam?: string | null) => {
+    const clean = typeof fam === "string" ? fam.trim() : "";
+    if (!clean || seen.has(clean)) return;
+    seen.add(clean);
+    ordered.push(clean);
+  };
+  for (const fam of LEVEL_UP_FAMILIES) push(fam);
+  if (Array.isArray(config?.customFamilies)) {
+    for (const fam of config.customFamilies) push(fam);
+  }
+  if (config?.domainsByFamily && typeof config.domainsByFamily === "object") {
+    for (const fam of Object.keys(config.domainsByFamily)) push(fam);
+  }
+  if (Array.isArray(skills)) {
+    for (const sk of skills) push(sk.family);
+  }
+  if (Array.isArray(resources)) {
+    for (const r of resources) {
+      if (r.family) push(r.family);
+    }
+  }
+  return ordered;
+}
+
+export function getFamilySlotLimit(
+  config: Partial<LevelUpConfig> | null | undefined,
+  family: LevelUpFamily | null | undefined,
+): number {
+  if (!family) return DEFAULT_FAMILY_SLOT_LIMIT;
+  return clampSlotLimit(config?.slotLimitByFamily?.[family]);
 }
 
 export function normalizeLevelUpConfig(
@@ -99,25 +158,69 @@ export function normalizeLevelUpConfig(
       )
     : [];
 
+  const defaultLower = new Set(LEVEL_UP_FAMILIES.map((f) => f.toLowerCase()));
+  const customFamilies: string[] = [];
+  const customSeen = new Set<string>();
+  const registerCustom = (val: unknown) => {
+    if (typeof val !== "string") return;
+    const clean = val.trim();
+    if (!clean) return;
+    const key = clean.toLowerCase();
+    if (defaultLower.has(key) || customSeen.has(key)) return;
+    customSeen.add(key);
+    customFamilies.push(clean);
+  };
+  if (Array.isArray(raw.customFamilies)) {
+    for (const fam of raw.customFamilies) registerCustom(fam);
+  }
+  if (raw.domainsByFamily && typeof raw.domainsByFamily === "object") {
+    for (const fam of Object.keys(raw.domainsByFamily)) registerCustom(fam);
+  }
+
+  const allFamilies = [...LEVEL_UP_FAMILIES, ...customFamilies];
+
   const domainsByFamily: Record<LevelUpFamily, string[]> = {
     ...base.domainsByFamily,
   };
-  if (raw.domainsByFamily && typeof raw.domainsByFamily === "object") {
-    for (const family of LEVEL_UP_FAMILIES) {
-      const list = raw.domainsByFamily[family];
-      if (Array.isArray(list)) {
-        const cleaned = Array.from(
-          new Set(
-            list
-              .filter((d): d is string => typeof d === "string")
-              .map((d) => d.trim())
-              .filter(Boolean),
-          ),
-        );
-        if (cleaned.length > 0) {
-          domainsByFamily[family] = cleaned;
-        }
+  for (const family of allFamilies) {
+    const rawList =
+      raw.domainsByFamily && typeof raw.domainsByFamily === "object"
+        ? raw.domainsByFamily[family]
+        : undefined;
+    if (Array.isArray(rawList)) {
+      const cleaned = Array.from(
+        new Set(
+          rawList
+            .filter((d): d is string => typeof d === "string")
+            .map((d) => d.trim())
+            .filter(Boolean),
+        ),
+      );
+      if (cleaned.length > 0) {
+        domainsByFamily[family] = cleaned;
+        continue;
       }
+    }
+    if (!domainsByFamily[family] || domainsByFamily[family].length === 0) {
+      domainsByFamily[family] = ["Foundations"];
+    }
+  }
+
+  const slotLimitByFamily: Record<string, number> = {
+    ...base.slotLimitByFamily,
+  };
+  if (raw.slotLimitByFamily && typeof raw.slotLimitByFamily === "object") {
+    for (const family of allFamilies) {
+      if (family in raw.slotLimitByFamily) {
+        slotLimitByFamily[family] = clampSlotLimit(
+          raw.slotLimitByFamily[family],
+        );
+      }
+    }
+  }
+  for (const family of allFamilies) {
+    if (!(family in slotLimitByFamily)) {
+      slotLimitByFamily[family] = DEFAULT_FAMILY_SLOT_LIMIT;
     }
   }
 
@@ -126,8 +229,49 @@ export function normalizeLevelUpConfig(
     staleDays,
     splitView: Boolean(raw.splitView),
     customResourceFormats,
+    customFamilies,
+    slotLimitByFamily,
     domainsByFamily,
   };
+}
+
+export function createEmptyFamilyStarterSkills(
+  family: LevelUpFamily,
+  initialDomain?: string,
+): LevelUpSkillNode[] {
+  const now = new Date().toISOString();
+  const domain = initialDomain?.trim() || "Foundations";
+  return [1, 2, 3].map((idx) => ({
+    id: levelUpUid("skn"),
+    name: `${domain} Skill ${idx}`,
+    domain,
+    family: family.trim(),
+    level: "novice",
+    status: "locked",
+    prerequisiteIds: [],
+    proofOfWork: [],
+    notes: null,
+    sortOrder: idx - 1,
+    createdAt: now,
+    updatedAt: now,
+  }));
+}
+
+export function migrateLevelUpResourceFamilies(
+  resources: LevelUpResource[],
+  skills: LevelUpSkillNode[],
+): LevelUpResource[] {
+  const skillsById = new Map(skills.map((s) => [s.id, s]));
+  return resources.map((r) => {
+    if (r.family !== undefined) return r;
+    const firstSkill = r.skillIds
+      .map((id) => skillsById.get(id))
+      .find((sk): sk is LevelUpSkillNode => Boolean(sk));
+    return {
+      ...r,
+      family: firstSkill ? firstSkill.family : null,
+    };
+  });
 }
 
 export function getAllResourceFormats(config: LevelUpConfig): string[] {
@@ -260,11 +404,21 @@ export function normalizeLevelUpResource(
         : 0,
   );
 
-  const slotIndex: 1 | 2 | 3 | null =
+  const slotIndex: number | null =
     status === "active" &&
-    (raw.slotIndex === 1 || raw.slotIndex === 2 || raw.slotIndex === 3)
+    typeof raw.slotIndex === "number" &&
+    Number.isInteger(raw.slotIndex) &&
+    raw.slotIndex >= MIN_FAMILY_SLOT_LIMIT &&
+    raw.slotIndex <= MAX_FAMILY_SLOT_LIMIT
       ? raw.slotIndex
       : null;
+
+  const family: LevelUpFamily | null | undefined =
+    raw.family === null
+      ? null
+      : typeof raw.family === "string"
+        ? raw.family.trim() || null
+        : undefined;
 
   const linkedRef: LevelUpResourceLinkedRef | null =
     raw.linkedRef &&
@@ -307,6 +461,7 @@ export function normalizeLevelUpResource(
       typeof raw.description === "string" && raw.description.trim()
         ? raw.description.trim()
         : null,
+    family,
     slotIndex,
     skillIds: Array.isArray(raw.skillIds)
       ? Array.from(
@@ -340,11 +495,10 @@ export function normalizeLevelUpSkill(
   raw: Partial<LevelUpSkillNode>,
 ): LevelUpSkillNode {
   const now = new Date().toISOString();
-  const family: LevelUpFamily = (LEVEL_UP_FAMILIES as readonly string[]).includes(
-    raw.family ?? "",
-  )
-    ? (raw.family as LevelUpFamily)
-    : "AI & Technology";
+  const family: LevelUpFamily =
+    typeof raw.family === "string" && raw.family.trim().length > 0
+      ? raw.family.trim()
+      : "AI & Technology";
 
   const rawLevel = String(raw.level ?? "");
   const level: LevelUpSkillLevel =
@@ -517,9 +671,12 @@ export function computeSkillTreeLayout(
   }
 
   const orderedLanes = Array.from(grouped.values()).sort((a, b) => {
-    const fiA = LEVEL_UP_FAMILIES.indexOf(a.family);
-    const fiB = LEVEL_UP_FAMILIES.indexOf(b.family);
-    if (fiA !== fiB) return fiA - fiB;
+    const fiA = (LEVEL_UP_FAMILIES as readonly string[]).indexOf(a.family);
+    const fiB = (LEVEL_UP_FAMILIES as readonly string[]).indexOf(b.family);
+    const fRankA = fiA === -1 ? 999 : fiA;
+    const fRankB = fiB === -1 ? 999 : fiB;
+    if (fRankA !== fRankB) return fRankA - fRankB;
+    if (a.family !== b.family) return a.family.localeCompare(b.family);
     const domList = domainsByFamily[a.family] ?? [];
     const diA = domList.indexOf(a.domain);
     const diB = domList.indexOf(b.domain);
@@ -885,6 +1042,7 @@ export function createSeedLevelUpData(): {
       progressPercent: 50,
       lastSessionAt: daysAgo(1),
       description: "Ship a small real retrieval benchmark over my own notes before reading another AI paper.",
+      family: "AI & Technology",
       slotIndex: 1,
       skillIds: ["lu-sk-rag", "lu-sk-pg"],
       nextStep: "Implement reciprocal rank fusion for BM25 + cosine similarity",
@@ -916,6 +1074,7 @@ export function createSeedLevelUpData(): {
       progressPercent: 33,
       lastSessionAt: daysAgo(9),
       description: "Focused pass on EXPLAIN ANALYZE and multi-column index design.",
+      family: "AI & Technology",
       slotIndex: 2,
       skillIds: ["lu-sk-pg"],
       nextStep: "Read chapter on composite index selectivity",
@@ -928,7 +1087,7 @@ export function createSeedLevelUpData(): {
       createdAt: daysAgo(22),
       updatedAt: daysAgo(9),
     },
-    // Active Slot 3 — Stale, no checklist (manual slider demo!)
+    // Active Slot 1 in Superhuman & Combatbuilding — Stale, no checklist (manual slider demo!)
     {
       id: "lu-res-3",
       title: "Boxing Stance, Guard & Jab Drills",
@@ -943,7 +1102,8 @@ export function createSeedLevelUpData(): {
       progressPercent: 40,
       lastSessionAt: daysAgo(16),
       description: "3 shadowboxing rounds focusing purely on balance, chin tuck, and returning the jab.",
-      slotIndex: 3,
+      family: "Superhuman & Combatbuilding",
+      slotIndex: 1,
       skillIds: ["lu-sk-boxing", "lu-sk-mobility"],
       nextStep: "Film 2 rounds of shadowboxing and review rear heel pivot",
       reason: "Anchor twice-weekly conditioning sessions.",
@@ -974,6 +1134,7 @@ export function createSeedLevelUpData(): {
       progressPercent: 0,
       lastSessionAt: null,
       description: "Tighten essays and technical notes by cutting every unnecessary word.",
+      family: "Ace of All Trades",
       slotIndex: null,
       skillIds: ["lu-sk-writing"],
       nextStep: null,
@@ -1000,6 +1161,7 @@ export function createSeedLevelUpData(): {
       progressPercent: 0,
       lastSessionAt: null,
       description: "Record short speaking drills to build relaxed cadence and projection.",
+      family: "Supermale",
       slotIndex: null,
       skillIds: ["lu-sk-voice"],
       nextStep: null,
@@ -1027,6 +1189,7 @@ export function createSeedLevelUpData(): {
       progressPercent: 0,
       lastSessionAt: null,
       description: "Multi-stage Docker builds, Compose networking, and container orchestration.",
+      family: "AI & Technology",
       slotIndex: null,
       skillIds: ["lu-sk-docker"],
       nextStep: null,
@@ -1053,6 +1216,7 @@ export function createSeedLevelUpData(): {
       progressPercent: 0,
       lastSessionAt: null,
       description: "Reference notes on measure, leading, optical alignment, and rhythm.",
+      family: "Ace of All Trades",
       slotIndex: null,
       skillIds: ["lu-sk-design"],
       nextStep: null,
@@ -1083,6 +1247,7 @@ export function createSeedLevelUpData(): {
       progressPercent: 100,
       lastSessionAt: daysAgo(30),
       description: "Used directly to refactor the workspace state types.",
+      family: "AI & Technology",
       slotIndex: null,
       skillIds: ["lu-sk-ts"],
       nextStep: null,
@@ -1110,6 +1275,7 @@ export function createSeedLevelUpData(): {
       progressPercent: 8,
       lastSessionAt: daysAgo(60),
       description: "Broad survey of distributed queues, Kubernetes, and service meshes.",
+      family: "AI & Technology",
       slotIndex: null,
       skillIds: ["lu-sk-docker"],
       nextStep: null,

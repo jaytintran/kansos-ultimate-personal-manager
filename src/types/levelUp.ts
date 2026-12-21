@@ -5,7 +5,7 @@ export const LEVEL_UP_FAMILIES = [
   "Ace of All Trades",
 ] as const;
 
-export type LevelUpFamily = (typeof LEVEL_UP_FAMILIES)[number];
+export type LevelUpFamily = string;
 
 export const SKILL_LEVELS = [
   "novice",
@@ -83,7 +83,8 @@ export interface LevelUpResource {
   progressPercent: number;
   lastSessionAt: string | null;
   description: string | null;
-  slotIndex: 1 | 2 | 3 | null;
+  family?: LevelUpFamily | null;
+  slotIndex: number | null;
   skillIds: string[];
   nextStep?: string | null;
   reason?: string | null;
@@ -125,5 +126,7 @@ export interface LevelUpConfig {
   staleDays: number;
   splitView: boolean;
   customResourceFormats: string[];
+  customFamilies: string[];
+  slotLimitByFamily: Record<string, number>;
   domainsByFamily: Record<LevelUpFamily, string[]>;
 }

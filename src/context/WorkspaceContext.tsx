@@ -227,8 +227,12 @@ import {
 import {
   computeResourceProgress,
   createDefaultLevelUpConfig,
+  createEmptyFamilyStarterSkills,
   createSeedLevelUpData,
+  getAllLevelUpFamilies,
+  getFamilySlotLimit,
   levelUpUid,
+  migrateLevelUpResourceFamilies,
   normalizeLevelUpConfig,
   normalizeLevelUpResource,
   normalizeLevelUpSkill,
@@ -1439,20 +1443,27 @@ function normalizeParsedWorkspace(
           normalizeDossierResume,
         )
       : (seed.dossierResumes ?? []).map(normalizeDossierResume),
-    levelUpResources: hasLevelUpField
-      ? (Array.isArray(parsed.levelUpResources)
-          ? parsed.levelUpResources
-          : []
-        ).map(normalizeLevelUpResource)
-      : (seed.levelUpResources ?? []).map(normalizeLevelUpResource),
-    levelUpSkills: hasLevelUpField
-      ? (Array.isArray(parsed.levelUpSkills) ? parsed.levelUpSkills : []).map(
-          normalizeLevelUpSkill,
-        )
-      : (seed.levelUpSkills ?? []).map(normalizeLevelUpSkill),
-    levelUpConfig: hasLevelUpField
-      ? normalizeLevelUpConfig(parsed.levelUpConfig)
-      : normalizeLevelUpConfig(seed.levelUpConfig),
+    ...(() => {
+      const levelUpSkills = hasLevelUpField
+        ? (Array.isArray(parsed.levelUpSkills) ? parsed.levelUpSkills : []).map(
+            normalizeLevelUpSkill,
+          )
+        : (seed.levelUpSkills ?? []).map(normalizeLevelUpSkill);
+      const rawLevelUpResources = hasLevelUpField
+        ? (Array.isArray(parsed.levelUpResources)
+            ? parsed.levelUpResources
+            : []
+          ).map(normalizeLevelUpResource)
+        : (seed.levelUpResources ?? []).map(normalizeLevelUpResource);
+      const levelUpResources = migrateLevelUpResourceFamilies(
+        rawLevelUpResources,
+        levelUpSkills,
+      );
+      const levelUpConfig = hasLevelUpField
+        ? normalizeLevelUpConfig(parsed.levelUpConfig)
+        : normalizeLevelUpConfig(seed.levelUpConfig);
+      return { levelUpResources, levelUpSkills, levelUpConfig };
+    })(),
     settings: {
       ...empty.settings,
       ...parsed.settings,
@@ -2485,7 +2496,7 @@ interface WorkspaceContextValue {
       swapOutId?: string;
       swapAction?: "backlog" | "dropped";
       dropReason?: string;
-      targetSlot?: 1 | 2 | 3;
+      targetSlot?: number;
     },
   ) => boolean;
   logLevelUpSession: (
@@ -2504,6 +2515,10 @@ interface WorkspaceContextValue {
     draft: Partial<LevelUpSkillNode> & { name: string },
   ) => LevelUpSkillNode;
   deleteLevelUpSkill: (id: string) => void;
+  createLevelUpFamily: (
+    name: string,
+    initialDomain?: string,
+  ) => { created: boolean; family: string };
   updateLevelUpConfig: (patch: Partial<LevelUpConfig>) => void;
   loadLevelUpStarterData: () => void;
   mirrorProofOfWorkToAchievement: (
@@ -14170,17 +14185,62 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
       const merged = normalizeLevelUpResource({
         ...existing,
         ...draft,
+        family:
+          draft.family !== undefined
+            ? draft.family
+            : existing?.family !== undefined
+              ? existing.family
+              : null,
         id: existing?.id ?? draft.id ?? levelUpUid("lur"),
         createdAt: existing?.createdAt ?? draft.createdAt ?? now,
         updatedAt: now,
       });
       mutateWorkspace((prev) => {
         const list = prev.levelUpResources ?? [];
-        const idx = list.findIndex((r) => r.id === merged.id);
+        const cfg = prev.levelUpConfig ?? createDefaultLevelUpConfig();
+        let finalResource = merged;
+
+        // If active resource changed family, ensure it respects the destination family's slot limit
+        const prevFamily = existing ? (existing.family ?? null) : undefined;
+        const nextFamily = merged.family ?? null;
+        if (merged.status === "active" && prevFamily !== nextFamily) {
+          const limit = getFamilySlotLimit(cfg, nextFamily);
+          const sameFamilyActive = list.filter(
+            (r) =>
+              r.id !== merged.id &&
+              r.status === "active" &&
+              (r.family ?? null) === nextFamily,
+          );
+          const usedSlots = new Set<number>(
+            sameFamilyActive
+              .map((r) => r.slotIndex)
+              .filter((s): s is number => typeof s === "number" && s >= 1),
+          );
+          let assigned: number | null = null;
+          if (
+            merged.slotIndex &&
+            merged.slotIndex <= limit &&
+            !usedSlots.has(merged.slotIndex)
+          ) {
+            assigned = merged.slotIndex;
+          } else {
+            for (let candidate = 1; candidate <= limit; candidate++) {
+              if (!usedSlots.has(candidate)) {
+                assigned = candidate;
+                break;
+              }
+            }
+          }
+          finalResource = assigned
+            ? { ...merged, slotIndex: assigned }
+            : { ...merged, status: "backlog", slotIndex: null };
+        }
+
+        const idx = list.findIndex((r) => r.id === finalResource.id);
         const nextList =
           idx >= 0
-            ? list.map((r) => (r.id === merged.id ? merged : r))
-            : [merged, ...list];
+            ? list.map((r) => (r.id === finalResource.id ? finalResource : r))
+            : [finalResource, ...list];
         return { ...prev, levelUpResources: nextList };
       });
       return merged;
@@ -14207,13 +14267,14 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
         swapOutId?: string;
         swapAction?: "backlog" | "dropped";
         dropReason?: string;
-        targetSlot?: 1 | 2 | 3;
+        targetSlot?: number;
       },
     ): boolean => {
       const now = new Date().toISOString();
       let activated = false;
       mutateWorkspace((prev) => {
         const list = prev.levelUpResources ?? [];
+        const cfg = prev.levelUpConfig ?? createDefaultLevelUpConfig();
         const target = list.find((r) => r.id === resourceId);
         if (!target) return prev;
         if (target.status === "active" && target.slotIndex) {
@@ -14221,19 +14282,27 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
           return prev;
         }
 
-        const active = list.filter((r) => r.status === "active");
+        const targetFamily = target.family ?? null;
+        const slotLimit = getFamilySlotLimit(cfg, targetFamily);
+        const active = list.filter(
+          (r) => r.status === "active" && (r.family ?? null) === targetFamily,
+        );
         const usedSlots = new Set<number>(
-          active.map((r) => r.slotIndex).filter((s): s is 1 | 2 | 3 => Boolean(s)),
+          active
+            .map((r) => r.slotIndex)
+            .filter((s): s is number => typeof s === "number" && s >= 1),
         );
 
-        let slot: 1 | 2 | 3 | null = null;
+        let slot: number | null = null;
         if (
           options?.targetSlot &&
+          options.targetSlot >= 1 &&
+          options.targetSlot <= slotLimit &&
           !usedSlots.has(options.targetSlot)
         ) {
           slot = options.targetSlot;
         } else {
-          for (const candidate of [1, 2, 3] as const) {
+          for (let candidate = 1; candidate <= slotLimit; candidate++) {
             if (!usedSlots.has(candidate)) {
               slot = candidate;
               break;
@@ -14496,6 +14565,55 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
             : r,
         ),
       }));
+    },
+    [mutateWorkspace],
+  );
+
+  const createLevelUpFamily = useCallback(
+    (
+      name: string,
+      initialDomain?: string,
+    ): { created: boolean; family: string } => {
+      const cleanName = name.trim();
+      if (!cleanName) return { created: false, family: "" };
+      const domain = initialDomain?.trim() || "Foundations";
+      let created = false;
+      let resolvedFamily = cleanName;
+      mutateWorkspace((prev) => {
+        const cfg = prev.levelUpConfig ?? createDefaultLevelUpConfig();
+        const existingFamilies = getAllLevelUpFamilies(
+          cfg,
+          prev.levelUpSkills,
+          prev.levelUpResources,
+        );
+        const dup = existingFamilies.find(
+          (f) => f.toLowerCase() === cleanName.toLowerCase(),
+        );
+        if (dup) {
+          resolvedFamily = dup;
+          return prev;
+        }
+        created = true;
+        const starterSkills = createEmptyFamilyStarterSkills(cleanName, domain);
+        const nextConfig = normalizeLevelUpConfig({
+          ...cfg,
+          customFamilies: [...cfg.customFamilies, cleanName],
+          domainsByFamily: {
+            ...cfg.domainsByFamily,
+            [cleanName]: [domain],
+          },
+          slotLimitByFamily: {
+            ...cfg.slotLimitByFamily,
+            [cleanName]: 3,
+          },
+        });
+        return {
+          ...prev,
+          levelUpConfig: nextConfig,
+          levelUpSkills: [...(prev.levelUpSkills ?? []), ...starterSkills],
+        };
+      });
+      return { created, family: resolvedFamily };
     },
     [mutateWorkspace],
   );
@@ -16453,6 +16571,7 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
       moveLevelUpResourceToBacklog,
       upsertLevelUpSkill,
       deleteLevelUpSkill,
+      createLevelUpFamily,
       updateLevelUpConfig,
       loadLevelUpStarterData,
       mirrorProofOfWorkToAchievement,
@@ -16737,6 +16856,7 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
       moveLevelUpResourceToBacklog,
       upsertLevelUpSkill,
       deleteLevelUpSkill,
+      createLevelUpFamily,
       updateLevelUpConfig,
       loadLevelUpStarterData,
       mirrorProofOfWorkToAchievement,

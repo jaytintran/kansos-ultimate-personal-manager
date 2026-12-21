@@ -8,7 +8,6 @@ import {
   X,
 } from "lucide-react";
 import {
-  LEVEL_UP_FAMILIES,
   SKILL_LEVELS,
   SKILL_LEVEL_LABELS,
   SKILL_STATUS_LABELS,
@@ -19,7 +18,7 @@ import {
   type LevelUpSkillNode,
   type LevelUpSkillStatus,
 } from "../../types/levelUp";
-import { getSkillLevelIndex } from "../../lib/levelUpUtils";
+import { getAllLevelUpFamilies, getSkillLevelIndex } from "../../lib/levelUpUtils";
 import {
   getSkillAccentColor,
   SKILL_LEVEL_ROMAN,
@@ -48,6 +47,8 @@ interface SkillTreeViewProps {
     patch: { level: LevelUpSkillLevel; domain: string; family: LevelUpFamily },
   ) => void;
   onAddSkill: (family?: LevelUpFamily) => void;
+  onCreateFamily?: () => void;
+  families?: LevelUpFamily[];
 }
 
 interface SwimlaneRow {
@@ -69,6 +70,8 @@ export const SkillTreeView: React.FC<SkillTreeViewProps> = ({
   onOpenCell,
   onMoveSkill,
   onAddSkill,
+  onCreateFamily,
+  families: familiesProp,
 }) => {
   const [search, setSearch] = useState("");
   const [statusFilter, setStatusFilter] = useState<"all" | LevelUpSkillStatus>("all");
@@ -79,14 +82,19 @@ export const SkillTreeView: React.FC<SkillTreeViewProps> = ({
     domain: string;
   } | null>(null);
 
+  const families = useMemo(
+    () => familiesProp ?? getAllLevelUpFamilies(config, skills, resources),
+    [familiesProp, config, skills, resources],
+  );
+
   const familyCounts = useMemo(() => {
     const map = new Map<LevelUpFamily, number>();
-    for (const fam of LEVEL_UP_FAMILIES) map.set(fam, 0);
+    for (const fam of families) map.set(fam, 0);
     for (const sk of skills) {
       map.set(sk.family, (map.get(sk.family) ?? 0) + 1);
     }
     return map;
-  }, [skills]);
+  }, [families, skills]);
 
   const activeResourceCountBySkill = useMemo(() => {
     const map = new Map<string, number>();
@@ -187,7 +195,7 @@ export const SkillTreeView: React.FC<SkillTreeViewProps> = ({
 
   const swimlanes = useMemo<SwimlaneRow[]>(() => {
     const familiesToShow =
-      activeFamilyFilter === "all" ? [...LEVEL_UP_FAMILIES] : [activeFamilyFilter];
+      activeFamilyFilter === "all" ? [...families] : [activeFamilyFilter];
     const rows: SwimlaneRow[] = [];
 
     for (const fam of familiesToShow) {
@@ -229,7 +237,7 @@ export const SkillTreeView: React.FC<SkillTreeViewProps> = ({
     }
 
     return rows;
-  }, [filteredSkills, activeFamilyFilter, config.domainsByFamily, search, statusFilter]);
+  }, [filteredSkills, activeFamilyFilter, families, config.domainsByFamily, search, statusFilter]);
 
   const handleDragStart = (e: React.DragEvent, skillId: string) => {
     setDragSkillId(skillId);
@@ -380,7 +388,7 @@ export const SkillTreeView: React.FC<SkillTreeViewProps> = ({
           }}
         >
           <div className="flex items-center gap-0.5 overflow-x-auto no-scrollbar min-w-0">
-            {LEVEL_UP_FAMILIES.map((fam) => {
+            {families.map((fam) => {
               const count = familyCounts.get(fam) ?? 0;
               const active = activeFamilyFilter === fam;
               return (
@@ -445,6 +453,21 @@ export const SkillTreeView: React.FC<SkillTreeViewProps> = ({
                 />
               )}
             </button>
+            {onCreateFamily && (
+              <button
+                type="button"
+                onClick={onCreateFamily}
+                className="h-7 px-2 ml-1 rounded-md border border-dashed text-[11px] font-medium whitespace-nowrap cursor-pointer transition-colors hover:bg-[var(--bg-surface-hover)] inline-flex items-center gap-1 shrink-0"
+                style={{
+                  borderColor: "var(--border-strong)",
+                  color: "var(--text-secondary)",
+                }}
+                title="Create a new skill family with 3 starter skills"
+              >
+                <Plus className="w-3 h-3" />
+                <span>Family</span>
+              </button>
+            )}
           </div>
 
           <button

@@ -8,7 +8,6 @@ import {
   X,
 } from "lucide-react";
 import {
-  LEVEL_UP_FAMILIES,
   SKILL_LEVELS,
   SKILL_LEVEL_LABELS,
   type LevelUpConfig,
@@ -23,6 +22,9 @@ import {
 import {
   formatResourceKindLabel,
   getAllResourceFormats,
+  getFamilySlotLimit,
+  MAX_FAMILY_SLOT_LIMIT,
+  MIN_FAMILY_SLOT_LIMIT,
 } from "../../lib/levelUpUtils";
 
 // ============================================================================
@@ -32,18 +34,21 @@ import {
 export const SwapSlotModal: React.FC<{
   incoming: LevelUpResource;
   activeResources: LevelUpResource[];
+  slotLimit?: number;
+  familyLabel?: string | null;
   onClose: () => void;
   onConfirmSwap: (
     swapOutId: string,
     swapAction: "backlog" | "dropped",
     dropReason?: string,
   ) => void;
-}> = ({ incoming, activeResources, onClose, onConfirmSwap }) => {
+}> = ({ incoming, activeResources, slotLimit, familyLabel, onClose, onConfirmSwap }) => {
   const [selectedOutId, setSelectedOutId] = useState<string>(
     activeResources[0]?.id ?? "",
   );
   const [swapAction, setSwapAction] = useState<"backlog" | "dropped">("backlog");
   const [dropReason, setDropReason] = useState("");
+  const effectiveLimit = slotLimit ?? Math.max(1, activeResources.length);
 
   return (
     <div
@@ -65,10 +70,10 @@ export const SwapSlotModal: React.FC<{
               className="text-base font-semibold"
               style={{ color: "var(--text-primary)" }}
             >
-              All 3 Active Slots Are Full
+              All {effectiveLimit} Active Slots Are Full
             </h2>
             <p className="text-xs mt-1" style={{ color: "var(--text-secondary)" }}>
-              Choose one active resource to move out so{" "}
+              Choose one active resource{familyLabel ? ` in ${familyLabel}` : ""} to move out so{" "}
               <span className="font-medium" style={{ color: "var(--text-primary)" }}>
                 {incoming.title}
               </span>{" "}
@@ -421,16 +426,38 @@ export const DropResourceModal: React.FC<{
 
 export const CreateResourceModal: React.FC<{
   config: LevelUpConfig;
+  families: LevelUpFamily[];
   skills: LevelUpSkillNode[];
-  targetSlot?: 1 | 2 | 3 | null;
+  targetSlot?: number | null;
+  defaultFamily?: LevelUpFamily | null;
   defaultSkillId?: string | null;
   onClose: () => void;
   onCreate: (draft: Partial<LevelUpResource> & { title: string }) => void;
-}> = ({ config, skills, targetSlot, defaultSkillId, onClose, onCreate }) => {
+}> = ({
+  config,
+  families,
+  skills,
+  targetSlot,
+  defaultFamily,
+  defaultSkillId,
+  onClose,
+  onCreate,
+}) => {
   const formats = getAllResourceFormats(config);
+  const initialSkill = defaultSkillId
+    ? skills.find((s) => s.id === defaultSkillId)
+    : undefined;
+  const resolvedDefaultFamily: LevelUpFamily | null =
+    defaultFamily !== undefined
+      ? defaultFamily
+      : initialSkill
+        ? initialSkill.family
+        : families[0] ?? null;
+
   const [title, setTitle] = useState("");
   const [platformOrAuthor, setPlatformOrAuthor] = useState("");
   const [url, setUrl] = useState("");
+  const [family, setFamily] = useState<string>(resolvedDefaultFamily ?? "");
   const [format, setFormat] = useState(formats[0] ?? "course");
   const [type, setType] = useState<LevelUpResourceType>("just-in-time");
   const [mode, setMode] = useState<LevelUpResourceMode>("learn");
@@ -459,6 +486,7 @@ export const CreateResourceModal: React.FC<{
             title: title.trim(),
             platformOrAuthor: platformOrAuthor.trim(),
             url: url.trim() || null,
+            family: family ? family : null,
             format,
             type,
             mode,
@@ -521,6 +549,30 @@ export const CreateResourceModal: React.FC<{
             style={{ borderColor: "var(--border-subtle)", color: "var(--text-primary)" }}
           />
         </div>
+
+        <label className="block space-y-1">
+          <span className="text-[11px] font-medium" style={{ color: "var(--text-secondary)" }}>
+            Family Cockpit
+          </span>
+          <select
+            value={family}
+            onChange={(e) => setFamily(e.target.value)}
+            className="w-full h-9 px-2.5 rounded-lg border text-xs bg-transparent focus:outline-none"
+            style={{
+              borderColor: "var(--border-subtle)",
+              backgroundColor: "var(--bg-surface)",
+              color: "var(--text-primary)",
+            }}
+            aria-label="Skill family"
+          >
+            <option value="">Unassigned</option>
+            {families.map((f) => (
+              <option key={f} value={f}>
+                {f}
+              </option>
+            ))}
+          </select>
+        </label>
 
         <div className="grid grid-cols-3 gap-2">
           <select
@@ -639,14 +691,19 @@ export const CreateResourceModal: React.FC<{
 
 export const CreateSkillModal: React.FC<{
   config: LevelUpConfig;
+  families: LevelUpFamily[];
   defaultFamily?: LevelUpFamily;
   onClose: () => void;
   onCreate: (draft: Partial<LevelUpSkillNode> & { name: string }) => void;
-}> = ({ config, defaultFamily = "AI & Technology", onClose, onCreate }) => {
+}> = ({ config, families, defaultFamily, onClose, onCreate }) => {
   const [name, setName] = useState("");
-  const [family, setFamily] = useState<LevelUpFamily>(defaultFamily);
-  const domains = config.domainsByFamily[family] ?? ["General"];
-  const [domain, setDomain] = useState<string>(domains[0] ?? "General");
+  const [family, setFamily] = useState<LevelUpFamily>(
+    defaultFamily && families.includes(defaultFamily)
+      ? defaultFamily
+      : families[0] ?? "AI & Technology",
+  );
+  const domains = config.domainsByFamily[family] ?? ["Foundations"];
+  const [domain, setDomain] = useState<string>(domains[0] ?? "Foundations");
   const [level, setLevel] = useState<LevelUpSkillLevel>("novice");
   const [status, setStatus] = useState<LevelUpSkillStatus>("leveling-up");
 
@@ -717,7 +774,7 @@ export const CreateSkillModal: React.FC<{
             className="h-9 px-2 rounded-lg border text-xs bg-transparent focus:outline-none"
             style={{ borderColor: "var(--border-subtle)", backgroundColor: "var(--bg-surface)", color: "var(--text-primary)" }}
           >
-            {LEVEL_UP_FAMILIES.map((f) => (
+            {families.map((f) => (
               <option key={f} value={f}>{f}</option>
             ))}
           </select>
@@ -782,17 +839,133 @@ export const CreateSkillModal: React.FC<{
 };
 
 // ============================================================================
-// Options Modal / Popover Panel (Split View + Quiet/Stale Days + Custom Formats + Domains)
+// Create Family Modal (Creates Family + 3 Seeded Empty Starter Skills)
+// ============================================================================
+
+export const CreateFamilyModal: React.FC<{
+  existingFamilies: LevelUpFamily[];
+  onClose: () => void;
+  onCreate: (name: string, initialDomain: string) => void;
+}> = ({ existingFamilies, onClose, onCreate }) => {
+  const [name, setName] = useState("");
+  const [domain, setDomain] = useState("Foundations");
+  const cleanName = name.trim();
+  const isDuplicate =
+    cleanName.length > 0 &&
+    existingFamilies.some((f) => f.toLowerCase() === cleanName.toLowerCase());
+
+  return (
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/45"
+      onClick={onClose}
+    >
+      <form
+        onSubmit={(e) => {
+          e.preventDefault();
+          if (!cleanName || isDuplicate) return;
+          onCreate(cleanName, domain.trim() || "Foundations");
+        }}
+        className="w-full max-w-md rounded-xl border p-5 space-y-4"
+        style={{
+          backgroundColor: "var(--bg-elevated)",
+          borderColor: "var(--border-strong)",
+          boxShadow: "var(--shadow-popover)",
+        }}
+        onClick={(e) => e.stopPropagation()}
+      >
+        <div className="flex items-start justify-between gap-2">
+          <div>
+            <h2 className="text-base font-semibold" style={{ color: "var(--text-primary)" }}>
+              New Skill Family
+            </h2>
+            <p className="text-xs mt-0.5" style={{ color: "var(--text-muted)" }}>
+              Creates its own cockpit, backlog, and 3 starter empty skill nodes.
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={onClose}
+            className="p-1 rounded-md hover:bg-[var(--bg-surface-hover)] cursor-pointer"
+            style={{ color: "var(--text-muted)" }}
+            aria-label="Close"
+          >
+            <X className="w-4 h-4" />
+          </button>
+        </div>
+
+        <label className="block space-y-1">
+          <span className="text-xs font-medium" style={{ color: "var(--text-secondary)" }}>
+            Family name
+          </span>
+          <input
+            type="text"
+            autoFocus
+            required
+            value={name}
+            onChange={(e) => setName(e.target.value)}
+            placeholder="e.g. Music & Audio, Languages, Wealth"
+            className="w-full h-9 px-3 rounded-lg border text-sm bg-transparent focus:outline-none focus:border-[var(--accent)]"
+            style={{ borderColor: "var(--border-subtle)", color: "var(--text-primary)" }}
+          />
+          {isDuplicate && (
+            <span className="text-[11px]" style={{ color: "var(--danger)" }}>
+              A family with this name already exists.
+            </span>
+          )}
+        </label>
+
+        <label className="block space-y-1">
+          <span className="text-xs font-medium" style={{ color: "var(--text-secondary)" }}>
+            Initial domain
+          </span>
+          <input
+            type="text"
+            value={domain}
+            onChange={(e) => setDomain(e.target.value)}
+            placeholder="Foundations"
+            className="w-full h-9 px-3 rounded-lg border text-xs bg-transparent focus:outline-none focus:border-[var(--accent)]"
+            style={{ borderColor: "var(--border-subtle)", color: "var(--text-primary)" }}
+          />
+        </label>
+
+        <div className="flex items-center justify-end gap-2 pt-1">
+          <button
+            type="button"
+            onClick={onClose}
+            className="h-8 px-3 rounded-lg border text-xs font-medium cursor-pointer"
+            style={{ borderColor: "var(--border-subtle)", color: "var(--text-secondary)" }}
+          >
+            Cancel
+          </button>
+          <button
+            type="submit"
+            disabled={!cleanName || isDuplicate}
+            className="h-8 px-3.5 rounded-lg text-xs font-medium cursor-pointer disabled:opacity-50"
+            style={{ backgroundColor: "var(--accent)", color: "var(--accent-fg)" }}
+          >
+            Create Family
+          </button>
+        </div>
+      </form>
+    </div>
+  );
+};
+
+// ============================================================================
+// Options Modal / Popover Panel (Split View + Slot Limits + Quiet/Stale Days + Formats + Domains)
 // ============================================================================
 
 export const LevelUpOptionsModal: React.FC<{
   config: LevelUpConfig;
+  families: LevelUpFamily[];
   onUpdateConfig: (patch: Partial<LevelUpConfig>) => void;
   onLoadStarters: () => void;
   onClose: () => void;
-}> = ({ config, onUpdateConfig, onLoadStarters, onClose }) => {
+}> = ({ config, families, onUpdateConfig, onLoadStarters, onClose }) => {
   const [newFormat, setNewFormat] = useState("");
-  const [activeFamily, setActiveFamily] = useState<LevelUpFamily>("AI & Technology");
+  const [activeFamily, setActiveFamily] = useState<LevelUpFamily>(
+    families[0] ?? "AI & Technology",
+  );
   const [newDomain, setNewDomain] = useState("");
 
   const addCustomFormat = () => {
@@ -890,7 +1063,7 @@ export const LevelUpOptionsModal: React.FC<{
                 Split View (Desktop)
               </div>
               <div className="text-xs" style={{ color: "var(--text-muted)" }}>
-                Show Active 3 Slots &amp; Backlog side-by-side with the Skill Tree.
+                Show Family Cockpit &amp; Backlog side-by-side with the Skill Tree.
               </div>
             </div>
           </div>
@@ -959,6 +1132,78 @@ export const LevelUpOptionsModal: React.FC<{
           </div>
         </div>
 
+        {/* Active Slot Limit per Family */}
+        <div
+          className="space-y-2.5 pb-4 border-b"
+          style={{ borderColor: "var(--border-subtle)" }}
+        >
+          <div>
+            <div className="text-sm font-medium" style={{ color: "var(--text-primary)" }}>
+              Active Slot Limit per Family
+            </div>
+            <p className="text-xs mt-0.5" style={{ color: "var(--text-muted)" }}>
+              Set how many active resources each family cockpit can hold at once ({MIN_FAMILY_SLOT_LIMIT}–{MAX_FAMILY_SLOT_LIMIT}).
+            </p>
+          </div>
+          <div className="space-y-1.5">
+            {families.map((fam) => {
+              const limit = getFamilySlotLimit(config, fam);
+              return (
+                <div
+                  key={fam}
+                  className="flex items-center justify-between gap-2 px-3 py-2 rounded-lg border text-xs"
+                  style={{
+                    borderColor: "var(--border-subtle)",
+                    backgroundColor: "var(--bg-surface)",
+                    color: "var(--text-primary)",
+                  }}
+                >
+                  <span className="truncate font-medium">{fam}</span>
+                  <div className="flex items-center gap-1.5 shrink-0">
+                    <button
+                      type="button"
+                      disabled={limit <= MIN_FAMILY_SLOT_LIMIT}
+                      onClick={() =>
+                        onUpdateConfig({
+                          slotLimitByFamily: {
+                            ...config.slotLimitByFamily,
+                            [fam]: Math.max(MIN_FAMILY_SLOT_LIMIT, limit - 1),
+                          },
+                        })
+                      }
+                      className="w-6 h-6 rounded border text-xs flex items-center justify-center cursor-pointer disabled:opacity-40 hover:bg-[var(--bg-surface-hover)]"
+                      style={{ borderColor: "var(--border-subtle)", color: "var(--text-secondary)" }}
+                      aria-label={`Decrease slot limit for ${fam}`}
+                    >
+                      −
+                    </button>
+                    <span className="w-6 text-center font-semibold tabular-nums">
+                      {limit}
+                    </span>
+                    <button
+                      type="button"
+                      disabled={limit >= MAX_FAMILY_SLOT_LIMIT}
+                      onClick={() =>
+                        onUpdateConfig({
+                          slotLimitByFamily: {
+                            ...config.slotLimitByFamily,
+                            [fam]: Math.min(MAX_FAMILY_SLOT_LIMIT, limit + 1),
+                          },
+                        })
+                      }
+                      className="w-6 h-6 rounded border text-xs flex items-center justify-center cursor-pointer disabled:opacity-40 hover:bg-[var(--bg-surface-hover)]"
+                      style={{ borderColor: "var(--border-subtle)", color: "var(--text-secondary)" }}
+                      aria-label={`Increase slot limit for ${fam}`}
+                    >
+                      +
+                    </button>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        </div>
+
         {/* Custom Resource Formats */}
         <div
           className="space-y-2.5 pb-4 border-b"
@@ -1024,7 +1269,7 @@ export const LevelUpOptionsModal: React.FC<{
             Domains by Family
           </div>
           <div className="flex flex-wrap gap-1">
-            {LEVEL_UP_FAMILIES.map((fam) => {
+            {families.map((fam) => {
               const active = activeFamily === fam;
               return (
                 <button

@@ -74,14 +74,14 @@ export function LinkedRefIcon({
 }
 
 interface ActiveSlotCardProps {
-  slotIndex: 1 | 2 | 3;
+  slotIndex: number;
   resource: LevelUpResource | null;
   skillsById: Map<string, LevelUpSkillNode>;
   quietDays: number;
   staleDays: number;
   selected: boolean;
   onSelect: (resourceId: string) => void;
-  onAddIntoSlot: (slotIndex: 1 | 2 | 3) => void;
+  onAddIntoSlot: (slotIndex: number) => void;
   onToggleMode: (resource: LevelUpResource) => void;
   onOpenLogSession: (resource: LevelUpResource) => void;
   onToggleChecklistItem: (resourceId: string, itemId: string) => void;
@@ -506,6 +506,8 @@ interface BacklogRowProps {
   onActivate: (resource: LevelUpResource) => void;
   onRequestDrop: (resource: LevelUpResource) => void;
   onJumpToSkill: (skillId: string) => void;
+  assignableFamilies?: string[];
+  onAssignFamily?: (resourceId: string, family: string) => void;
 }
 
 export const BacklogResourceRow: React.FC<BacklogRowProps> = ({
@@ -517,6 +519,8 @@ export const BacklogResourceRow: React.FC<BacklogRowProps> = ({
   onActivate,
   onRequestDrop,
   onJumpToSkill,
+  assignableFamilies,
+  onAssignFamily,
 }) => {
   const linkedSkills = resource.skillIds
     .map((id) => skillsById.get(id))
@@ -602,6 +606,29 @@ export const BacklogResourceRow: React.FC<BacklogRowProps> = ({
         className="flex items-center gap-1.5 pl-5 sm:pl-0 shrink-0"
         onClick={(e) => e.stopPropagation()}
       >
+        {assignableFamilies && assignableFamilies.length > 0 && onAssignFamily && (
+          <select
+            value=""
+            onChange={(e) => {
+              if (!e.target.value) return;
+              onAssignFamily(resource.id, e.target.value);
+            }}
+            className="h-7 px-2 rounded-md border text-xs bg-transparent focus:outline-none cursor-pointer"
+            style={{
+              borderColor: "var(--border-subtle)",
+              backgroundColor: "var(--bg-surface)",
+              color: "var(--text-secondary)",
+            }}
+            aria-label={`Assign ${resource.title} to a family`}
+          >
+            <option value="">Assign family…</option>
+            {assignableFamilies.map((fam) => (
+              <option key={fam} value={fam}>
+                {fam}
+              </option>
+            ))}
+          </select>
+        )}
         <button
           type="button"
           onClick={() => onActivate(resource)}

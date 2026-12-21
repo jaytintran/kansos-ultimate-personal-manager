@@ -1,8 +1,10 @@
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useState } from "react";
 import {
   Archive,
+  ArrowRight,
   CheckCircle2,
   GitBranch,
+  Inbox,
   Plus,
   Search,
   SlidersHorizontal,
@@ -20,7 +22,10 @@ import {
 import {
   createDefaultLevelUpConfig,
   formatResourceKindLabel,
+  getAllLevelUpFamilies,
   getAllResourceFormats,
+  getFamilySlotLimit,
+  getResourceStaleness,
 } from "../lib/levelUpUtils";
 import type {
   LevelUpFamily,
@@ -42,6 +47,7 @@ import {
   LevelUpSkillInspector,
 } from "../components/level-up/LevelUpInspector";
 import {
+  CreateFamilyModal,
   CreateResourceModal,
   CreateSkillModal,
   DropResourceModal,
@@ -51,6 +57,28 @@ import {
 } from "../components/level-up/LevelUpModals";
 import { SkillTreeView } from "../components/level-up/SkillTreeView";
 import { LevelUpCellDrawer } from "../components/level-up/LevelUpCellDrawer";
+
+type FamilyTab = "all" | "unassigned" | LevelUpFamily;
+
+const DRAWER_WIDTH_STORAGE_KEY = "kanso_levelup_drawer_width_v1";
+const DEFAULT_DRAWER_WIDTH = 480;
+const MIN_DRAWER_WIDTH = 360;
+const MAX_DRAWER_WIDTH = 760;
+
+function clampDrawerWidth(width: number): number {
+  return Math.max(MIN_DRAWER_WIDTH, Math.min(MAX_DRAWER_WIDTH, Math.round(width)));
+}
+
+function readStoredDrawerWidth(): number {
+  try {
+    const raw = window.localStorage.getItem(DRAWER_WIDTH_STORAGE_KEY);
+    if (!raw) return DEFAULT_DRAWER_WIDTH;
+    const parsed = Number(raw);
+    return Number.isFinite(parsed) ? clampDrawerWidth(parsed) : DEFAULT_DRAWER_WIDTH;
+  } catch {
+    return DEFAULT_DRAWER_WIDTH;
+  }
+}
 
 type LevelUpSubView = "cockpit" | "skill-tree" | "archive";
 type CellRef = {
@@ -91,6 +119,7 @@ export const LevelUpView: React.FC<LevelUpViewProps> = ({
     moveLevelUpResourceToBacklog,
     upsertLevelUpSkill,
     deleteLevelUpSkill,
+    createLevelUpFamily,
     updateLevelUpConfig,
     loadLevelUpStarterData,
     mirrorProofOfWorkToAchievement,
@@ -101,19 +130,26 @@ export const LevelUpView: React.FC<LevelUpViewProps> = ({
   const skills = workspace.levelUpSkills ?? [];
   const config = workspace.levelUpConfig ?? createDefaultLevelUpConfig();
 
+  const families = useMemo(
+    () => getAllLevelUpFamilies(config, skills, resources),
+    [config, skills, resources],
+  );
+
   const [subView, setSubView] = useState<LevelUpSubView>("cockpit");
   const [selection, setSelection] = useState<InspectorSelection>(null);
   const [returnCell, setReturnCell] = useState<CellRef | null>(null);
-  const [familyFilter, setFamilyFilter] = useState<"all" | LevelUpFamily>("all");
+  const [familyTab, setFamilyTab] = useState<FamilyTab>("all");
   const [searchQuery, setSearchQuery] = useState("");
   const [backlogFormatFilter, setBacklogFormatFilter] = useState<string>("all");
   const [backlogTimingTab, setBacklogTimingTab] = useState<"all" | "just-in-time" | "just-in-case">("all");
   const [archiveTab, setArchiveTab] = useState<"completed" | "dropped">("completed");
 
   const [optionsOpen, setOptionsOpen] = useState(false);
+  const [createFamilyOpen, setCreateFamilyOpen] = useState(false);
   const [createResourceState, setCreateResourceState] = useState<{
     open: boolean;
-    targetSlot?: 1 | 2 | 3 | null;
+    targetSlot?: number | null;
+    defaultFamily?: LevelUpFamily | null;
     defaultSkillId?: string | null;
   }>({ open: false });
   const [createSkillState, setCreateSkillState] = useState<{
@@ -140,6 +176,65 @@ export const LevelUpView: React.FC<LevelUpViewProps> = ({
     return map;
   }, [resources]);
 
+  const [drawerWidth, setDrawerWidth] = useState<number>(readStoredDrawerWidth);
+  const [isResizingDrawer, setIsResizingDrawer] = useState(false);
+
+  useEffect(() => {
+    try {
+      window.localStorage.setItem(DRAWER_WIDTH_STORAGE_KEY, String(drawerWidth));
+    } catch {
+      // Ignore storage quota errors
+    }
+  }, [drawerWidth]);
+
+  const startDrawerResize = useCallback(
+    (e: React.PointerEvent<HTMLDivElement>) => {
+      if (e.button !== 0) return;
+      e.preventDefault();
+      const startX = e.clientX;
+      const startWidth = drawerWidth;
+      const prevCursor = document.body.style.cursor;
+      const prevUserSelect = document.body.style.userSelect;
+      document.body.style.cursor = "col-resize";
+      document.body.style.userSelect = "none";
+      setIsResizingDrawer(true);
+
+      const handleMove = (ev: PointerEvent) => {
+        setDrawerWidth(clampDrawerWidth(startWidth + (startX - ev.clientX)));
+      };
+
+      const handleUp = () => {
+        window.removeEventListener("pointermove", handleMove);
+        window.removeEventListener("pointerup", handleUp);
+        window.removeEventListener("pointercancel", handleUp);
+        document.body.style.cursor = prevCursor;
+        document.body.style.userSelect = prevUserSelect;
+        setIsResizingDrawer(false);
+      };
+
+      window.addEventListener("pointermove", handleMove);
+      window.addEventListener("pointerup", handleUp);
+      window.addEventListener("pointercancel", handleUp);
+    },
+    [drawerWidth],
+  );
+
+  const handleDrawerResizeKeyDown = useCallback(
+    (e: React.KeyboardEvent<HTMLDivElement>) => {
+      if (e.key === "ArrowLeft") {
+        e.preventDefault();
+        setDrawerWidth((w) => clampDrawerWidth(w + 24));
+      } else if (e.key === "ArrowRight") {
+        e.preventDefault();
+        setDrawerWidth((w) => clampDrawerWidth(w - 24));
+      } else if (e.key === "Home") {
+        e.preventDefault();
+        setDrawerWidth(DEFAULT_DRAWER_WIDTH);
+      }
+    },
+    [],
+  );
+
   const closeDrawer = () => {
     setSelection(null);
     setReturnCell(null);
@@ -159,13 +254,14 @@ export const LevelUpView: React.FC<LevelUpViewProps> = ({
       if (payload.sourceKind === "level_up_skill") {
         const hit = skills.find((s) => s.id === payload.sourceId);
         if (hit) {
-          setFamilyFilter(hit.family);
+          setFamilyTab(hit.family);
           setSubView("skill-tree");
           setSelection({ kind: "skill", id: hit.id });
         }
       } else if (payload.sourceKind === "level_up_resource") {
         const hit = resources.find((r) => r.id === payload.sourceId);
         if (hit) {
+          setFamilyTab(hit.family ? hit.family : "unassigned");
           if (hit.status === "completed") {
             setSubView("archive");
             setArchiveTab("completed");
@@ -189,27 +285,118 @@ export const LevelUpView: React.FC<LevelUpViewProps> = ({
     return () => window.removeEventListener(DOMAIN_JUMP_EVENT, listener);
   }, [skills, resources]);
 
-  const activeResources = useMemo(
-    () => resources.filter((r) => r.status === "active"),
+  const resourceBelongsToTab = (r: LevelUpResource, tab: FamilyTab): boolean => {
+    if (tab === "all") return true;
+    if (tab === "unassigned") return !r.family;
+    return r.family === tab;
+  };
+
+  const unassignedResources = useMemo(
+    () => resources.filter((r) => !r.family),
     [resources],
+  );
+  const unassignedOpenCount = useMemo(
+    () =>
+      unassignedResources.filter(
+        (r) => r.status === "active" || r.status === "backlog",
+      ).length,
+    [unassignedResources],
+  );
+
+  const familyStats = useMemo(() => {
+    const stats = new Map<
+      LevelUpFamily,
+      {
+        active: LevelUpResource[];
+        backlogJit: number;
+        backlogJic: number;
+        backlogTotal: number;
+        skillCount: number;
+        slotLimit: number;
+      }
+    >();
+    for (const fam of families) {
+      stats.set(fam, {
+        active: [],
+        backlogJit: 0,
+        backlogJic: 0,
+        backlogTotal: 0,
+        skillCount: 0,
+        slotLimit: getFamilySlotLimit(config, fam),
+      });
+    }
+    for (const sk of skills) {
+      const bucket = stats.get(sk.family);
+      if (bucket) bucket.skillCount += 1;
+    }
+    for (const r of resources) {
+      if (!r.family) continue;
+      const bucket = stats.get(r.family);
+      if (!bucket) continue;
+      if (r.status === "active") {
+        bucket.active.push(r);
+      } else if (r.status === "backlog") {
+        bucket.backlogTotal += 1;
+        if (r.type === "just-in-time") bucket.backlogJit += 1;
+        else bucket.backlogJic += 1;
+      }
+    }
+    for (const bucket of stats.values()) {
+      bucket.active.sort((a, b) => (a.slotIndex ?? 99) - (b.slotIndex ?? 99));
+    }
+    return stats;
+  }, [families, skills, resources, config]);
+
+  const totalActiveCount = useMemo(
+    () => resources.filter((r) => r.status === "active").length,
+    [resources],
+  );
+  const totalBacklogCount = useMemo(
+    () => resources.filter((r) => r.status === "backlog").length,
+    [resources],
+  );
+  const totalSlotCapacity = useMemo(
+    () => families.reduce((acc, fam) => acc + getFamilySlotLimit(config, fam), 0),
+    [families, config],
+  );
+
+  // Scoped active resources & slots for the currently selected cockpit tab
+  const currentScopeFamily: LevelUpFamily | null =
+    familyTab === "all" || familyTab === "unassigned" ? null : familyTab;
+  const currentScopeSlotLimit = getFamilySlotLimit(config, currentScopeFamily);
+
+  const scopedActiveResources = useMemo(
+    () =>
+      resources.filter(
+        (r) => r.status === "active" && resourceBelongsToTab(r, familyTab),
+      ),
+    [resources, familyTab],
   );
 
   const slotResources: Array<LevelUpResource | null> = useMemo(() => {
-    const slots: Array<LevelUpResource | null> = [null, null, null];
-    const unassigned: LevelUpResource[] = [];
-    for (const r of activeResources) {
-      if (r.slotIndex && slots[r.slotIndex - 1] === null) {
+    const slots: Array<LevelUpResource | null> = Array.from(
+      { length: currentScopeSlotLimit },
+      () => null,
+    );
+    const overflow: LevelUpResource[] = [];
+    for (const r of scopedActiveResources) {
+      if (
+        r.slotIndex &&
+        r.slotIndex >= 1 &&
+        r.slotIndex <= currentScopeSlotLimit &&
+        slots[r.slotIndex - 1] === null
+      ) {
         slots[r.slotIndex - 1] = r;
       } else {
-        unassigned.push(r);
+        overflow.push(r);
       }
     }
-    for (const r of unassigned) {
+    for (const r of overflow) {
       const freeIdx = slots.findIndex((s) => s === null);
       if (freeIdx !== -1) slots[freeIdx] = r;
     }
     return slots;
-  }, [activeResources]);
+  }, [scopedActiveResources, currentScopeSlotLimit]);
 
   const matchesSearch = (r: LevelUpResource) => {
     const q = searchQuery.trim().toLowerCase();
@@ -221,6 +408,7 @@ export const LevelUpView: React.FC<LevelUpViewProps> = ({
       r.title.toLowerCase().includes(q) ||
       r.platformOrAuthor.toLowerCase().includes(q) ||
       r.format.toLowerCase().includes(q) ||
+      (r.family ?? "").toLowerCase().includes(q) ||
       skillNames.toLowerCase().includes(q) ||
       (r.reason ?? "").toLowerCase().includes(q)
     );
@@ -230,9 +418,10 @@ export const LevelUpView: React.FC<LevelUpViewProps> = ({
     () =>
       resources
         .filter((r) => r.status === "backlog")
+        .filter((r) => resourceBelongsToTab(r, familyTab))
         .filter(matchesSearch)
         .filter((r) => backlogFormatFilter === "all" || r.format === backlogFormatFilter),
-    [resources, searchQuery, backlogFormatFilter, skillsById],
+    [resources, familyTab, searchQuery, backlogFormatFilter, skillsById],
   );
 
   const backlogJit = useMemo(
@@ -248,18 +437,20 @@ export const LevelUpView: React.FC<LevelUpViewProps> = ({
     () =>
       resources
         .filter((r) => r.status === "completed")
+        .filter((r) => resourceBelongsToTab(r, familyTab))
         .filter(matchesSearch)
         .sort((a, b) => (b.completedAt ?? b.updatedAt).localeCompare(a.completedAt ?? a.updatedAt)),
-    [resources, searchQuery, skillsById],
+    [resources, familyTab, searchQuery, skillsById],
   );
 
   const droppedResources = useMemo(
     () =>
       resources
         .filter((r) => r.status === "dropped")
+        .filter((r) => resourceBelongsToTab(r, familyTab))
         .filter(matchesSearch)
         .sort((a, b) => (b.droppedAt ?? b.updatedAt).localeCompare(a.droppedAt ?? a.updatedAt)),
-    [resources, searchQuery, skillsById],
+    [resources, familyTab, searchQuery, skillsById],
   );
 
   const selectedResource = useMemo(
@@ -278,9 +469,28 @@ export const LevelUpView: React.FC<LevelUpViewProps> = ({
     [selection, skills],
   );
 
+  const skillTreeFamilyFilter: "all" | LevelUpFamily =
+    familyTab === "all" || familyTab === "unassigned" ? "all" : familyTab;
+
+  const swapScopeActiveResources = useMemo(() => {
+    if (!swapIncoming) return [];
+    const fam = swapIncoming.family ?? null;
+    return resources.filter(
+      (r) => r.status === "active" && (r.family ?? null) === fam,
+    );
+  }, [swapIncoming, resources]);
+
+  const swapScopeLimit = swapIncoming
+    ? getFamilySlotLimit(config, swapIncoming.family ?? null)
+    : 3;
+
   const handleActivate = (resource: LevelUpResource) => {
-    const activeCount = activeResources.length;
-    if (activeCount >= 3 && resource.status !== "active") {
+    const fam = resource.family ?? null;
+    const famLimit = getFamilySlotLimit(config, fam);
+    const famActiveCount = resources.filter(
+      (r) => r.status === "active" && (r.family ?? null) === fam,
+    ).length;
+    if (famActiveCount >= famLimit && resource.status !== "active") {
       setSwapIncoming(resource);
       return;
     }
@@ -292,10 +502,37 @@ export const LevelUpView: React.FC<LevelUpViewProps> = ({
     }
   };
 
+  const handleAssignResourceFamily = (resourceId: string, nextFamily: LevelUpFamily | null) => {
+    const target = resources.find((r) => r.id === resourceId);
+    if (!target) return;
+    const prevFamily = target.family ?? null;
+    if (prevFamily === nextFamily) return;
+
+    const destLimit = getFamilySlotLimit(config, nextFamily);
+    const destActiveCount = resources.filter(
+      (r) =>
+        r.id !== target.id &&
+        r.status === "active" &&
+        (r.family ?? null) === nextFamily,
+    ).length;
+
+    upsertLevelUpResource({
+      ...target,
+      family: nextFamily,
+    });
+
+    const destLabel = nextFamily ?? "Unassigned";
+    if (target.status === "active" && destActiveCount >= destLimit) {
+      pushToast(`Moved "${target.title}" to ${destLabel} Backlog (slots full)`);
+    } else {
+      pushToast(`Moved "${target.title}" to ${destLabel}`, "success");
+    }
+  };
+
   const handleJumpToSkill = (skillId: string) => {
     const target = skillsById.get(skillId);
     if (!target) return;
-    setFamilyFilter(target.family);
+    setFamilyTab(target.family);
     if (!config.splitView || subView === "archive") {
       setSubView("skill-tree");
     }
@@ -345,311 +582,721 @@ export const LevelUpView: React.FC<LevelUpViewProps> = ({
 
   const isSplitActive = config.splitView && subView === "cockpit";
 
-  const renderCockpit = () => (
-    <div className="flex-1 min-h-0 overflow-y-auto p-4 sm:p-5 space-y-6">
-      {/* Empty state if totally blank */}
-      {resources.length === 0 && skills.length === 0 ? (
-        <div
-          className="max-w-lg mx-auto my-12 rounded-xl border p-6 text-center space-y-3"
+  const renderFamilyTabsBar = () => (
+    <div
+      className="px-3 sm:px-4 border-b flex items-center justify-between gap-2 shrink-0"
+      style={{
+        borderColor: "var(--border-subtle)",
+        backgroundColor: "var(--bg-surface)",
+      }}
+    >
+      <div className="flex items-center gap-0.5 overflow-x-auto no-scrollbar min-w-0">
+        <button
+          type="button"
+          onClick={() => setFamilyTab("all")}
+          className="relative h-10 px-3 text-xs font-medium whitespace-nowrap cursor-pointer transition-colors inline-flex items-center gap-1.5 shrink-0"
           style={{
-            backgroundColor: "var(--bg-surface)",
-            borderColor: "var(--border-subtle)",
+            color: familyTab === "all" ? "var(--text-primary)" : "var(--text-muted)",
           }}
         >
-          <h2 className="text-base font-semibold" style={{ color: "var(--text-primary)" }}>
-            Start your Level-Up Cockpit
-          </h2>
-          <p className="text-xs leading-relaxed" style={{ color: "var(--text-secondary)" }}>
-            Keep at most 3 active resources at a time, separate just-in-time needs from just-in-case saves, and map real skills in your Skill Tree.
-          </p>
-          <div className="flex flex-wrap items-center justify-center gap-2 pt-1">
+          <span>All</span>
+          <span
+            className="text-[10px] tabular-nums"
+            style={{ color: familyTab === "all" ? "var(--accent)" : "var(--text-muted)" }}
+          >
+            {totalActiveCount}/{totalSlotCapacity} · {totalBacklogCount}
+          </span>
+          {familyTab === "all" && (
+            <span
+              className="absolute inset-x-2 bottom-0 h-[2px] rounded-t-full"
+              style={{ backgroundColor: "var(--accent)" }}
+            />
+          )}
+        </button>
+
+        {families.map((fam) => {
+          const stat = familyStats.get(fam);
+          const activeCount = stat?.active.length ?? 0;
+          const limit = stat?.slotLimit ?? 3;
+          const backlogCount = stat?.backlogTotal ?? 0;
+          const active = familyTab === fam;
+          return (
             <button
+              key={fam}
               type="button"
-              onClick={() => setCreateResourceState({ open: true, targetSlot: 1 })}
-              className="h-8 px-3.5 rounded-lg text-xs font-medium cursor-pointer"
-              style={{ backgroundColor: "var(--accent)", color: "var(--accent-fg)" }}
+              onClick={() => setFamilyTab(fam)}
+              className="relative h-10 px-3 text-xs font-medium whitespace-nowrap cursor-pointer transition-colors inline-flex items-center gap-1.5 shrink-0"
+              style={{
+                color: active ? "var(--text-primary)" : "var(--text-muted)",
+              }}
             >
-              Add First Resource
-            </button>
-            <button
-              type="button"
-              onClick={loadLevelUpStarterData}
-              className="h-8 px-3.5 rounded-lg border text-xs font-medium cursor-pointer hover:bg-[var(--bg-surface-hover)]"
-              style={{ borderColor: "var(--border-strong)", color: "var(--text-primary)" }}
-            >
-              Load Starter Examples
-            </button>
-          </div>
-        </div>
-      ) : (
-        <>
-          {/* Hero 3-Slot Active Section */}
-          <section className="space-y-3">
-            <div className="flex items-baseline justify-between gap-2">
-              <div className="flex items-baseline gap-2.5">
-                <h2
-                  className="text-sm font-semibold"
-                  style={{ color: "var(--text-primary)" }}
-                >
-                  Active Rotation
-                </h2>
+              <span>{fam}</span>
+              <span
+                className="text-[10px] tabular-nums"
+                style={{ color: active ? "var(--accent)" : "var(--text-muted)" }}
+              >
+                {activeCount}/{limit} · {backlogCount}
+              </span>
+              {active && (
                 <span
-                  className="text-xs tabular-nums"
-                  style={{ color: "var(--text-muted)" }}
+                  className="absolute inset-x-2 bottom-0 h-[2px] rounded-t-full"
+                  style={{ backgroundColor: "var(--accent)" }}
+                />
+              )}
+            </button>
+          );
+        })}
+
+        {(unassignedResources.length > 0 || familyTab === "unassigned") && (
+          <button
+            type="button"
+            onClick={() => setFamilyTab("unassigned")}
+            className="relative h-10 px-3 text-xs font-medium whitespace-nowrap cursor-pointer transition-colors inline-flex items-center gap-1.5 shrink-0"
+            style={{
+              color:
+                familyTab === "unassigned" ? "var(--text-primary)" : "var(--text-muted)",
+            }}
+          >
+            <Inbox className="w-3 h-3 shrink-0" />
+            <span>Unassigned</span>
+            <span
+              className="text-[10px] tabular-nums"
+              style={{
+                color:
+                  familyTab === "unassigned" ? "var(--accent)" : "var(--warning)",
+              }}
+            >
+              {unassignedOpenCount}
+            </span>
+            {familyTab === "unassigned" && (
+              <span
+                className="absolute inset-x-2 bottom-0 h-[2px] rounded-t-full"
+                style={{ backgroundColor: "var(--accent)" }}
+              />
+            )}
+          </button>
+        )}
+
+        <button
+          type="button"
+          onClick={() => setCreateFamilyOpen(true)}
+          className="h-7 px-2 ml-1 rounded-md border border-dashed text-[11px] font-medium whitespace-nowrap cursor-pointer transition-colors hover:bg-[var(--bg-surface-hover)] inline-flex items-center gap-1 shrink-0"
+          style={{
+            borderColor: "var(--border-strong)",
+            color: "var(--text-secondary)",
+          }}
+          title="Create a new skill family with 3 starter empty skills"
+        >
+          <Plus className="w-3 h-3" />
+          <span>Family</span>
+        </button>
+      </div>
+    </div>
+  );
+
+  const renderAllFamiliesOverview = () => (
+    <div className="space-y-5">
+      <div className="flex flex-wrap items-baseline justify-between gap-2">
+        <div>
+          <h2
+            className="text-sm font-semibold"
+            style={{ color: "var(--text-primary)" }}
+          >
+            Family Cockpits
+          </h2>
+          <p className="text-xs mt-0.5" style={{ color: "var(--text-muted)" }}>
+            Each skill family keeps its own active rotation, slot limit, and backlog.
+          </p>
+        </div>
+        <span
+          className="text-[11px] tabular-nums"
+          style={{ color: "var(--text-muted)" }}
+        >
+          {totalActiveCount}/{totalSlotCapacity} active · {totalBacklogCount} queued
+        </span>
+      </div>
+
+      <div
+        className={`grid gap-3.5 ${
+          isSplitActive
+            ? "grid-cols-1 xl:grid-cols-2"
+            : "grid-cols-1 md:grid-cols-2"
+        }`}
+      >
+        {families.map((fam) => {
+          const stat = familyStats.get(fam);
+          const activeList = stat?.active ?? [];
+          const limit = stat?.slotLimit ?? 3;
+          const backlogJitCount = stat?.backlogJit ?? 0;
+          const backlogJicCount = stat?.backlogJic ?? 0;
+          const skillCount = stat?.skillCount ?? 0;
+
+          return (
+            <div
+              key={fam}
+              onClick={() => setFamilyTab(fam)}
+              className="rounded-xl border p-4 flex flex-col gap-3 cursor-pointer transition-colors hover:bg-[var(--bg-surface-hover)]"
+              style={{
+                borderColor: "var(--border-subtle)",
+                backgroundColor: "var(--bg-surface)",
+              }}
+            >
+              <div className="flex items-start justify-between gap-2">
+                <div className="min-w-0">
+                  <h3
+                    className="text-sm font-semibold truncate"
+                    style={{ color: "var(--text-primary)" }}
+                  >
+                    {fam}
+                  </h3>
+                  <div
+                    className="text-[11px] mt-0.5 tabular-nums flex flex-wrap items-center gap-x-2"
+                    style={{ color: "var(--text-muted)" }}
+                  >
+                    <span>
+                      {activeList.length}/{limit} active
+                    </span>
+                    <span aria-hidden="true">·</span>
+                    <span>
+                      {backlogJitCount} JIT · {backlogJicCount} JIC
+                    </span>
+                    <span aria-hidden="true">·</span>
+                    <span>{skillCount} skills</span>
+                  </div>
+                </div>
+                <span
+                  className="inline-flex items-center gap-1 text-[11px] font-medium shrink-0"
+                  style={{ color: "var(--accent)" }}
                 >
-                  {activeResources.length}/3 slots filled
+                  <span>Open</span>
+                  <ArrowRight className="w-3 h-3" />
                 </span>
               </div>
-              <span
-                className="text-[11px] hidden sm:inline"
-                style={{ color: "var(--text-muted)" }}
-              >
-                One in, one out · Quiet {config.quietDays}d · Stale {config.staleDays}d
-              </span>
-            </div>
 
-            <div className={`grid gap-3.5 ${isSplitActive ? "grid-cols-1 xl:grid-cols-3" : "grid-cols-1 md:grid-cols-3"}`}>
-              {([1, 2, 3] as const).map((slotIndex, idx) => (
-                <ActiveSlotCard
-                  key={slotIndex}
-                  slotIndex={slotIndex}
-                  resource={slotResources[idx]}
-                  skillsById={skillsById}
-                  quietDays={config.quietDays}
-                  staleDays={config.staleDays}
-                  selected={
-                    selection?.kind === "resource" &&
-                    selection.id === slotResources[idx]?.id
-                  }
-                  onSelect={(id) => setSelection({ kind: "resource", id })}
-                  onAddIntoSlot={(slot) =>
-                    setCreateResourceState({ open: true, targetSlot: slot })
-                  }
-                  onToggleMode={(res) =>
-                    upsertLevelUpResource({
-                      ...res,
-                      mode: res.mode === "build" ? "learn" : "build",
+              {/* Compact slot fill bar */}
+              <div className="flex items-center gap-1">
+                {Array.from({ length: limit }, (_, idx) => {
+                  const filled = idx < activeList.length;
+                  return (
+                    <span
+                      key={idx}
+                      className="h-1.5 flex-1 rounded-full"
+                      style={{
+                        backgroundColor: filled
+                          ? "var(--accent)"
+                          : "var(--bg-surface-subtle)",
+                      }}
+                    />
+                  );
+                })}
+              </div>
+
+              {/* Active resource previews */}
+              {activeList.length === 0 ? (
+                <p
+                  className="text-xs py-1"
+                  style={{ color: "var(--text-muted)" }}
+                >
+                  No active resources yet — open cockpit to pull from backlog.
+                </p>
+              ) : (
+                <div className="space-y-1.5">
+                  {activeList.slice(0, 4).map((res) => {
+                    const staleness = getResourceStaleness(
+                      res,
+                      config.quietDays,
+                      config.staleDays,
+                    ).state;
+                    const dotColor =
+                      staleness === "stale"
+                        ? "var(--danger)"
+                        : staleness === "quiet"
+                          ? "var(--warning)"
+                          : "var(--success)";
+                    return (
+                      <div
+                        key={res.id}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          setFamilyTab(fam);
+                          setSelection({ kind: "resource", id: res.id });
+                        }}
+                        className="flex items-center justify-between gap-2 text-xs px-2 py-1.5 rounded-lg border hover:border-[var(--border-strong)] transition-colors"
+                        style={{
+                          borderColor: "var(--border-subtle)",
+                          backgroundColor: "var(--bg-canvas)",
+                        }}
+                      >
+                        <div className="flex items-center gap-2 min-w-0">
+                          <span
+                            className="w-1.5 h-1.5 rounded-full shrink-0"
+                            style={{ backgroundColor: dotColor }}
+                          />
+                          <span
+                            className="truncate font-medium"
+                            style={{ color: "var(--text-primary)" }}
+                          >
+                            {res.title}
+                          </span>
+                        </div>
+                        <span
+                          className="text-[11px] tabular-nums shrink-0"
+                          style={{ color: "var(--text-muted)" }}
+                        >
+                          {res.progressPercent}%
+                        </span>
+                      </div>
+                    );
+                  })}
+                  {activeList.length > 4 && (
+                    <div
+                      className="text-[11px] pl-2"
+                      style={{ color: "var(--text-muted)" }}
+                    >
+                      +{activeList.length - 4} more active
+                    </div>
+                  )}
+                </div>
+              )}
+
+              <div className="pt-1 flex items-center gap-2" onClick={(e) => e.stopPropagation()}>
+                <button
+                  type="button"
+                  onClick={() =>
+                    setCreateResourceState({
+                      open: true,
+                      defaultFamily: fam,
                     })
                   }
-                  onOpenLogSession={(res) => setLogSessionTarget(res)}
-                  onToggleChecklistItem={(resourceId, itemId) =>
-                    logLevelUpSession(resourceId, { checkItemId: itemId })
-                  }
-                  onChangeManualProgress={(resourceId, val) => {
-                    const target = resources.find((r) => r.id === resourceId);
-                    if (!target) return;
-                    upsertLevelUpResource({
-                      ...target,
-                      manualProgressPercent: val,
-                    });
-                  }}
-                  onSendToFocus={handleSendToFocus}
-                  onComplete={(id) => {
-                    completeLevelUpResource(id);
-                    pushToast("Marked completed — moved to Archive", "success");
-                  }}
-                  onMoveToBacklog={(id) => {
-                    moveLevelUpResourceToBacklog(id);
-                    pushToast("Returned to Backlog");
-                  }}
-                  onRequestDrop={(res) => setDropTarget(res)}
-                  onJumpToSkill={handleJumpToSkill}
-                  onOpenLinkedRef={handleOpenLinkedRef}
-                />
-              ))}
-            </div>
-          </section>
-
-          {/* Backlog Section */}
-          <section className="space-y-3">
-            <div className="flex flex-wrap items-center justify-between gap-2.5">
-              <div className="flex items-baseline gap-2.5">
-                <h2
-                  className="text-sm font-semibold"
-                  style={{ color: "var(--text-primary)" }}
-                >
-                  Backlog
-                </h2>
-                <span
-                  className="text-xs tabular-nums"
-                  style={{ color: "var(--text-muted)" }}
-                >
-                  {backlogJit.length} just-in-time · {backlogJic.length} just-in-case
-                </span>
-              </div>
-
-              <div className="flex flex-wrap items-center gap-2">
-                <div className="relative">
-                  <Search
-                    className="w-3.5 h-3.5 absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none"
-                    style={{ color: "var(--text-muted)" }}
-                  />
-                  <input
-                    type="text"
-                    value={searchQuery}
-                    onChange={(e) => setSearchQuery(e.target.value)}
-                    placeholder="Filter backlog..."
-                    className="h-7 pl-8 pr-2.5 w-40 sm:w-48 rounded-lg border text-xs bg-transparent focus:outline-none focus:border-[var(--accent)]"
-                    style={{
-                      borderColor: "var(--border-subtle)",
-                      backgroundColor: "var(--bg-surface)",
-                      color: "var(--text-primary)",
-                    }}
-                  />
-                </div>
-
-                <select
-                  value={backlogFormatFilter}
-                  onChange={(e) => setBacklogFormatFilter(e.target.value)}
-                  className="h-7 px-2 rounded-lg border text-xs bg-transparent focus:outline-none cursor-pointer"
+                  className="h-7 px-2.5 rounded-md border text-[11px] font-medium inline-flex items-center gap-1 cursor-pointer hover:bg-[var(--bg-canvas)]"
                   style={{
                     borderColor: "var(--border-subtle)",
-                    backgroundColor: "var(--bg-surface)",
                     color: "var(--text-secondary)",
-                  }}
-                  aria-label="Filter by format"
-                >
-                  <option value="all">All formats</option>
-                  {formats.map((f) => (
-                    <option key={f} value={f}>
-                      {formatResourceKindLabel(f)}
-                    </option>
-                  ))}
-                </select>
-
-                <div
-                  className="flex items-center p-0.5 rounded-lg border"
-                  style={{
-                    borderColor: "var(--border-subtle)",
-                    backgroundColor: "var(--bg-surface)",
+                    backgroundColor: "var(--bg-canvas)",
                   }}
                 >
-                  {(
-                    [
-                      { id: "all", label: "All" },
-                      { id: "just-in-time", label: "JIT" },
-                      { id: "just-in-case", label: "JIC" },
-                    ] as const
-                  ).map((opt) => (
-                    <button
-                      key={opt.id}
-                      type="button"
-                      onClick={() => setBacklogTimingTab(opt.id)}
-                      className="h-6 px-2 rounded-md text-[11px] font-medium cursor-pointer"
-                      style={{
-                        backgroundColor:
-                          backlogTimingTab === opt.id
-                            ? "var(--bg-elevated)"
-                            : "transparent",
-                        color:
-                          backlogTimingTab === opt.id
-                            ? "var(--text-primary)"
-                            : "var(--text-muted)",
-                      }}
-                    >
-                      {opt.label}
-                    </button>
-                  ))}
-                </div>
+                  <Plus className="w-3 h-3" />
+                  <span>Add Resource</span>
+                </button>
               </div>
             </div>
+          );
+        })}
+      </div>
 
-            {/* Just-in-Time Lane */}
-            {(backlogTimingTab === "all" || backlogTimingTab === "just-in-time") && (
-              <div className="space-y-1.5">
-                <div
-                  className="text-xs font-medium"
-                  style={{ color: "var(--text-secondary)" }}
-                >
-                  Just-in-Time Queue
-                </div>
-                <div
-                  className="rounded-xl border overflow-hidden"
-                  style={{
-                    borderColor: "var(--border-subtle)",
-                    backgroundColor: "var(--bg-surface)",
-                  }}
-                >
-                  {backlogJit.length === 0 ? (
-                    <div
-                      className="px-4 py-5 text-xs text-center"
-                      style={{ color: "var(--text-muted)" }}
-                    >
-                      No just-in-time resources queued.
-                    </div>
-                  ) : (
-                    backlogJit.map((res) => (
-                      <BacklogResourceRow
-                        key={res.id}
-                        resource={res}
-                        skillsById={skillsById}
-                        selected={
-                          selection?.kind === "resource" && selection.id === res.id
-                        }
-                        onSelect={(id) => setSelection({ kind: "resource", id })}
-                        onActivate={handleActivate}
-                        onRequestDrop={(r) => setDropTarget(r)}
-                        onJumpToSkill={handleJumpToSkill}
-                      />
-                    ))
-                  )}
-                </div>
+      {unassignedResources.length > 0 && (
+        <div
+          onClick={() => setFamilyTab("unassigned")}
+          className="rounded-xl border border-dashed px-4 py-3 flex items-center justify-between gap-3 cursor-pointer hover:bg-[var(--bg-surface-hover)]"
+          style={{
+            borderColor: "var(--warning)",
+            backgroundColor: "var(--bg-surface)",
+          }}
+        >
+          <div className="flex items-center gap-2.5 min-w-0">
+            <Inbox className="w-4 h-4 shrink-0" style={{ color: "var(--warning)" }} />
+            <div className="min-w-0">
+              <div
+                className="text-xs font-semibold"
+                style={{ color: "var(--text-primary)" }}
+              >
+                {unassignedOpenCount} unassigned resource
+                {unassignedOpenCount === 1 ? "" : "s"}
               </div>
-            )}
-
-            {/* Just-in-Case Quarantine Lane (visually muted) */}
-            {(backlogTimingTab === "all" || backlogTimingTab === "just-in-case") && (
-              <div className="space-y-1.5">
-                <div
-                  className="text-xs font-medium"
-                  style={{ color: "var(--text-muted)" }}
-                >
-                  Just-in-Case / Someday
-                </div>
-                <div
-                  className="rounded-xl border overflow-hidden"
-                  style={{
-                    borderColor: "var(--border-subtle)",
-                    backgroundColor: "var(--bg-surface)",
-                  }}
-                >
-                  {backlogJic.length === 0 ? (
-                    <div
-                      className="px-4 py-5 text-xs text-center"
-                      style={{ color: "var(--text-muted)" }}
-                    >
-                      No just-in-case resources parked.
-                    </div>
-                  ) : (
-                    backlogJic.map((res) => (
-                      <BacklogResourceRow
-                        key={res.id}
-                        resource={res}
-                        skillsById={skillsById}
-                        muted
-                        selected={
-                          selection?.kind === "resource" && selection.id === res.id
-                        }
-                        onSelect={(id) => setSelection({ kind: "resource", id })}
-                        onActivate={handleActivate}
-                        onRequestDrop={(r) => setDropTarget(r)}
-                        onJumpToSkill={handleJumpToSkill}
-                      />
-                    ))
-                  )}
-                </div>
+              <div className="text-[11px]" style={{ color: "var(--text-muted)" }}>
+                Review and assign items without a skill family cockpit.
               </div>
-            )}
-          </section>
-        </>
+            </div>
+          </div>
+          <span
+            className="text-xs font-medium inline-flex items-center gap-1 shrink-0"
+            style={{ color: "var(--accent)" }}
+          >
+            <span>Open bucket</span>
+            <ArrowRight className="w-3.5 h-3.5" />
+          </span>
+        </div>
       )}
     </div>
   );
 
+  const renderCockpit = () => {
+    const slotGridClass = isSplitActive
+      ? currentScopeSlotLimit === 1
+        ? "grid-cols-1"
+        : currentScopeSlotLimit === 2
+          ? "grid-cols-1 xl:grid-cols-2"
+          : "grid-cols-1 xl:grid-cols-2 2xl:grid-cols-3"
+      : currentScopeSlotLimit === 1
+        ? "grid-cols-1 max-w-md"
+        : currentScopeSlotLimit === 2
+          ? "grid-cols-1 md:grid-cols-2"
+          : currentScopeSlotLimit === 4
+            ? "grid-cols-1 md:grid-cols-2 xl:grid-cols-4"
+            : "grid-cols-1 md:grid-cols-3";
+
+    return (
+      <div className="flex-1 flex flex-col min-h-0 overflow-hidden">
+        {renderFamilyTabsBar()}
+
+        <div className="flex-1 min-h-0 overflow-y-auto p-4 sm:p-5 space-y-6">
+          {/* Empty state if totally blank */}
+          {resources.length === 0 && skills.length === 0 ? (
+            <div
+              className="max-w-lg mx-auto my-12 rounded-xl border p-6 text-center space-y-3"
+              style={{
+                backgroundColor: "var(--bg-surface)",
+                borderColor: "var(--border-subtle)",
+              }}
+            >
+              <h2 className="text-base font-semibold" style={{ color: "var(--text-primary)" }}>
+                Start your Level-Up Cockpit
+              </h2>
+              <p className="text-xs leading-relaxed" style={{ color: "var(--text-secondary)" }}>
+                Each skill family gets its own active rotation and backlog. Separate just-in-time needs from just-in-case saves, and map real skills in your Skill Tree.
+              </p>
+              <div className="flex flex-wrap items-center justify-center gap-2 pt-1">
+                <button
+                  type="button"
+                  onClick={() =>
+                    setCreateResourceState({
+                      open: true,
+                      targetSlot: 1,
+                      defaultFamily: families[0] ?? null,
+                    })
+                  }
+                  className="h-8 px-3.5 rounded-lg text-xs font-medium cursor-pointer"
+                  style={{ backgroundColor: "var(--accent)", color: "var(--accent-fg)" }}
+                >
+                  Add First Resource
+                </button>
+                <button
+                  type="button"
+                  onClick={loadLevelUpStarterData}
+                  className="h-8 px-3.5 rounded-lg border text-xs font-medium cursor-pointer hover:bg-[var(--bg-surface-hover)]"
+                  style={{ borderColor: "var(--border-strong)", color: "var(--text-primary)" }}
+                >
+                  Load Starter Examples
+                </button>
+              </div>
+            </div>
+          ) : familyTab === "all" ? (
+            renderAllFamiliesOverview()
+          ) : (
+            <>
+              {familyTab === "unassigned" && (
+                <div
+                  className="rounded-xl border border-dashed px-4 py-3 text-xs flex flex-wrap items-center justify-between gap-2"
+                  style={{
+                    borderColor: "var(--border-strong)",
+                    backgroundColor: "var(--bg-surface)",
+                    color: "var(--text-secondary)",
+                  }}
+                >
+                  <span>
+                    Resources here aren&apos;t assigned to a family cockpit yet. Use{" "}
+                    <strong style={{ color: "var(--text-primary)" }}>Assign family…</strong>{" "}
+                    or open a resource to move it.
+                  </span>
+                </div>
+              )}
+
+              {/* Hero Active Rotation Section (scoped to selected family or unassigned) */}
+              <section className="space-y-3">
+                <div className="flex items-baseline justify-between gap-2">
+                  <div className="flex items-baseline gap-2.5">
+                    <h2
+                      className="text-sm font-semibold"
+                      style={{ color: "var(--text-primary)" }}
+                    >
+                      {familyTab === "unassigned"
+                        ? "Unassigned Active Rotation"
+                        : `${familyTab} · Active Rotation`}
+                    </h2>
+                    <span
+                      className="text-xs tabular-nums"
+                      style={{ color: "var(--text-muted)" }}
+                    >
+                      {scopedActiveResources.length}/{currentScopeSlotLimit} slots filled
+                    </span>
+                  </div>
+                  <span
+                    className="text-[11px] hidden sm:inline"
+                    style={{ color: "var(--text-muted)" }}
+                  >
+                    One in, one out · Quiet {config.quietDays}d · Stale {config.staleDays}d
+                  </span>
+                </div>
+
+                <div className={`grid gap-3.5 ${slotGridClass}`}>
+                  {Array.from({ length: currentScopeSlotLimit }, (_, idx) => {
+                    const slotIndex = idx + 1;
+                    return (
+                      <ActiveSlotCard
+                        key={slotIndex}
+                        slotIndex={slotIndex}
+                        resource={slotResources[idx]}
+                        skillsById={skillsById}
+                        quietDays={config.quietDays}
+                        staleDays={config.staleDays}
+                        selected={
+                          selection?.kind === "resource" &&
+                          selection.id === slotResources[idx]?.id
+                        }
+                        onSelect={(id) => setSelection({ kind: "resource", id })}
+                        onAddIntoSlot={(slot) =>
+                          setCreateResourceState({
+                            open: true,
+                            targetSlot: slot,
+                            defaultFamily: currentScopeFamily,
+                          })
+                        }
+                        onToggleMode={(res) =>
+                          upsertLevelUpResource({
+                            ...res,
+                            mode: res.mode === "build" ? "learn" : "build",
+                          })
+                        }
+                        onOpenLogSession={(res) => setLogSessionTarget(res)}
+                        onToggleChecklistItem={(resourceId, itemId) =>
+                          logLevelUpSession(resourceId, { checkItemId: itemId })
+                        }
+                        onChangeManualProgress={(resourceId, val) => {
+                          const target = resources.find((r) => r.id === resourceId);
+                          if (!target) return;
+                          upsertLevelUpResource({
+                            ...target,
+                            manualProgressPercent: val,
+                          });
+                        }}
+                        onSendToFocus={handleSendToFocus}
+                        onComplete={(id) => {
+                          completeLevelUpResource(id);
+                          pushToast("Marked completed — moved to Archive", "success");
+                        }}
+                        onMoveToBacklog={(id) => {
+                          moveLevelUpResourceToBacklog(id);
+                          pushToast("Returned to Backlog");
+                        }}
+                        onRequestDrop={(res) => setDropTarget(res)}
+                        onJumpToSkill={handleJumpToSkill}
+                        onOpenLinkedRef={handleOpenLinkedRef}
+                      />
+                    );
+                  })}
+                </div>
+              </section>
+
+              {/* Backlog Section */}
+              <section className="space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-2.5">
+                  <div className="flex items-baseline gap-2.5">
+                    <h2
+                      className="text-sm font-semibold"
+                      style={{ color: "var(--text-primary)" }}
+                    >
+                      Backlog
+                    </h2>
+                    <span
+                      className="text-xs tabular-nums"
+                      style={{ color: "var(--text-muted)" }}
+                    >
+                      {backlogJit.length} just-in-time · {backlogJic.length} just-in-case
+                    </span>
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-2">
+                    <div className="relative">
+                      <Search
+                        className="w-3.5 h-3.5 absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none"
+                        style={{ color: "var(--text-muted)" }}
+                      />
+                      <input
+                        type="text"
+                        value={searchQuery}
+                        onChange={(e) => setSearchQuery(e.target.value)}
+                        placeholder="Filter backlog..."
+                        className="h-7 pl-8 pr-2.5 w-40 sm:w-48 rounded-lg border text-xs bg-transparent focus:outline-none focus:border-[var(--accent)]"
+                        style={{
+                          borderColor: "var(--border-subtle)",
+                          backgroundColor: "var(--bg-surface)",
+                          color: "var(--text-primary)",
+                        }}
+                      />
+                    </div>
+
+                    <select
+                      value={backlogFormatFilter}
+                      onChange={(e) => setBacklogFormatFilter(e.target.value)}
+                      className="h-7 px-2 rounded-lg border text-xs bg-transparent focus:outline-none cursor-pointer"
+                      style={{
+                        borderColor: "var(--border-subtle)",
+                        backgroundColor: "var(--bg-surface)",
+                        color: "var(--text-secondary)",
+                      }}
+                      aria-label="Filter by format"
+                    >
+                      <option value="all">All formats</option>
+                      {formats.map((f) => (
+                        <option key={f} value={f}>
+                          {formatResourceKindLabel(f)}
+                        </option>
+                      ))}
+                    </select>
+
+                    <div
+                      className="flex items-center p-0.5 rounded-lg border"
+                      style={{
+                        borderColor: "var(--border-subtle)",
+                        backgroundColor: "var(--bg-surface)",
+                      }}
+                    >
+                      {(
+                        [
+                          { id: "all", label: "All" },
+                          { id: "just-in-time", label: "JIT" },
+                          { id: "just-in-case", label: "JIC" },
+                        ] as const
+                      ).map((opt) => (
+                        <button
+                          key={opt.id}
+                          type="button"
+                          onClick={() => setBacklogTimingTab(opt.id)}
+                          className="h-6 px-2 rounded-md text-[11px] font-medium cursor-pointer"
+                          style={{
+                            backgroundColor:
+                              backlogTimingTab === opt.id
+                                ? "var(--bg-elevated)"
+                                : "transparent",
+                            color:
+                              backlogTimingTab === opt.id
+                                ? "var(--text-primary)"
+                                : "var(--text-muted)",
+                          }}
+                        >
+                          {opt.label}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                </div>
+
+                {/* Just-in-Time Lane */}
+                {(backlogTimingTab === "all" || backlogTimingTab === "just-in-time") && (
+                  <div className="space-y-1.5">
+                    <div
+                      className="text-xs font-medium"
+                      style={{ color: "var(--text-secondary)" }}
+                    >
+                      Just-in-Time Queue
+                    </div>
+                    <div
+                      className="rounded-xl border overflow-hidden"
+                      style={{
+                        borderColor: "var(--border-subtle)",
+                        backgroundColor: "var(--bg-surface)",
+                      }}
+                    >
+                      {backlogJit.length === 0 ? (
+                        <div
+                          className="px-4 py-5 text-xs text-center"
+                          style={{ color: "var(--text-muted)" }}
+                        >
+                          No just-in-time resources queued.
+                        </div>
+                      ) : (
+                        backlogJit.map((res) => (
+                          <BacklogResourceRow
+                            key={res.id}
+                            resource={res}
+                            skillsById={skillsById}
+                            selected={
+                              selection?.kind === "resource" && selection.id === res.id
+                            }
+                            onSelect={(id) => setSelection({ kind: "resource", id })}
+                            onActivate={handleActivate}
+                            onRequestDrop={(r) => setDropTarget(r)}
+                            onJumpToSkill={handleJumpToSkill}
+                            assignableFamilies={
+                              familyTab === "unassigned" ? families : undefined
+                            }
+                            onAssignFamily={
+                              familyTab === "unassigned"
+                                ? handleAssignResourceFamily
+                                : undefined
+                            }
+                          />
+                        ))
+                      )}
+                    </div>
+                  </div>
+                )}
+
+                {/* Just-in-Case Quarantine Lane (visually muted) */}
+                {(backlogTimingTab === "all" || backlogTimingTab === "just-in-case") && (
+                  <div className="space-y-1.5">
+                    <div
+                      className="text-xs font-medium"
+                      style={{ color: "var(--text-muted)" }}
+                    >
+                      Just-in-Case / Someday
+                    </div>
+                    <div
+                      className="rounded-xl border overflow-hidden"
+                      style={{
+                        borderColor: "var(--border-subtle)",
+                        backgroundColor: "var(--bg-surface)",
+                      }}
+                    >
+                      {backlogJic.length === 0 ? (
+                        <div
+                          className="px-4 py-5 text-xs text-center"
+                          style={{ color: "var(--text-muted)" }}
+                        >
+                          No just-in-case resources parked.
+                        </div>
+                      ) : (
+                        backlogJic.map((res) => (
+                          <BacklogResourceRow
+                            key={res.id}
+                            resource={res}
+                            skillsById={skillsById}
+                            muted
+                            selected={
+                              selection?.kind === "resource" && selection.id === res.id
+                            }
+                            onSelect={(id) => setSelection({ kind: "resource", id })}
+                            onActivate={handleActivate}
+                            onRequestDrop={(r) => setDropTarget(r)}
+                            onJumpToSkill={handleJumpToSkill}
+                            assignableFamilies={
+                              familyTab === "unassigned" ? families : undefined
+                            }
+                            onAssignFamily={
+                              familyTab === "unassigned"
+                                ? handleAssignResourceFamily
+                                : undefined
+                            }
+                          />
+                        ))
+                      )}
+                    </div>
+                  </div>
+                )}
+              </section>
+            </>
+          )}
+        </div>
+      </div>
+    );
+  };
+
   const renderArchive = () => {
     const items = archiveTab === "completed" ? completedResources : droppedResources;
     return (
-      <div className="flex-1 min-h-0 overflow-y-auto p-4 sm:p-5 space-y-4">
+      <div className="flex-1 flex flex-col min-h-0 overflow-hidden">
+        {renderFamilyTabsBar()}
+        <div className="flex-1 min-h-0 overflow-y-auto p-4 sm:p-5 space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div
             className="flex items-center p-0.5 rounded-lg border"
@@ -791,6 +1438,7 @@ export const LevelUpView: React.FC<LevelUpViewProps> = ({
             })
           )}
         </div>
+        </div>
       </div>
     );
   };
@@ -880,7 +1528,9 @@ export const LevelUpView: React.FC<LevelUpViewProps> = ({
                 setCreateSkillState({
                   open: true,
                   defaultFamily:
-                    familyFilter === "all" ? "AI & Technology" : familyFilter,
+                    skillTreeFamilyFilter === "all"
+                      ? families[0] ?? "AI & Technology"
+                      : skillTreeFamilyFilter,
                 })
               }
               className="h-8 px-3 rounded-lg text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer"
@@ -892,7 +1542,17 @@ export const LevelUpView: React.FC<LevelUpViewProps> = ({
           ) : (
             <button
               type="button"
-              onClick={() => setCreateResourceState({ open: true })}
+              onClick={() =>
+                setCreateResourceState({
+                  open: true,
+                  defaultFamily:
+                    familyTab === "unassigned"
+                      ? null
+                      : familyTab === "all"
+                        ? families[0] ?? null
+                        : familyTab,
+                })
+              }
               className="h-8 px-3 rounded-lg text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer"
               style={{ backgroundColor: "var(--accent)", color: "var(--accent-fg)" }}
             >
@@ -940,11 +1600,12 @@ export const LevelUpView: React.FC<LevelUpViewProps> = ({
                   skills={skills}
                   resources={resources}
                   config={config}
+                  families={families}
                   selectedSkillId={
                     selection?.kind === "skill" ? selection.id : null
                   }
-                  activeFamilyFilter={familyFilter}
-                  onFamilyFilterChange={setFamilyFilter}
+                  activeFamilyFilter={skillTreeFamilyFilter}
+                  onFamilyFilterChange={(next) => setFamilyTab(next)}
                   onSelectSkill={(id) => {
                     setReturnCell(null);
                     setSelection({ kind: "skill", id });
@@ -965,6 +1626,7 @@ export const LevelUpView: React.FC<LevelUpViewProps> = ({
                   onAddSkill={(fam) =>
                     setCreateSkillState({ open: true, defaultFamily: fam })
                   }
+                  onCreateFamily={() => setCreateFamilyOpen(true)}
                 />
               </div>
             </div>
@@ -976,11 +1638,12 @@ export const LevelUpView: React.FC<LevelUpViewProps> = ({
                 skills={skills}
                 resources={resources}
                 config={config}
+                families={families}
                 selectedSkillId={
                   selection?.kind === "skill" ? selection.id : null
                 }
-                activeFamilyFilter={familyFilter}
-                onFamilyFilterChange={setFamilyFilter}
+                activeFamilyFilter={skillTreeFamilyFilter}
+                onFamilyFilterChange={(next) => setFamilyTab(next)}
                 onSelectSkill={(id) => {
                   setReturnCell(null);
                   setSelection({ kind: "skill", id });
@@ -1001,6 +1664,7 @@ export const LevelUpView: React.FC<LevelUpViewProps> = ({
                 onAddSkill={(fam) =>
                   setCreateSkillState({ open: true, defaultFamily: fam })
                 }
+                onCreateFamily={() => setCreateFamilyOpen(true)}
               />
             </div>
           )}
@@ -1008,18 +1672,49 @@ export const LevelUpView: React.FC<LevelUpViewProps> = ({
           {subView === "archive" && renderArchive()}
         </div>
 
-        {/* Right Overlay Drawer (Desktop hovers over canvas; Mobile full-screen modal) */}
+        {/* Right Overlay Drawer (Desktop resizable floating drawer, no backdrop; Mobile full-screen modal) */}
         {(selectedResource || selectedSkill || selection?.kind === "cell") && (
           <aside
-            className="fixed inset-0 z-50 w-full h-full lg:inset-y-0 lg:left-auto lg:right-0 lg:z-30 lg:w-[360px] lg:max-w-[92vw] lg:absolute lg:border-l flex flex-col min-h-0 overflow-hidden"
-            style={{
-              backgroundColor: "var(--bg-surface)",
-              borderColor: "var(--border-subtle)",
-              boxShadow: "var(--shadow-popover)",
-            }}
+            className="fixed inset-0 z-50 w-full h-full lg:inset-y-0 lg:left-auto lg:right-0 lg:z-30 lg:w-[var(--lu-drawer-w)] lg:max-w-[92vw] lg:absolute lg:border-l flex flex-col min-h-0 overflow-hidden"
+            style={
+              {
+                "--lu-drawer-w": `${drawerWidth}px`,
+                backgroundColor: "var(--bg-surface)",
+                borderColor: isResizingDrawer
+                  ? "var(--accent)"
+                  : "var(--border-subtle)",
+                boxShadow: "var(--shadow-popover)",
+              } as React.CSSProperties
+            }
           >
+            {/* Desktop Left-Edge Resize Handle (double-click resets to 480px) */}
+            <div
+              role="separator"
+              aria-orientation="vertical"
+              aria-label="Resize inspector drawer"
+              aria-valuemin={MIN_DRAWER_WIDTH}
+              aria-valuemax={MAX_DRAWER_WIDTH}
+              aria-valuenow={drawerWidth}
+              tabIndex={0}
+              onPointerDown={startDrawerResize}
+              onDoubleClick={() => setDrawerWidth(DEFAULT_DRAWER_WIDTH)}
+              onKeyDown={handleDrawerResizeKeyDown}
+              title="Drag to resize · Double-click to reset (480px)"
+              className="hidden lg:flex absolute inset-y-0 left-0 w-2 z-40 cursor-col-resize items-stretch justify-start group focus:outline-none"
+            >
+              <div
+                className="w-[2px] h-full transition-colors duration-150 group-hover:bg-[var(--accent)] group-focus-visible:bg-[var(--accent)]"
+                style={{
+                  backgroundColor: isResizingDrawer
+                    ? "var(--accent)"
+                    : "transparent",
+                }}
+              />
+            </div>
+
             {selection?.kind === "cell" ? (
               <LevelUpCellDrawer
+                key={`${selection.family}::${selection.domain}::${selection.level}`}
                 family={selection.family}
                 domain={selection.domain}
                 level={selection.level}
@@ -1033,10 +1728,17 @@ export const LevelUpView: React.FC<LevelUpViewProps> = ({
                   });
                   setSelection({ kind: "skill", id });
                 }}
+                onAddSkill={() =>
+                  setCreateSkillState({
+                    open: true,
+                    defaultFamily: selection.family,
+                  })
+                }
                 onClose={closeDrawer}
               />
             ) : selectedResource ? (
               <LevelUpResourceInspector
+                key={selectedResource.id}
                 resource={selectedResource}
                 config={config}
                 allSkills={skills}
@@ -1046,9 +1748,28 @@ export const LevelUpView: React.FC<LevelUpViewProps> = ({
                 lists={workspace.lists}
                 listItems={workspace.listItems}
                 onClose={closeDrawer}
-                onUpdate={(patch) =>
-                  upsertLevelUpResource({ ...selectedResource, ...patch })
-                }
+                onUpdate={(patch) => {
+                  if (
+                    "family" in patch &&
+                    (patch.family ?? null) !== (selectedResource.family ?? null)
+                  ) {
+                    handleAssignResourceFamily(
+                      selectedResource.id,
+                      patch.family ?? null,
+                    );
+                    const rest = { ...patch };
+                    delete rest.family;
+                    if (Object.keys(rest).length > 0) {
+                      upsertLevelUpResource({
+                        ...selectedResource,
+                        ...rest,
+                        family: patch.family ?? null,
+                      });
+                    }
+                    return;
+                  }
+                  upsertLevelUpResource({ ...selectedResource, ...patch });
+                }}
                 onDelete={(id) => {
                   deleteLevelUpResource(id);
                   closeDrawer();
@@ -1071,6 +1792,7 @@ export const LevelUpView: React.FC<LevelUpViewProps> = ({
               />
             ) : selectedSkill ? (
               <LevelUpSkillInspector
+                key={selectedSkill.id}
                 skill={selectedSkill}
                 config={config}
                 allSkills={skills}
@@ -1132,7 +1854,9 @@ export const LevelUpView: React.FC<LevelUpViewProps> = ({
       {swapIncoming && (
         <SwapSlotModal
           incoming={swapIncoming}
-          activeResources={activeResources}
+          activeResources={swapScopeActiveResources}
+          slotLimit={swapScopeLimit}
+          familyLabel={swapIncoming.family ?? "Unassigned"}
           onClose={() => setSwapIncoming(null)}
           onConfirmSwap={(swapOutId, swapAction, dropReason) => {
             activateLevelUpResource(swapIncoming.id, {
@@ -1183,8 +1907,10 @@ export const LevelUpView: React.FC<LevelUpViewProps> = ({
       {createResourceState.open && (
         <CreateResourceModal
           config={config}
+          families={families}
           skills={skills}
           targetSlot={createResourceState.targetSlot}
+          defaultFamily={createResourceState.defaultFamily}
           defaultSkillId={createResourceState.defaultSkillId}
           onClose={() => setCreateResourceState({ open: false })}
           onCreate={(draft) => {
@@ -1204,6 +1930,7 @@ export const LevelUpView: React.FC<LevelUpViewProps> = ({
       {createSkillState.open && (
         <CreateSkillModal
           config={config}
+          families={families}
           defaultFamily={createSkillState.defaultFamily}
           onClose={() => setCreateSkillState({ open: false })}
           onCreate={(draft) => {
@@ -1215,9 +1942,31 @@ export const LevelUpView: React.FC<LevelUpViewProps> = ({
         />
       )}
 
+      {createFamilyOpen && (
+        <CreateFamilyModal
+          existingFamilies={families}
+          onClose={() => setCreateFamilyOpen(false)}
+          onCreate={(name, initialDomain) => {
+            const result = createLevelUpFamily(name, initialDomain);
+            setCreateFamilyOpen(false);
+            if (result.created) {
+              setFamilyTab(result.family);
+              pushToast(
+                `Created "${result.family}" with 3 starter empty skills`,
+                "success",
+              );
+            } else if (result.family) {
+              setFamilyTab(result.family);
+              pushToast(`"${result.family}" already exists`);
+            }
+          }}
+        />
+      )}
+
       {optionsOpen && (
         <LevelUpOptionsModal
           config={config}
+          families={families}
           onUpdateConfig={updateLevelUpConfig}
           onLoadStarters={() => {
             loadLevelUpStarterData();
