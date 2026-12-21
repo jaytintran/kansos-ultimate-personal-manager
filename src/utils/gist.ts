@@ -1182,6 +1182,17 @@ export async function buildGistPayloadBundle(
       : contact;
   });
 
+  if (workspace.levelUpCompass && syncNoteBodies) {
+    const cmp = workspace.levelUpCompass;
+    if (cmp.meaning?.bodyHtml) collectImagesFromHtml(cmp.meaning.bodyHtml);
+    if (cmp.northStars?.mission?.bodyHtml) {
+      collectImagesFromHtml(cmp.northStars.mission.bodyHtml);
+    }
+    for (const photo of cmp.northStars?.vision?.visionPhotos ?? []) {
+      collectDirectImageUri(photo.imageUrl);
+    }
+  }
+
   // Image items referenced by synced notes / list items
   const imagePackItems: PackableItem<StoredNoteImage>[] = [];
   if (syncNoteBodies) {

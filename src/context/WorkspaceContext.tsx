@@ -80,6 +80,7 @@ import {
   DossierBio,
   DossierFolder,
   DossierResume,
+  LevelUpCompass,
   LevelUpConfig,
   LevelUpResource,
   LevelUpSkillNode,
@@ -237,6 +238,10 @@ import {
   normalizeLevelUpResource,
   normalizeLevelUpSkill,
 } from "../lib/levelUpUtils";
+import {
+  createDefaultCompass,
+  normalizeLevelUpCompass,
+} from "../lib/compassUtils";
 import { applyWorkspaceFonts, normalizeFontSettings } from "../lib/fonts";
 import { normalizeLibraryWorkspaceData } from "../lib/migrateLibrary";
 import {
@@ -557,6 +562,7 @@ function hasSyncableWorkspaceChanged(
     prev.levelUpResources !== next.levelUpResources ||
     prev.levelUpSkills !== next.levelUpSkills ||
     prev.levelUpConfig !== next.levelUpConfig ||
+    prev.levelUpCompass !== next.levelUpCompass ||
     prev.libraryFolderOrder !== next.libraryFolderOrder ||
     prev.libraryCategoryOrder !== next.libraryCategoryOrder ||
     prev.libraryTagOrder !== next.libraryTagOrder ||
@@ -1462,7 +1468,10 @@ function normalizeParsedWorkspace(
       const levelUpConfig = hasLevelUpField
         ? normalizeLevelUpConfig(parsed.levelUpConfig)
         : normalizeLevelUpConfig(seed.levelUpConfig);
-      return { levelUpResources, levelUpSkills, levelUpConfig };
+      const levelUpCompass = parsed.levelUpCompass
+        ? normalizeLevelUpCompass(parsed.levelUpCompass)
+        : createDefaultCompass();
+      return { levelUpResources, levelUpSkills, levelUpConfig, levelUpCompass };
     })(),
     settings: {
       ...empty.settings,
@@ -2520,6 +2529,9 @@ interface WorkspaceContextValue {
     initialDomain?: string,
   ) => { created: boolean; family: string };
   updateLevelUpConfig: (patch: Partial<LevelUpConfig>) => void;
+  updateLevelUpCompass: (
+    updater: LevelUpCompass | ((prev: LevelUpCompass) => LevelUpCompass),
+  ) => void;
   loadLevelUpStarterData: () => void;
   mirrorProofOfWorkToAchievement: (
     skillId: string,
@@ -14631,6 +14643,27 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
     [mutateWorkspace],
   );
 
+  const updateLevelUpCompass = useCallback(
+    (updater: LevelUpCompass | ((prev: LevelUpCompass) => LevelUpCompass)) => {
+      mutateWorkspace((prev) => {
+        const current = prev.levelUpCompass
+          ? normalizeLevelUpCompass(prev.levelUpCompass)
+          : createDefaultCompass();
+        const nextRaw =
+          typeof updater === "function" ? updater(current) : updater;
+        const normalized = normalizeLevelUpCompass({
+          ...nextRaw,
+          updatedAt: new Date().toISOString(),
+        });
+        return {
+          ...prev,
+          levelUpCompass: normalized,
+        };
+      });
+    },
+    [mutateWorkspace],
+  );
+
   const loadLevelUpStarterData = useCallback(() => {
     const seed = createSeedLevelUpData();
     mutateWorkspace((prev) => ({
@@ -15230,6 +15263,9 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
             ? cleanNext.levelUpSkills.map(normalizeLevelUpSkill)
             : [],
           levelUpConfig: normalizeLevelUpConfig(cleanNext.levelUpConfig),
+          levelUpCompass: cleanNext.levelUpCompass
+            ? normalizeLevelUpCompass(cleanNext.levelUpCompass)
+            : createDefaultCompass(),
           settings: {
             ...empty.settings,
             ...(cleanNext.settings || {}),
@@ -16573,6 +16609,7 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
       deleteLevelUpSkill,
       createLevelUpFamily,
       updateLevelUpConfig,
+      updateLevelUpCompass,
       loadLevelUpStarterData,
       mirrorProofOfWorkToAchievement,
       sendLevelUpNextStepToFocus,
@@ -16858,6 +16895,7 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
       deleteLevelUpSkill,
       createLevelUpFamily,
       updateLevelUpConfig,
+      updateLevelUpCompass,
       loadLevelUpStarterData,
       mirrorProofOfWorkToAchievement,
       sendLevelUpNextStepToFocus,

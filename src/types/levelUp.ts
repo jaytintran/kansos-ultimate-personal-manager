@@ -130,3 +130,125 @@ export interface LevelUpConfig {
   slotLimitByFamily: Record<string, number>;
   domainsByFamily: Record<LevelUpFamily, string[]>;
 }
+
+// ============================================================================
+// Compass — Life Philosophy, North Stars & Feedback Loop
+// ============================================================================
+
+export type CompassLensMode = "flow" | "map" | "document";
+
+export type CompassNorthStarKey = "purpose" | "vision" | "mission";
+
+export type CompassStrategyRole = "goal" | "objective" | "plan";
+
+export type CompassFeedbackRoute =
+  | "exp-system"
+  | "revise-plan"
+  | "revise-action";
+
+export interface CompassMeaningAnchor {
+  statement: string;
+  summary: string;
+  bodyHtml?: string;
+  linkedNoteIds: string[];
+  updatedAt: string;
+}
+
+export interface CompassPurposeBullet {
+  id: string;
+  text: string;
+}
+
+export interface CompassPurposeSection {
+  id: string;
+  title: string;
+  bullets: CompassPurposeBullet[];
+  collapsed?: boolean;
+}
+
+export interface CompassVisionCategory {
+  id: string;
+  name: string;
+  sortOrder: number;
+}
+
+export interface CompassVisionPhoto {
+  id: string;
+  title: string;
+  description: string;
+  imageUrl: string; // external URL or kanso-idb-image://...
+  categoryId: string | null;
+  horizon?: string;
+  achieved?: boolean;
+  pinned?: boolean;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export type CompassMissionMode = "bullets" | "note";
+
+export interface CompassCodeCategory {
+  id: string;
+  name: string;
+  prompt: string;
+  sortOrder: number;
+}
+
+export interface CompassCodeCard {
+  id: string;
+  categoryId: string;
+  title: string;
+  summary: string;
+  linkedNoteIds: string[];
+  linkedFamilyNames: string[];
+  sortOrder: number;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface CompassNorthStar {
+  key: CompassNorthStarKey;
+  label: string;
+  statement: string;
+  horizon: string;
+  bodyHtml?: string;
+  missionMode?: CompassMissionMode;
+  sections?: CompassPurposeSection[];
+  visionCategories?: CompassVisionCategory[];
+  visionPhotos?: CompassVisionPhoto[];
+  linkedNoteIds: string[];
+  linkedFamilyNames: string[];
+  linkedListIds: string[];
+  updatedAt: string;
+}
+
+export interface CompassStrategyLink {
+  id: string;
+  listId: string;
+  role: CompassStrategyRole;
+  note: string | null;
+  createdAt: string;
+}
+
+export interface CompassFeedbackEntry {
+  id: string;
+  title: string;
+  reflection: string;
+  linkedNoteId: string | null;
+  routes: CompassFeedbackRoute[];
+  targetFamily: string | null;
+  targetListId: string | null;
+  resolved: boolean;
+  createdAt: string;
+}
+
+export interface LevelUpCompass {
+  meaning: CompassMeaningAnchor;
+  categories: CompassCodeCategory[];
+  coreCards: CompassCodeCard[];
+  northStars: Record<CompassNorthStarKey, CompassNorthStar>;
+  strategyLinks: CompassStrategyLink[];
+  feedbackEntries: CompassFeedbackEntry[];
+  preferredLens: CompassLensMode;
+  updatedAt: string;
+}

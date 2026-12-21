@@ -3,6 +3,7 @@ import {
   Archive,
   ArrowRight,
   CheckCircle2,
+  Compass as CompassIcon,
   GitBranch,
   Inbox,
   Plus,
@@ -57,10 +58,19 @@ import {
 } from "../components/level-up/LevelUpModals";
 import { SkillTreeView } from "../components/level-up/SkillTreeView";
 import { LevelUpCellDrawer } from "../components/level-up/LevelUpCellDrawer";
+import {
+  createDefaultCompass,
+  normalizeLevelUpCompass,
+} from "../lib/compassUtils";
+import { CompassView } from "../components/level-up/compass/CompassView";
+import { CompassInspector } from "../components/level-up/compass/CompassInspector";
+import type { CompassSelection } from "../components/level-up/compass/CompassTypes";
 
 type FamilyTab = "all" | "unassigned" | LevelUpFamily;
 
 const DRAWER_WIDTH_STORAGE_KEY = "kanso_levelup_drawer_width_v1";
+const SUBVIEW_STORAGE_KEY = "kanso_levelup_subview_v1";
+const FAMILY_TAB_STORAGE_KEY = "kanso_levelup_family_tab_v1";
 const DEFAULT_DRAWER_WIDTH = 480;
 const MIN_DRAWER_WIDTH = 360;
 const MAX_DRAWER_WIDTH = 760;
@@ -80,7 +90,33 @@ function readStoredDrawerWidth(): number {
   }
 }
 
-type LevelUpSubView = "cockpit" | "skill-tree" | "archive";
+function readStoredSubView(): LevelUpSubView {
+  try {
+    const raw = window.localStorage.getItem(SUBVIEW_STORAGE_KEY);
+    if (
+      raw === "compass" ||
+      raw === "cockpit" ||
+      raw === "skill-tree" ||
+      raw === "archive"
+    ) {
+      return raw;
+    }
+    return "cockpit";
+  } catch {
+    return "cockpit";
+  }
+}
+
+function readStoredFamilyTab(): FamilyTab {
+  try {
+    const raw = window.localStorage.getItem(FAMILY_TAB_STORAGE_KEY);
+    return raw && raw.trim() ? raw : "all";
+  } catch {
+    return "all";
+  }
+}
+
+type LevelUpSubView = "compass" | "cockpit" | "skill-tree" | "archive";
 type CellRef = {
   family: LevelUpFamily;
   domain: string;
@@ -90,6 +126,7 @@ type InspectorSelection =
   | { kind: "resource"; id: string }
   | { kind: "skill"; id: string }
   | ({ kind: "cell" } & CellRef)
+  | { kind: "compass"; selection: CompassSelection }
   | null;
 
 interface LevelUpViewProps {
@@ -121,6 +158,7 @@ export const LevelUpView: React.FC<LevelUpViewProps> = ({
     deleteLevelUpSkill,
     createLevelUpFamily,
     updateLevelUpConfig,
+    updateLevelUpCompass,
     loadLevelUpStarterData,
     mirrorProofOfWorkToAchievement,
     sendLevelUpNextStepToFocus,
@@ -129,16 +167,50 @@ export const LevelUpView: React.FC<LevelUpViewProps> = ({
   const resources = workspace.levelUpResources ?? [];
   const skills = workspace.levelUpSkills ?? [];
   const config = workspace.levelUpConfig ?? createDefaultLevelUpConfig();
+  const compass = useMemo(
+    () =>
+      workspace.levelUpCompass
+        ? normalizeLevelUpCompass(workspace.levelUpCompass)
+        : createDefaultCompass(),
+    [workspace.levelUpCompass],
+  );
 
   const families = useMemo(
     () => getAllLevelUpFamilies(config, skills, resources),
     [config, skills, resources],
   );
 
-  const [subView, setSubView] = useState<LevelUpSubView>("cockpit");
+  const [subView, setSubView] = useState<LevelUpSubView>(readStoredSubView);
   const [selection, setSelection] = useState<InspectorSelection>(null);
   const [returnCell, setReturnCell] = useState<CellRef | null>(null);
-  const [familyTab, setFamilyTab] = useState<FamilyTab>("all");
+  const [familyTab, setFamilyTab] = useState<FamilyTab>(readStoredFamilyTab);
+
+  useEffect(() => {
+    try {
+      window.localStorage.setItem(SUBVIEW_STORAGE_KEY, subView);
+    } catch {
+      // Ignore storage quota errors
+    }
+  }, [subView]);
+
+  useEffect(() => {
+    try {
+      window.localStorage.setItem(FAMILY_TAB_STORAGE_KEY, familyTab);
+    } catch {
+      // Ignore storage quota errors
+    }
+  }, [familyTab]);
+
+  useEffect(() => {
+    if (
+      familyTab !== "all" &&
+      familyTab !== "unassigned" &&
+      families.length > 0 &&
+      !families.includes(familyTab)
+    ) {
+      setFamilyTab("all");
+    }
+  }, [familyTab, families]);
   const [searchQuery, setSearchQuery] = useState("");
   const [backlogFormatFilter, setBacklogFormatFilter] = useState<string>("all");
   const [backlogTimingTab, setBacklogTimingTab] = useState<"all" | "just-in-time" | "just-in-case">("all");
@@ -246,7 +318,9 @@ export const LevelUpView: React.FC<LevelUpViewProps> = ({
   useEffect(() => {
     const applyJump = (payload: DomainJumpPayload | null) => {
       if (!payload || payload.viewId !== "level-up") return;
-      if (payload.subView === "skill-tree") {
+      if (payload.subView === "compass") {
+        setSubView("compass");
+      } else if (payload.subView === "skill-tree") {
         setSubView("skill-tree");
       } else if (payload.subView === "archive") {
         setSubView("archive");
@@ -580,6 +654,70 @@ export const LevelUpView: React.FC<LevelUpViewProps> = ({
   const allNotes = useMemo(
     () => workspace.entries.filter((e) => e.type === "note"),
     [workspace.entries],
+  );
+
+  const compassSnapshotCounts = useMemo(() => {
+    let focusCount = 0;
+    let recentLogsCount = 0;
+    let achievementsCount = 0;
+    for (const entry of workspace.entries) {
+      if (entry.isAchievement) {
+        achievementsCount += 1;
+      }
+      if (entry.archived) continue;
+      if (entry.type === "task" && !entry.completed && entry.focusBucket) {
+        focusCount += 1;
+      } else if (
+        entry.type === "log" ||
+        entry.type === "event" ||
+        entry.type === "timeblock"
+      ) {
+        recentLogsCount += 1;
+      }
+    }
+    return { focusCount, recentLogsCount, achievementsCount };
+  }, [workspace.entries]);
+
+  const handleJumpToFamily = useCallback(
+    (family: string, target: "skill-tree" | "cockpit") => {
+      setFamilyTab(family);
+      setSubView(target);
+      setSelection(null);
+      setReturnCell(null);
+    },
+    [],
+  );
+
+  const handleJumpToList = useCallback(
+    (listId: string) => {
+      const firstItem = workspace.listItems.find((it) => it.listId === listId);
+      if (firstItem && onJumpToListItem) {
+        onJumpToListItem(firstItem.id);
+        return;
+      }
+      emitDomainJump({
+        sourceKind: "list_item",
+        sourceId: firstItem?.id ?? listId,
+        viewId: "lists",
+        listId,
+      });
+      onNavigateView?.("lists");
+    },
+    [workspace.listItems, onJumpToListItem, onNavigateView],
+  );
+
+  const handleJumpToCompassView = useCallback(
+    (view: "focus" | "timeline" | "achievements" | "lists") => {
+      onNavigateView?.(view);
+    },
+    [onNavigateView],
+  );
+
+  const handleJumpToCompassNote = useCallback(
+    (noteId: string) => {
+      onJumpToNote?.(noteId);
+    },
+    [onJumpToNote],
   );
 
   const isSplitActive = config.splitView && subView === "cockpit";
@@ -1476,6 +1614,21 @@ export const LevelUpView: React.FC<LevelUpViewProps> = ({
           >
             <button
               type="button"
+              onClick={() => setSubView("compass")}
+              className="h-7 px-2.5 rounded-md text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
+              style={{
+                backgroundColor:
+                  subView === "compass" ? "var(--bg-elevated)" : "transparent",
+                color:
+                  subView === "compass" ? "var(--text-primary)" : "var(--text-muted)",
+                boxShadow: subView === "compass" ? "var(--shadow-card)" : "none",
+              }}
+            >
+              <CompassIcon className="w-3.5 h-3.5" />
+              <span>Compass</span>
+            </button>
+            <button
+              type="button"
               onClick={() => setSubView("cockpit")}
               className="h-7 px-2.5 rounded-md text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
               style={{
@@ -1523,7 +1676,7 @@ export const LevelUpView: React.FC<LevelUpViewProps> = ({
         </div>
 
         <div className="flex items-center gap-1.5 shrink-0">
-          {subView === "skill-tree" ? (
+          {subView === "compass" ? null : subView === "skill-tree" ? (
             <button
               type="button"
               onClick={() =>
@@ -1587,6 +1740,32 @@ export const LevelUpView: React.FC<LevelUpViewProps> = ({
       {/* Main Content + Optional Split View + Right Inspector Drawer */}
       <div className="flex-1 flex min-h-0 overflow-hidden relative">
         <div className="flex-1 flex flex-col min-w-0 min-h-0 overflow-hidden">
+          {subView === "compass" && (
+            <CompassView
+              compass={compass}
+              selection={selection?.kind === "compass" ? selection.selection : null}
+              families={families}
+              skills={skills}
+              resources={resources}
+              lists={workspace.lists}
+              listItems={workspace.listItems}
+              notes={allNotes}
+              focusCount={compassSnapshotCounts.focusCount}
+              recentLogsCount={compassSnapshotCounts.recentLogsCount}
+              achievementsCount={compassSnapshotCounts.achievementsCount}
+              onSelect={(sel) => {
+                setReturnCell(null);
+                setSelection(sel ? { kind: "compass", selection: sel } : null);
+              }}
+              onUpdateCompass={updateLevelUpCompass}
+              onJumpToFamily={handleJumpToFamily}
+              onJumpToList={handleJumpToList}
+              onJumpToNote={handleJumpToCompassNote}
+              onJumpToView={handleJumpToCompassView}
+              onToast={pushToast}
+            />
+          )}
+
           {subView === "cockpit" && !isSplitActive && renderCockpit()}
 
           {isSplitActive && (
@@ -1685,7 +1864,10 @@ export const LevelUpView: React.FC<LevelUpViewProps> = ({
         </div>
 
         {/* Right Overlay Drawer (Desktop resizable floating drawer, no backdrop; Mobile full-screen modal) */}
-        {(selectedResource || selectedSkill || selection?.kind === "cell") && (
+        {(selectedResource ||
+          selectedSkill ||
+          selection?.kind === "cell" ||
+          selection?.kind === "compass") && (
           <aside
             className="fixed inset-0 z-50 w-full h-full lg:inset-y-0 lg:left-auto lg:right-0 lg:z-30 lg:w-[var(--lu-drawer-w)] lg:max-w-[92vw] lg:absolute lg:border-l flex flex-col min-h-0 overflow-hidden"
             style={
@@ -1724,7 +1906,22 @@ export const LevelUpView: React.FC<LevelUpViewProps> = ({
               />
             </div>
 
-            {selection?.kind === "cell" ? (
+            {selection?.kind === "compass" ? (
+              <CompassInspector
+                compass={compass}
+                selection={selection.selection}
+                families={families}
+                lists={workspace.lists}
+                listItems={workspace.listItems}
+                notes={allNotes}
+                onClose={closeDrawer}
+                onUpdateCompass={updateLevelUpCompass}
+                onJumpToNote={handleJumpToCompassNote}
+                onJumpToList={handleJumpToList}
+                onJumpToFamily={handleJumpToFamily}
+                onJumpToView={handleJumpToCompassView}
+              />
+            ) : selection?.kind === "cell" ? (
               <LevelUpCellDrawer
                 key={`${selection.family}::${selection.domain}::${selection.level}`}
                 family={selection.family}

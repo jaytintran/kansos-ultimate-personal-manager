@@ -1160,17 +1160,35 @@ export interface KansoWorkspace {
   levelUpResources?: LevelUpResource[];
   levelUpSkills?: LevelUpSkillNode[];
   levelUpConfig?: LevelUpConfig;
+  levelUpCompass?: LevelUpCompass;
   settings: WorkspaceSettings;
   viewPreferences?: Record<string, string>;
 }
 
 import type {
+  LevelUpCompass,
   LevelUpConfig,
   LevelUpResource,
   LevelUpSkillNode,
 } from "./types/levelUp";
 export type {
   BuiltinResourceFormat,
+  CompassCodeCard,
+  CompassCodeCategory,
+  CompassFeedbackEntry,
+  CompassFeedbackRoute,
+  CompassLensMode,
+  CompassMeaningAnchor,
+  CompassMissionMode,
+  CompassNorthStar,
+  CompassNorthStarKey,
+  CompassPurposeBullet,
+  CompassPurposeSection,
+  CompassStrategyLink,
+  CompassStrategyRole,
+  CompassVisionCategory,
+  CompassVisionPhoto,
+  LevelUpCompass,
   LevelUpChecklistItem,
   LevelUpConfig,
   LevelUpFamily,

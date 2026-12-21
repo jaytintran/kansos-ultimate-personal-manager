@@ -735,6 +735,17 @@ async function prepareR2WorkspaceSnapshot(
       : contact;
   });
 
+  if (workspace.levelUpCompass && syncNoteBodies) {
+    const cmp = workspace.levelUpCompass;
+    if (cmp.meaning?.bodyHtml) collectImagesFromHtml(cmp.meaning.bodyHtml);
+    if (cmp.northStars?.mission?.bodyHtml) {
+      collectImagesFromHtml(cmp.northStars.mission.bodyHtml);
+    }
+    for (const photo of cmp.northStars?.vision?.visionPhotos ?? []) {
+      collectDirectImageUri(photo.imageUrl);
+    }
+  }
+
   if (syncNoteBodies) {
     for (const imgId of Array.from(referencedImageIds).sort()) {
       const img = existingImagesMap.get(imgId);
