@@ -46,7 +46,11 @@ interface SkillTreeViewProps {
     skillId: string,
     patch: { level: LevelUpSkillLevel; domain: string; family: LevelUpFamily },
   ) => void;
-  onAddSkill: (family?: LevelUpFamily) => void;
+  onAddSkill: (
+    family?: LevelUpFamily,
+    domain?: string,
+    level?: LevelUpSkillLevel,
+  ) => void;
   onCreateFamily?: () => void;
   families?: LevelUpFamily[];
 }
@@ -290,7 +294,17 @@ export const SkillTreeView: React.FC<SkillTreeViewProps> = ({
         className="w-full text-left rounded-md border px-2 py-1.5 cursor-pointer transition-all flex items-center gap-1.5 overflow-hidden hover:bg-[var(--bg-surface-hover)]"
         style={{
           borderStyle: isLocked ? "dashed" : "solid",
-          borderColor: selected
+          borderTopColor: selected
+            ? "var(--accent)"
+            : sk.status === "self-identity"
+              ? "var(--evergreen)"
+              : "var(--border-subtle)",
+          borderRightColor: selected
+            ? "var(--accent)"
+            : sk.status === "self-identity"
+              ? "var(--evergreen)"
+              : "var(--border-subtle)",
+          borderBottomColor: selected
             ? "var(--accent)"
             : sk.status === "self-identity"
               ? "var(--evergreen)"
@@ -367,7 +381,7 @@ export const SkillTreeView: React.FC<SkillTreeViewProps> = ({
 
           <button
             type="button"
-            onClick={() => onAddSkill(focusedDomain.family)}
+            onClick={() => onAddSkill(focusedDomain.family, focusedDomain.domain)}
             className="h-7 px-2.5 rounded-md border text-[11px] font-medium inline-flex items-center gap-1 cursor-pointer shrink-0 hover:bg-[var(--bg-surface-hover)]"
             style={{
               borderColor: "var(--border-strong)",
@@ -724,12 +738,30 @@ export const SkillTreeView: React.FC<SkillTreeViewProps> = ({
                         {SKILL_LEVEL_SHORT[lvl]}
                       </span>
                     </div>
-                    <span
-                      className="text-[10px] tabular-nums shrink-0"
-                      style={{ color: "var(--text-muted)" }}
-                    >
-                      {colSkills.length}
-                    </span>
+                    <div className="flex items-center gap-1 shrink-0">
+                      <span
+                        className="text-[10px] tabular-nums"
+                        style={{ color: "var(--text-muted)" }}
+                      >
+                        {colSkills.length}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          onAddSkill(
+                            focusedDomain.family,
+                            focusedDomain.domain,
+                            lvl,
+                          )
+                        }
+                        className="w-5 h-5 rounded flex items-center justify-center cursor-pointer hover:bg-[var(--bg-surface-hover)] transition-colors"
+                        style={{ color: "var(--text-muted)" }}
+                        title={`Add skill to ${focusedDomain.domain} · ${SKILL_LEVEL_LABELS[lvl]}`}
+                        aria-label={`Add skill to ${focusedDomain.domain} ${SKILL_LEVEL_LABELS[lvl]}`}
+                      >
+                        <Plus className="w-3 h-3" />
+                      </button>
+                    </div>
                   </div>
 
                   <div className="flex-1 min-h-0 overflow-y-auto p-2 space-y-1.5">
@@ -933,7 +965,7 @@ export const SkillTreeView: React.FC<SkillTreeViewProps> = ({
                             onDrop={(e) =>
                               handleDropCell(e, lane.family, lane.domain, lvl)
                             }
-                            className="p-1.5 border-r last:border-r-0 flex flex-col gap-1 transition-colors"
+                            className="p-1.5 border-r last:border-r-0 flex flex-col gap-1 transition-colors group/cell"
                             style={{
                               borderColor: "var(--border-subtle)",
                               backgroundColor: isDropHot
@@ -965,6 +997,24 @@ export const SkillTreeView: React.FC<SkillTreeViewProps> = ({
                                 +{overflowCount} more
                               </button>
                             )}
+
+                            <button
+                              type="button"
+                              onClick={() =>
+                                onAddSkill(lane.family, lane.domain, lvl)
+                              }
+                              className="w-full h-6 mt-auto rounded-md border border-dashed text-[10px] font-medium inline-flex items-center justify-center gap-1 cursor-pointer transition-opacity opacity-60 lg:opacity-0 lg:group-hover/cell:opacity-100 lg:focus-visible:opacity-100 hover:bg-[var(--bg-surface-hover)] hover:text-[var(--accent)]"
+                              style={{
+                                borderColor: "var(--border-subtle)",
+                                color: "var(--text-muted)",
+                                backgroundColor: "transparent",
+                              }}
+                              title={`Add skill to ${lane.domain} · ${SKILL_LEVEL_LABELS[lvl]}`}
+                              aria-label={`Add skill to ${lane.domain} ${SKILL_LEVEL_LABELS[lvl]}`}
+                            >
+                              <Plus className="w-3 h-3" />
+                              <span>Add</span>
+                            </button>
                           </div>
                         );
                       })}

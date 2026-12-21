@@ -155,6 +155,8 @@ export const LevelUpView: React.FC<LevelUpViewProps> = ({
   const [createSkillState, setCreateSkillState] = useState<{
     open: boolean;
     defaultFamily?: LevelUpFamily;
+    defaultDomain?: string;
+    defaultLevel?: LevelUpSkillLevel;
   }>({ open: false });
   const [swapIncoming, setSwapIncoming] = useState<LevelUpResource | null>(null);
   const [logSessionTarget, setLogSessionTarget] = useState<LevelUpResource | null>(null);
@@ -1623,8 +1625,13 @@ export const LevelUpView: React.FC<LevelUpViewProps> = ({
                       "neutral",
                     );
                   }}
-                  onAddSkill={(fam) =>
-                    setCreateSkillState({ open: true, defaultFamily: fam })
+                  onAddSkill={(fam, dom, lvl) =>
+                    setCreateSkillState({
+                      open: true,
+                      defaultFamily: fam,
+                      defaultDomain: dom,
+                      defaultLevel: lvl,
+                    })
                   }
                   onCreateFamily={() => setCreateFamilyOpen(true)}
                 />
@@ -1661,8 +1668,13 @@ export const LevelUpView: React.FC<LevelUpViewProps> = ({
                     "neutral",
                   );
                 }}
-                onAddSkill={(fam) =>
-                  setCreateSkillState({ open: true, defaultFamily: fam })
+                onAddSkill={(fam, dom, lvl) =>
+                  setCreateSkillState({
+                    open: true,
+                    defaultFamily: fam,
+                    defaultDomain: dom,
+                    defaultLevel: lvl,
+                  })
                 }
                 onCreateFamily={() => setCreateFamilyOpen(true)}
               />
@@ -1732,6 +1744,8 @@ export const LevelUpView: React.FC<LevelUpViewProps> = ({
                   setCreateSkillState({
                     open: true,
                     defaultFamily: selection.family,
+                    defaultDomain: selection.domain,
+                    defaultLevel: selection.level,
                   })
                 }
                 onClose={closeDrawer}
@@ -1915,12 +1929,16 @@ export const LevelUpView: React.FC<LevelUpViewProps> = ({
           onClose={() => setCreateResourceState({ open: false })}
           onCreate={(draft) => {
             const created = upsertLevelUpResource(draft);
-            setCreateResourceState({ open: false });
-            setSelection({ kind: "resource", id: created.id });
+            if (createResourceState.targetSlot) {
+              setCreateResourceState((prev) => ({
+                ...prev,
+                targetSlot: null,
+              }));
+            }
             pushToast(
               created.status === "active"
-                ? `Added to Slot ${created.slotIndex}`
-                : "Saved to Backlog",
+                ? `Added "${created.title}" to Slot ${created.slotIndex}`
+                : `Saved "${created.title}" to Backlog`,
               "success",
             );
           }}
@@ -1932,11 +1950,11 @@ export const LevelUpView: React.FC<LevelUpViewProps> = ({
           config={config}
           families={families}
           defaultFamily={createSkillState.defaultFamily}
+          defaultDomain={createSkillState.defaultDomain}
+          defaultLevel={createSkillState.defaultLevel}
           onClose={() => setCreateSkillState({ open: false })}
           onCreate={(draft) => {
             const created = upsertLevelUpSkill(draft);
-            setCreateSkillState({ open: false });
-            setSelection({ kind: "skill", id: created.id });
             pushToast(`Created skill "${created.name}"`, "success");
           }}
         />

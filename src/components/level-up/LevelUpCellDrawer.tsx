@@ -316,7 +316,9 @@ export const LevelUpCellDrawer: React.FC<LevelUpCellDrawerProps> = ({
                 className="w-full text-left rounded-xl border px-3.5 py-3 cursor-pointer transition-all hover:bg-[var(--bg-surface-hover)] hover:border-[var(--border-strong)] group flex items-center gap-3"
                 style={{
                   borderStyle: isLocked ? "dashed" : "solid",
-                  borderColor: "var(--border-subtle)",
+                  borderTopColor: "var(--border-subtle)",
+                  borderRightColor: "var(--border-subtle)",
+                  borderBottomColor: "var(--border-subtle)",
                   borderLeftWidth: isLocked ? 1 : 3,
                   borderLeftColor: isLocked ? "var(--border-strong)" : edgeColor,
                   backgroundColor: "var(--bg-canvas)",

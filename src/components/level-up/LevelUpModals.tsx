@@ -1,4 +1,4 @@
-import React, { useState } from "react";
+import React, { useRef, useState } from "react";
 import {
   Check,
   Clock,
@@ -454,6 +454,7 @@ export const CreateResourceModal: React.FC<{
         ? initialSkill.family
         : families[0] ?? null;
 
+  const titleInputRef = useRef<HTMLInputElement>(null);
   const [title, setTitle] = useState("");
   const [platformOrAuthor, setPlatformOrAuthor] = useState("");
   const [url, setUrl] = useState("");
@@ -466,6 +467,20 @@ export const CreateResourceModal: React.FC<{
   const [skillIds, setSkillIds] = useState<string[]>(
     defaultSkillId ? [defaultSkillId] : [],
   );
+  const [addedCount, setAddedCount] = useState(0);
+
+  const resetForm = () => {
+    setTitle("");
+    setPlatformOrAuthor("");
+    setUrl("");
+    setFamily(resolvedDefaultFamily ?? "");
+    setFormat(formats[0] ?? "course");
+    setType("just-in-time");
+    setMode("learn");
+    setReason("");
+    setNextStep("");
+    setSkillIds(defaultSkillId ? [defaultSkillId] : []);
+  };
 
   const toggleSkill = (id: string) => {
     setSkillIds((prev) =>
@@ -496,6 +511,9 @@ export const CreateResourceModal: React.FC<{
             nextStep: nextStep.trim() || null,
             skillIds,
           });
+          setAddedCount((c) => c + 1);
+          resetForm();
+          requestAnimationFrame(() => titleInputRef.current?.focus());
         }}
         className="w-full max-w-lg max-h-[90vh] overflow-y-auto rounded-xl border p-5 space-y-3.5"
         style={{
@@ -521,6 +539,7 @@ export const CreateResourceModal: React.FC<{
         </div>
 
         <input
+          ref={titleInputRef}
           type="text"
           autoFocus
           required
@@ -662,23 +681,30 @@ export const CreateResourceModal: React.FC<{
           </div>
         )}
 
-        <div className="flex items-center justify-end gap-2 pt-1">
-          <button
-            type="button"
-            onClick={onClose}
-            className="h-8 px-3 rounded-lg border text-xs font-medium cursor-pointer"
-            style={{ borderColor: "var(--border-subtle)", color: "var(--text-secondary)" }}
-          >
-            Cancel
-          </button>
-          <button
-            type="submit"
-            disabled={!title.trim()}
-            className="h-8 px-3.5 rounded-lg text-xs font-medium cursor-pointer disabled:opacity-50"
-            style={{ backgroundColor: "var(--accent)", color: "var(--accent-fg)" }}
-          >
-            {targetSlot ? "Add to Slot" : "Save to Backlog"}
-          </button>
+        <div className="flex items-center justify-between gap-2 pt-1">
+          <div className="text-[11px] tabular-nums" style={{ color: "var(--text-muted)" }}>
+            {addedCount > 0
+              ? `${addedCount} ${addedCount === 1 ? "resource" : "resources"} added`
+              : ""}
+          </div>
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={onClose}
+              className="h-8 px-3 rounded-lg border text-xs font-medium cursor-pointer"
+              style={{ borderColor: "var(--border-subtle)", color: "var(--text-secondary)" }}
+            >
+              {addedCount > 0 ? "Done" : "Cancel"}
+            </button>
+            <button
+              type="submit"
+              disabled={!title.trim()}
+              className="h-8 px-3.5 rounded-lg text-xs font-medium cursor-pointer disabled:opacity-50"
+              style={{ backgroundColor: "var(--accent)", color: "var(--accent-fg)" }}
+            >
+              {targetSlot ? "Add to Slot" : "Save to Backlog"}
+            </button>
+          </div>
         </div>
       </form>
     </div>
@@ -693,19 +719,43 @@ export const CreateSkillModal: React.FC<{
   config: LevelUpConfig;
   families: LevelUpFamily[];
   defaultFamily?: LevelUpFamily;
+  defaultDomain?: string;
+  defaultLevel?: LevelUpSkillLevel;
   onClose: () => void;
   onCreate: (draft: Partial<LevelUpSkillNode> & { name: string }) => void;
-}> = ({ config, families, defaultFamily, onClose, onCreate }) => {
-  const [name, setName] = useState("");
-  const [family, setFamily] = useState<LevelUpFamily>(
+}> = ({
+  config,
+  families,
+  defaultFamily,
+  defaultDomain,
+  defaultLevel,
+  onClose,
+  onCreate,
+}) => {
+  const resolvedFamily: LevelUpFamily =
     defaultFamily && families.includes(defaultFamily)
       ? defaultFamily
-      : families[0] ?? "AI & Technology",
-  );
+      : families[0] ?? "AI & Technology";
+  const resolvedDomains = config.domainsByFamily[resolvedFamily] ?? ["Foundations"];
+  const resolvedDomain = defaultDomain || resolvedDomains[0] || "Foundations";
+  const resolvedLevel: LevelUpSkillLevel = defaultLevel ?? "novice";
+
+  const nameInputRef = useRef<HTMLInputElement>(null);
+  const [name, setName] = useState("");
+  const [family, setFamily] = useState<LevelUpFamily>(resolvedFamily);
   const domains = config.domainsByFamily[family] ?? ["Foundations"];
-  const [domain, setDomain] = useState<string>(domains[0] ?? "Foundations");
-  const [level, setLevel] = useState<LevelUpSkillLevel>("novice");
+  const [domain, setDomain] = useState<string>(resolvedDomain);
+  const [level, setLevel] = useState<LevelUpSkillLevel>(resolvedLevel);
   const [status, setStatus] = useState<LevelUpSkillStatus>("leveling-up");
+  const [addedCount, setAddedCount] = useState(0);
+
+  const resetForm = () => {
+    setName("");
+    setFamily(resolvedFamily);
+    setDomain(resolvedDomain);
+    setLevel(resolvedLevel);
+    setStatus("leveling-up");
+  };
 
   const handleFamilyChange = (next: LevelUpFamily) => {
     setFamily(next);
@@ -732,6 +782,9 @@ export const CreateSkillModal: React.FC<{
             proofOfWork: [],
             notes: null,
           });
+          setAddedCount((c) => c + 1);
+          resetForm();
+          requestAnimationFrame(() => nameInputRef.current?.focus());
         }}
         className="w-full max-w-md rounded-xl border p-5 space-y-3.5"
         style={{
@@ -741,14 +794,21 @@ export const CreateSkillModal: React.FC<{
         }}
         onClick={(e) => e.stopPropagation()}
       >
-        <div className="flex items-center justify-between">
-          <h2 className="text-base font-semibold" style={{ color: "var(--text-primary)" }}>
-            Add Skill Node
-          </h2>
+        <div className="flex items-start justify-between gap-2">
+          <div className="min-w-0">
+            <h2 className="text-base font-semibold" style={{ color: "var(--text-primary)" }}>
+              Add Skill Node
+            </h2>
+            {defaultDomain && defaultLevel && (
+              <p className="text-[11px] truncate mt-0.5" style={{ color: "var(--text-muted)" }}>
+                {resolvedFamily} · {resolvedDomain} · {SKILL_LEVEL_LABELS[resolvedLevel]}
+              </p>
+            )}
+          </div>
           <button
             type="button"
             onClick={onClose}
-            className="p-1 rounded-md hover:bg-[var(--bg-surface-hover)] cursor-pointer"
+            className="p-1 rounded-md hover:bg-[var(--bg-surface-hover)] cursor-pointer shrink-0"
             style={{ color: "var(--text-muted)" }}
             aria-label="Close"
           >
@@ -757,6 +817,7 @@ export const CreateSkillModal: React.FC<{
         </div>
 
         <input
+          ref={nameInputRef}
           type="text"
           autoFocus
           required
@@ -785,6 +846,9 @@ export const CreateSkillModal: React.FC<{
             className="h-9 px-2 rounded-lg border text-xs bg-transparent focus:outline-none"
             style={{ borderColor: "var(--border-subtle)", backgroundColor: "var(--bg-surface)", color: "var(--text-primary)" }}
           >
+            {!domains.includes(domain) && domain && (
+              <option value={domain}>{domain}</option>
+            )}
             {domains.map((d) => (
               <option key={d} value={d}>{d}</option>
             ))}
@@ -815,23 +879,30 @@ export const CreateSkillModal: React.FC<{
           </select>
         </div>
 
-        <div className="flex items-center justify-end gap-2 pt-1">
-          <button
-            type="button"
-            onClick={onClose}
-            className="h-8 px-3 rounded-lg border text-xs font-medium cursor-pointer"
-            style={{ borderColor: "var(--border-subtle)", color: "var(--text-secondary)" }}
-          >
-            Cancel
-          </button>
-          <button
-            type="submit"
-            disabled={!name.trim()}
-            className="h-8 px-3.5 rounded-lg text-xs font-medium cursor-pointer disabled:opacity-50"
-            style={{ backgroundColor: "var(--accent)", color: "var(--accent-fg)" }}
-          >
-            Create Skill
-          </button>
+        <div className="flex items-center justify-between gap-2 pt-1">
+          <div className="text-[11px] tabular-nums" style={{ color: "var(--text-muted)" }}>
+            {addedCount > 0
+              ? `${addedCount} ${addedCount === 1 ? "skill" : "skills"} added`
+              : ""}
+          </div>
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={onClose}
+              className="h-8 px-3 rounded-lg border text-xs font-medium cursor-pointer"
+              style={{ borderColor: "var(--border-subtle)", color: "var(--text-secondary)" }}
+            >
+              {addedCount > 0 ? "Done" : "Cancel"}
+            </button>
+            <button
+              type="submit"
+              disabled={!name.trim()}
+              className="h-8 px-3.5 rounded-lg text-xs font-medium cursor-pointer disabled:opacity-50"
+              style={{ backgroundColor: "var(--accent)", color: "var(--accent-fg)" }}
+            >
+              Create Skill
+            </button>
+          </div>
         </div>
       </form>
     </div>

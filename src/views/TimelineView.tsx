@@ -2002,7 +2002,15 @@ export const TimelineView: React.FC<TimelineViewProps> = ({
               splitOpen && selectedEntryId === block.id
                 ? "var(--accent-soft)"
                 : "color-mix(in srgb, var(--accent) 6%, var(--bg-surface))",
-            borderColor:
+            borderTopColor:
+              splitOpen && selectedEntryId === block.id
+                ? "var(--accent)"
+                : "color-mix(in srgb, var(--accent) 20%, var(--border-subtle))",
+            borderRightColor:
+              splitOpen && selectedEntryId === block.id
+                ? "var(--accent)"
+                : "color-mix(in srgb, var(--accent) 20%, var(--border-subtle))",
+            borderBottomColor:
               splitOpen && selectedEntryId === block.id
                 ? "var(--accent)"
                 : "color-mix(in srgb, var(--accent) 20%, var(--border-subtle))",
