@@ -15,6 +15,7 @@ import {
   RotateCcw,
   SlidersHorizontal,
   Trash2,
+  TrendingUp,
   X,
 } from "lucide-react";
 import type {
@@ -41,6 +42,7 @@ import {
   DossierToolbarBtn,
 } from "./DossierUi";
 import type { DossierDragItemMeta, useDossierDnd } from "./useDossierDnd";
+import { LevelUpSkillsImportModal } from "./LevelUpSkillsImportModal";
 
 interface ResumeSkillsEditorProps {
   sec: ResumeSection;
@@ -88,6 +90,7 @@ export const ResumeSkillsEditor: React.FC<ResumeSkillsEditorProps> = ({
   const [newCatOpen, setNewCatOpen] = useState(false);
   const [newCatInput, setNewCatInput] = useState("");
   const [displayPanelOpen, setDisplayPanelOpen] = useState(false);
+  const [levelUpImportOpen, setLevelUpImportOpen] = useState(false);
 
   const [collapsedCats, setCollapsedCats] = useState<Record<string, boolean>>({});
   const [catInputs, setCatInputs] = useState<Record<string, string>>({});
@@ -616,6 +619,14 @@ export const ResumeSkillsEditor: React.FC<ResumeSkillsEditorProps> = ({
 
             <DossierToolbarBtn
               size="sm"
+              onClick={() => setLevelUpImportOpen(true)}
+            >
+              <TrendingUp className="w-3.5 h-3.5" />
+              <span>Import Level-Up</span>
+            </DossierToolbarBtn>
+
+            <DossierToolbarBtn
+              size="sm"
               active={newCatOpen}
               onClick={() => setNewCatOpen((v) => !v)}
             >
@@ -1084,6 +1095,13 @@ export const ResumeSkillsEditor: React.FC<ResumeSkillsEditorProps> = ({
               <Link2 className="w-3.5 h-3.5" />
               <span>Slot Bio</span>
             </button>
+            <DossierToolbarBtn
+              size="sm"
+              onClick={() => setLevelUpImportOpen(true)}
+            >
+              <TrendingUp className="w-3.5 h-3.5" />
+              <span>Import Level-Up</span>
+            </DossierToolbarBtn>
             <DossierToolbarBtn size="sm" onClick={() => setNewCatOpen(true)}>
               <FolderPlus className="w-3.5 h-3.5" />
               <span>New Category</span>
@@ -1892,6 +1910,39 @@ export const ResumeSkillsEditor: React.FC<ResumeSkillsEditorProps> = ({
           );
         })}
       </div>
+
+      {levelUpImportOpen && (
+        <LevelUpSkillsImportModal
+          existingSkillNames={skills.map((s) => s.name)}
+          onClose={() => setLevelUpImportOpen(false)}
+          onImport={({ items, categoryOrderToAdd }) => {
+            onUpdateSection((prev) => {
+              const prevOrder =
+                prev.skillsConfig?.categoryOrder &&
+                prev.skillsConfig.categoryOrder.length > 0
+                  ? [...prev.skillsConfig.categoryOrder]
+                  : [...categoryNames];
+              const seen = new Set(prevOrder.map((c) => c.trim().toLowerCase()));
+              for (const cat of categoryOrderToAdd) {
+                const lower = cat.trim().toLowerCase();
+                if (!seen.has(lower)) {
+                  seen.add(lower);
+                  prevOrder.push(cat);
+                }
+              }
+              return {
+                ...prev,
+                items: [...prev.items, ...items],
+                skillsConfig: {
+                  ...prev.skillsConfig,
+                  categoryOrder: prevOrder,
+                },
+              };
+            });
+            setLevelUpImportOpen(false);
+          }}
+        />
+      )}
     </div>
   );
 };

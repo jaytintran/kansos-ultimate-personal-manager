@@ -3,6 +3,7 @@ export type ViewId =
   | "timeline"
   | "habits"
   | "achievements"
+  | "level-up"
   | "notes"
   | "ai-vault"
   | "events"
@@ -1155,9 +1156,34 @@ export interface KansoWorkspace {
   dossierFolders?: DossierFolder[];
   dossierResumes?: DossierResume[];
   achievementIdentities?: string[];
+  levelUpResources?: LevelUpResource[];
+  levelUpSkills?: LevelUpSkillNode[];
+  levelUpConfig?: LevelUpConfig;
   settings: WorkspaceSettings;
   viewPreferences?: Record<string, string>;
 }
+
+import type {
+  LevelUpConfig,
+  LevelUpResource,
+  LevelUpSkillNode,
+} from "./types/levelUp";
+export type {
+  BuiltinResourceFormat,
+  LevelUpChecklistItem,
+  LevelUpConfig,
+  LevelUpFamily,
+  LevelUpLinkedRefKind,
+  LevelUpProofOfWork,
+  LevelUpResource,
+  LevelUpResourceLinkedRef,
+  LevelUpResourceMode,
+  LevelUpResourceStatus,
+  LevelUpResourceType,
+  LevelUpSkillLevel,
+  LevelUpSkillNode,
+  LevelUpSkillStatus,
+} from "./types/levelUp";
 
 export type AchievementViewMode =
   | "evidence-wall"

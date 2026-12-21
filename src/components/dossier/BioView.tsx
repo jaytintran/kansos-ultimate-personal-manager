@@ -21,6 +21,7 @@ import {
   Sparkles,
   Star,
   Trash2,
+  TrendingUp,
   X,
 } from "lucide-react";
 import type {
@@ -63,6 +64,7 @@ import {
   type DossierDragItemMeta,
   type DossierDropTarget,
 } from "./useDossierDnd";
+import { LevelUpSkillsImportModal } from "./LevelUpSkillsImportModal";
 import {
   DossierDragFloatingPill,
   DossierInsertionLine,
@@ -294,6 +296,7 @@ export const BioView: React.FC<BioViewProps> = ({
   const [addingSkillTrack, setAddingSkillTrack] = useState(false);
   const [newSkillTrackTitle, setNewSkillTrackTitle] = useState("");
   const [presetMenuOpen, setPresetMenuOpen] = useState(false);
+  const [levelUpImportOpen, setLevelUpImportOpen] = useState(false);
   const presetMenuRef = useRef<HTMLDivElement | null>(null);
 
   const lastHandledJumpNonceRef = useRef<number | null>(null);
@@ -2972,6 +2975,23 @@ export const BioView: React.FC<BioViewProps> = ({
                       </div>
                     )}
                   </div>
+                  <button
+                    type="button"
+                    onClick={() => setLevelUpImportOpen(true)}
+                    className="h-8 px-2.5 rounded-lg border text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer transition-colors hover:bg-[var(--bg-surface-hover)]"
+                    style={{
+                      backgroundColor: "var(--bg-surface)",
+                      borderColor: "var(--border-subtle)",
+                      color: "var(--text-primary)",
+                    }}
+                    title="Import Level-Up families as roles, domains as skill groups, and skill nodes as skills"
+                  >
+                    <TrendingUp
+                      className="w-3.5 h-3.5"
+                      style={{ color: "var(--accent)" }}
+                    />
+                    <span>Import Level-Up</span>
+                  </button>
                   <span
                     className="text-xs tabular-nums"
                     style={{ color: "var(--text-muted)" }}
@@ -4158,6 +4178,80 @@ export const BioView: React.FC<BioViewProps> = ({
             </div>
           </div>
         </div>
+      )}
+      {levelUpImportOpen && (
+        <LevelUpSkillsImportModal
+          existingSkillNames={bio.skillGroups.flatMap((g) =>
+            g.skills.map((s) => s.name),
+          )}
+          onClose={() => setLevelUpImportOpen(false)}
+          onImport={({ selectedNodes }) => {
+            const nodes = selectedNodes ?? [];
+            if (nodes.length === 0) {
+              setLevelUpImportOpen(false);
+              return;
+            }
+            const nextTracks = [...skillTracks];
+            const trackIdByLower = new Map(
+              nextTracks.map((t) => [t.label.trim().toLowerCase(), t.id]),
+            );
+            const nextGroups = bio.skillGroups.map((g) => ({
+              ...g,
+              skills: [...g.skills],
+            }));
+            const now = new Date().toISOString();
+            let addedSkills = 0;
+
+            for (const node of nodes) {
+              const famKey = node.family.trim().toLowerCase();
+              let trackId = trackIdByLower.get(famKey);
+              if (!trackId) {
+                trackId = dossierUid("sktrk");
+                nextTracks.push({ id: trackId, label: node.family.trim() });
+                trackIdByLower.set(famKey, trackId);
+              }
+
+              const domLabel = node.domain.trim() || "General";
+              const domKey = domLabel.toLowerCase();
+              let group = nextGroups.find(
+                (g) =>
+                  g.trackId === trackId &&
+                  g.category.trim().toLowerCase() === domKey,
+              );
+              if (!group) {
+                group = {
+                  id: dossierUid("skg"),
+                  trackId,
+                  category: domLabel,
+                  skills: [],
+                  updatedAt: now,
+                };
+                nextGroups.push(group);
+              }
+
+              const skKey = node.name.trim().toLowerCase();
+              if (!group.skills.some((s) => s.name.trim().toLowerCase() === skKey)) {
+                group.skills.push({
+                  id: dossierUid("sk"),
+                  name: node.name.trim(),
+                });
+                group.updatedAt = now;
+                addedSkills += 1;
+              }
+            }
+
+            updateBioAndPropagate({
+              ...bio,
+              skillTracks: nextTracks,
+              skillGroups: nextGroups,
+            });
+            setLevelUpImportOpen(false);
+            onToast(
+              `Imported ${addedSkills} skill${addedSkills === 1 ? "" : "s"} from Level-Up`,
+              "success",
+            );
+          }}
+        />
       )}
       <DossierDragFloatingPill activeDrag={dnd.activeDrag} />
     </div>

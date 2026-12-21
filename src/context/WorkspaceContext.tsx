@@ -80,6 +80,9 @@ import {
   DossierBio,
   DossierFolder,
   DossierResume,
+  LevelUpConfig,
+  LevelUpResource,
+  LevelUpSkillNode,
   ScratchpadCard,
   StackSlot,
   StreamChannelMeta,
@@ -221,6 +224,15 @@ import {
   normalizeDossierFolder,
   normalizeDossierResume,
 } from "../lib/dossierUtils";
+import {
+  computeResourceProgress,
+  createDefaultLevelUpConfig,
+  createSeedLevelUpData,
+  levelUpUid,
+  normalizeLevelUpConfig,
+  normalizeLevelUpResource,
+  normalizeLevelUpSkill,
+} from "../lib/levelUpUtils";
 import { applyWorkspaceFonts, normalizeFontSettings } from "../lib/fonts";
 import { normalizeLibraryWorkspaceData } from "../lib/migrateLibrary";
 import {
@@ -538,6 +550,9 @@ function hasSyncableWorkspaceChanged(
     prev.dossierBio !== next.dossierBio ||
     prev.dossierFolders !== next.dossierFolders ||
     prev.dossierResumes !== next.dossierResumes ||
+    prev.levelUpResources !== next.levelUpResources ||
+    prev.levelUpSkills !== next.levelUpSkills ||
+    prev.levelUpConfig !== next.levelUpConfig ||
     prev.libraryFolderOrder !== next.libraryFolderOrder ||
     prev.libraryCategoryOrder !== next.libraryCategoryOrder ||
     prev.libraryTagOrder !== next.libraryTagOrder ||
@@ -1232,6 +1247,10 @@ function normalizeParsedWorkspace(
     Array.isArray(parsed.dossierResumes) ||
     Array.isArray(parsed.dossierFolders) ||
     Boolean(parsed.dossierBio && typeof parsed.dossierBio === "object");
+  const hasLevelUpField =
+    Array.isArray(parsed.levelUpResources) ||
+    Array.isArray(parsed.levelUpSkills) ||
+    Boolean(parsed.levelUpConfig && typeof parsed.levelUpConfig === "object");
   const parsedFolderOrder = sanitizeLibraryFolderOrderMap(
     parsed.libraryFolderOrder,
   );
@@ -1420,6 +1439,20 @@ function normalizeParsedWorkspace(
           normalizeDossierResume,
         )
       : (seed.dossierResumes ?? []).map(normalizeDossierResume),
+    levelUpResources: hasLevelUpField
+      ? (Array.isArray(parsed.levelUpResources)
+          ? parsed.levelUpResources
+          : []
+        ).map(normalizeLevelUpResource)
+      : (seed.levelUpResources ?? []).map(normalizeLevelUpResource),
+    levelUpSkills: hasLevelUpField
+      ? (Array.isArray(parsed.levelUpSkills) ? parsed.levelUpSkills : []).map(
+          normalizeLevelUpSkill,
+        )
+      : (seed.levelUpSkills ?? []).map(normalizeLevelUpSkill),
+    levelUpConfig: hasLevelUpField
+      ? normalizeLevelUpConfig(parsed.levelUpConfig)
+      : normalizeLevelUpConfig(seed.levelUpConfig),
     settings: {
       ...empty.settings,
       ...parsed.settings,
@@ -2440,6 +2473,43 @@ interface WorkspaceContextValue {
     position: "before" | "after",
   ) => void;
   moveDossierResumeToFolder: (resumeId: string, folderId: string | null) => void;
+
+  upsertLevelUpResource: (
+    draft: Partial<LevelUpResource> & { title: string },
+  ) => LevelUpResource;
+  deleteLevelUpResource: (id: string) => void;
+  activateLevelUpResource: (
+    resourceId: string,
+    options?: {
+      swapOutId?: string;
+      swapAction?: "backlog" | "dropped";
+      dropReason?: string;
+      targetSlot?: 1 | 2 | 3;
+    },
+  ) => boolean;
+  logLevelUpSession: (
+    resourceId: string,
+    options?: {
+      checkItemId?: string;
+      manualProgressPercent?: number;
+      logToTimeline?: boolean;
+      sessionNote?: string;
+    },
+  ) => void;
+  completeLevelUpResource: (resourceId: string) => void;
+  dropLevelUpResource: (resourceId: string, dropReason?: string) => void;
+  moveLevelUpResourceToBacklog: (resourceId: string) => void;
+  upsertLevelUpSkill: (
+    draft: Partial<LevelUpSkillNode> & { name: string },
+  ) => LevelUpSkillNode;
+  deleteLevelUpSkill: (id: string) => void;
+  updateLevelUpConfig: (patch: Partial<LevelUpConfig>) => void;
+  loadLevelUpStarterData: () => void;
+  mirrorProofOfWorkToAchievement: (
+    skillId: string,
+    proofId: string,
+  ) => { mirrored: boolean; entryId?: string };
+  sendLevelUpNextStepToFocus: (resourceId: string) => Entry | null;
 
   updateSettings: (patch: Partial<WorkspaceSettings>) => void;
   updateGistConfig: (patch: Partial<GistSyncConfig>) => void;
@@ -14085,6 +14155,482 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
     [mutateWorkspace],
   );
 
+  // ========================================================================
+  // Level-Up (3-Slot Anti-Hoarding Resources + Skill Tree)
+  // ========================================================================
+  const upsertLevelUpResource = useCallback(
+    (draft: Partial<LevelUpResource> & { title: string }): LevelUpResource => {
+      const now = new Date().toISOString();
+      const existing = draft.id
+        ? (workspace.levelUpResources ?? []).find((r) => r.id === draft.id)
+        : undefined;
+      const merged = normalizeLevelUpResource({
+        ...existing,
+        ...draft,
+        id: existing?.id ?? draft.id ?? levelUpUid("lur"),
+        createdAt: existing?.createdAt ?? draft.createdAt ?? now,
+        updatedAt: now,
+      });
+      mutateWorkspace((prev) => {
+        const list = prev.levelUpResources ?? [];
+        const idx = list.findIndex((r) => r.id === merged.id);
+        const nextList =
+          idx >= 0
+            ? list.map((r) => (r.id === merged.id ? merged : r))
+            : [merged, ...list];
+        return { ...prev, levelUpResources: nextList };
+      });
+      return merged;
+    },
+    [mutateWorkspace, workspace.levelUpResources],
+  );
+
+  const deleteLevelUpResource = useCallback(
+    (id: string) => {
+      mutateWorkspace((prev) => ({
+        ...prev,
+        levelUpResources: (prev.levelUpResources ?? []).filter(
+          (r) => r.id !== id,
+        ),
+      }));
+    },
+    [mutateWorkspace],
+  );
+
+  const activateLevelUpResource = useCallback(
+    (
+      resourceId: string,
+      options?: {
+        swapOutId?: string;
+        swapAction?: "backlog" | "dropped";
+        dropReason?: string;
+        targetSlot?: 1 | 2 | 3;
+      },
+    ): boolean => {
+      const now = new Date().toISOString();
+      let activated = false;
+      mutateWorkspace((prev) => {
+        const list = prev.levelUpResources ?? [];
+        const target = list.find((r) => r.id === resourceId);
+        if (!target) return prev;
+        if (target.status === "active" && target.slotIndex) {
+          activated = true;
+          return prev;
+        }
+
+        const active = list.filter((r) => r.status === "active");
+        const usedSlots = new Set<number>(
+          active.map((r) => r.slotIndex).filter((s): s is 1 | 2 | 3 => Boolean(s)),
+        );
+
+        let slot: 1 | 2 | 3 | null = null;
+        if (
+          options?.targetSlot &&
+          !usedSlots.has(options.targetSlot)
+        ) {
+          slot = options.targetSlot;
+        } else {
+          for (const candidate of [1, 2, 3] as const) {
+            if (!usedSlots.has(candidate)) {
+              slot = candidate;
+              break;
+            }
+          }
+        }
+
+        let swapOutTarget: LevelUpResource | undefined;
+        if (!slot && options?.swapOutId) {
+          swapOutTarget = active.find((r) => r.id === options.swapOutId);
+          slot = swapOutTarget?.slotIndex ?? 1;
+        }
+
+        if (!slot) {
+          return prev;
+        }
+
+        activated = true;
+        const nextList = list.map((r) => {
+          if (swapOutTarget && r.id === swapOutTarget.id) {
+            const swapAction = options?.swapAction ?? "backlog";
+            if (swapAction === "dropped") {
+              return {
+                ...r,
+                status: "dropped" as const,
+                slotIndex: null,
+                droppedAt: now,
+                dropReason: options?.dropReason?.trim() || r.dropReason || null,
+                updatedAt: now,
+              };
+            }
+            return {
+              ...r,
+              status: "backlog" as const,
+              slotIndex: null,
+              updatedAt: now,
+            };
+          }
+          if (r.id === resourceId) {
+            return {
+              ...r,
+              status: "active" as const,
+              slotIndex: slot,
+              startedAt: r.startedAt || now,
+              completedAt: null,
+              droppedAt: null,
+              updatedAt: now,
+            };
+          }
+          return r;
+        });
+
+        return { ...prev, levelUpResources: nextList };
+      });
+      return activated;
+    },
+    [mutateWorkspace],
+  );
+
+  const logLevelUpSession = useCallback(
+    (
+      resourceId: string,
+      options?: {
+        checkItemId?: string;
+        manualProgressPercent?: number;
+        logToTimeline?: boolean;
+        sessionNote?: string;
+      },
+    ) => {
+      const now = new Date().toISOString();
+      mutateWorkspace((prev) => {
+        const list = prev.levelUpResources ?? [];
+        const target = list.find((r) => r.id === resourceId);
+        if (!target) return prev;
+
+        const nextChecklist = options?.checkItemId
+          ? target.checklist.map((item) =>
+              item.id === options.checkItemId
+                ? { ...item, completed: !item.completed }
+                : item,
+            )
+          : target.checklist;
+
+        const nextManual =
+          typeof options?.manualProgressPercent === "number"
+            ? Math.max(0, Math.min(100, Math.round(options.manualProgressPercent)))
+            : target.manualProgressPercent;
+
+        const updated: LevelUpResource = {
+          ...target,
+          checklist: nextChecklist,
+          manualProgressPercent: nextManual,
+          progressPercent: computeResourceProgress({
+            checklist: nextChecklist,
+            manualProgressPercent: nextManual,
+          }),
+          lastSessionAt: now,
+          updatedAt: now,
+        };
+
+        let nextEntries = prev.entries;
+        if (options?.logToTimeline) {
+          const checkedLabel = options.checkItemId
+            ? target.checklist.find((c) => c.id === options.checkItemId)?.label
+            : undefined;
+          const details: string[] = [];
+          if (checkedLabel) details.push(`Completed: ${checkedLabel}`);
+          if (options.sessionNote?.trim()) details.push(options.sessionNote.trim());
+          const bodyHtml = details.length
+            ? `<p>${details.map((d) => d.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;")).join("</p><p>")}</p>`
+            : "";
+          const logEntry: Entry = {
+            id: levelUpUid("ent"),
+            type: "log",
+            title: `Level-Up session: ${target.title}`,
+            content: bodyHtml,
+            contentPreview: details.join(" · ").slice(0, 140),
+            createdAt: now,
+            updatedAt: now,
+            scheduledAt: now,
+            completedAt: now,
+            endAt: null,
+            completed: true,
+            focusBucket: null,
+            source: "timeline",
+            tags: ["level-up", target.mode],
+          };
+          nextEntries = [logEntry, ...prev.entries];
+        }
+
+        return {
+          ...prev,
+          entries: nextEntries,
+          levelUpResources: list.map((r) => (r.id === resourceId ? updated : r)),
+        };
+      });
+    },
+    [mutateWorkspace],
+  );
+
+  const completeLevelUpResource = useCallback(
+    (resourceId: string) => {
+      const now = new Date().toISOString();
+      mutateWorkspace((prev) => ({
+        ...prev,
+        levelUpResources: (prev.levelUpResources ?? []).map((r) => {
+          if (r.id !== resourceId) return r;
+          const nextChecklist = r.checklist.map((c) => ({ ...c, completed: true }));
+          return {
+            ...r,
+            status: "completed" as const,
+            slotIndex: null,
+            checklist: nextChecklist,
+            manualProgressPercent: 100,
+            progressPercent: 100,
+            completedAt: now,
+            lastSessionAt: now,
+            updatedAt: now,
+          };
+        }),
+      }));
+    },
+    [mutateWorkspace],
+  );
+
+  const dropLevelUpResource = useCallback(
+    (resourceId: string, dropReason?: string) => {
+      const now = new Date().toISOString();
+      mutateWorkspace((prev) => ({
+        ...prev,
+        levelUpResources: (prev.levelUpResources ?? []).map((r) =>
+          r.id === resourceId
+            ? {
+                ...r,
+                status: "dropped" as const,
+                slotIndex: null,
+                dropReason: dropReason?.trim() || r.dropReason || null,
+                droppedAt: now,
+                updatedAt: now,
+              }
+            : r,
+        ),
+      }));
+    },
+    [mutateWorkspace],
+  );
+
+  const moveLevelUpResourceToBacklog = useCallback(
+    (resourceId: string) => {
+      const now = new Date().toISOString();
+      mutateWorkspace((prev) => ({
+        ...prev,
+        levelUpResources: (prev.levelUpResources ?? []).map((r) =>
+          r.id === resourceId
+            ? {
+                ...r,
+                status: "backlog" as const,
+                slotIndex: null,
+                droppedAt: null,
+                completedAt: null,
+                updatedAt: now,
+              }
+            : r,
+        ),
+      }));
+    },
+    [mutateWorkspace],
+  );
+
+  const upsertLevelUpSkill = useCallback(
+    (draft: Partial<LevelUpSkillNode> & { name: string }): LevelUpSkillNode => {
+      const now = new Date().toISOString();
+      const existing = draft.id
+        ? (workspace.levelUpSkills ?? []).find((s) => s.id === draft.id)
+        : undefined;
+      const merged = normalizeLevelUpSkill({
+        ...existing,
+        ...draft,
+        id: existing?.id ?? draft.id ?? levelUpUid("skn"),
+        createdAt: existing?.createdAt ?? draft.createdAt ?? now,
+        updatedAt: now,
+      });
+      mutateWorkspace((prev) => {
+        const list = prev.levelUpSkills ?? [];
+        const idx = list.findIndex((s) => s.id === merged.id);
+        const nextList =
+          idx >= 0
+            ? list.map((s) => (s.id === merged.id ? merged : s))
+            : [...list, merged];
+        return { ...prev, levelUpSkills: nextList };
+      });
+      return merged;
+    },
+    [mutateWorkspace, workspace.levelUpSkills],
+  );
+
+  const deleteLevelUpSkill = useCallback(
+    (id: string) => {
+      const now = new Date().toISOString();
+      mutateWorkspace((prev) => ({
+        ...prev,
+        levelUpSkills: (prev.levelUpSkills ?? [])
+          .filter((s) => s.id !== id)
+          .map((s) =>
+            s.prerequisiteIds.includes(id)
+              ? {
+                  ...s,
+                  prerequisiteIds: s.prerequisiteIds.filter((pid) => pid !== id),
+                  updatedAt: now,
+                }
+              : s,
+          ),
+        levelUpResources: (prev.levelUpResources ?? []).map((r) =>
+          r.skillIds.includes(id)
+            ? {
+                ...r,
+                skillIds: r.skillIds.filter((sid) => sid !== id),
+                updatedAt: now,
+              }
+            : r,
+        ),
+      }));
+    },
+    [mutateWorkspace],
+  );
+
+  const updateLevelUpConfig = useCallback(
+    (patch: Partial<LevelUpConfig>) => {
+      mutateWorkspace((prev) => ({
+        ...prev,
+        levelUpConfig: normalizeLevelUpConfig({
+          ...(prev.levelUpConfig ?? createDefaultLevelUpConfig()),
+          ...patch,
+        }),
+      }));
+    },
+    [mutateWorkspace],
+  );
+
+  const loadLevelUpStarterData = useCallback(() => {
+    const seed = createSeedLevelUpData();
+    mutateWorkspace((prev) => ({
+      ...prev,
+      levelUpResources: seed.resources,
+      levelUpSkills: seed.skills,
+      levelUpConfig: seed.config,
+    }));
+  }, [mutateWorkspace]);
+
+  const mirrorProofOfWorkToAchievement = useCallback(
+    (skillId: string, proofId: string): { mirrored: boolean; entryId?: string } => {
+      const now = new Date().toISOString();
+      const skill = (workspace.levelUpSkills ?? []).find((s) => s.id === skillId);
+      const proof = skill?.proofOfWork.find((p) => p.id === proofId);
+      if (!skill || !proof) return { mirrored: false };
+
+      if (proof.achievementEntryId) {
+        const entryIdToRemove = proof.achievementEntryId;
+        mutateWorkspace((prev) => ({
+          ...prev,
+          entries: prev.entries.filter((e) => e.id !== entryIdToRemove),
+          levelUpSkills: (prev.levelUpSkills ?? []).map((s) =>
+            s.id === skillId
+              ? {
+                  ...s,
+                  proofOfWork: s.proofOfWork.map((p) =>
+                    p.id === proofId
+                      ? { ...p, achievementEntryId: undefined }
+                      : p,
+                  ),
+                  updatedAt: now,
+                }
+              : s,
+          ),
+        }));
+        return { mirrored: false };
+      }
+
+      const newEntryId = levelUpUid("ent-ach");
+      const entry: Entry = {
+        id: newEntryId,
+        type: "log",
+        title: proof.title,
+        content: `<p>Proof of Work for <strong>${skill.name.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;")}</strong> (${skill.family} · ${skill.domain}).</p>`,
+        contentPreview: `Proof of Work · ${skill.name}`,
+        createdAt: proof.completedAt || now,
+        updatedAt: now,
+        scheduledAt: proof.completedAt || now,
+        completedAt: proof.completedAt || now,
+        endAt: null,
+        completed: true,
+        focusBucket: null,
+        source: "achievement",
+        isAchievement: true,
+        coreProof: true,
+        proofTakeaway: `Skill proof for ${skill.name} (${skill.level})`,
+        proofUrl: proof.url,
+        identityLabels: [skill.family],
+        tags: ["level-up", skill.domain.toLowerCase().replace(/\s+/g, "-")],
+      };
+
+      mutateWorkspace((prev) => ({
+        ...prev,
+        entries: [entry, ...prev.entries],
+        levelUpSkills: (prev.levelUpSkills ?? []).map((s) =>
+          s.id === skillId
+            ? {
+                ...s,
+                proofOfWork: s.proofOfWork.map((p) =>
+                  p.id === proofId
+                    ? { ...p, achievementEntryId: newEntryId }
+                    : p,
+                ),
+                updatedAt: now,
+              }
+            : s,
+        ),
+      }));
+      return { mirrored: true, entryId: newEntryId };
+    },
+    [mutateWorkspace, workspace.levelUpSkills],
+  );
+
+  const sendLevelUpNextStepToFocus = useCallback(
+    (resourceId: string): Entry | null => {
+      const resource = (workspace.levelUpResources ?? []).find(
+        (r) => r.id === resourceId,
+      );
+      if (!resource) return null;
+      const firstOpen = resource.checklist.find((c) => !c.completed)?.label;
+      const taskTitle =
+        resource.nextStep?.trim() ||
+        firstOpen ||
+        `Continue: ${resource.title}`;
+      const now = new Date().toISOString();
+      const entry: Entry = {
+        id: levelUpUid("ent-lu"),
+        type: "task",
+        title: taskTitle,
+        content: `<p>From Level-Up resource: <strong>${resource.title.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;")}</strong></p>`,
+        contentPreview: `From Level-Up: ${resource.title}`,
+        createdAt: now,
+        updatedAt: now,
+        scheduledAt: null,
+        completedAt: null,
+        endAt: null,
+        completed: false,
+        focusBucket: "x-active",
+        source: "focus-active",
+        tags: ["level-up"],
+      };
+      mutateWorkspace((prev) => ({
+        ...prev,
+        entries: [entry, ...prev.entries],
+      }));
+      return entry;
+    },
+    [mutateWorkspace, workspace.levelUpResources],
+  );
+
   // Settings & Workspace lifecycle
   const updateSettings = useCallback(
     (patch: Partial<WorkspaceSettings>) => {
@@ -14556,6 +15102,13 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
           dossierResumes: Array.isArray(cleanNext.dossierResumes)
             ? cleanNext.dossierResumes.map(normalizeDossierResume)
             : [],
+          levelUpResources: Array.isArray(cleanNext.levelUpResources)
+            ? cleanNext.levelUpResources.map(normalizeLevelUpResource)
+            : [],
+          levelUpSkills: Array.isArray(cleanNext.levelUpSkills)
+            ? cleanNext.levelUpSkills.map(normalizeLevelUpSkill)
+            : [],
+          levelUpConfig: normalizeLevelUpConfig(cleanNext.levelUpConfig),
           settings: {
             ...empty.settings,
             ...(cleanNext.settings || {}),
@@ -15888,6 +16441,19 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
       deleteDossierFolder,
       reorderDossierFolders,
       moveDossierResumeToFolder,
+      upsertLevelUpResource,
+      deleteLevelUpResource,
+      activateLevelUpResource,
+      logLevelUpSession,
+      completeLevelUpResource,
+      dropLevelUpResource,
+      moveLevelUpResourceToBacklog,
+      upsertLevelUpSkill,
+      deleteLevelUpSkill,
+      updateLevelUpConfig,
+      loadLevelUpStarterData,
+      mirrorProofOfWorkToAchievement,
+      sendLevelUpNextStepToFocus,
       updateSettings,
       updateGistConfig,
       replaceWorkspace,
@@ -16159,6 +16725,19 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
       deleteDossierFolder,
       reorderDossierFolders,
       moveDossierResumeToFolder,
+      upsertLevelUpResource,
+      deleteLevelUpResource,
+      activateLevelUpResource,
+      logLevelUpSession,
+      completeLevelUpResource,
+      dropLevelUpResource,
+      moveLevelUpResourceToBacklog,
+      upsertLevelUpSkill,
+      deleteLevelUpSkill,
+      updateLevelUpConfig,
+      loadLevelUpStarterData,
+      mirrorProofOfWorkToAchievement,
+      sendLevelUpNextStepToFocus,
       updateSettings,
       updateGistConfig,
       replaceWorkspace,

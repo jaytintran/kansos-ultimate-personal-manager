@@ -1458,6 +1458,10 @@ interface TiptapEditorProps {
 
 type WikiCandidate =
   | { kind: 'note'; note: Entry }
+  | {
+      kind: 'level-up';
+      item: { id: string; title: string; kind: 'skill' | 'resource'; subtitle?: string };
+    }
   | { kind: 'create'; title: string };
 
 interface LinkPopoverState {
@@ -1667,8 +1671,22 @@ export const TiptapEditor: React.FC<TiptapEditorProps> = ({
     const matches = effectiveAllNotes
       .filter((n) => n.id !== docId && !n.archived)
       .filter((n) => !qLower || (n.title || 'Untitled Note').toLowerCase().includes(qLower))
-      .slice(0, 8)
+      .slice(0, 6)
       .map((note): WikiCandidate => ({ kind: 'note', note }));
+
+    const luItems = wikiCtx?.allLevelUpItems ?? [];
+    if (luItems.length > 0) {
+      const luMatches = luItems
+        .filter(
+          (item) =>
+            !qLower ||
+            item.title.toLowerCase().includes(qLower) ||
+            (item.subtitle ?? '').toLowerCase().includes(qLower),
+        )
+        .slice(0, 4)
+        .map((item): WikiCandidate => ({ kind: 'level-up', item }));
+      matches.push(...luMatches);
+    }
 
     const exactExists =
       qLower.length > 0 &&
@@ -1679,7 +1697,7 @@ export const TiptapEditor: React.FC<TiptapEditorProps> = ({
       matches.push({ kind: 'create', title: q });
     }
     return matches;
-  }, [effectiveAllNotes, wikiQuery, docId, effectiveOnCreateLinkedNote]);
+  }, [effectiveAllNotes, wikiCtx?.allLevelUpItems, wikiQuery, docId, effectiveOnCreateLinkedNote]);
 
   const mentionCandidates = useMemo<Entry[]>(() => {
     if (!effectiveAllNotes) return [];
@@ -2189,6 +2207,26 @@ export const TiptapEditor: React.FC<TiptapEditorProps> = ({
             const activeEd = editorRef.current;
             if (selected && activeEd) {
               event.preventDefault();
+              if (selected.kind === 'level-up') {
+                const chain = activeEd.chain().focus();
+                if (wikiRangeRef.current) chain.deleteRange(wikiRangeRef.current);
+                const prefix = selected.item.kind === 'skill' ? 'lu-skill:' : 'lu-res:';
+                chain
+                  .insertContent([
+                    {
+                      type: 'wikiLink',
+                      attrs: {
+                        noteId: `${prefix}${selected.item.id}`,
+                        title: selected.item.title,
+                      },
+                    },
+                    { type: 'text', text: ' ' },
+                  ])
+                  .run();
+                setWikiOpen(false);
+                setWikiQuery('');
+                return true;
+              }
               let targetNote: Entry | null = null;
               if (selected.kind === 'note') {
                 targetNote = selected.note;
@@ -2928,6 +2966,26 @@ export const TiptapEditor: React.FC<TiptapEditorProps> = ({
   };
 
   const applyWikiCandidate = (candidate: WikiCandidate) => {
+    if (candidate.kind === 'level-up') {
+      const chain = editor.chain().focus();
+      if (wikiRangeRef.current) chain.deleteRange(wikiRangeRef.current);
+      const prefix = candidate.item.kind === 'skill' ? 'lu-skill:' : 'lu-res:';
+      chain
+        .insertContent([
+          {
+            type: 'wikiLink',
+            attrs: {
+              noteId: `${prefix}${candidate.item.id}`,
+              title: candidate.item.title,
+            },
+          },
+          { type: 'text', text: ' ' },
+        ])
+        .run();
+      setWikiOpen(false);
+      setWikiQuery('');
+      return;
+    }
     let targetNote: Entry | null = null;
     if (candidate.kind === 'note') {
       targetNote = candidate.note;
@@ -3023,7 +3081,12 @@ export const TiptapEditor: React.FC<TiptapEditorProps> = ({
       </div>
       {wikiCandidates.map((cand, idx) => {
         const active = idx === wikiIndex;
-        const key = cand.kind === 'note' ? cand.note.id : `create:${cand.title}`;
+        const key =
+          cand.kind === 'note'
+            ? cand.note.id
+            : cand.kind === 'level-up'
+              ? `lu:${cand.item.kind}:${cand.item.id}`
+              : `create:${cand.title}`;
         return (
           <button
             key={key}
@@ -3032,26 +3095,38 @@ export const TiptapEditor: React.FC<TiptapEditorProps> = ({
               e.preventDefault();
               applyWikiCandidate(cand);
             }}
-            className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-lg text-left transition-colors"
+            className="w-full flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg text-left transition-colors"
             style={{
               backgroundColor: active ? 'var(--accent-soft)' : 'transparent',
               color: active ? 'var(--accent)' : 'var(--text-primary)',
             }}
           >
             {cand.kind === 'note' ? (
-              <>
+              <div className="flex items-center gap-2 min-w-0">
                 <FileText className="w-3.5 h-3.5 shrink-0 opacity-80" />
                 <span className="text-xs font-medium truncate">
                   {cand.note.title || 'Untitled Note'}
                 </span>
+              </div>
+            ) : cand.kind === 'level-up' ? (
+              <>
+                <div className="flex items-center gap-2 min-w-0">
+                  <Link2 className="w-3.5 h-3.5 shrink-0 opacity-80" />
+                  <span className="text-xs font-medium truncate">
+                    {cand.item.title}
+                  </span>
+                </div>
+                <span className="text-[10px] shrink-0 opacity-65">
+                  {cand.item.kind === 'skill' ? 'Skill' : 'Level-Up'}
+                </span>
               </>
             ) : (
-              <>
+              <div className="flex items-center gap-2 min-w-0">
                 <Plus className="w-3.5 h-3.5 shrink-0" />
                 <span className="text-xs font-medium truncate">
                   Create &ldquo;{cand.title}&rdquo;
                 </span>
-              </>
+              </div>
             )}
           </button>
         );

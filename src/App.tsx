@@ -123,6 +123,7 @@ const viewImporters: Record<ViewId, () => Promise<unknown>> = {
   timeline: () => import("./views/TimelineView"),
   habits: () => import("./views/HabitsView"),
   achievements: () => import("./views/AchievementsView"),
+  "level-up": () => import("./views/LevelUpView"),
   notes: () => import("./views/NotesView"),
   "ai-vault": () => import("./views/AiVaultView"),
   events: () => import("./views/EventsView"),
@@ -211,12 +212,14 @@ const LIGHTWEIGHT_PREFETCH_VIEWS: ReadonlySet<ViewId> = new Set([
   "dossier",
   "contacts",
   "achievements",
+  "level-up",
 ]);
 
 const FocusView = createResilientLazyView("focus", () => import("./views/FocusView"), (m) => m.FocusView);
 const TimelineView = createResilientLazyView("timeline", () => import("./views/TimelineView"), (m) => m.TimelineView);
 const HabitsView = createResilientLazyView("habits", () => import("./views/HabitsView"), (m) => m.HabitsView);
 const AchievementsView = createResilientLazyView("achievements", () => import("./views/AchievementsView"), (m) => m.AchievementsView);
+const LevelUpView = createResilientLazyView("level-up", () => import("./views/LevelUpView"), (m) => m.LevelUpView);
 const NotesView = createResilientLazyView("notes", () => import("./views/NotesView"), (m) => m.NotesView);
 const AiVaultView = createResilientLazyView("ai-vault", () => import("./views/AiVaultView"), (m) => m.AiVaultView);
 const EventsView = createResilientLazyView("events", () => import("./views/EventsView"), (m) => m.EventsView);
@@ -914,8 +917,60 @@ const KansoShell: React.FC = () => {
     [workspace.entries],
   );
 
+  const allLevelUpWikiItems = useMemo(() => {
+    const items: Array<{
+      id: string;
+      title: string;
+      kind: "skill" | "resource";
+      subtitle?: string;
+    }> = [];
+    for (const sk of workspace.levelUpSkills ?? []) {
+      items.push({
+        id: sk.id,
+        title: sk.name,
+        kind: "skill",
+        subtitle: `${sk.family} · ${sk.domain}`,
+      });
+    }
+    for (const res of workspace.levelUpResources ?? []) {
+      items.push({
+        id: res.id,
+        title: res.title,
+        kind: "resource",
+        subtitle: res.platformOrAuthor || res.format,
+      });
+    }
+    return items;
+  }, [workspace.levelUpSkills, workspace.levelUpResources]);
+
   const handleOpenWikiNote = useCallback(
     (noteId: string, title?: string) => {
+      if (noteId.startsWith("lu-skill:")) {
+        const skillId = noteId.slice("lu-skill:".length);
+        setDetailTarget(null);
+        setMoreSheetOpen(false);
+        emitDomainJump({
+          viewId: "level-up",
+          subView: "skill-tree",
+          sourceKind: "level_up_skill",
+          sourceId: skillId,
+        });
+        navigateToView("level-up");
+        return;
+      }
+      if (noteId.startsWith("lu-res:")) {
+        const resId = noteId.slice("lu-res:".length);
+        setDetailTarget(null);
+        setMoreSheetOpen(false);
+        emitDomainJump({
+          viewId: "level-up",
+          subView: "cockpit",
+          sourceKind: "level_up_resource",
+          sourceId: resId,
+        });
+        navigateToView("level-up");
+        return;
+      }
       const normalizedTitle = (title || "").trim().toLowerCase();
       const target =
         (noteId
@@ -936,7 +991,7 @@ const KansoShell: React.FC = () => {
       }
       handleJumpToNote(target.id);
     },
-    [workspace.entries, handleJumpToNote, pushToast],
+    [workspace.entries, handleJumpToNote, navigateToView, pushToast],
   );
 
   const handleCreateLinkedWikiNote = useCallback(
@@ -949,10 +1004,16 @@ const KansoShell: React.FC = () => {
   const editorWikiLinkValue = useMemo(
     () => ({
       allNotes: allActiveNotes,
+      allLevelUpItems: allLevelUpWikiItems,
       onOpenNote: handleOpenWikiNote,
       onCreateLinkedNote: handleCreateLinkedWikiNote,
     }),
-    [allActiveNotes, handleOpenWikiNote, handleCreateLinkedWikiNote],
+    [
+      allActiveNotes,
+      allLevelUpWikiItems,
+      handleOpenWikiNote,
+      handleCreateLinkedWikiNote,
+    ],
   );
 
   const handleJumpToCrossViewBacklink = useCallback(
@@ -1053,6 +1114,7 @@ const KansoShell: React.FC = () => {
         timeline: 0,
         habits: 0,
         achievements: 0,
+        "level-up": 0,
         notes: 0,
         "ai-vault": 0,
         events: 0,
@@ -1150,11 +1212,17 @@ const KansoShell: React.FC = () => {
       ? 0
       : (workspace.dossierResumes ?? []).length;
 
+    const levelUpCount = hidden.has("level-up")
+      ? 0
+      : (workspace.levelUpResources ?? []).filter((r) => r.status === "active")
+          .length;
+
     return {
       focus: activeFocus,
       timeline: todayTimeline,
       habits: habitsTodayLeft,
       achievements: achievementsCount,
+      "level-up": levelUpCount,
       notes: notesCount,
       "ai-vault": aiVaultCount,
       events: eventsCount,
@@ -1174,6 +1242,7 @@ const KansoShell: React.FC = () => {
     workspace.habits,
     workspace.lists,
     workspace.listItems,
+    workspace.levelUpResources,
     workspace.dossierResumes,
     workspace.books.length,
     workspace.streamPresets,
@@ -1320,6 +1389,7 @@ const KansoShell: React.FC = () => {
     activeView === "events" ||
     activeView === "timeline" ||
     activeView === "achievements" ||
+    activeView === "level-up" ||
     activeView === "dossier" ||
     activeView === "contacts";
 
@@ -2641,6 +2711,28 @@ const KansoShell: React.FC = () => {
               <AchievementsView
                 onOpenDetail={handleOpenDetail}
                 onOpenContextMenu={handleOpenContextMenu}
+              />
+            )}
+            {activeView === "level-up" && (
+              <LevelUpView
+                onNavigateView={navigateToView}
+                onJumpToNote={handleJumpToNote}
+                onJumpToListItem={handleJumpToListItem}
+                onJumpToBook={(bookId) => {
+                  const book = workspace.books.find((b) => b.id === bookId);
+                  if (!book) {
+                    pushToast("This book is no longer in your Library", "error");
+                    return;
+                  }
+                  handleJumpToBookLocation({
+                    bookId: book.id,
+                    bookTitle: book.title,
+                    unitIndex: book.currentLocation?.unitIndex ?? 0,
+                    scrollRatio: book.currentLocation?.scrollRatio ?? 0,
+                    locationLabel: "",
+                  });
+                }}
+                onJumpToAiChat={handleJumpToAiChat}
               />
             )}
             {activeView === "notes" && (

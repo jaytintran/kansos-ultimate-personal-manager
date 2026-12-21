@@ -39,7 +39,9 @@ export type CrossViewSourceKind =
   | "ai_chat"
   | "ai_folder"
   | "dossier_bio"
-  | "dossier_resume";
+  | "dossier_resume"
+  | "level_up_resource"
+  | "level_up_skill";
 
 export interface CrossViewBacklink {
   id: string;

@@ -64,7 +64,7 @@ export const GLOBAL_SEARCH_SCOPES: GlobalSearchScopeOption[] = [
   {
     id: "activity",
     label: "Tasks & Log",
-    views: ["focus", "timeline", "events", "habits", "achievements"],
+    views: ["focus", "timeline", "events", "habits", "achievements", "level-up"],
   },
   {
     id: "knowledge",
@@ -138,7 +138,9 @@ export type GlobalSearchResultKind =
   | "stream_preset"
   | "audio_track"
   | "audio_playlist"
-  | "audio_preset";
+  | "audio_preset"
+  | "level_up_resource"
+  | "level_up_skill";
 
 export interface GlobalSearchResultItem {
   id: string;
@@ -2223,6 +2225,96 @@ export function buildGlobalSearchResults(params: {
               sourceKind: "audio",
               sourceId: track.id,
               viewId: "audio",
+            },
+          },
+        });
+      }
+    }
+  }
+
+  // Level-Up Resources & Skill Nodes
+  if (!hiddenViewsSet.has("level-up") && isViewInScope("level-up", scope)) {
+    for (const res of workspace.levelUpResources ?? []) {
+      const score = scoreFieldMatches(
+        normalizedQuery,
+        res.title,
+        [
+          res.platformOrAuthor,
+          res.format,
+          res.status,
+          res.type,
+          res.mode,
+          res.description || "",
+          res.nextStep || "",
+        ],
+        false,
+        res.status === "active" ? 12 : 0,
+      );
+      if (score > 0) {
+        results.push({
+          id: `lu-res:${res.id}`,
+          kind: "level_up_resource",
+          viewId: "level-up",
+          domainLabel: "Level-Up",
+          title: res.title,
+          subtitle: [
+            res.status === "active" && res.slotIndex
+              ? `Slot ${res.slotIndex}`
+              : res.status.charAt(0).toUpperCase() + res.status.slice(1),
+            res.format,
+            res.platformOrAuthor,
+          ]
+            .filter(Boolean)
+            .join(" · "),
+          snippet: res.nextStep || res.description || undefined,
+          updatedAtMs: Date.parse(res.updatedAt || res.createdAt || "") || 0,
+          score,
+          action: {
+            kind: "domain",
+            payload: {
+              sourceKind: "level_up_resource",
+              sourceId: res.id,
+              viewId: "level-up",
+              subView: res.status === "completed" || res.status === "dropped" ? "archive" : "cockpit",
+            },
+          },
+        });
+      }
+    }
+
+    for (const skill of workspace.levelUpSkills ?? []) {
+      const score = scoreFieldMatches(
+        normalizedQuery,
+        skill.name,
+        [
+          skill.family,
+          skill.domain,
+          skill.level,
+          skill.status,
+          skill.notes || "",
+          skill.proofOfWork.map((p) => p.title).join(" "),
+        ],
+        false,
+        skill.status === "leveling-up" ? 8 : skill.status === "self-identity" ? 6 : 0,
+      );
+      if (score > 0) {
+        results.push({
+          id: `lu-skill:${skill.id}`,
+          kind: "level_up_skill",
+          viewId: "level-up",
+          domainLabel: "Skill Tree",
+          title: skill.name,
+          subtitle: `${skill.family} · ${skill.domain} · ${skill.level}`,
+          snippet: skill.notes || undefined,
+          updatedAtMs: Date.parse(skill.updatedAt || skill.createdAt || "") || 0,
+          score,
+          action: {
+            kind: "domain",
+            payload: {
+              sourceKind: "level_up_skill",
+              sourceId: skill.id,
+              viewId: "level-up",
+              subView: "skill-tree",
             },
           },
         });

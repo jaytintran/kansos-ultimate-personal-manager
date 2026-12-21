@@ -12,6 +12,7 @@ import {
   ListTodo,
   MonitorPlay,
   Target,
+  TrendingUp,
   Trophy,
   Users,
   Wallet,
@@ -52,6 +53,12 @@ export const KANSO_VIEW_REGISTRY: ViewRegistryItem[] = [
     label: "Achievements",
     description: "Milestones & completed wins",
     icon: Trophy,
+  },
+  {
+    id: "level-up",
+    label: "Level-Up",
+    description: "3-slot focus & skill tree",
+    icon: TrendingUp,
   },
   {
     id: "notes",
@@ -130,7 +137,7 @@ const ALL_VIEW_IDS: ViewId[] = KANSO_VIEW_REGISTRY.map((v) => v.id);
 const VALID_VIEW_ID_SET = new Set<string>(ALL_VIEW_IDS);
 
 export const DEFAULT_DESKTOP_VIEW_GROUPS: ViewId[][] = [
-  ["focus", "timeline", "habits", "achievements"],
+  ["focus", "timeline", "habits", "achievements", "level-up"],
   ["notes", "ai-vault", "events", "lists", "dossier"],
   ["library", "streamer", "audio"],
   ["contacts", "finance", "languages"],
@@ -155,6 +162,7 @@ export const DEFAULT_MOBILE_MORE_VIEWS: ViewId[] = [
   "streamer",
   "audio",
   "achievements",
+  "level-up",
 ];
 
 export const MIN_MOBILE_PRIMARY_SLOTS = 3;

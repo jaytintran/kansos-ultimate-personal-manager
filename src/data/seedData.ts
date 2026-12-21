@@ -33,6 +33,7 @@ import {
 } from '../types';
 import { addDaysToKey, buildDateAtTime, getTodayKey, pad2, parseLocalDateKey } from '../utils/date';
 import { createSeedDossierData, DEFAULT_DOSSIER_BIO } from '../lib/dossierUtils';
+import { createDefaultLevelUpConfig, createSeedLevelUpData } from '../lib/levelUpUtils';
 
 export const DEFAULT_AUDIO_STATE: AudioStudioState = {
   activeSlots: [],
@@ -166,6 +167,9 @@ export function createEmptyWorkspace(): KansoWorkspace {
     dossierBio: { ...DEFAULT_DOSSIER_BIO },
     dossierFolders: [],
     dossierResumes: [],
+    levelUpResources: [],
+    levelUpSkills: [],
+    levelUpConfig: createDefaultLevelUpConfig(),
     settings: {
       theme: 'paper',
       colorMode: 'light',
@@ -1406,6 +1410,14 @@ export function createSeedWorkspace(): KansoWorkspace {
     ...buildSeedContactsAndFinance(today, yesterday, tomorrow),
     ...buildSeedLanguages(today, yesterday),
     ...createSeedDossierData(today),
+    ...(() => {
+      const lu = createSeedLevelUpData();
+      return {
+        levelUpResources: lu.resources,
+        levelUpSkills: lu.skills,
+        levelUpConfig: lu.config,
+      };
+    })(),
     settings: {
       theme: 'paper',
       colorMode: 'light',
