@@ -2687,6 +2687,17 @@ html.kanso-android-backgrounded *::after {
   }
 }
 
+@keyframes compassPortalPulseLively {
+  0%, 100% {
+    transform: scale(1);
+    opacity: 0.45;
+  }
+  50% {
+    transform: scale(1.12);
+    opacity: 0.85;
+  }
+}
+
 .compass-sun-pulse-calm {
   transform-box: fill-box;
   transform-origin: center;
@@ -2705,10 +2716,17 @@ html.kanso-android-backgrounded *::after {
   animation: compassSunRippleLively 3.2s cubic-bezier(0.22, 1, 0.36, 1) infinite;
 }
 
+.compass-portal-pulse-lively {
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: compassPortalPulseLively 3.8s ease-in-out infinite;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .compass-sun-pulse-calm,
   .compass-sun-pulse-lively,
-  .compass-sun-ripple-lively {
+  .compass-sun-ripple-lively,
+  .compass-portal-pulse-lively {
     animation: none;
   }
 }

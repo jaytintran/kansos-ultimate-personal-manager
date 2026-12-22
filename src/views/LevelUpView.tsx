@@ -724,7 +724,7 @@ export const LevelUpView: React.FC<LevelUpViewProps> = ({
 
   const renderFamilyTabsBar = () => (
     <div
-      className="px-3 sm:px-4 border-b flex items-center justify-between gap-2 shrink-0"
+      className="px-2.5 sm:px-4 border-b flex items-center justify-between gap-2 shrink-0"
       style={{
         borderColor: "var(--border-subtle)",
         backgroundColor: "var(--bg-surface)",
@@ -1079,7 +1079,7 @@ export const LevelUpView: React.FC<LevelUpViewProps> = ({
       <div className="flex-1 flex flex-col min-h-0 overflow-hidden">
         {renderFamilyTabsBar()}
 
-        <div className="flex-1 min-h-0 overflow-y-auto p-4 sm:p-5 space-y-6">
+        <div className="flex-1 min-h-0 overflow-y-auto p-4 pb-20 sm:p-5 space-y-6">
           {/* Empty state if totally blank */}
           {resources.length === 0 && skills.length === 0 ? (
             <div
@@ -1436,7 +1436,7 @@ export const LevelUpView: React.FC<LevelUpViewProps> = ({
     return (
       <div className="flex-1 flex flex-col min-h-0 overflow-hidden">
         {renderFamilyTabsBar()}
-        <div className="flex-1 min-h-0 overflow-y-auto p-4 sm:p-5 space-y-4">
+        <div className="flex-1 min-h-0 overflow-y-auto p-4 pb-20 sm:p-5 space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div
             className="flex items-center p-0.5 rounded-lg border"
@@ -1590,23 +1590,23 @@ export const LevelUpView: React.FC<LevelUpViewProps> = ({
     >
       {/* Top Studio Header */}
       <header
-        className="px-4 sm:px-5 py-3 border-b flex flex-wrap items-center justify-between gap-2.5 shrink-0"
+        className="px-2.5 sm:px-5 py-2 sm:py-2.5 border-b flex items-center justify-between gap-2 shrink-0"
         style={{
           borderColor: "var(--border-subtle)",
           backgroundColor: "var(--bg-surface)",
         }}
       >
-        <div className="flex items-center gap-3 min-w-0">
+        <div className="flex items-center gap-2.5 sm:gap-3 min-w-0 flex-1">
           <h1
-            className="text-base font-semibold tracking-tight shrink-0"
+            className="hidden sm:block text-base font-semibold tracking-tight shrink-0"
             style={{ color: "var(--text-primary)" }}
           >
             Level-Up
           </h1>
 
-          {/* Segmented Sub-View Switcher */}
+          {/* Segmented Sub-View Switcher (single scrollable bar on mobile) */}
           <div
-            className="flex items-center p-0.5 rounded-lg border"
+            className="flex items-center p-0.5 rounded-lg border min-w-0 max-w-full overflow-x-auto no-scrollbar"
             style={{
               borderColor: "var(--border-subtle)",
               backgroundColor: "var(--bg-canvas)",
@@ -1615,7 +1615,7 @@ export const LevelUpView: React.FC<LevelUpViewProps> = ({
             <button
               type="button"
               onClick={() => setSubView("compass")}
-              className="h-7 px-2.5 rounded-md text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
+              className="h-7 px-2 sm:px-2.5 rounded-md text-[11px] sm:text-xs font-medium inline-flex items-center gap-1 sm:gap-1.5 cursor-pointer whitespace-nowrap shrink-0 transition-colors"
               style={{
                 backgroundColor:
                   subView === "compass" ? "var(--bg-elevated)" : "transparent",
@@ -1624,13 +1624,13 @@ export const LevelUpView: React.FC<LevelUpViewProps> = ({
                 boxShadow: subView === "compass" ? "var(--shadow-card)" : "none",
               }}
             >
-              <CompassIcon className="w-3.5 h-3.5" />
+              <CompassIcon className="w-3.5 h-3.5 shrink-0" />
               <span>Compass</span>
             </button>
             <button
               type="button"
               onClick={() => setSubView("cockpit")}
-              className="h-7 px-2.5 rounded-md text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
+              className="h-7 px-2 sm:px-2.5 rounded-md text-[11px] sm:text-xs font-medium inline-flex items-center gap-1 sm:gap-1.5 cursor-pointer whitespace-nowrap shrink-0 transition-colors"
               style={{
                 backgroundColor:
                   subView === "cockpit" ? "var(--bg-elevated)" : "transparent",
@@ -1639,13 +1639,13 @@ export const LevelUpView: React.FC<LevelUpViewProps> = ({
                 boxShadow: subView === "cockpit" ? "var(--shadow-card)" : "none",
               }}
             >
-              <Target className="w-3.5 h-3.5" />
+              <Target className="w-3.5 h-3.5 shrink-0" />
               <span>Cockpit</span>
             </button>
             <button
               type="button"
               onClick={() => setSubView("skill-tree")}
-              className="h-7 px-2.5 rounded-md text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
+              className="h-7 px-2 sm:px-2.5 rounded-md text-[11px] sm:text-xs font-medium inline-flex items-center gap-1 sm:gap-1.5 cursor-pointer whitespace-nowrap shrink-0 transition-colors"
               style={{
                 backgroundColor:
                   subView === "skill-tree" ? "var(--bg-elevated)" : "transparent",
@@ -1654,13 +1654,14 @@ export const LevelUpView: React.FC<LevelUpViewProps> = ({
                 boxShadow: subView === "skill-tree" ? "var(--shadow-card)" : "none",
               }}
             >
-              <GitBranch className="w-3.5 h-3.5" />
-              <span>Skill Tree</span>
+              <GitBranch className="w-3.5 h-3.5 shrink-0" />
+              <span className="sm:hidden">Tree</span>
+              <span className="hidden sm:inline">Skill Tree</span>
             </button>
             <button
               type="button"
               onClick={() => setSubView("archive")}
-              className="h-7 px-2.5 rounded-md text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
+              className="h-7 px-2 sm:px-2.5 rounded-md text-[11px] sm:text-xs font-medium inline-flex items-center gap-1 sm:gap-1.5 cursor-pointer whitespace-nowrap shrink-0 transition-colors"
               style={{
                 backgroundColor:
                   subView === "archive" ? "var(--bg-elevated)" : "transparent",
@@ -1669,8 +1670,8 @@ export const LevelUpView: React.FC<LevelUpViewProps> = ({
                 boxShadow: subView === "archive" ? "var(--shadow-card)" : "none",
               }}
             >
-              <Archive className="w-3.5 h-3.5" />
-              <span className="hidden sm:inline">Archive</span>
+              <Archive className="w-3.5 h-3.5 shrink-0" />
+              <span>Archive</span>
             </button>
           </div>
         </div>
@@ -1688,10 +1689,12 @@ export const LevelUpView: React.FC<LevelUpViewProps> = ({
                       : skillTreeFamilyFilter,
                 })
               }
-              className="h-8 px-3 rounded-lg text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer"
+              className="hidden sm:inline-flex h-8 px-3 rounded-lg text-xs font-medium items-center justify-center gap-1.5 cursor-pointer"
               style={{ backgroundColor: "var(--accent)", color: "var(--accent-fg)" }}
+              aria-label="New Skill"
+              title="New Skill"
             >
-              <Plus className="w-3.5 h-3.5" />
+              <Plus className="w-3.5 h-3.5 shrink-0" />
               <span>New Skill</span>
             </button>
           ) : (
@@ -1708,10 +1711,12 @@ export const LevelUpView: React.FC<LevelUpViewProps> = ({
                         : familyTab,
                 })
               }
-              className="h-8 px-3 rounded-lg text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer"
+              className="hidden sm:inline-flex h-8 px-3 rounded-lg text-xs font-medium items-center justify-center gap-1.5 cursor-pointer"
               style={{ backgroundColor: "var(--accent)", color: "var(--accent-fg)" }}
+              aria-label="Add Resource"
+              title="Add Resource"
             >
-              <Plus className="w-3.5 h-3.5" />
+              <Plus className="w-3.5 h-3.5 shrink-0" />
               <span>Add Resource</span>
             </button>
           )}
@@ -1719,7 +1724,7 @@ export const LevelUpView: React.FC<LevelUpViewProps> = ({
           <button
             type="button"
             onClick={() => setOptionsOpen(true)}
-            className="h-8 w-8 rounded-lg border flex items-center justify-center cursor-pointer hover:bg-[var(--bg-surface-hover)]"
+            className="h-8 w-8 rounded-lg border flex items-center justify-center cursor-pointer hover:bg-[var(--bg-surface-hover)] shrink-0"
             style={{
               borderColor: config.splitView
                 ? "var(--accent)"
@@ -1862,6 +1867,50 @@ export const LevelUpView: React.FC<LevelUpViewProps> = ({
 
           {subView === "archive" && renderArchive()}
         </div>
+
+        {/* Mobile Floating + Circle Button (replaces header + button on small screens) */}
+        {subView !== "compass" &&
+          !(
+            selectedResource ||
+            selectedSkill ||
+            selection?.kind === "cell" ||
+            selection?.kind === "compass"
+          ) && (
+            <button
+              type="button"
+              onClick={() => {
+                if (subView === "skill-tree") {
+                  setCreateSkillState({
+                    open: true,
+                    defaultFamily:
+                      skillTreeFamilyFilter === "all"
+                        ? families[0] ?? "AI & Technology"
+                        : skillTreeFamilyFilter,
+                  });
+                } else {
+                  setCreateResourceState({
+                    open: true,
+                    defaultFamily:
+                      familyTab === "unassigned"
+                        ? null
+                        : familyTab === "all"
+                          ? families[0] ?? null
+                          : familyTab,
+                  });
+                }
+              }}
+              className="sm:hidden absolute right-4 bottom-4 z-20 h-11 w-11 rounded-full inline-flex items-center justify-center cursor-pointer transition-transform active:scale-95"
+              style={{
+                backgroundColor: "var(--accent)",
+                color: "var(--accent-fg)",
+                boxShadow: "var(--shadow-popover)",
+              }}
+              aria-label={subView === "skill-tree" ? "New Skill" : "Add Resource"}
+              title={subView === "skill-tree" ? "New Skill" : "Add Resource"}
+            >
+              <Plus className="w-5 h-5" />
+            </button>
+          )}
 
         {/* Right Overlay Drawer (Desktop resizable floating drawer, no backdrop; Mobile full-screen modal) */}
         {(selectedResource ||

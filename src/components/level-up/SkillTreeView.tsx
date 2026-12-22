@@ -382,7 +382,7 @@ export const SkillTreeView: React.FC<SkillTreeViewProps> = ({
           <button
             type="button"
             onClick={() => onAddSkill(focusedDomain.family, focusedDomain.domain)}
-            className="h-7 px-2.5 rounded-md border text-[11px] font-medium inline-flex items-center gap-1 cursor-pointer shrink-0 hover:bg-[var(--bg-surface-hover)]"
+            className="hidden sm:inline-flex h-7 px-2.5 rounded-md border text-[11px] font-medium items-center gap-1 cursor-pointer shrink-0 hover:bg-[var(--bg-surface-hover)]"
             style={{
               borderColor: "var(--border-strong)",
               color: "var(--text-primary)",
@@ -491,7 +491,7 @@ export const SkillTreeView: React.FC<SkillTreeViewProps> = ({
                 activeFamilyFilter === "all" ? "AI & Technology" : activeFamilyFilter,
               )
             }
-            className="h-7 px-2.5 rounded-md border text-[11px] font-medium inline-flex items-center gap-1 cursor-pointer shrink-0 hover:bg-[var(--bg-surface-hover)]"
+            className="hidden sm:inline-flex h-7 px-2.5 rounded-md border text-[11px] font-medium items-center gap-1 cursor-pointer shrink-0 hover:bg-[var(--bg-surface-hover)]"
             style={{
               borderColor: "var(--border-strong)",
               color: "var(--text-primary)",
@@ -792,7 +792,7 @@ export const SkillTreeView: React.FC<SkillTreeViewProps> = ({
           </button>
         </div>
       ) : (
-        <div className="flex-1 min-h-0 overflow-x-auto overflow-y-auto overscroll-contain">
+        <div className="flex-1 min-h-0 overflow-x-auto overflow-y-auto overscroll-contain pb-20 sm:pb-0">
           <div className="min-w-[892px] flex flex-col">
             {/* Sticky 5-Column Mastery Rank Header */}
             <div

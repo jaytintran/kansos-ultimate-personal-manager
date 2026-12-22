@@ -243,14 +243,14 @@ export const CompassView: React.FC<CompassViewProps> = ({
     <div className="flex-1 flex flex-col min-w-0 min-h-0 overflow-hidden">
       {/* Compact Lens Switcher & Compass Toolbar */}
       <div
-        className="px-4 sm:px-5 py-2.5 border-b flex flex-wrap items-center justify-between gap-2.5 shrink-0"
+        className="px-2.5 sm:px-5 py-1.5 sm:py-2 border-b flex items-center justify-between gap-2 shrink-0 overflow-x-auto no-scrollbar"
         style={{
           borderColor: "var(--border-subtle)",
           backgroundColor: "var(--bg-surface)",
         }}
       >
         <div
-          className="flex items-center p-0.5 rounded-lg border"
+          className="flex items-center p-0.5 rounded-lg border shrink-0"
           style={{
             borderColor: "var(--border-subtle)",
             backgroundColor: "var(--bg-canvas)",
@@ -263,7 +263,7 @@ export const CompassView: React.FC<CompassViewProps> = ({
                 key={btn.id}
                 type="button"
                 onClick={() => setLens(btn.id)}
-                className="h-7 px-2.5 rounded-md text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap transition-colors"
+                className="h-7 px-2 sm:px-2.5 rounded-md text-[11px] sm:text-xs font-medium inline-flex items-center gap-1 sm:gap-1.5 cursor-pointer whitespace-nowrap transition-colors"
                 style={{
                   backgroundColor: active ? "var(--bg-elevated)" : "transparent",
                   color: active ? "var(--text-primary)" : "var(--text-muted)",
@@ -271,26 +271,31 @@ export const CompassView: React.FC<CompassViewProps> = ({
                 }}
               >
                 {btn.icon}
-                <span>{btn.label}</span>
+                <span className="sm:hidden">
+                  {btn.id === "document" ? "Doc" : btn.label}
+                </span>
+                <span className="hidden sm:inline">{btn.label}</span>
               </button>
             );
           })}
         </div>
 
-        <div className="flex items-center gap-1.5 shrink-0">
+        <div className="flex items-center gap-1 sm:gap-1.5 shrink-0">
           {empty ? (
             <button
               type="button"
               onClick={applyStarter}
-              className="h-7 px-2.5 rounded-md border text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer hover:bg-[var(--bg-surface-hover)]"
+              className="h-7 w-7 sm:w-auto sm:px-2.5 rounded-md border text-xs font-medium inline-flex items-center justify-center gap-1.5 cursor-pointer hover:bg-[var(--bg-surface-hover)]"
               style={{
                 borderColor: "var(--accent)",
                 backgroundColor: "var(--accent-soft)",
                 color: "var(--accent)",
               }}
+              title="Load Starter Example"
+              aria-label="Load Starter Example"
             >
-              <RotateCcw className="w-3 h-3" />
-              <span>Load Starter Example</span>
+              <RotateCcw className="w-3.5 h-3.5 shrink-0" />
+              <span className="hidden sm:inline">Load Starter Example</span>
             </button>
           ) : (
             <>
@@ -307,15 +312,16 @@ export const CompassView: React.FC<CompassViewProps> = ({
                     ),
                   )
                 }
-                className="h-7 px-2.5 rounded-md border text-xs font-medium inline-flex items-center gap-1 cursor-pointer hover:bg-[var(--bg-surface-hover)]"
+                className="h-7 w-7 sm:w-auto sm:px-2.5 rounded-md border text-xs font-medium inline-flex items-center justify-center gap-1 cursor-pointer hover:bg-[var(--bg-surface-hover)]"
                 style={{
                   borderColor: "var(--border-subtle)",
                   backgroundColor: "var(--bg-canvas)",
                   color: "var(--text-secondary)",
                 }}
                 title="Copy full Compass as Markdown"
+                aria-label="Copy Markdown"
               >
-                <Copy className="w-3 h-3" />
+                <Copy className="w-3.5 h-3.5 shrink-0" />
                 <span className="hidden sm:inline">Copy MD</span>
               </button>
               <button
@@ -338,28 +344,32 @@ export const CompassView: React.FC<CompassViewProps> = ({
           <button
             type="button"
             onClick={() => setAddCardState({ open: true })}
-            className="h-7 px-2.5 rounded-md border text-xs font-medium inline-flex items-center gap-1 cursor-pointer hover:bg-[var(--bg-surface-hover)]"
+            className="h-7 w-7 sm:w-auto sm:px-2.5 rounded-md border text-xs font-medium inline-flex items-center justify-center gap-1 cursor-pointer hover:bg-[var(--bg-surface-hover)]"
             style={{
               borderColor: "var(--border-subtle)",
               backgroundColor: "var(--bg-canvas)",
               color: "var(--text-primary)",
             }}
+            title="Add Code Card"
+            aria-label="Add Code Card"
           >
-            <Plus className="w-3.5 h-3.5" />
+            <Plus className="w-3.5 h-3.5 shrink-0" />
             <span className="hidden sm:inline">Code Card</span>
           </button>
 
           <button
             type="button"
             onClick={() => setLogFeedbackOpen(true)}
-            className="h-7 px-2.5 rounded-md text-xs font-medium inline-flex items-center gap-1 cursor-pointer"
+            className="h-7 w-7 sm:w-auto sm:px-2.5 rounded-md text-xs font-medium inline-flex items-center justify-center gap-1 cursor-pointer"
             style={{
               backgroundColor: "var(--accent)",
               color: "var(--accent-fg)",
             }}
+            title="Log Feedback"
+            aria-label="Log Feedback"
           >
-            <Plus className="w-3.5 h-3.5" />
-            <span>Feedback</span>
+            <Plus className="w-3.5 h-3.5 shrink-0" />
+            <span className="hidden sm:inline">Feedback</span>
           </button>
         </div>
       </div>
