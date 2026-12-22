@@ -2701,32 +2701,166 @@ html.kanso-android-backgrounded *::after {
 .compass-sun-pulse-calm {
   transform-box: fill-box;
   transform-origin: center;
-  animation: compassSunPulseCalm 5.2s ease-in-out infinite;
+  animation: compassSunPulseCalm calc(5.2s * var(--compass-speed-mult, 1)) ease-in-out infinite;
 }
 
 .compass-sun-pulse-lively {
   transform-box: fill-box;
   transform-origin: center;
-  animation: compassSunPulseLively 2.8s ease-in-out infinite;
+  animation: compassSunPulseLively calc(2.8s * var(--compass-speed-mult, 1)) ease-in-out infinite;
 }
 
 .compass-sun-ripple-lively {
   transform-box: fill-box;
   transform-origin: center;
-  animation: compassSunRippleLively 3.2s cubic-bezier(0.22, 1, 0.36, 1) infinite;
+  animation: compassSunRippleLively calc(3.2s * var(--compass-speed-mult, 1)) cubic-bezier(0.22, 1, 0.36, 1) infinite;
 }
 
 .compass-portal-pulse-lively {
   transform-box: fill-box;
   transform-origin: center;
-  animation: compassPortalPulseLively 3.8s ease-in-out infinite;
+  animation: compassPortalPulseLively calc(3.8s * var(--compass-speed-mult, 1)) ease-in-out infinite;
+}
+
+@keyframes compassEdgeSpiralDraw {
+  0% {
+    stroke-dashoffset: 1;
+    opacity: 0;
+  }
+  20% {
+    opacity: 0.84;
+  }
+  100% {
+    stroke-dashoffset: 0;
+    opacity: 0.84;
+  }
+}
+
+@keyframes compassNodeRipple {
+  0% {
+    transform: scale(0.88);
+    opacity: 0.72;
+  }
+  100% {
+    transform: scale(2.15);
+    opacity: 0;
+  }
+}
+
+@keyframes compassSpiralOriginSpin {
+  0% {
+    transform: rotate(0deg) scale(0.9);
+    opacity: 0.3;
+  }
+  50% {
+    opacity: 0.85;
+  }
+  100% {
+    transform: rotate(360deg) scale(1.06);
+    opacity: 0.3;
+  }
+}
+
+@keyframes compassDashDrift {
+  0% {
+    stroke-dashoffset: 0;
+  }
+  100% {
+    stroke-dashoffset: -44;
+  }
+}
+
+@keyframes compassDashDriftReverse {
+  0% {
+    stroke-dashoffset: 0;
+  }
+  100% {
+    stroke-dashoffset: 44;
+  }
+}
+
+@keyframes compassRingPulseWave {
+  0%, 100% {
+    opacity: 0.42;
+  }
+  28% {
+    opacity: 0.96;
+  }
+  62% {
+    opacity: 0.56;
+  }
+}
+
+@keyframes compassStarTwinkle {
+  0%, 100% {
+    opacity: 0.16;
+    transform: scale(0.75);
+  }
+  50% {
+    opacity: 0.88;
+    transform: scale(1.18);
+  }
+}
+
+.compass-edge-spiral-draw {
+  stroke-dasharray: 1;
+  stroke-dashoffset: 1;
+  animation: compassEdgeSpiralDraw calc(1.05s * var(--compass-speed-mult, 1)) cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+.compass-node-ripple {
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: compassNodeRipple calc(2.15s * var(--compass-speed-mult, 1)) cubic-bezier(0.16, 1, 0.3, 1) infinite;
+}
+
+.compass-node-ripple-delayed {
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: compassNodeRipple calc(2.15s * var(--compass-speed-mult, 1)) cubic-bezier(0.16, 1, 0.3, 1) infinite;
+  animation-delay: calc(1.07s * var(--compass-speed-mult, 1));
+}
+
+.compass-spiral-origin {
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: compassSpiralOriginSpin calc(5.8s * var(--compass-speed-mult, 1)) linear infinite;
+}
+
+.compass-dash-drift {
+  animation: compassDashDrift calc(7.5s * var(--compass-speed-mult, 1)) linear infinite;
+}
+
+.compass-dash-drift-rev {
+  animation: compassDashDriftReverse calc(9.5s * var(--compass-speed-mult, 1)) linear infinite;
+}
+
+.compass-ring-pulse-wave {
+  animation: compassRingPulseWave calc(4.8s * var(--compass-speed-mult, 1)) ease-in-out infinite;
+}
+
+.compass-star-twinkle {
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: compassStarTwinkle calc(var(--twinkle-dur, 4.2s) * var(--compass-speed-mult, 1)) ease-in-out infinite;
 }
 
 @media (prefers-reduced-motion: reduce) {
   .compass-sun-pulse-calm,
   .compass-sun-pulse-lively,
   .compass-sun-ripple-lively,
-  .compass-portal-pulse-lively {
+  .compass-portal-pulse-lively,
+  .compass-edge-spiral-draw,
+  .compass-node-ripple,
+  .compass-node-ripple-delayed,
+  .compass-spiral-origin,
+  .compass-dash-drift,
+  .compass-dash-drift-rev,
+  .compass-ring-pulse-wave,
+  .compass-star-twinkle {
     animation: none;
+  }
+  .compass-edge-spiral-draw {
+    stroke-dashoffset: 0;
   }
 }
