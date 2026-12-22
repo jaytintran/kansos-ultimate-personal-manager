@@ -533,13 +533,56 @@ export const CompassMapLens: React.FC<CompassMapLensProps> = ({
   const [hoveredRing, setHoveredRing] = useState<MapRingKey | null>(null);
   const [portalHovered, setPortalHovered] = useState(false);
 
+  const [isMobile, setIsMobile] = useState<boolean>(() =>
+    typeof window !== "undefined" ? window.innerWidth < 1024 : false,
+  );
+  const [sheetSnap, setSheetSnap] = useState<"collapsed" | "half" | "expanded">("half");
+
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const mq = window.matchMedia("(max-width: 1023px)");
+    const onChange = () => setIsMobile(mq.matches);
+    onChange();
+    mq.addEventListener("change", onChange);
+    return () => mq.removeEventListener("change", onChange);
+  }, []);
+
+  // Automatically bring mobile bottom sheet to half height when selecting a node
+  useEffect(() => {
+    if (isMobile && inspectorOpen && inspectTarget) {
+      setSheetSnap((prev) => (prev === "collapsed" ? "half" : prev));
+    }
+  }, [isMobile, inspectorOpen, inspectTarget]);
+
   const containerRef = useRef<HTMLDivElement>(null);
   const svgRef = useRef<SVGSVGElement>(null);
   const displayMenuRef = useRef<HTMLDivElement>(null);
   const [viewport, setViewport] = useState({ width: 960, height: 640 });
+  const viewportRef = useRef({ width: 960, height: 640 });
+  viewportRef.current = viewport;
   const [zoom, setZoom] = useState(0.68);
   const [pan, setPan] = useState({ x: 0, y: 0 });
   const [isDragging, setIsDragging] = useState(false);
+
+  const livePanRef = useRef({ x: 0, y: 0 });
+  const liveZoomRef = useRef(0.68);
+  const isGesturingRef = useRef(false);
+  const activePointersRef = useRef<Map<number, { x: number; y: number }>>(new Map());
+  const inertiaRafRef = useRef<number>(0);
+  const velocityRef = useRef({ vx: 0, vy: 0, lastX: 0, lastY: 0, lastTs: 0 });
+  const pinchRef = useRef({
+    active: false,
+    wasPinch: false,
+    startDist: 1,
+    startZoom: 0.68,
+    worldFocalX: 0,
+    worldFocalY: 0,
+  });
+  const sheetDragRef = useRef<{ active: boolean; startY: number; moved: boolean }>({
+    active: false,
+    startY: 0,
+    moved: false,
+  });
 
   const hasAutoFittedRef = useRef(false);
   const dragStateRef = useRef<{
@@ -560,6 +603,43 @@ export const CompassMapLens: React.FC<CompassMapLensProps> = ({
     moved: false,
   });
   const suppressClickRef = useRef(false);
+
+  // Sync refs when React state updates outside active gesture (e.g. Fit / +/- buttons)
+  useEffect(() => {
+    if (!isGesturingRef.current) {
+      livePanRef.current = pan;
+    }
+  }, [pan]);
+  useEffect(() => {
+    if (!isGesturingRef.current) {
+      liveZoomRef.current = zoom;
+    }
+  }, [zoom]);
+
+  const applyLiveViewBox = useCallback((px: number, py: number, z: number) => {
+    const svg = svgRef.current;
+    if (!svg) return;
+    const safeZ = Math.max(0.1, z);
+    const vpW = Math.max(1, viewportRef.current.width || 900);
+    const vpH = Math.max(1, viewportRef.current.height || 680);
+    const vbW = vpW / safeZ;
+    const vbH = vpH / safeZ;
+    const vbX = -px / safeZ - vbW / 2;
+    const vbY = -py / safeZ - vbH / 2;
+    svg.setAttribute(
+      "viewBox",
+      `${vbX.toFixed(2)} ${vbY.toFixed(2)} ${vbW.toFixed(2)} ${vbH.toFixed(2)}`,
+    );
+  }, []);
+
+  const stopInertia = useCallback(() => {
+    if (inertiaRafRef.current) {
+      window.cancelAnimationFrame(inertiaRafRef.current);
+      inertiaRafRef.current = 0;
+    }
+  }, []);
+
+  useEffect(() => () => stopInertia(), [stopInertia]);
 
   const activeBgOption = useMemo(
     () =>
@@ -1518,7 +1598,8 @@ export const CompassMapLens: React.FC<CompassMapLensProps> = ({
       s = (Math.imul(1664525, s) + 1013904223) >>> 0;
       return s / 4294967296;
     };
-    for (let i = 0; i < 78; i += 1) {
+    const starCount = isMobile ? 26 : 78;
+    for (let i = 0; i < starCount; i += 1) {
       out.push({
         id: i,
         x: Math.round((rand() * 2 - 1) * 960),
@@ -1527,11 +1608,11 @@ export const CompassMapLens: React.FC<CompassMapLensProps> = ({
         dur: Number((3.0 + rand() * 4.2).toFixed(2)),
         delay: Number((rand() * 5.2).toFixed(2)),
         accent: i % 7 === 0,
-        cross: i % 13 === 0,
+        cross: !isMobile && i % 13 === 0,
       });
     }
     return out;
-  }, []);
+  }, [isMobile]);
 
   const effectiveRing: MapRingKey | null = activeNode?.ring
     ?? hoveredRing
@@ -1629,6 +1710,7 @@ export const CompassMapLens: React.FC<CompassMapLensProps> = ({
     if (!el) return;
     const onWheel = (e: WheelEvent) => {
       e.preventDefault();
+      stopInertia();
       const rect = el.getBoundingClientRect();
       const cx = e.clientX - rect.left - rect.width / 2;
       const cy = e.clientY - rect.top - rect.height / 2;
@@ -1648,26 +1730,95 @@ export const CompassMapLens: React.FC<CompassMapLensProps> = ({
   }, []);
 
   const handlePointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
-    if (e.button !== 0) return;
+    if (e.pointerType === "mouse" && e.button !== 0) return;
+    stopInertia();
+    activePointersRef.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
+
+    // 2+ thumbs down -> enter focal-point pinch-to-zoom immediately!
+    if (activePointersRef.current.size >= 2) {
+      const pts = Array.from(activePointersRef.current.values());
+      const p1 = pts[0];
+      const p2 = pts[1];
+      const rect = containerRef.current?.getBoundingClientRect();
+      const midX = (p1.x + p2.x) / 2;
+      const midY = (p1.y + p2.y) / 2;
+      const relX = rect ? midX - rect.left - rect.width / 2 : 0;
+      const relY = rect ? midY - rect.top - rect.height / 2 : 0;
+      const curZ = liveZoomRef.current;
+      const curP = livePanRef.current;
+
+      pinchRef.current = {
+        active: true,
+        wasPinch: true,
+        startDist: Math.max(12, Math.hypot(p2.x - p1.x, p2.y - p1.y)),
+        startZoom: curZ,
+        worldFocalX: (relX - curP.x) / curZ,
+        worldFocalY: (relY - curP.y) / curZ,
+      };
+      dragStateRef.current.active = false;
+      isGesturingRef.current = true;
+      suppressClickRef.current = true;
+      setIsDragging(true);
+      try {
+        e.currentTarget.setPointerCapture(e.pointerId);
+      } catch {
+        // ignore if unsupported
+      }
+      return;
+    }
+
+    // Single finger / mouse pan
+    const now = performance.now();
     dragStateRef.current = {
       active: true,
       pointerId: e.pointerId,
       startX: e.clientX,
       startY: e.clientY,
-      originX: pan.x,
-      originY: pan.y,
+      originX: livePanRef.current.x,
+      originY: livePanRef.current.y,
       moved: false,
     };
+    velocityRef.current = { vx: 0, vy: 0, lastX: e.clientX, lastY: e.clientY, lastTs: now };
+    pinchRef.current.wasPinch = false;
     suppressClickRef.current = false;
   };
 
   const handlePointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (activePointersRef.current.has(e.pointerId)) {
+      activePointersRef.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    }
+
+    // Focal-point pinch-to-zoom (direct 60fps SVG viewBox update — zero React re-renders!)
+    if (pinchRef.current.active && activePointersRef.current.size >= 2) {
+      const pts = Array.from(activePointersRef.current.values());
+      const p1 = pts[0];
+      const p2 = pts[1];
+      const curDist = Math.max(12, Math.hypot(p2.x - p1.x, p2.y - p1.y));
+      const nextZoom = Math.min(
+        2.4,
+        Math.max(0.3, pinchRef.current.startZoom * (curDist / pinchRef.current.startDist)),
+      );
+      const rect = containerRef.current?.getBoundingClientRect();
+      const midX = (p1.x + p2.x) / 2;
+      const midY = (p1.y + p2.y) / 2;
+      const relX = rect ? midX - rect.left - rect.width / 2 : 0;
+      const relY = rect ? midY - rect.top - rect.height / 2 : 0;
+      const nextPanX = relX - pinchRef.current.worldFocalX * nextZoom;
+      const nextPanY = relY - pinchRef.current.worldFocalY * nextZoom;
+
+      liveZoomRef.current = nextZoom;
+      livePanRef.current = { x: nextPanX, y: nextPanY };
+      applyLiveViewBox(nextPanX, nextPanY, nextZoom);
+      return;
+    }
+
     const d = dragStateRef.current;
     if (!d.active || d.pointerId !== e.pointerId) return;
     const dx = e.clientX - d.startX;
     const dy = e.clientY - d.startY;
     if (!d.moved && Math.hypot(dx, dy) > 5) {
       d.moved = true;
+      isGesturingRef.current = true;
       suppressClickRef.current = true;
       setIsDragging(true);
       try {
@@ -1677,26 +1828,110 @@ export const CompassMapLens: React.FC<CompassMapLensProps> = ({
       }
     }
     if (d.moved) {
-      setPan({ x: d.originX + dx, y: d.originY + dy });
+      const nextX = d.originX + dx;
+      const nextY = d.originY + dy;
+      livePanRef.current = { x: nextX, y: nextY };
+      applyLiveViewBox(nextX, nextY, liveZoomRef.current);
+
+      const now = performance.now();
+      const dt = now - velocityRef.current.lastTs;
+      if (dt > 4) {
+        const rawVx = (e.clientX - velocityRef.current.lastX) / dt;
+        const rawVy = (e.clientY - velocityRef.current.lastY) / dt;
+        // Smooth velocity slightly so flicks feel velvety and predictable
+        velocityRef.current.vx = velocityRef.current.vx * 0.35 + rawVx * 0.65;
+        velocityRef.current.vy = velocityRef.current.vy * 0.35 + rawVy * 0.65;
+        velocityRef.current.lastX = e.clientX;
+        velocityRef.current.lastY = e.clientY;
+        velocityRef.current.lastTs = now;
+      }
     }
   };
 
   const handlePointerUp = (e: React.PointerEvent<HTMLDivElement>) => {
-    const d = dragStateRef.current;
-    if (!d.active || d.pointerId !== e.pointerId) return;
-    const wasDragging = d.moved;
-    d.active = false;
-    if (wasDragging) {
-      setIsDragging(false);
-      try {
-        e.currentTarget.releasePointerCapture(e.pointerId);
-      } catch {
-        // ignore if already released
+    activePointersRef.current.delete(e.pointerId);
+    try {
+      e.currentTarget.releasePointerCapture(e.pointerId);
+    } catch {
+      // ignore if already released
+    }
+
+    // Transition smoothly from 2-thumb pinch back to 1-thumb pan with zero jump
+    if (pinchRef.current.active && activePointersRef.current.size === 1) {
+      pinchRef.current.active = false;
+      const [remId, remPt] = Array.from(activePointersRef.current.entries())[0];
+      dragStateRef.current = {
+        active: true,
+        pointerId: remId,
+        startX: remPt.x,
+        startY: remPt.y,
+        originX: livePanRef.current.x,
+        originY: livePanRef.current.y,
+        moved: true,
+      };
+      velocityRef.current = { vx: 0, vy: 0, lastX: remPt.x, lastY: remPt.y, lastTs: performance.now() };
+      return;
+    }
+
+    // All fingers lifted — settle state & semantic zoom (or glide smoothly with inertia!)
+    if (activePointersRef.current.size === 0) {
+      const wasPinch = pinchRef.current.wasPinch;
+      const wasDragging = dragStateRef.current.moved;
+      pinchRef.current.active = false;
+      pinchRef.current.wasPinch = false;
+      dragStateRef.current.active = false;
+
+      if (wasPinch) {
+        isGesturingRef.current = false;
+        setIsDragging(false);
+        const settledZoom = Number(liveZoomRef.current.toFixed(3));
+        const settledPan = { ...livePanRef.current };
+        liveZoomRef.current = settledZoom;
+        setZoom(settledZoom);
+        setPan(settledPan);
+        return;
+      }
+
+      if (wasDragging) {
+        setIsDragging(false);
+        const stale = performance.now() - velocityRef.current.lastTs > 90;
+        let vx = stale ? 0 : Math.max(-1.8, Math.min(1.8, velocityRef.current.vx));
+        let vy = stale ? 0 : Math.max(-1.8, Math.min(1.8, velocityRef.current.vy));
+        const speed = Math.hypot(vx, vy);
+
+        if (speed > 0.08) {
+          let lastTs = performance.now();
+          const glide = (now: number) => {
+            const dt = Math.min(32, Math.max(1, now - lastTs));
+            lastTs = now;
+            const decay = Math.pow(0.91, dt / 16.67);
+            vx *= decay;
+            vy *= decay;
+            livePanRef.current = {
+              x: livePanRef.current.x + vx * dt,
+              y: livePanRef.current.y + vy * dt,
+            };
+            applyLiveViewBox(livePanRef.current.x, livePanRef.current.y, liveZoomRef.current);
+
+            if (Math.hypot(vx, vy) > 0.025) {
+              inertiaRafRef.current = window.requestAnimationFrame(glide);
+            } else {
+              inertiaRafRef.current = 0;
+              isGesturingRef.current = false;
+              setPan({ ...livePanRef.current });
+            }
+          };
+          inertiaRafRef.current = window.requestAnimationFrame(glide);
+        } else {
+          isGesturingRef.current = false;
+          setPan({ ...livePanRef.current });
+        }
       }
     }
   };
 
   const stepZoom = (multiplier: number) => {
+    stopInertia();
     setZoom((z) =>
       Math.min(2.4, Math.max(0.3, Number((z * multiplier).toFixed(3)))),
     );
@@ -1729,13 +1964,15 @@ export const CompassMapLens: React.FC<CompassMapLensProps> = ({
   const isFull = labelMode === "full";
 
   // Native SVG viewBox pan/zoom keeps every vector line, icon, and text label razor sharp at all zoom levels
-  const safeZoom = Math.max(0.1, zoom);
+  const renderZoom = isGesturingRef.current ? liveZoomRef.current : zoom;
+  const renderPan = isGesturingRef.current ? livePanRef.current : pan;
+  const safeZoom = Math.max(0.1, renderZoom);
   const vpW = Math.max(1, viewport.width || 900);
   const vpH = Math.max(1, viewport.height || 680);
   const vbW = vpW / safeZoom;
   const vbH = vpH / safeZoom;
-  const vbX = -pan.x / safeZoom - vbW / 2;
-  const vbY = -pan.y / safeZoom - vbH / 2;
+  const vbX = -renderPan.x / safeZoom - vbW / 2;
+  const vbY = -renderPan.y / safeZoom - vbH / 2;
   const dynamicViewBox = `${vbX.toFixed(2)} ${vbY.toFixed(2)} ${vbW.toFixed(2)} ${vbH.toFixed(2)}`;
 
   const portalArcs = useMemo(() => {
@@ -1889,55 +2126,93 @@ export const CompassMapLens: React.FC<CompassMapLensProps> = ({
       typeof window !== "undefined" &&
       window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
 
+    // Pre-cache all SVG element references once so the 60fps loop runs with zero DOM queries per frame!
+    const nodeCache = graph.nodes
+      .filter((n) => n.ring !== "meaning")
+      .map((n) => {
+        const esc = CSS.escape(n.key);
+        const g = svg.querySelector<SVGGElement>(`[data-node-key="${esc}"]`);
+        const titleEl = g?.querySelector<SVGTextElement>('[data-node-label="title"]') ?? null;
+        const tspans = titleEl ? Array.from(titleEl.querySelectorAll("tspan")) : [];
+        const lineHeight = titleEl ? Number(titleEl.getAttribute("data-line-height") || "12.5") : 12.5;
+        const subEl = g?.querySelector<SVGTextElement>('[data-node-label="sub"]') ?? null;
+        return { n, g, titleEl, tspans, lineHeight, subEl };
+      });
+    const ringKeys = Object.keys(ORBIT_SPEED_DEG_PER_SEC) as MapRingKey[];
+    const ringEls = ringKeys.map((rk) => ({
+      ringKey: rk,
+      el: svg.querySelector<SVGCircleElement>(`[data-ring-spin="${rk}"]`),
+    }));
+    const subRingEls = graph.coreSubRings.map((sub, si) => ({
+      sub,
+      si,
+      el: svg.querySelector<SVGCircleElement>(`[data-core-subring="${CSS.escape(sub.id)}"]`),
+    }));
+    const starPoly = svg.querySelector<SVGPolygonElement>("[data-star-triangle]");
+    const portalIds = ["p-act-t", "p-act-o", "p-act-f", "p-star-m", "p-star-v", "p-star-p"];
+    const portalEls = new Map(
+      portalIds.map((id) => [
+        id,
+        {
+          path: svg.querySelector<SVGPathElement>(`[data-portal-arc="${id}"]`),
+          dot: svg.querySelector<SVGCircleElement>(`[data-portal-dot="${id}"]`),
+        },
+      ]),
+    );
+    let cachedActiveKey: string | null | undefined = undefined;
+    let edgeEls: Array<{
+      edge: MapEdge;
+      el: SVGElement | null;
+      endDot: SVGCircleElement | null;
+    }> = [];
+
+    const refreshEdgeCache = (activeKey: string | null) => {
+      cachedActiveKey = activeKey;
+      edgeEls = graph.edges.map((edge) => {
+        const esc = CSS.escape(edge.id);
+        return {
+          edge,
+          el: svg.querySelector<SVGElement>(`[data-edge-id="${esc}"]`),
+          endDot:
+            activeKey !== null && (edge.from === activeKey || edge.to === activeKey)
+              ? svg.querySelector<SVGCircleElement>(`[data-edge-end-dot="${esc}"]`)
+              : null,
+        };
+      });
+    };
+
     const applyPositions = (elapsedSec: number) => {
       const livePos = new Map<string, { x: number; y: number }>();
-
+      livePos.set("meaning", { x: 0, y: 0 });
       const liveSpeed = elapsedSec * orbitSpeedMult;
 
-      for (const n of graph.nodes) {
-        if (n.ring === "meaning") {
-          livePos.set(n.key, { x: 0, y: 0 });
-          continue;
-        }
+      for (let i = 0; i < nodeCache.length; i += 1) {
+        const { n, g, titleEl, tspans, lineHeight, subEl } = nodeCache[i];
         const speed = n.coreSubRingSpeed ?? ORBIT_SPEED_DEG_PER_SEC[n.ring] ?? 0;
         const angle = n.angleDeg + speed * liveSpeed;
         const pt = polar(n.baseRadius, angle);
         livePos.set(n.key, pt);
 
-        const g = svg.querySelector<SVGGElement>(
-          `[data-node-key="${CSS.escape(n.key)}"]`,
-        );
         if (g) {
-          g.setAttribute(
-            "transform",
-            `translate(${pt.x.toFixed(1)}, ${pt.y.toFixed(1)})`,
-          );
-          // Gently soften a feedback node only if sweeping directly behind the South portal
+          g.setAttribute("transform", `translate(${pt.x.toFixed(1)}, ${pt.y.toFixed(1)})`);
           if (n.ring === "feedback") {
             const norm = ((angle % 360) + 360) % 360;
-            const distSouth = Math.abs(norm - 90);
-            if (distSouth < 14) {
-              g.style.visibility = "hidden";
-            } else {
-              g.style.visibility = "visible";
-            }
+            g.style.visibility = Math.abs(norm - 90) < 14 ? "hidden" : "visible";
           }
           const scaledR = n.r * emblemScale;
           const placement = getLabelPlacement(angle, scaledR);
-          const titleEl = g.querySelector<SVGTextElement>('[data-node-label="title"]');
           let extraSubOffset = 0;
           if (titleEl) {
             titleEl.setAttribute("x", String(placement.dx));
             titleEl.setAttribute("y", String(placement.dy));
             titleEl.setAttribute("text-anchor", placement.textAnchor);
-            const tspans = titleEl.querySelectorAll("tspan");
             if (tspans.length > 0) {
-              tspans.forEach((ts) => ts.setAttribute("x", String(placement.dx)));
-              const lh = Number(titleEl.getAttribute("data-line-height") || "12.5");
-              extraSubOffset = (tspans.length - 1) * lh;
+              for (let ti = 0; ti < tspans.length; ti += 1) {
+                tspans[ti].setAttribute("x", String(placement.dx));
+              }
+              extraSubOffset = (tspans.length - 1) * lineHeight;
             }
           }
-          const subEl = g.querySelector<SVGTextElement>('[data-node-label="sub"]');
           if (subEl) {
             subEl.setAttribute("x", String(placement.dx));
             subEl.setAttribute("y", String(placement.subDy + extraSubOffset));
@@ -1946,22 +2221,15 @@ export const CompassMapLens: React.FC<CompassMapLensProps> = ({
         }
       }
 
-      // Spin dashed orbital rings subtly with optional counter-rotation in Drift/Both
-      const ringKeys = Object.keys(ORBIT_SPEED_DEG_PER_SEC) as MapRingKey[];
-      for (let ri = 0; ri < ringKeys.length; ri += 1) {
-        const ringKey = ringKeys[ri];
-        const ringEl = svg.querySelector<SVGCircleElement>(
-          `[data-ring-spin="${ringKey}"]`,
-        );
-        if (ringEl) {
+      for (let ri = 0; ri < ringEls.length; ri += 1) {
+        const { ringKey, el } = ringEls[ri];
+        if (el) {
           const dir = ringDriftOn && ri % 2 === 1 ? -1.35 : 1;
           const deg = (ORBIT_SPEED_DEG_PER_SEC[ringKey] ?? 0) * liveSpeed * dir;
-          ringEl.setAttribute("transform", `rotate(${deg.toFixed(2)})`);
+          el.setAttribute("transform", `rotate(${deg.toFixed(2)})`);
         }
       }
 
-      // Update North Star triangle vertices
-      const starPoly = svg.querySelector<SVGPolygonElement>("[data-star-triangle]");
       if (starPoly) {
         const pPt = livePos.get("star:purpose");
         const vPt = livePos.get("star:vision");
@@ -1974,17 +2242,15 @@ export const CompassMapLens: React.FC<CompassMapLensProps> = ({
         }
       }
 
-      // Update all relationship edges live so lines & traveling sparks never detach
       const curActiveKey = activeNodeKeyRef.current;
-      for (let ei = 0; ei < graph.edges.length; ei += 1) {
-        const edge = graph.edges[ei];
+      if (curActiveKey !== cachedActiveKey) refreshEdgeCache(curActiveKey);
+
+      for (let ei = 0; ei < edgeEls.length; ei += 1) {
+        const { edge, el, endDot } = edgeEls[ei];
+        if (!el) continue;
         const a = livePos.get(edge.from);
         const b = livePos.get(edge.to);
         if (!a || !b) continue;
-        const el = svg.querySelector<SVGElement>(
-          `[data-edge-id="${CSS.escape(edge.id)}"]`,
-        );
-        if (!el) continue;
 
         const isActiveEdge =
           curActiveKey !== null &&
@@ -1994,21 +2260,19 @@ export const CompassMapLens: React.FC<CompassMapLensProps> = ({
           const fromActive = edge.from === curActiveKey;
           const src = fromActive ? a : b;
           const dst = fromActive ? b : a;
-          const d = describeCurvedPath(
-            src.x,
-            src.y,
-            dst.x,
-            dst.y,
-            edge.kind === "anchor" ? 0 : edge.curvePull ?? 0.22,
+          el.setAttribute(
+            "d",
+            describeCurvedPath(
+              src.x,
+              src.y,
+              dst.x,
+              dst.y,
+              edge.kind === "anchor" ? 0 : edge.curvePull ?? 0.22,
+            ),
           );
-          el.setAttribute("d", d);
-
-          const endDotEl = svg.querySelector<SVGCircleElement>(
-            `[data-edge-end-dot="${CSS.escape(edge.id)}"]`,
-          );
-          if (endDotEl) {
-            endDotEl.setAttribute("cx", dst.x.toFixed(1));
-            endDotEl.setAttribute("cy", dst.y.toFixed(1));
+          if (endDot) {
+            endDot.setAttribute("cx", dst.x.toFixed(1));
+            endDot.setAttribute("cy", dst.y.toFixed(1));
           }
         } else if (el.tagName === "line") {
           el.setAttribute("x1", a.x.toFixed(1));
@@ -2023,20 +2287,15 @@ export const CompassMapLens: React.FC<CompassMapLensProps> = ({
         }
       }
 
-      // Spin each concentric Core sub-ring at its own meditative speed (Values fastest, Principles slowest)
-      for (let si = 0; si < graph.coreSubRings.length; si += 1) {
-        const sub = graph.coreSubRings[si];
-        const subEl = svg.querySelector<SVGCircleElement>(
-          `[data-core-subring="${CSS.escape(sub.id)}"]`,
-        );
-        if (subEl) {
+      for (let si = 0; si < subRingEls.length; si += 1) {
+        const { sub, el } = subRingEls[si];
+        if (el) {
           const dir = ringDriftOn && si % 2 === 1 ? -1 : 1;
           const deg = sub.speedDegPerSec * liveSpeed * dir;
-          subEl.setAttribute("transform", `rotate(${deg.toFixed(2)})`);
+          el.setAttribute("transform", `rotate(${deg.toFixed(2)})`);
         }
       }
 
-      // Update Feedback Portal return arcs to track moving action/star targets
       const startY = feedbackR - 14;
       const starVis = livePos.get("star:vision");
       const starMis = livePos.get("star:mission");
@@ -2051,18 +2310,18 @@ export const CompassMapLens: React.FC<CompassMapLensProps> = ({
       if (starMis) dynamicArcs.push({ id: "p-star-m", tx: starMis.x, ty: starMis.y + 12, cx: starMis.x * 0.55, cy: feedbackR * 0.5 });
       if (starVis) dynamicArcs.push({ id: "p-star-v", tx: starVis.x, ty: starVis.y + 12, cx: starVis.x * 0.55, cy: feedbackR * 0.5 });
       if (starPur) dynamicArcs.push({ id: "p-star-p", tx: starPur.x, ty: starPur.y + 18, cx: starPur.x * 0.4 + feedbackR * 0.14, cy: 24 });
-      for (const a of dynamicArcs) {
-        const pathEl = svg.querySelector<SVGPathElement>(`[data-portal-arc="${a.id}"]`);
-        const dotEl = svg.querySelector<SVGCircleElement>(`[data-portal-dot="${a.id}"]`);
-        if (pathEl) {
-          pathEl.setAttribute(
+      for (let ai = 0; ai < dynamicArcs.length; ai += 1) {
+        const arc = dynamicArcs[ai];
+        const refs = portalEls.get(arc.id);
+        if (refs?.path) {
+          refs.path.setAttribute(
             "d",
-            `M 0 ${startY.toFixed(1)} Q ${a.cx.toFixed(1)} ${a.cy.toFixed(1)} ${a.tx.toFixed(1)} ${a.ty.toFixed(1)}`,
+            `M 0 ${startY.toFixed(1)} Q ${arc.cx.toFixed(1)} ${arc.cy.toFixed(1)} ${arc.tx.toFixed(1)} ${arc.ty.toFixed(1)}`,
           );
         }
-        if (dotEl) {
-          dotEl.setAttribute("cx", a.tx.toFixed(1));
-          dotEl.setAttribute("cy", a.ty.toFixed(1));
+        if (refs?.dot) {
+          refs.dot.setAttribute("cx", arc.tx.toFixed(1));
+          refs.dot.setAttribute("cy", arc.ty.toFixed(1));
         }
       }
     };
@@ -2438,18 +2697,20 @@ export const CompassMapLens: React.FC<CompassMapLensProps> = ({
         : "";
 
   return (
-    <div className="flex-1 min-h-0 flex flex-col lg:flex-row overflow-hidden">
-      {/* Left Pane: Constellation Map Canvas (60% when Inspector is open, 100% otherwise) */}
+    <div className="relative flex-1 min-h-0 flex flex-col lg:flex-row overflow-hidden">
+      {/* Left Pane: Constellation Map Canvas (100% full height on mobile, 60% side-by-side on desktop when Inspector is open) */}
       <div
-        className={`relative min-h-0 overflow-hidden select-none transition-[width] duration-200 ${
+        className={`relative min-h-0 overflow-hidden select-none overscroll-none transition-[width] duration-200 ${
           inspectorOpen
-            ? "h-[48%] lg:h-full w-full lg:w-[60%] shrink-0"
+            ? "flex-1 w-full lg:h-full lg:w-[60%] lg:shrink-0"
             : "flex-1 w-full"
         }`}
         style={
           {
             backgroundColor: "var(--map-bg)",
             "--compass-speed-mult": String(speedCssMult),
+            WebkitUserSelect: "none",
+            WebkitTouchCallout: "none",
             ...activeBgOption.vars,
           } as React.CSSProperties
         }
@@ -2481,7 +2742,7 @@ export const CompassMapLens: React.FC<CompassMapLensProps> = ({
               fitToViewport();
             }
           }}
-          className={`w-full h-full relative overflow-hidden ${isDragging ? "cursor-grabbing" : "cursor-grab"}`}
+          className={`w-full h-full relative overflow-hidden touch-none overscroll-none ${isDragging ? "cursor-grabbing" : "cursor-grab"}`}
           style={{ touchAction: "none" }}
         >
             {mapLayout === "constellation" ? (
@@ -2677,7 +2938,7 @@ export const CompassMapLens: React.FC<CompassMapLensProps> = ({
                                           ? "compass-dash-drift"
                                           : "compass-dash-drift-rev"
                                         : "",
-                                      ringPulseOn ? "compass-ring-pulse-wave" : "",
+                                      ringPulseOn && !isMobile ? "compass-ring-pulse-wave" : "",
                                     ]
                                       .filter(Boolean)
                                       .join(" ") || undefined
@@ -2776,7 +3037,7 @@ export const CompassMapLens: React.FC<CompassMapLensProps> = ({
                                   ? "compass-dash-drift"
                                   : "compass-dash-drift-rev"
                                 : "",
-                              ringPulseOn ? "compass-ring-pulse-wave" : "",
+                              ringPulseOn && !isMobile ? "compass-ring-pulse-wave" : "",
                             ]
                               .filter(Boolean)
                               .join(" ") || undefined
@@ -2917,8 +3178,8 @@ export const CompassMapLens: React.FC<CompassMapLensProps> = ({
                       transform={`translate(${pos.x}, ${pos.y})`}
                       className="cursor-pointer outline-none"
                       opacity={nodeOpacity(meaningNode)}
-                      onMouseEnter={() => setHoveredKey("meaning")}
-                      onMouseLeave={() => setHoveredKey(null)}
+                      onPointerEnter={(e) => { if (e.pointerType === "mouse") setHoveredKey("meaning"); }}
+                      onPointerLeave={(e) => { if (e.pointerType === "mouse") setHoveredKey(null); }}
                       onClick={() => handleNodeClick(meaningNode)}
                       onKeyDown={(e) => {
                         if (e.key === "Enter" || e.key === " ") {
@@ -3040,8 +3301,8 @@ export const CompassMapLens: React.FC<CompassMapLensProps> = ({
                         opacity={dimOpacity}
                         className="cursor-pointer outline-none"
                         style={{ transition: "opacity 140ms ease" }}
-                        onMouseEnter={() => setHoveredKey(n.key)}
-                        onMouseLeave={() => setHoveredKey(null)}
+                        onPointerEnter={(e) => { if (e.pointerType === "mouse") setHoveredKey(n.key); }}
+                        onPointerLeave={(e) => { if (e.pointerType === "mouse") setHoveredKey(null); }}
                         onClick={() => handleNodeClick(n)}
                         onKeyDown={(e) => {
                           if (e.key === "Enter" || e.key === " ") {
@@ -3050,7 +3311,12 @@ export const CompassMapLens: React.FC<CompassMapLensProps> = ({
                           }
                         }}
                       >
-                        <circle cx={0} cy={0} r={Math.max(20, scaledR + 8)} fill="transparent" />
+                        <circle
+                          cx={0}
+                          cy={0}
+                          r={Math.max(isMobile ? 30 : 20, scaledR + (isMobile ? 16 : 8))}
+                          fill="transparent"
+                        />
                         <g transform={`scale(${emblemScale})`}>
                           {isActive && isAnimated && (
                             <>
@@ -3240,11 +3506,14 @@ export const CompassMapLens: React.FC<CompassMapLensProps> = ({
                   aria-label="Feedback Portal"
                   transform={`translate(${strataLayout.portalPos.x}, ${strataLayout.portalPos.y})`}
                   className="cursor-pointer outline-none"
-                  onMouseEnter={() => {
+                  onPointerEnter={(e) => {
+                    if (e.pointerType !== "mouse") return;
                     setHoveredKey(null);
                     setPortalHovered(true);
                   }}
-                  onMouseLeave={() => setPortalHovered(false)}
+                  onPointerLeave={(e) => {
+                    if (e.pointerType === "mouse") setPortalHovered(false);
+                  }}
                   onFocus={() => setPortalHovered(true)}
                   onBlur={() => setPortalHovered(false)}
                   onClick={() => {
@@ -3495,7 +3764,7 @@ export const CompassMapLens: React.FC<CompassMapLensProps> = ({
                                 ? "compass-dash-drift"
                                 : "compass-dash-drift-rev"
                               : "",
-                            ringPulseOn ? "compass-ring-pulse-wave" : "",
+                            ringPulseOn && !isMobile ? "compass-ring-pulse-wave" : "",
                           ]
                             .filter(Boolean)
                             .join(" ") || undefined
@@ -3670,7 +3939,7 @@ export const CompassMapLens: React.FC<CompassMapLensProps> = ({
                                 ? "compass-dash-drift"
                                 : "compass-dash-drift-rev"
                               : "",
-                            ringPulseOn ? "compass-ring-pulse-wave" : "",
+                            ringPulseOn && !isMobile ? "compass-ring-pulse-wave" : "",
                           ]
                             .filter(Boolean)
                             .join(" ") || undefined
@@ -3845,8 +4114,8 @@ export const CompassMapLens: React.FC<CompassMapLensProps> = ({
                 transform="translate(0,0)"
                 className="cursor-pointer outline-none"
                 opacity={nodeOpacity(meaningNode)}
-                onMouseEnter={() => setHoveredKey("meaning")}
-                onMouseLeave={() => setHoveredKey(null)}
+                onPointerEnter={(e) => { if (e.pointerType === "mouse") setHoveredKey("meaning"); }}
+                onPointerLeave={(e) => { if (e.pointerType === "mouse") setHoveredKey(null); }}
                 onClick={() => handleNodeClick(meaningNode)}
                 onKeyDown={(e) => {
                   if (e.key === "Enter" || e.key === " ") {
@@ -3988,8 +4257,8 @@ export const CompassMapLens: React.FC<CompassMapLensProps> = ({
                       opacity={dimOpacity}
                       className="cursor-pointer outline-none"
                       style={{ transition: "opacity 140ms ease" }}
-                      onMouseEnter={() => setHoveredKey(n.key)}
-                      onMouseLeave={() => setHoveredKey(null)}
+                      onPointerEnter={(e) => { if (e.pointerType === "mouse") setHoveredKey(n.key); }}
+                      onPointerLeave={(e) => { if (e.pointerType === "mouse") setHoveredKey(null); }}
                       onClick={() => handleNodeClick(n)}
                       onKeyDown={(e) => {
                         if (e.key === "Enter" || e.key === " ") {
@@ -4001,7 +4270,7 @@ export const CompassMapLens: React.FC<CompassMapLensProps> = ({
                       <circle
                         cx={0}
                         cy={0}
-                        r={Math.max(20, scaledR + 8)}
+                        r={Math.max(isMobile ? 30 : 20, scaledR + (isMobile ? 16 : 8))}
                         fill="transparent"
                       />
 
@@ -4208,11 +4477,14 @@ export const CompassMapLens: React.FC<CompassMapLensProps> = ({
                 aria-label="Feedback Portal"
                 transform={`translate(0, ${feedbackR})`}
                 className="cursor-pointer outline-none"
-                onMouseEnter={() => {
+                onPointerEnter={(e) => {
+                  if (e.pointerType !== "mouse") return;
                   setHoveredKey(null);
                   setPortalHovered(true);
                 }}
-                onMouseLeave={() => setPortalHovered(false)}
+                onPointerLeave={(e) => {
+                  if (e.pointerType === "mouse") setPortalHovered(false);
+                }}
                 onFocus={() => setPortalHovered(true)}
                 onBlur={() => setPortalHovered(false)}
                 onClick={() => {
@@ -4915,93 +5187,173 @@ export const CompassMapLens: React.FC<CompassMapLensProps> = ({
           )}
         </div>
 
-        {/* Bottom-Right: Zoom & Fit Controls */}
-        <div
-          className="absolute bottom-3 right-3 flex items-center p-0.5 rounded-lg border z-10 pointer-events-auto"
-          style={{
-            backgroundColor: "var(--map-surface)",
-            borderColor: "var(--map-border)",
-          }}
-        >
-          <button
-            type="button"
-            onClick={() => stepZoom(0.84)}
-            title="Zoom out"
-            aria-label="Zoom out"
-            className="p-1.5 rounded-md cursor-pointer transition-colors hover:bg-[var(--map-surface-hover)]"
-            style={{ color: "var(--map-text-secondary)" }}
-          >
-            <Minus className="w-3.5 h-3.5" />
-          </button>
-          <button
-            type="button"
-            onClick={() => fitToViewport()}
-            title="Reset zoom to fit map"
-            aria-label="Reset zoom to fit map"
-            className="px-2 py-1 text-[11px] font-medium tabular-nums rounded-md cursor-pointer transition-colors hover:bg-[var(--map-surface-hover)] min-w-[44px]"
-            style={{ color: "var(--map-text-primary)" }}
-          >
-            {Math.round(zoom * 100)}%
-          </button>
-          <button
-            type="button"
-            onClick={() => stepZoom(1.19)}
-            title="Zoom in"
-            aria-label="Zoom in"
-            className="p-1.5 rounded-md cursor-pointer transition-colors hover:bg-[var(--map-surface-hover)]"
-            style={{ color: "var(--map-text-secondary)" }}
-          >
-            <Plus className="w-3.5 h-3.5" />
-          </button>
+        {/* Bottom-right Zoom Controls (tuck smoothly above collapsed sheet or hide when sheet covers bottom on mobile) */}
+        {!(isMobile && inspectorOpen && sheetSnap !== "collapsed") && (
           <div
-            className="w-px h-4 mx-0.5"
-            style={{ backgroundColor: "var(--map-border)" }}
-          />
-          <button
-            type="button"
-            onClick={() => fitToViewport()}
-            title="Fit map in view"
-            aria-label="Fit map in view"
-            className="p-1.5 rounded-md cursor-pointer transition-colors hover:bg-[var(--map-surface-hover)]"
-            style={{ color: "var(--map-text-secondary)" }}
+            className={`absolute right-3 flex items-center p-0.5 rounded-lg border z-10 pointer-events-auto transition-[bottom] duration-200 ${
+              isMobile && inspectorOpen && sheetSnap === "collapsed"
+                ? "bottom-[64px]"
+                : "bottom-3"
+            }`}
+            style={{
+              backgroundColor: "var(--map-surface)",
+              borderColor: "var(--map-border)",
+            }}
           >
-            <Maximize2 className="w-3.5 h-3.5" />
-          </button>
-        </div>
+            <button
+              type="button"
+              onClick={() => stepZoom(0.84)}
+              title="Zoom out"
+              aria-label="Zoom out"
+              className="p-1.5 rounded-md cursor-pointer transition-colors hover:bg-[var(--map-surface-hover)]"
+              style={{ color: "var(--map-text-secondary)" }}
+            >
+              <Minus className="w-3.5 h-3.5" />
+            </button>
+            <button
+              type="button"
+              onClick={() => fitToViewport()}
+              title="Reset zoom to fit map"
+              aria-label="Reset zoom to fit map"
+              className="px-2 py-1 text-[11px] font-medium tabular-nums rounded-md cursor-pointer transition-colors hover:bg-[var(--map-surface-hover)] min-w-[44px]"
+              style={{ color: "var(--map-text-primary)" }}
+            >
+              {Math.round(zoom * 100)}%
+            </button>
+            <button
+              type="button"
+              onClick={() => stepZoom(1.19)}
+              title="Zoom in"
+              aria-label="Zoom in"
+              className="p-1.5 rounded-md cursor-pointer transition-colors hover:bg-[var(--map-surface-hover)]"
+              style={{ color: "var(--map-text-secondary)" }}
+            >
+              <Plus className="w-3.5 h-3.5" />
+            </button>
+            <div
+              className="w-px h-4 mx-0.5"
+              style={{ backgroundColor: "var(--map-border)" }}
+            />
+            <button
+              type="button"
+              onClick={() => fitToViewport()}
+              title="Fit map in view"
+              aria-label="Fit map in view"
+              className="p-1.5 rounded-md cursor-pointer transition-colors hover:bg-[var(--map-surface-hover)]"
+              style={{ color: "var(--map-text-secondary)" }}
+            >
+              <Maximize2 className="w-3.5 h-3.5" />
+            </button>
+          </div>
+        )}
       </div>
 
-      {/* Right Pane: 40% Inspector Drawer (when 2-pane mode is ON) */}
+      {/* Right Pane on desktop (40% side-by-side) / Slide-up Bottom Sheet overlay on mobile */}
       {inspectorOpen && (
         <aside
-          className="h-[52%] lg:h-full w-full lg:w-[40%] min-h-0 flex flex-col border-t lg:border-t-0 lg:border-l overflow-hidden shrink-0"
+          className={`flex flex-col border-t lg:border-t-0 lg:border-l overflow-hidden shrink-0 ${
+            isMobile
+              ? `absolute inset-x-0 bottom-0 z-30 rounded-t-2xl shadow-2xl transition-[height] duration-200 ease-out ${
+                  sheetSnap === "collapsed"
+                    ? "h-[52px]"
+                    : sheetSnap === "expanded"
+                      ? "h-[88%]"
+                      : "h-[54%]"
+                }`
+              : "h-full w-[40%] min-h-0"
+          }`}
           style={{
             borderColor: "var(--border-subtle)",
             backgroundColor: "var(--bg-surface)",
           }}
         >
-          <CompassMapInspectorPane
-            compass={compass}
-            target={inspectTarget}
-            families={families}
-            skills={skills}
-            resources={resources}
-            lists={lists}
-            listItems={listItems}
-            notes={notes}
-            focusCount={focusCount}
-            recentLogsCount={recentLogsCount}
-            achievementsCount={achievementsCount}
-            onSelectTarget={setInspectTarget}
-            onClosePane={closeInspector}
-            onUpdateCompass={onUpdateCompass}
-            onOpenAddCard={onOpenAddCard}
-            onOpenLogFeedback={onOpenLogFeedback}
-            onJumpToFamily={onJumpToFamily}
-            onJumpToList={onJumpToList}
-            onJumpToNote={onJumpToNote}
-            onJumpToView={onJumpToView}
-            onToast={onToast}
-          />
+          {isMobile && (
+            <button
+              type="button"
+              aria-label="Resize inspector sheet"
+              onPointerDown={(e) => {
+                sheetDragRef.current = { active: true, startY: e.clientY, moved: false };
+                try {
+                  e.currentTarget.setPointerCapture(e.pointerId);
+                } catch {
+                  // ignore
+                }
+              }}
+              onPointerMove={(e) => {
+                if (sheetDragRef.current.active && Math.abs(e.clientY - sheetDragRef.current.startY) > 10) {
+                  sheetDragRef.current.moved = true;
+                }
+              }}
+              onPointerUp={(e) => {
+                if (!sheetDragRef.current.active) return;
+                const dy = e.clientY - sheetDragRef.current.startY;
+                const moved = sheetDragRef.current.moved;
+                sheetDragRef.current.active = false;
+                try {
+                  e.currentTarget.releasePointerCapture(e.pointerId);
+                } catch {
+                  // ignore
+                }
+                if (!moved) {
+                  setSheetSnap((prev) =>
+                    prev === "collapsed" ? "half" : prev === "half" ? "expanded" : "half",
+                  );
+                  return;
+                }
+                if (dy < -42) {
+                  setSheetSnap((prev) => (prev === "collapsed" ? "half" : "expanded"));
+                } else if (dy > 42) {
+                  setSheetSnap((prev) => (prev === "expanded" ? "half" : "collapsed"));
+                }
+              }}
+              onPointerCancel={() => {
+                sheetDragRef.current.active = false;
+              }}
+              className="w-full py-2 px-4 flex flex-col items-center justify-center shrink-0 cursor-grab active:cursor-grabbing border-b touch-none"
+              style={{
+                borderColor: sheetSnap === "collapsed" ? "transparent" : "var(--border-subtle)",
+                backgroundColor: "var(--bg-surface)",
+              }}
+            >
+              <span
+                className="w-10 h-1 rounded-full"
+                style={{ backgroundColor: "var(--border-strong)" }}
+              />
+              {sheetSnap === "collapsed" && (
+                <span
+                  className="text-[11px] font-medium mt-1"
+                  style={{ color: "var(--text-secondary)" }}
+                >
+                  Tap or swipe up to inspect
+                </span>
+              )}
+            </button>
+          )}
+          <div className={isMobile && sheetSnap === "collapsed" ? "hidden" : "flex-1 min-h-0 flex flex-col overflow-hidden"}>
+            <CompassMapInspectorPane
+              compass={compass}
+              target={inspectTarget}
+              families={families}
+              skills={skills}
+              resources={resources}
+              lists={lists}
+              listItems={listItems}
+              notes={notes}
+              focusCount={focusCount}
+              recentLogsCount={recentLogsCount}
+              achievementsCount={achievementsCount}
+              onSelectTarget={setInspectTarget}
+              onClosePane={closeInspector}
+              onUpdateCompass={onUpdateCompass}
+              onOpenAddCard={onOpenAddCard}
+              onOpenLogFeedback={onOpenLogFeedback}
+              onJumpToFamily={onJumpToFamily}
+              onJumpToList={onJumpToList}
+              onJumpToNote={onJumpToNote}
+              onJumpToView={onJumpToView}
+              onToast={onToast}
+            />
+          </div>
         </aside>
       )}
     </div>
