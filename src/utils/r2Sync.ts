@@ -65,6 +65,16 @@ import {
 } from "./gist";
 import { collectSyncedViewPreferences } from "./viewPreferences";
 import { DEFAULT_DOSSIER_BIO, normalizeDossierBio } from "../lib/dossierUtils";
+import {
+  isCompassEmpty,
+  normalizeLevelUpCompass,
+} from "../lib/compassUtils";
+import { normalizeLevelUpConfig } from "../lib/levelUpUtils";
+import type {
+  CompassNorthStarKey,
+  LevelUpCompass,
+  LevelUpConfig,
+} from "../types/levelUp";
 
 const R2_HASH_CACHE_STORAGE_KEY = "kanso_r2_hash_cache_v1";
 const R2_BATCH_CONCURRENCY = 6;
@@ -738,11 +748,25 @@ async function prepareR2WorkspaceSnapshot(
   if (workspace.levelUpCompass && syncNoteBodies) {
     const cmp = workspace.levelUpCompass;
     if (cmp.meaning?.bodyHtml) collectImagesFromHtml(cmp.meaning.bodyHtml);
+    if (cmp.meaning?.summary) collectImagesFromHtml(cmp.meaning.summary);
+    for (const card of cmp.coreCards ?? []) {
+      if (card.bodyHtml) collectImagesFromHtml(card.bodyHtml);
+      if (card.summary) collectImagesFromHtml(card.summary);
+    }
+    if (cmp.northStars?.purpose?.bodyHtml) {
+      collectImagesFromHtml(cmp.northStars.purpose.bodyHtml);
+    }
+    if (cmp.northStars?.vision?.bodyHtml) {
+      collectImagesFromHtml(cmp.northStars.vision.bodyHtml);
+    }
     if (cmp.northStars?.mission?.bodyHtml) {
       collectImagesFromHtml(cmp.northStars.mission.bodyHtml);
     }
     for (const photo of cmp.northStars?.vision?.visionPhotos ?? []) {
       collectDirectImageUri(photo.imageUrl);
+    }
+    for (const fb of cmp.feedbackEntries ?? []) {
+      if (fb.reflection) collectImagesFromHtml(fb.reflection);
     }
   }
 
@@ -2132,6 +2156,149 @@ function mergeHabitsNewer(
   return Array.from(map.values());
 }
 
+function mergeStringArrayUnique(
+  first: string[] | undefined,
+  second: string[] | undefined,
+): string[] {
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const val of [...(Array.isArray(first) ? first : []), ...(Array.isArray(second) ? second : [])]) {
+    if (typeof val !== "string" || !val) continue;
+    const key = val.toLowerCase();
+    if (!seen.has(key)) {
+      seen.add(key);
+      out.push(val);
+    }
+  }
+  return out;
+}
+
+function mergeByIdWithSortOrder<T extends { id: string; sortOrder: number }>(
+  olderArr: T[] | undefined,
+  newerArr: T[] | undefined,
+): T[] {
+  const map = new Map<string, T>();
+  for (const item of Array.isArray(olderArr) ? olderArr : []) {
+    if (item?.id) map.set(item.id, item);
+  }
+  for (const item of Array.isArray(newerArr) ? newerArr : []) {
+    if (item?.id) map.set(item.id, item);
+  }
+  return Array.from(map.values()).sort(
+    (a, b) => (a.sortOrder ?? 0) - (b.sortOrder ?? 0),
+  );
+}
+
+function mergeLevelUpConfigSmart(
+  remoteConfig: LevelUpConfig | undefined,
+  localConfig: LevelUpConfig | undefined,
+  localOverallNewer: boolean,
+): LevelUpConfig {
+  if (!remoteConfig && !localConfig) return normalizeLevelUpConfig(undefined);
+  if (!remoteConfig) return normalizeLevelUpConfig(localConfig);
+  if (!localConfig) return normalizeLevelUpConfig(remoteConfig);
+
+  const older = localOverallNewer ? remoteConfig : localConfig;
+  const newer = localOverallNewer ? localConfig : remoteConfig;
+  const familyKeys = new Set([
+    ...Object.keys(older.domainsByFamily ?? {}),
+    ...Object.keys(newer.domainsByFamily ?? {}),
+  ]);
+  const mergedDomainsByFamily: Record<string, string[]> = {};
+  for (const family of familyKeys) {
+    mergedDomainsByFamily[family] = mergeStringArrayUnique(
+      newer.domainsByFamily?.[family],
+      older.domainsByFamily?.[family],
+    );
+  }
+
+  return normalizeLevelUpConfig({
+    ...older,
+    ...newer,
+    customResourceFormats: mergeStringArrayUnique(
+      newer.customResourceFormats,
+      older.customResourceFormats,
+    ),
+    customFamilies: mergeStringArrayUnique(
+      newer.customFamilies,
+      older.customFamilies,
+    ),
+    slotLimitByFamily: {
+      ...(older.slotLimitByFamily ?? {}),
+      ...(newer.slotLimitByFamily ?? {}),
+    },
+    domainsByFamily: mergedDomainsByFamily,
+  });
+}
+
+function mergeLevelUpCompassSmart(
+  remoteRaw: LevelUpCompass | undefined,
+  localRaw: LevelUpCompass | undefined,
+  localOverallNewer: boolean,
+): LevelUpCompass | undefined {
+  if (!remoteRaw && !localRaw) return undefined;
+  const remote = remoteRaw ? normalizeLevelUpCompass(remoteRaw) : undefined;
+  const local = localRaw ? normalizeLevelUpCompass(localRaw) : undefined;
+  if (!remote) return local;
+  if (!local) return remote;
+
+  const remoteEmpty = isCompassEmpty(remote);
+  const localEmpty = isCompassEmpty(local);
+  if (localEmpty && !remoteEmpty) return remote;
+  if (remoteEmpty && !localEmpty) return local;
+
+  const older = localOverallNewer ? remote : local;
+  const newer = localOverallNewer ? local : remote;
+
+  const localMeaningTs = getRecordTimestampMs(local.meaning);
+  const remoteMeaningTs = getRecordTimestampMs(remote.meaning);
+  const useLocalMeaning =
+    localMeaningTs > remoteMeaningTs ||
+    (localMeaningTs === remoteMeaningTs && localOverallNewer);
+
+  const starKeys: CompassNorthStarKey[] = ["purpose", "vision", "mission"];
+  const mergedNorthStars = {} as LevelUpCompass["northStars"];
+  for (const key of starKeys) {
+    const ls = local.northStars[key];
+    const rs = remote.northStars[key];
+    const lTs = getRecordTimestampMs(ls);
+    const rTs = getRecordTimestampMs(rs);
+    const base =
+      lTs > rTs || (lTs === rTs && localOverallNewer) ? ls : rs;
+    if (key === "vision") {
+      mergedNorthStars[key] = {
+        ...base,
+        visionCategories: mergeByIdWithSortOrder(
+          older.northStars.vision.visionCategories,
+          newer.northStars.vision.visionCategories,
+        ),
+        visionPhotos: mergeArrayByIdNewer(
+          rs.visionPhotos,
+          ls.visionPhotos,
+        ),
+      };
+    } else {
+      mergedNorthStars[key] = base;
+    }
+  }
+
+  return normalizeLevelUpCompass({
+    meaning: useLocalMeaning ? local.meaning : remote.meaning,
+    categories: mergeByIdWithSortOrder(older.categories, newer.categories),
+    coreCards: mergeArrayByIdNewer(remote.coreCards, local.coreCards),
+    northStars: mergedNorthStars,
+    strategyLinks: mergeArrayByIdNewer(
+      remote.strategyLinks,
+      local.strategyLinks,
+    ),
+    feedbackEntries: mergeArrayByIdNewer(
+      remote.feedbackEntries,
+      local.feedbackEntries,
+    ),
+    updatedAt: new Date().toISOString(),
+  });
+}
+
 export function mergeR2WorkspaceForPullThenPush(
   localWorkspace: KansoWorkspace,
   pullPreview: R2PullPreview,
@@ -2326,6 +2493,24 @@ export function mergeR2WorkspaceForPullThenPush(
     ),
     dossierFolders: mergeArrayByIdNewer(remote.dossierFolders, localWorkspace.dossierFolders),
     dossierResumes: mergeArrayByIdNewer(remote.dossierResumes, localWorkspace.dossierResumes),
+    levelUpResources: mergeArrayByIdNewer(
+      remote.levelUpResources,
+      localWorkspace.levelUpResources,
+    ),
+    levelUpSkills: mergeArrayByIdNewer(
+      remote.levelUpSkills,
+      localWorkspace.levelUpSkills,
+    ),
+    levelUpConfig: mergeLevelUpConfigSmart(
+      remote.levelUpConfig,
+      localWorkspace.levelUpConfig,
+      localOverallNewer,
+    ),
+    levelUpCompass: mergeLevelUpCompassSmart(
+      remote.levelUpCompass,
+      localWorkspace.levelUpCompass,
+      localOverallNewer,
+    ),
   };
 
   return {

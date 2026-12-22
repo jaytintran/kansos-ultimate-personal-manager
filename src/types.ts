@@ -772,7 +772,8 @@ export type GistWorkspaceSectionKey =
   | "contacts"
   | "finance"
   | "languages"
-  | "dossier";
+  | "dossier"
+  | "levelUp";
 
 export interface GistSectionManifestEntry {
   filename: string;

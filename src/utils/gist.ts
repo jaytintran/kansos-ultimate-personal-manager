@@ -66,6 +66,7 @@ export const WORKSPACE_SECTION_KEYS: GistWorkspaceSectionKey[] = [
   "finance",
   "languages",
   "dossier",
+  "levelUp",
 ];
 
 export function isBookLinkedNote(entry: Entry): boolean {
@@ -593,6 +594,12 @@ export interface WorkspaceSectionsDataMap {
     dossierFolders?: NonNullable<KansoWorkspace["dossierFolders"]>;
     dossierResumes?: NonNullable<KansoWorkspace["dossierResumes"]>;
   };
+  levelUp?: {
+    levelUpResources?: NonNullable<KansoWorkspace["levelUpResources"]>;
+    levelUpSkills?: NonNullable<KansoWorkspace["levelUpSkills"]>;
+    levelUpConfig?: KansoWorkspace["levelUpConfig"];
+    levelUpCompass?: KansoWorkspace["levelUpCompass"];
+  };
 }
 
 export function buildWorkspaceSectionsData(params: {
@@ -729,6 +736,12 @@ export function buildWorkspaceSectionsData(params: {
       dossierFolders: workspace.dossierFolders ?? [],
       dossierResumes: workspace.dossierResumes ?? [],
     },
+    levelUp: {
+      levelUpResources: workspace.levelUpResources ?? [],
+      levelUpSkills: workspace.levelUpSkills ?? [],
+      levelUpConfig: workspace.levelUpConfig,
+      levelUpCompass: workspace.levelUpCompass,
+    },
   };
 }
 
@@ -840,6 +853,14 @@ export function assembleWorkspaceFromSections(
     dossierBio: sections.dossier?.dossierBio,
     dossierFolders: sections.dossier?.dossierFolders ?? [],
     dossierResumes: sections.dossier?.dossierResumes ?? [],
+    ...(sections.levelUp
+      ? {
+          levelUpResources: sections.levelUp.levelUpResources ?? [],
+          levelUpSkills: sections.levelUp.levelUpSkills ?? [],
+          levelUpConfig: sections.levelUp.levelUpConfig,
+          levelUpCompass: sections.levelUp.levelUpCompass,
+        }
+      : {}),
     books: [],
     libraryFolders: [],
     libraryCategories: [],
@@ -1185,11 +1206,25 @@ export async function buildGistPayloadBundle(
   if (workspace.levelUpCompass && syncNoteBodies) {
     const cmp = workspace.levelUpCompass;
     if (cmp.meaning?.bodyHtml) collectImagesFromHtml(cmp.meaning.bodyHtml);
+    if (cmp.meaning?.summary) collectImagesFromHtml(cmp.meaning.summary);
+    for (const card of cmp.coreCards ?? []) {
+      if (card.bodyHtml) collectImagesFromHtml(card.bodyHtml);
+      if (card.summary) collectImagesFromHtml(card.summary);
+    }
+    if (cmp.northStars?.purpose?.bodyHtml) {
+      collectImagesFromHtml(cmp.northStars.purpose.bodyHtml);
+    }
+    if (cmp.northStars?.vision?.bodyHtml) {
+      collectImagesFromHtml(cmp.northStars.vision.bodyHtml);
+    }
     if (cmp.northStars?.mission?.bodyHtml) {
       collectImagesFromHtml(cmp.northStars.mission.bodyHtml);
     }
     for (const photo of cmp.northStars?.vision?.visionPhotos ?? []) {
       collectDirectImageUri(photo.imageUrl);
+    }
+    for (const fb of cmp.feedbackEntries ?? []) {
+      if (fb.reflection) collectImagesFromHtml(fb.reflection);
     }
   }
 
