@@ -1,5 +1,12 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Check, Maximize2, Minus, Palette, Plus } from "lucide-react";
+import {
+  Check,
+  Maximize2,
+  Minus,
+  PanelRight,
+  Plus,
+  SlidersHorizontal,
+} from "lucide-react";
 import type {
   CompassNorthStarKey,
   CompassStrategyRole,
@@ -18,7 +25,6 @@ import {
   NORTH_STAR_KEYS,
   NORTH_STAR_META,
   STRATEGY_ROLE_META,
-  stripHtmlToPlainText,
 } from "../../../lib/compassUtils";
 import type { CompassSelection } from "./CompassTypes";
 import {
@@ -28,6 +34,11 @@ import {
   saveMapBgId,
   type CompassMapBgId,
 } from "./CompassMapBackgrounds";
+import {
+  CompassMapInspectorPane,
+  type MapInspectTarget,
+  type MapRingKey,
+} from "./CompassMapInspectorPane";
 
 interface CompassMapLensProps {
   compass: LevelUpCompass;
@@ -42,31 +53,29 @@ interface CompassMapLensProps {
   recentLogsCount: number;
   achievementsCount: number;
   onSelect: (sel: CompassSelection) => void;
+  onUpdateCompass: (updater: (prev: LevelUpCompass) => LevelUpCompass) => void;
+  onOpenAddCard: (categoryId?: string) => void;
   onJumpToFamily: (family: string, target: "skill-tree" | "cockpit") => void;
   onJumpToList: (listId: string) => void;
   onJumpToNote: (noteId: string) => void;
   onJumpToView: (view: "focus" | "timeline" | "achievements" | "lists") => void;
   onOpenLogFeedback?: () => void;
+  onToast: (message: string, tone?: "neutral" | "success") => void;
 }
 
 type LabelMode = "compact" | "full";
-type RingKey =
-  | "meaning"
-  | "core"
-  | "stars"
-  | "systems"
-  | "plans"
-  | "actions"
-  | "feedback";
+type MotionMode = "off" | "calm" | "lively";
+type DisplayPopoverTab = "display" | "backdrop";
 
 interface MapNode {
   key: string;
-  ring: RingKey;
+  ring: MapRingKey;
   title: string;
   shortTitle: string;
   subtitle: string;
   layerLabel: string;
   hint: string;
+  inspectHint: string;
   x: number;
   y: number;
   angleDeg: number;
@@ -76,7 +85,8 @@ interface MapNode {
   resolved?: boolean;
   planRole?: CompassStrategyRole;
   actionId?: "focus" | "timeline" | "achievements";
-  onClick: () => void;
+  inspectTarget: MapInspectTarget;
+  onDirectClick: () => void;
 }
 
 interface MapEdge {
@@ -88,6 +98,8 @@ interface MapEdge {
 }
 
 const LABEL_MODE_STORAGE_KEY = "kanso_compass_map_labels_v1";
+const MOTION_MODE_STORAGE_KEY = "kanso_compass_map_motion_v1";
+const INSPECTOR_OPEN_STORAGE_KEY = "kanso_compass_map_inspector_v1";
 
 function loadLabelMode(): LabelMode {
   try {
@@ -97,6 +109,25 @@ function loadLabelMode(): LabelMode {
     // ignore storage errors
   }
   return "compact";
+}
+
+function loadMotionMode(): MotionMode {
+  try {
+    const raw = window.localStorage.getItem(MOTION_MODE_STORAGE_KEY);
+    if (raw === "off" || raw === "calm" || raw === "lively") return raw;
+  } catch {
+    // ignore storage errors
+  }
+  return "calm";
+}
+
+function loadInspectorOpen(): boolean {
+  try {
+    return window.localStorage.getItem(INSPECTOR_OPEN_STORAGE_KEY) === "true";
+  } catch {
+    // ignore storage errors
+  }
+  return false;
 }
 
 function truncateText(text: string, max: number): string {
@@ -124,7 +155,9 @@ function regularPolygonPoints(sides: number, radius: number, rotDeg = 0): string
   const pts: string[] = [];
   for (let i = 0; i < sides; i++) {
     const rad = ((rotDeg + (360 / sides) * i) * Math.PI) / 180;
-    pts.push(`${(Math.cos(rad) * radius).toFixed(2)},${(Math.sin(rad) * radius).toFixed(2)}`);
+    pts.push(
+      `${(Math.cos(rad) * radius).toFixed(2)},${(Math.sin(rad) * radius).toFixed(2)}`,
+    );
   }
   return pts.join(" ");
 }
@@ -165,23 +198,23 @@ function getLabelPlacement(angleDeg: number, nodeR: number) {
     return {
       textAnchor: "middle" as const,
       dx: 0,
-      dy: sin < 0 ? -gap - 2 : gap + 11,
-      subDy: sin < 0 ? -gap + 11 : gap + 23,
+      dy: sin < 0 ? -gap - 2 : gap + 12,
+      subDy: sin < 0 ? -gap + 11 : gap + 24,
     };
   }
   if (cos > 0) {
     return {
       textAnchor: "start" as const,
       dx: gap,
-      dy: 3,
-      subDy: 15,
+      dy: 3.5,
+      subDy: 16,
     };
   }
   return {
     textAnchor: "end" as const,
     dx: -gap,
-    dy: 3,
-    subDy: 15,
+    dy: 3.5,
+    subDy: 16,
   };
 }
 
@@ -206,7 +239,7 @@ const NORTH_STAR_ANGLES: Record<CompassNorthStarKey, number> = {
   mission: 150,
 };
 
-const RING_LEGEND: Array<{ key: RingKey; label: string; colorVar: string }> = [
+const RING_LEGEND: Array<{ key: MapRingKey; label: string; colorVar: string }> = [
   { key: "meaning", label: "Meaning", colorVar: "var(--map-accent)" },
   { key: "core", label: "Core", colorVar: "var(--map-text-primary)" },
   { key: "stars", label: "North Stars", colorVar: "var(--map-accent)" },
@@ -220,6 +253,18 @@ const HEX_POINTS = regularPolygonPoints(6, 12.5, 0);
 const OCT_POINTS = regularPolygonPoints(8, 11.5, 22.5);
 const DIAMOND_POINTS = regularPolygonPoints(4, 12.5, -90);
 
+function getTargetNodeKey(target: MapInspectTarget): string | null {
+  if (!target) return null;
+  if (target.kind === "meaning") return "meaning";
+  if (target.kind === "north-star") return `star:${target.key}`;
+  if (target.kind === "code-card") return `card:${target.id}`;
+  if (target.kind === "family") return `family:${target.name}`;
+  if (target.kind === "list") return `list:${target.id}`;
+  if (target.kind === "action") return `action:${target.id}`;
+  if (target.kind === "feedback") return `feedback:${target.id}`;
+  return null;
+}
+
 export const CompassMapLens: React.FC<CompassMapLensProps> = ({
   compass,
   selection,
@@ -228,24 +273,36 @@ export const CompassMapLens: React.FC<CompassMapLensProps> = ({
   resources,
   lists,
   listItems,
+  notes,
   focusCount,
   recentLogsCount,
   achievementsCount,
   onSelect,
+  onUpdateCompass,
+  onOpenAddCard,
   onJumpToFamily,
   onJumpToList,
+  onJumpToNote,
   onJumpToView,
   onOpenLogFeedback,
+  onToast,
 }) => {
   const [labelMode, setLabelMode] = useState<LabelMode>(() => loadLabelMode());
+  const [motionMode, setMotionMode] = useState<MotionMode>(() => loadMotionMode());
   const [bgId, setBgId] = useState<CompassMapBgId>(() => loadMapBgId());
-  const [bgMenuOpen, setBgMenuOpen] = useState(false);
+  const [displayMenuOpen, setDisplayMenuOpen] = useState(false);
+  const [displayTab, setDisplayTab] = useState<DisplayPopoverTab>("display");
+  const [inspectorOpen, setInspectorOpen] = useState<boolean>(() =>
+    loadInspectorOpen(),
+  );
+  const [inspectTarget, setInspectTarget] = useState<MapInspectTarget>(null);
+
   const [hoveredKey, setHoveredKey] = useState<string | null>(null);
-  const [hoveredRing, setHoveredRing] = useState<RingKey | null>(null);
+  const [hoveredRing, setHoveredRing] = useState<MapRingKey | null>(null);
   const [portalHovered, setPortalHovered] = useState(false);
 
   const containerRef = useRef<HTMLDivElement>(null);
-  const bgMenuRef = useRef<HTMLDivElement>(null);
+  const displayMenuRef = useRef<HTMLDivElement>(null);
   const [viewport, setViewport] = useState({ width: 960, height: 640 });
   const [zoom, setZoom] = useState(0.68);
   const [pan, setPan] = useState({ x: 0, y: 0 });
@@ -281,26 +338,7 @@ export const CompassMapLens: React.FC<CompassMapLensProps> = ({
   const selectBg = (next: CompassMapBgId) => {
     setBgId(next);
     saveMapBgId(next);
-    setBgMenuOpen(false);
   };
-
-  useEffect(() => {
-    if (!bgMenuOpen) return;
-    const onDocPointerDown = (e: PointerEvent) => {
-      if (bgMenuRef.current && !bgMenuRef.current.contains(e.target as Node)) {
-        setBgMenuOpen(false);
-      }
-    };
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape") setBgMenuOpen(false);
-    };
-    document.addEventListener("pointerdown", onDocPointerDown);
-    document.addEventListener("keydown", onKeyDown);
-    return () => {
-      document.removeEventListener("pointerdown", onDocPointerDown);
-      document.removeEventListener("keydown", onKeyDown);
-    };
-  }, [bgMenuOpen]);
 
   const toggleLabelMode = (next: LabelMode) => {
     setLabelMode(next);
@@ -310,6 +348,57 @@ export const CompassMapLens: React.FC<CompassMapLensProps> = ({
       // ignore storage errors
     }
   };
+
+  const selectMotionMode = (next: MotionMode) => {
+    setMotionMode(next);
+    try {
+      window.localStorage.setItem(MOTION_MODE_STORAGE_KEY, next);
+    } catch {
+      // ignore storage errors
+    }
+  };
+
+  const toggleInspector = () => {
+    setInspectorOpen((prev) => {
+      const next = !prev;
+      try {
+        window.localStorage.setItem(INSPECTOR_OPEN_STORAGE_KEY, String(next));
+      } catch {
+        // ignore storage errors
+      }
+      return next;
+    });
+  };
+
+  const closeInspector = () => {
+    setInspectorOpen(false);
+    try {
+      window.localStorage.setItem(INSPECTOR_OPEN_STORAGE_KEY, "false");
+    } catch {
+      // ignore storage errors
+    }
+  };
+
+  useEffect(() => {
+    if (!displayMenuOpen) return;
+    const onDocPointerDown = (e: PointerEvent) => {
+      if (
+        displayMenuRef.current &&
+        !displayMenuRef.current.contains(e.target as Node)
+      ) {
+        setDisplayMenuOpen(false);
+      }
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setDisplayMenuOpen(false);
+    };
+    document.addEventListener("pointerdown", onDocPointerDown);
+    document.addEventListener("keydown", onKeyDown);
+    return () => {
+      document.removeEventListener("pointerdown", onDocPointerDown);
+      document.removeEventListener("keydown", onKeyDown);
+    };
+  }, [displayMenuOpen]);
 
   const categoryById = useMemo(
     () => new Map(compass.categories.map((c) => [c.id, c])),
@@ -348,33 +437,38 @@ export const CompassMapLens: React.FC<CompassMapLensProps> = ({
     return map;
   }, [families, skills, resources]);
 
+  const emblemScale = inspectorOpen ? 1.2 : 1;
+  const inspectedNodeKey = inspectorOpen ? getTargetNodeKey(inspectTarget) : null;
+  const inspectedRing =
+    inspectorOpen && inspectTarget?.kind === "ring" ? inspectTarget.ring : null;
+
   const graph = useMemo(() => {
     const coreCount = compass.coreCards.length;
     const famCount = families.length;
     const planCount = compass.strategyLinks.length;
     const fbCount = compass.feedbackEntries.length;
 
-    const meaningR = 72;
+    const meaningR = inspectorOpen ? 78 : 72;
     const coreR = Math.max(
-      178,
-      Math.ceil((Math.max(1, coreCount) * 48) / (2 * Math.PI)),
+      inspectorOpen ? 190 : 178,
+      Math.ceil((Math.max(1, coreCount) * 52) / (2 * Math.PI)),
     );
-    const starR = coreR + 124;
+    const starR = coreR + (inspectorOpen ? 132 : 124);
     const familyR = Math.max(
-      starR + 128,
-      Math.ceil((Math.max(1, famCount) * 80) / (2 * Math.PI)),
+      starR + (inspectorOpen ? 134 : 128),
+      Math.ceil((Math.max(1, famCount) * 84) / (2 * Math.PI)),
     );
     const planR = Math.max(
-      familyR + 114,
-      Math.ceil((Math.max(1, planCount) * 72) / (2 * Math.PI)),
+      familyR + (inspectorOpen ? 120 : 114),
+      Math.ceil((Math.max(1, planCount) * 76) / (2 * Math.PI)),
     );
-    const actionsR = planR + 108;
+    const actionsR = planR + (inspectorOpen ? 114 : 108);
     const feedbackR = Math.max(
-      actionsR + 102,
-      Math.ceil(((fbCount + 2) * 72) / (2 * Math.PI)),
+      actionsR + (inspectorOpen ? 108 : 102),
+      Math.ceil(((fbCount + 2) * 74) / (2 * Math.PI)),
     );
     const bezelR = feedbackR + 62;
-    const worldRadius = bezelR + 145;
+    const worldRadius = bezelR + 150;
 
     const nodes: MapNode[] = [];
     const nodeByKey = new Map<string, MapNode>();
@@ -386,11 +480,6 @@ export const CompassMapLens: React.FC<CompassMapLensProps> = ({
     };
 
     // 0. Center — Meaning of Life -> Happiness
-    const meaningPlain =
-      compass.meaning.statement.trim() ||
-      compass.meaning.summary.trim() ||
-      stripHtmlToPlainText(compass.meaning.bodyHtml);
-    void meaningPlain;
     pushNode({
       key: "meaning",
       ring: "meaning",
@@ -399,13 +488,15 @@ export const CompassMapLens: React.FC<CompassMapLensProps> = ({
       subtitle: "→ Happiness",
       layerLabel: "Center Core",
       hint: "Click To Open Full Page",
+      inspectHint: "Click To Edit In Inspector",
       x: 0,
       y: 0,
       angleDeg: -90,
       r: meaningR,
       color: "accent",
-      selected: selection?.kind === "meaning",
-      onClick: () => onSelect({ kind: "meaning" }),
+      selected: selection?.kind === "meaning" || inspectedNodeKey === "meaning",
+      inspectTarget: { kind: "meaning" },
+      onDirectClick: () => onSelect({ kind: "meaning" }),
     });
 
     // 1. Ring 1 — Core of Code
@@ -468,13 +559,17 @@ export const CompassMapLens: React.FC<CompassMapLensProps> = ({
             subtitle: catName,
             layerLabel: `Core Of Code · ${catName}`,
             hint: "Click To Inspect Card",
+            inspectHint: "Click To Edit Card",
             x: pt.x,
             y: pt.y,
             angleDeg: angle,
             r: 7,
             color: "primary",
-            selected: selection?.kind === "code-card" && selection.id === card.id,
-            onClick: () => onSelect({ kind: "code-card", id: card.id }),
+            selected:
+              (selection?.kind === "code-card" && selection.id === card.id) ||
+              inspectedNodeKey === key,
+            inspectTarget: { kind: "code-card", id: card.id },
+            onDirectClick: () => onSelect({ kind: "code-card", id: card.id }),
           });
           edges.push({
             id: `e-m-${card.id}`,
@@ -523,13 +618,17 @@ export const CompassMapLens: React.FC<CompassMapLensProps> = ({
           key === "vision"
             ? "Click To Open Vision Gallery"
             : "Click To Open Full Page",
+        inspectHint: "Click To Edit In Inspector",
         x: pt.x,
         y: pt.y,
         angleDeg: angle,
         r: 16,
         color: "accent",
-        selected: selection?.kind === "north-star" && selection.key === key,
-        onClick: () => onSelect({ kind: "north-star", key }),
+        selected:
+          (selection?.kind === "north-star" && selection.key === key) ||
+          inspectedNodeKey === nodeKey,
+        inspectTarget: { kind: "north-star", key },
+        onDirectClick: () => onSelect({ kind: "north-star", key }),
       });
 
       edges.push({
@@ -541,7 +640,7 @@ export const CompassMapLens: React.FC<CompassMapLensProps> = ({
       });
     }
 
-    // 3. Ring 3 — Systems / Domains (Hexagon skill-network nodes)
+    // 3. Ring 3 — Systems / Domains
     families.forEach((fam, idx) => {
       const angle = -90 + 18 + (idx * 360) / Math.max(1, families.length);
       const pt = polar(familyR, angle);
@@ -555,12 +654,15 @@ export const CompassMapLens: React.FC<CompassMapLensProps> = ({
         subtitle: `${st.skills} skills`,
         layerLabel: "Systems & Domains",
         hint: "Click To Open Skill Tree",
+        inspectHint: "Click To Inspect System",
         x: pt.x,
         y: pt.y,
         angleDeg: angle,
         r: 12.5,
         color: "secondary",
-        onClick: () => onJumpToFamily(fam, "skill-tree"),
+        selected: inspectedNodeKey === key,
+        inspectTarget: { kind: "family", name: fam },
+        onDirectClick: () => onJumpToFamily(fam, "skill-tree"),
       });
     });
 
@@ -592,7 +694,7 @@ export const CompassMapLens: React.FC<CompassMapLensProps> = ({
       }
     }
 
-    // 4. Ring 4 — Goals, Objectives & Plans (Distinct role emblems)
+    // 4. Ring 4 — Goals, Objectives & Plans
     compass.strategyLinks.forEach((link, idx) => {
       const list = listById.get(link.listId);
       const stats = listStats.get(link.listId) ?? { total: 0, done: 0 };
@@ -610,14 +712,16 @@ export const CompassMapLens: React.FC<CompassMapLensProps> = ({
         subtitle: `${roleLabel} · ${stats.done}/${stats.total}`,
         layerLabel: `Goals & Plans · ${roleLabel}`,
         hint: list ? "Click To Open List" : "Click To Manage Strategies",
+        inspectHint: "Click To Inspect Strategy",
         x: pt.x,
         y: pt.y,
         angleDeg: angle,
         r: 11.5,
         color: "accent",
         planRole: link.role,
-        selected: selection?.kind === "strategies",
-        onClick: () =>
+        selected: selection?.kind === "strategies" || inspectedNodeKey === key,
+        inspectTarget: { kind: "list", id: link.listId },
+        onDirectClick: () =>
           list ? onJumpToList(list.id) : onSelect({ kind: "strategies" }),
       });
     });
@@ -636,7 +740,7 @@ export const CompassMapLens: React.FC<CompassMapLensProps> = ({
       }
     }
 
-    // 5. Ring 5 — Actions & Outcomes (Double-rimmed station crests)
+    // 5. Ring 5 — Actions & Outcomes
     const actionStations: Array<{
       id: "focus" | "timeline" | "achievements";
       label: string;
@@ -682,21 +786,23 @@ export const CompassMapLens: React.FC<CompassMapLensProps> = ({
         subtitle: `${act.count} ${act.unit}`,
         layerLabel: "Actions & Outcomes",
         hint: `Click To Open ${act.short}`,
+        inspectHint: "Click To Inspect Layer",
         x: pt.x,
         y: pt.y,
         angleDeg: act.angle,
         r: 14,
         color: "evergreen",
         actionId: act.id,
-        onClick: () => onJumpToView(act.id),
+        selected: inspectedNodeKey === key,
+        inspectTarget: { kind: "action", id: act.id },
+        onDirectClick: () => onJumpToView(act.id),
       });
     }
 
-    // Feedback entries distributed cleanly along outermost feedbackR ring,
-    // leaving a calm 64° sanctuary around South (90°) for the Feedback Portal.
+    // 6. Ring 6 — Feedback Loop (outermost ring reserving South arc for portal)
     if (fbCount > 0) {
       const startDeg = 122;
-      const spanDeg = 296; // 122° -> 418° (58°)
+      const spanDeg = 296;
       compass.feedbackEntries.forEach((fb, idx) => {
         const angle = startDeg + ((idx + 0.5) / fbCount) * spanDeg;
         const pt = polar(feedbackR, angle);
@@ -712,14 +818,18 @@ export const CompassMapLens: React.FC<CompassMapLensProps> = ({
           subtitle: fb.resolved ? "Resolved" : routeLabels || "Open feedback",
           layerLabel: fb.resolved ? "Feedback Loop · Resolved" : "Feedback Loop",
           hint: "Click To Inspect Feedback",
+          inspectHint: "Click To Edit Feedback",
           x: pt.x,
           y: pt.y,
           angleDeg: angle,
           r: 7.5,
           color: fb.resolved ? "muted" : "evergreen",
           resolved: fb.resolved,
-          selected: selection?.kind === "feedback" && selection.id === fb.id,
-          onClick: () => onSelect({ kind: "feedback", id: fb.id }),
+          selected:
+            (selection?.kind === "feedback" && selection.id === fb.id) ||
+            inspectedNodeKey === key,
+          inspectTarget: { kind: "feedback", id: fb.id },
+          onDirectClick: () => onSelect({ kind: "feedback", id: fb.id }),
         });
 
         if (fb.targetFamily && nodeByKey.has(`family:${fb.targetFamily}`)) {
@@ -778,6 +888,8 @@ export const CompassMapLens: React.FC<CompassMapLensProps> = ({
     recentLogsCount,
     achievementsCount,
     selection,
+    inspectorOpen,
+    inspectedNodeKey,
     onSelect,
     onJumpToFamily,
     onJumpToList,
@@ -797,12 +909,13 @@ export const CompassMapLens: React.FC<CompassMapLensProps> = ({
   }, [graph.edges]);
 
   const activeNodeKey = hoveredKey;
-  const activeNode = activeNodeKey ? graph.nodeByKey.get(activeNodeKey) ?? null : null;
+  const activeNode = activeNodeKey
+    ? graph.nodeByKey.get(activeNodeKey) ?? null
+    : null;
 
-  // Hovering ANY node (or the Feedback portal) highlights its orbital ring & legend item
-  const effectiveRing: RingKey | null = portalHovered
+  const effectiveRing: MapRingKey | null = portalHovered
     ? "feedback"
-    : activeNode?.ring ?? hoveredRing;
+    : activeNode?.ring ?? hoveredRing ?? inspectedRing;
 
   const connectedKeys = useMemo(() => {
     if (!activeNodeKey) return null;
@@ -810,18 +923,19 @@ export const CompassMapLens: React.FC<CompassMapLensProps> = ({
   }, [activeNodeKey, adjacency]);
 
   const fitToViewport = useCallback(
-    (w = viewport.width, h = viewport.height) => {
+    (w = viewport.width, h = viewport.height, enlarged = inspectorOpen) => {
       if (w <= 0 || h <= 0) return;
-      const padding = 36;
-      const diameter = (graph.radii.bezelR + 92) * 2;
+      const padding = enlarged ? 20 : 36;
+      const diameter = (graph.radii.bezelR + (enlarged ? 58 : 92)) * 2;
+      const baseScale = Math.min((w - padding) / diameter, (h - padding) / diameter);
       const scale = Math.min(
-        1.15,
-        Math.max(0.32, Math.min((w - padding) / diameter, (h - padding) / diameter)),
+        1.25,
+        Math.max(0.32, enlarged ? baseScale * 1.12 : baseScale),
       );
       setZoom(Number(scale.toFixed(3)));
       setPan({ x: 0, y: 0 });
     },
-    [viewport.width, viewport.height, graph.radii.bezelR],
+    [viewport.width, viewport.height, graph.radii.bezelR, inspectorOpen],
   );
 
   const fitToViewportRef = useRef(fitToViewport);
@@ -836,12 +950,27 @@ export const CompassMapLens: React.FC<CompassMapLensProps> = ({
       setViewport({ width: rect.width, height: rect.height });
       if (!hasAutoFittedRef.current && rect.width > 40 && rect.height > 40) {
         hasAutoFittedRef.current = true;
-        fitToViewportRef.current(rect.width, rect.height);
+        fitToViewportRef.current(rect.width, rect.height, inspectorOpen);
       }
     });
     ro.observe(el);
     return () => ro.disconnect();
-  }, []);
+  }, [inspectorOpen]);
+
+  // Gently re-fit left constellation when 2-pane Inspector mode toggles
+  const prevInspectorRef = useRef(inspectorOpen);
+  useEffect(() => {
+    if (prevInspectorRef.current !== inspectorOpen) {
+      prevInspectorRef.current = inspectorOpen;
+      const id = window.requestAnimationFrame(() => {
+        const rect = containerRef.current?.getBoundingClientRect();
+        if (rect && rect.width > 40 && rect.height > 40) {
+          fitToViewportRef.current(rect.width, rect.height, inspectorOpen);
+        }
+      });
+      return () => window.cancelAnimationFrame(id);
+    }
+  }, [inspectorOpen]);
 
   useEffect(() => {
     const el = containerRef.current;
@@ -948,8 +1077,6 @@ export const CompassMapLens: React.FC<CompassMapLensProps> = ({
   const meaningNode = graph.nodeByKey.get("meaning")!;
   const isFull = labelMode === "full";
 
-  // Slow inward return lines spawned from the South Feedback Portal (0, feedbackR)
-  // to Actions, Goals & Plans, Systems, North Stars, and Core of Code.
   const portalArcs = useMemo(() => {
     const startX = 0;
     const startY = feedbackR - 14;
@@ -984,23 +1111,98 @@ export const CompassMapLens: React.FC<CompassMapLensProps> = ({
     const coreRgt = polar(coreR, 52);
 
     return [
-      // Wave 1: Actions & Outcomes
       mkArc("p-act-t", tlPt.x, tlPt.y + 18, 0, (startY + tlPt.y) / 2, 0, 620),
-      mkArc("p-act-o", outPt.x + 6, outPt.y + 14, -feedbackR * 0.56, feedbackR * 0.52, 60, 740),
-      mkArc("p-act-f", focPt.x - 6, focPt.y + 14, feedbackR * 0.56, feedbackR * 0.52, 60, 740),
-      // Wave 2: Goals & Plans
-      mkArc("p-plan-l", planL.x, planL.y, -feedbackR * 0.36, feedbackR * 0.68, 170, 820),
-      mkArc("p-plan-r", planRgt.x, planRgt.y, feedbackR * 0.36, feedbackR * 0.68, 170, 820),
-      // Wave 3: Systems & Domains
-      mkArc("p-sys-l", famL.x, famL.y, -feedbackR * 0.52, feedbackR * 0.44, 300, 900),
-      mkArc("p-sys-r", famRgt.x, famRgt.y, feedbackR * 0.52, feedbackR * 0.44, 300, 900),
-      // Wave 4: North Stars (Mission, Vision, Purpose)
-      mkArc("p-star-m", starMis.x, starMis.y + 12, -feedbackR * 0.25, feedbackR * 0.5, 430, 960),
-      mkArc("p-star-v", starVis.x, starVis.y + 12, feedbackR * 0.25, feedbackR * 0.5, 430, 960),
+      mkArc(
+        "p-act-o",
+        outPt.x + 6,
+        outPt.y + 14,
+        -feedbackR * 0.56,
+        feedbackR * 0.52,
+        60,
+        740,
+      ),
+      mkArc(
+        "p-act-f",
+        focPt.x - 6,
+        focPt.y + 14,
+        feedbackR * 0.56,
+        feedbackR * 0.52,
+        60,
+        740,
+      ),
+      mkArc(
+        "p-plan-l",
+        planL.x,
+        planL.y,
+        -feedbackR * 0.36,
+        feedbackR * 0.68,
+        170,
+        820,
+      ),
+      mkArc(
+        "p-plan-r",
+        planRgt.x,
+        planRgt.y,
+        feedbackR * 0.36,
+        feedbackR * 0.68,
+        170,
+        820,
+      ),
+      mkArc(
+        "p-sys-l",
+        famL.x,
+        famL.y,
+        -feedbackR * 0.52,
+        feedbackR * 0.44,
+        300,
+        900,
+      ),
+      mkArc(
+        "p-sys-r",
+        famRgt.x,
+        famRgt.y,
+        feedbackR * 0.52,
+        feedbackR * 0.44,
+        300,
+        900,
+      ),
+      mkArc(
+        "p-star-m",
+        starMis.x,
+        starMis.y + 12,
+        -feedbackR * 0.25,
+        feedbackR * 0.5,
+        430,
+        960,
+      ),
+      mkArc(
+        "p-star-v",
+        starVis.x,
+        starVis.y + 12,
+        feedbackR * 0.25,
+        feedbackR * 0.5,
+        430,
+        960,
+      ),
       mkArc("p-star-p", starPur.x, starPur.y + 18, feedbackR * 0.14, 24, 520, 1080),
-      // Wave 5: Core of Code
-      mkArc("p-core-l", coreL.x, coreL.y, -feedbackR * 0.14, feedbackR * 0.42, 600, 1060),
-      mkArc("p-core-r", coreRgt.x, coreRgt.y, feedbackR * 0.14, feedbackR * 0.42, 600, 1060),
+      mkArc(
+        "p-core-l",
+        coreL.x,
+        coreL.y,
+        -feedbackR * 0.14,
+        feedbackR * 0.42,
+        600,
+        1060,
+      ),
+      mkArc(
+        "p-core-r",
+        coreRgt.x,
+        coreRgt.y,
+        feedbackR * 0.14,
+        feedbackR * 0.42,
+        600,
+        1060,
+      ),
     ];
   }, [coreR, starR, familyR, planR, actionsR, feedbackR]);
 
@@ -1012,7 +1214,24 @@ export const CompassMapLens: React.FC<CompassMapLensProps> = ({
     }
     if (connectedKeys) return connectedKeys.has(n.key) ? 1 : 0.2;
     if (hoveredRing) return n.ring === hoveredRing ? 1 : 0.22;
+    if (inspectedRing) return n.ring === inspectedRing ? 1 : 0.35;
     return 1;
+  };
+
+  const handleNodeClick = (n: MapNode) => {
+    if (suppressClickRef.current) return;
+    if (inspectorOpen) {
+      setInspectTarget(n.inspectTarget);
+      return;
+    }
+    n.onDirectClick();
+  };
+
+  const handleRingClick = (ring: MapRingKey) => {
+    if (suppressClickRef.current) return;
+    if (inspectorOpen) {
+      setInspectTarget({ kind: "ring", ring });
+    }
   };
 
   const activeDotColor = activeNode
@@ -1050,7 +1269,6 @@ export const CompassMapLens: React.FC<CompassMapLensProps> = ({
       const ink = isActive ? "var(--map-accent)" : "var(--map-text-primary)";
       return (
         <>
-          {/* Rounded hexagon emblem with miniature skill-tree network icon */}
           <polygon
             points={HEX_POINTS}
             fill="var(--map-surface)"
@@ -1070,13 +1288,12 @@ export const CompassMapLens: React.FC<CompassMapLensProps> = ({
     }
 
     if (n.ring === "plans") {
-      const stroke = isActive ? "var(--map-accent)" : "var(--map-accent)";
+      const stroke = "var(--map-accent)";
       const fill = isActive ? "var(--map-accent)" : "var(--map-surface)";
       const ink = isActive ? "var(--map-accent-fg)" : "var(--map-accent)";
       if (n.planRole === "goal") {
         return (
           <>
-            {/* Goal: Diamond crest with miniature bullseye target */}
             <polygon
               points={DIAMOND_POINTS}
               fill={fill}
@@ -1092,7 +1309,6 @@ export const CompassMapLens: React.FC<CompassMapLensProps> = ({
       if (n.planRole === "objective") {
         return (
           <>
-            {/* Objective: Octagon emblem with miniature flag milestone */}
             <polygon
               points={OCT_POINTS}
               fill={fill}
@@ -1100,14 +1316,21 @@ export const CompassMapLens: React.FC<CompassMapLensProps> = ({
               strokeWidth={1.5}
               strokeLinejoin="round"
             />
-            <line x1={-3} y1={4.6} x2={-3} y2={-4.6} stroke={ink} strokeWidth={1.3} strokeLinecap="round" />
+            <line
+              x1={-3}
+              y1={4.6}
+              x2={-3}
+              y2={-4.6}
+              stroke={ink}
+              strokeWidth={1.3}
+              strokeLinecap="round"
+            />
             <polygon points="-2.4,-4.4 4.4,-2 -2.4,0.6" fill={ink} />
           </>
         );
       }
       return (
         <>
-          {/* Plan / Strategy: Rounded map-plate square with miniature route ticks */}
           <rect
             x={-9.5}
             y={-9.5}
@@ -1133,7 +1356,6 @@ export const CompassMapLens: React.FC<CompassMapLensProps> = ({
       const ink = isActive ? "var(--map-bg)" : "var(--map-evergreen)";
       return (
         <>
-          {/* Outer dashed orbital collar */}
           <circle
             cx={0}
             cy={0}
@@ -1170,7 +1392,13 @@ export const CompassMapLens: React.FC<CompassMapLensProps> = ({
             </g>
           )}
           {n.actionId === "achievements" && (
-            <g stroke={ink} strokeWidth={1.25} strokeLinecap="round" strokeLinejoin="round" fill="none">
+            <g
+              stroke={ink}
+              strokeWidth={1.25}
+              strokeLinecap="round"
+              strokeLinejoin="round"
+              fill="none"
+            >
               <path d="M -4.2 -5 L 4.2 -5 L 3.4 0.5 C 3.1 2.7 1.7 3.8 0 3.8 C -1.7 3.8 -3.1 2.7 -3.4 0.5 Z" />
               <line x1={0} y1={3.8} x2={0} y2={6.2} />
               <line x1={-3} y1={6.2} x2={3} y2={6.2} />
@@ -1191,7 +1419,6 @@ export const CompassMapLens: React.FC<CompassMapLensProps> = ({
       );
     }
 
-    // Core of Code pearl circle
     const color = nodeAccentColor(n.color);
     return (
       <circle
@@ -1205,1003 +1432,1241 @@ export const CompassMapLens: React.FC<CompassMapLensProps> = ({
     );
   };
 
+  const sunPulseClass =
+    motionMode === "calm"
+      ? "compass-sun-pulse-calm"
+      : motionMode === "lively"
+        ? "compass-sun-pulse-lively"
+        : "";
+
   return (
-    <div
-      className="flex-1 min-h-0 relative overflow-hidden select-none"
-      style={
-        {
-          backgroundColor: "var(--map-bg)",
-          ...activeBgOption.vars,
-        } as React.CSSProperties
-      }
-    >
-      {/* Creative Background Layer (memoized, zero blur) */}
-      <CompassMapBackgroundLayer bgId={bgId} />
-
-      {/* Interactive Pan/Zoom Canvas */}
+    <div className="flex-1 min-h-0 flex flex-col lg:flex-row overflow-hidden">
+      {/* Left Pane: Constellation Map Canvas (60% when Inspector is open, 100% otherwise) */}
       <div
-        ref={containerRef}
-        onPointerDown={handlePointerDown}
-        onPointerMove={handlePointerMove}
-        onPointerUp={handlePointerUp}
-        onPointerCancel={handlePointerUp}
-        onDoubleClick={(e) => {
-          if (
-            e.target === e.currentTarget ||
-            (e.target as HTMLElement).tagName === "svg"
-          ) {
-            fitToViewport();
-          }
-        }}
-        className={`w-full h-full relative overflow-hidden ${isDragging ? "cursor-grabbing" : "cursor-grab"}`}
-        style={{ touchAction: "none" }}
+        className={`relative min-h-0 overflow-hidden select-none transition-[width] duration-200 ${
+          inspectorOpen
+            ? "h-[48%] lg:h-full w-full lg:w-[60%] shrink-0"
+            : "flex-1 w-full"
+        }`}
+        style={
+          {
+            backgroundColor: "var(--map-bg)",
+            ...activeBgOption.vars,
+          } as React.CSSProperties
+        }
       >
+        <CompassMapBackgroundLayer bgId={bgId} />
+
+        {/* Interactive Pan/Zoom Canvas */}
         <div
-          className="absolute left-1/2 top-1/2 pointer-events-none"
-          style={{
-            width: worldSize,
-            height: worldSize,
-            marginLeft: -graph.worldRadius,
-            marginTop: -graph.worldRadius,
-            transform: `translate3d(${pan.x}px, ${pan.y}px, 0) scale(${zoom})`,
-            transformOrigin: "center center",
-            willChange: "transform",
+          ref={containerRef}
+          onPointerDown={handlePointerDown}
+          onPointerMove={handlePointerMove}
+          onPointerUp={handlePointerUp}
+          onPointerCancel={handlePointerUp}
+          onDoubleClick={(e) => {
+            if (
+              e.target === e.currentTarget ||
+              (e.target as HTMLElement).tagName === "svg"
+            ) {
+              fitToViewport();
+            }
           }}
+          className={`w-full h-full relative overflow-hidden ${isDragging ? "cursor-grabbing" : "cursor-grab"}`}
+          style={{ touchAction: "none" }}
         >
-          <svg
-            width={worldSize}
-            height={worldSize}
-            viewBox={`${-graph.worldRadius} ${-graph.worldRadius} ${worldSize} ${worldSize}`}
-            className="block overflow-visible pointer-events-auto"
+          <div
+            className="absolute left-1/2 top-1/2 pointer-events-none"
+            style={{
+              width: worldSize,
+              height: worldSize,
+              marginLeft: -graph.worldRadius,
+              marginTop: -graph.worldRadius,
+              transform: `translate3d(${pan.x}px, ${pan.y}px, 0) scale(${zoom})`,
+              transformOrigin: "center center",
+              willChange: "transform",
+            }}
           >
-            <defs>
-              {graph.categorySectors.map((sec) => {
-                const normalized = ((sec.midDeg % 360) + 360) % 360;
-                const isBottom = normalized > 15 && normalized < 165;
-                const arcR = coreR - 22;
-                const pathD = isBottom
-                  ? describeArcPath(arcR, sec.endDeg - 2, sec.startDeg + 2)
-                  : describeArcPath(arcR, sec.startDeg + 2, sec.endDeg - 2);
-                return (
-                  <path key={sec.id} id={`compass-sector-${sec.id}`} d={pathD} />
-                );
-              })}
-              <radialGradient id="compass-portal-core" cx="50%" cy="50%" r="50%">
-                <stop offset="0%" stopColor="#04070d" stopOpacity="1" />
-                <stop offset="68%" stopColor="#09181b" stopOpacity="0.96" />
-                <stop offset="100%" stopColor="#17524c" stopOpacity="0.7" />
-              </radialGradient>
-            </defs>
+            <svg
+              width={worldSize}
+              height={worldSize}
+              viewBox={`${-graph.worldRadius} ${-graph.worldRadius} ${worldSize} ${worldSize}`}
+              className="block overflow-visible pointer-events-auto"
+            >
+              <defs>
+                {graph.categorySectors.map((sec) => {
+                  const normalized = ((sec.midDeg % 360) + 360) % 360;
+                  const isBottom = normalized > 15 && normalized < 165;
+                  const arcR = coreR - 22;
+                  const pathD = isBottom
+                    ? describeArcPath(arcR, sec.endDeg - 2, sec.startDeg + 2)
+                    : describeArcPath(arcR, sec.startDeg + 2, sec.endDeg - 2);
+                  return (
+                    <path key={sec.id} id={`compass-sector-${sec.id}`} d={pathD} />
+                  );
+                })}
+                <radialGradient id="compass-portal-core" cx="50%" cy="50%" r="50%">
+                  <stop offset="0%" stopColor="#04070d" stopOpacity="1" />
+                  <stop offset="68%" stopColor="#09181b" stopOpacity="0.96" />
+                  <stop offset="100%" stopColor="#17524c" stopOpacity="0.7" />
+                </radialGradient>
+              </defs>
 
-            {/* Cardinal Crosshairs */}
-            <g opacity={0.34} pointerEvents="none">
-              {[0, 45, 90, 135].map((deg) => {
-                const a = polar(meaningR + 14, deg);
-                const b = polar(bezelR - 14, deg);
-                const c = polar(meaningR + 14, deg + 180);
-                const d = polar(bezelR - 14, deg + 180);
-                const isCardinal = deg === 0 || deg === 90;
-                return (
-                  <g key={deg}>
-                    <line
-                      x1={a.x}
-                      y1={a.y}
-                      x2={b.x}
-                      y2={b.y}
-                      stroke="var(--map-spine)"
-                      strokeWidth={isCardinal ? 1 : 0.7}
-                      strokeDasharray={isCardinal ? undefined : "3 6"}
-                    />
-                    <line
-                      x1={c.x}
-                      y1={c.y}
-                      x2={d.x}
-                      y2={d.y}
-                      stroke="var(--map-spine)"
-                      strokeWidth={isCardinal ? 1 : 0.7}
-                      strokeDasharray={isCardinal ? undefined : "3 6"}
-                    />
-                  </g>
-                );
-              })}
-            </g>
+              {/* Cardinal Crosshairs */}
+              <g opacity={0.34} pointerEvents="none">
+                {[0, 45, 90, 135].map((deg) => {
+                  const a = polar(meaningR + 14, deg);
+                  const b = polar(bezelR - 14, deg);
+                  const c = polar(meaningR + 14, deg + 180);
+                  const d = polar(bezelR - 14, deg + 180);
+                  const isCardinal = deg === 0 || deg === 90;
+                  return (
+                    <g key={deg}>
+                      <line
+                        x1={a.x}
+                        y1={a.y}
+                        x2={b.x}
+                        y2={b.y}
+                        stroke="var(--map-spine)"
+                        strokeWidth={isCardinal ? 1 : 0.7}
+                        strokeDasharray={isCardinal ? undefined : "3 6"}
+                      />
+                      <line
+                        x1={c.x}
+                        y1={c.y}
+                        x2={d.x}
+                        y2={d.y}
+                        stroke="var(--map-spine)"
+                        strokeWidth={isCardinal ? 1 : 0.7}
+                        strokeDasharray={isCardinal ? undefined : "3 6"}
+                      />
+                    </g>
+                  );
+                })}
+              </g>
 
-            {/* Concentric Orbital Rings */}
-            <g pointerEvents="none">
-              {[
-                { r: coreR, key: "core" as const, dash: undefined, label: "Core of Code", litColor: "var(--map-accent)" },
-                { r: starR, key: "stars" as const, dash: "6 5", label: "North Stars", litColor: "var(--map-accent)" },
-                { r: familyR, key: "systems" as const, dash: undefined, label: "Systems", litColor: "var(--map-accent)" },
-                { r: planR, key: "plans" as const, dash: "3 5", label: "Goals & Plans", litColor: "var(--map-accent)" },
-                { r: actionsR, key: "actions" as const, dash: undefined, label: "Actions & Outcomes", litColor: "var(--map-evergreen)" },
-                { r: feedbackR, key: "feedback" as const, dash: "5 5", label: "Feedback Loop", litColor: "var(--map-evergreen)" },
-              ].map((ring) => {
-                const isFeedbackTarget = portalHovered && ring.key !== "feedback";
-                const ringLit = effectiveRing === ring.key;
-                const activeStroke = isFeedbackTarget ? "var(--map-evergreen)" : ring.litColor;
-                const labelPt = polar(ring.r, -60);
-                return (
-                  <g key={ring.key} style={{ transition: "opacity 320ms ease" }}>
-                    {(ringLit || isFeedbackTarget) && (
+              {/* Concentric Orbital Rings (clickable in 2-pane Inspector mode) */}
+              <g>
+                {[
+                  { r: coreR, key: "core" as const, dash: undefined, label: "Core of Code", litColor: "var(--map-accent)" },
+                  { r: starR, key: "stars" as const, dash: "6 5", label: "North Stars", litColor: "var(--map-accent)" },
+                  { r: familyR, key: "systems" as const, dash: undefined, label: "Systems", litColor: "var(--map-accent)" },
+                  { r: planR, key: "plans" as const, dash: "3 5", label: "Goals & Plans", litColor: "var(--map-accent)" },
+                  { r: actionsR, key: "actions" as const, dash: undefined, label: "Actions & Outcomes", litColor: "var(--map-evergreen)" },
+                  { r: feedbackR, key: "feedback" as const, dash: "5 5", label: "Feedback Loop", litColor: "var(--map-evergreen)" },
+                ].map((ring) => {
+                  const isFeedbackTarget = portalHovered && ring.key !== "feedback";
+                  const ringLit = effectiveRing === ring.key;
+                  const activeStroke = isFeedbackTarget
+                    ? "var(--map-evergreen)"
+                    : ring.litColor;
+                  const labelPt = polar(ring.r, -60);
+                  return (
+                    <g key={ring.key} style={{ transition: "opacity 320ms ease" }}>
+                      {inspectorOpen && (
+                        <circle
+                          cx={0}
+                          cy={0}
+                          r={ring.r}
+                          fill="none"
+                          stroke="transparent"
+                          strokeWidth={18}
+                          className="cursor-pointer"
+                          onMouseEnter={() => setHoveredRing(ring.key)}
+                          onMouseLeave={() => setHoveredRing(null)}
+                          onClick={() => handleRingClick(ring.key)}
+                        />
+                      )}
+                      {(ringLit || isFeedbackTarget) && (
+                        <circle
+                          cx={0}
+                          cy={0}
+                          r={ring.r}
+                          fill="none"
+                          stroke={activeStroke}
+                          strokeWidth={ringLit ? 6 : 3.5}
+                          opacity={ringLit ? 0.14 : 0.1}
+                          pointerEvents="none"
+                        />
+                      )}
                       <circle
                         cx={0}
                         cy={0}
                         r={ring.r}
                         fill="none"
-                        stroke={activeStroke}
-                        strokeWidth={ringLit ? 6 : 3.5}
-                        opacity={ringLit ? 0.14 : 0.1}
+                        stroke={
+                          ringLit || isFeedbackTarget
+                            ? activeStroke
+                            : "var(--map-border)"
+                        }
+                        strokeWidth={ringLit ? 2 : isFeedbackTarget ? 1.4 : 1.05}
+                        strokeDasharray={ringLit ? undefined : ring.dash}
+                        opacity={
+                          portalHovered
+                            ? ringLit
+                              ? 0.96
+                              : 0.62
+                            : effectiveRing && !ringLit
+                              ? 0.34
+                              : 0.92
+                        }
+                        pointerEvents="none"
                       />
-                    )}
-                    <circle
-                      cx={0}
-                      cy={0}
-                      r={ring.r}
-                      fill="none"
-                      stroke={ringLit || isFeedbackTarget ? activeStroke : "var(--map-border)"}
-                      strokeWidth={ringLit ? 2 : isFeedbackTarget ? 1.4 : 1.05}
-                      strokeDasharray={ringLit ? undefined : ring.dash}
-                      opacity={
-                        portalHovered
-                          ? ringLit
-                            ? 0.96
-                            : 0.62
-                          : effectiveRing && !ringLit
-                            ? 0.34
-                            : 0.92
-                      }
-                    />
-                    <text
-                      x={labelPt.x}
-                      y={labelPt.y}
-                      dy={3}
-                      textAnchor="middle"
-                      fontSize={9}
-                      fontWeight={600}
-                      letterSpacing="0.09em"
-                      fill={ringLit || isFeedbackTarget ? activeStroke : "var(--map-text-muted)"}
-                      stroke="var(--map-halo)"
-                      strokeWidth={4}
-                      paintOrder="stroke"
-                      opacity={
-                        portalHovered
-                          ? 0.94
-                          : effectiveRing && !ringLit
-                            ? 0.3
-                            : 0.85
-                      }
-                      style={{ textTransform: "uppercase" }}
-                    >
-                      {ring.label}
-                    </text>
-                  </g>
-                );
-              })}
-
-              {/* North Star equilateral celestial triangle */}
-              <polygon
-                points={graph.starTriangle}
-                fill="none"
-                stroke="var(--map-accent)"
-                strokeWidth={effectiveRing === "stars" ? 1.4 : 0.9}
-                strokeDasharray="4 6"
-                opacity={effectiveRing === "stars" ? 0.72 : 0.25}
-              />
-
-              {/* Outer Compass Degree Bezel */}
-              <circle
-                cx={0}
-                cy={0}
-                r={bezelR}
-                fill="none"
-                stroke="var(--map-border-strong)"
-                strokeWidth={1.1}
-                opacity={0.5}
-              />
-              {bezelTicks.map((t) => (
-                <line
-                  key={t.deg}
-                  x1={t.x1}
-                  y1={t.y1}
-                  x2={t.x2}
-                  y2={t.y2}
-                  stroke={
-                    t.major
-                      ? "var(--map-text-secondary)"
-                      : "var(--map-border-strong)"
-                  }
-                  strokeWidth={t.major ? 1.2 : 0.75}
-                  opacity={t.major ? 0.62 : 0.38}
-                />
-              ))}
-
-              {/* Cardinal Bearings */}
-              {[
-                { label: "N · 0°", deg: -90 },
-                { label: "E · 90°", deg: 0 },
-                { label: "S · 180°", deg: 90 },
-                { label: "W · 270°", deg: 180 },
-              ].map((b) => {
-                const pt = polar(bezelR + 20, b.deg);
-                return (
-                  <text
-                    key={b.label}
-                    x={pt.x}
-                    y={pt.y + 3.5}
-                    textAnchor="middle"
-                    fontSize={10}
-                    fontWeight={600}
-                    letterSpacing="0.08em"
-                    fill="var(--map-text-muted)"
-                    opacity={0.82}
-                  >
-                    {b.label}
-                  </text>
-                );
-              })}
-
-              {/* Core Category Sector Dividers & Curved Labels */}
-              {graph.categorySectors.length > 1 &&
-                graph.categorySectors.map((sec) => {
-                  const d1 = polar(coreR - 14, sec.startDeg - 4);
-                  const d2 = polar(coreR + 14, sec.startDeg - 4);
-                  return (
-                    <line
-                      key={`div-${sec.id}`}
-                      x1={d1.x}
-                      y1={d1.y}
-                      x2={d2.x}
-                      y2={d2.y}
-                      stroke="var(--map-border-strong)"
-                      strokeWidth={1}
-                      opacity={0.5}
-                    />
+                      <text
+                        x={labelPt.x}
+                        y={labelPt.y}
+                        dy={3}
+                        textAnchor="middle"
+                        fontSize={inspectorOpen ? 10 : 9}
+                        fontWeight={600}
+                        letterSpacing="0.09em"
+                        fill={
+                          ringLit || isFeedbackTarget
+                            ? activeStroke
+                            : "var(--map-text-muted)"
+                        }
+                        stroke="var(--map-halo)"
+                        strokeWidth={4}
+                        paintOrder="stroke"
+                        opacity={
+                          portalHovered
+                            ? 0.94
+                            : effectiveRing && !ringLit
+                              ? 0.3
+                              : 0.85
+                        }
+                        style={{ textTransform: "uppercase" }}
+                        pointerEvents="none"
+                      >
+                        {ring.label}
+                      </text>
+                    </g>
                   );
                 })}
-              {graph.categorySectors.map((sec) => (
-                <text
-                  key={`arc-${sec.id}`}
-                  fontSize={9}
-                  fontWeight={600}
-                  letterSpacing="0.08em"
-                  fill={effectiveRing === "core" ? "var(--map-accent)" : "var(--map-text-muted)"}
-                  opacity={
-                    connectedKeys && effectiveRing !== "core"
-                      ? 0.25
-                      : effectiveRing === "core"
-                        ? 0.96
-                        : 0.68
-                  }
-                  style={{ textTransform: "uppercase" }}
-                >
-                  <textPath
-                    href={`#compass-sector-${sec.id}`}
-                    startOffset="50%"
-                    textAnchor="middle"
-                  >
-                    {sec.name}
-                  </textPath>
-                </text>
-              ))}
-            </g>
 
-            {/* Constellation Relationship Arcs */}
-            <g pointerEvents="none">
-              {graph.edges.map((edge) => {
-                const a = graph.nodeByKey.get(edge.from);
-                const b = graph.nodeByKey.get(edge.to);
-                if (!a || !b) return null;
+                {/* North Star equilateral celestial triangle */}
+                <polygon
+                  points={graph.starTriangle}
+                  fill="none"
+                  stroke="var(--map-accent)"
+                  strokeWidth={effectiveRing === "stars" ? 1.4 : 0.9}
+                  strokeDasharray="4 6"
+                  opacity={effectiveRing === "stars" ? 0.72 : 0.25}
+                  pointerEvents="none"
+                />
 
-                const isHighlighted =
-                  activeNodeKey !== null &&
-                  (edge.from === activeNodeKey || edge.to === activeNodeKey);
-
-                if (edge.kind === "anchor" && !isHighlighted) {
-                  return (
-                    <line
-                      key={edge.id}
-                      x1={a.x}
-                      y1={a.y}
-                      x2={b.x}
-                      y2={b.y}
-                      stroke="var(--map-spine)"
-                      strokeWidth={0.7}
-                      opacity={activeNodeKey ? 0.05 : 0.16}
-                    />
-                  );
-                }
-
-                const d = describeCurvedPath(
-                  a.x,
-                  a.y,
-                  b.x,
-                  b.y,
-                  edge.curvePull ?? 0.25,
-                );
-                const stroke =
-                  edge.kind === "feedback"
-                    ? "var(--map-evergreen)"
-                    : isHighlighted
-                      ? "var(--map-accent)"
-                      : "var(--map-spine)";
-
-                return (
-                  <path
-                    key={edge.id}
-                    d={d}
-                    fill="none"
-                    stroke={stroke}
-                    strokeWidth={isHighlighted ? 1.9 : 0.9}
-                    strokeDasharray={edge.kind === "feedback" ? "4 4" : undefined}
-                    opacity={
-                      isHighlighted
-                        ? 0.94
-                        : activeNodeKey
-                          ? 0.04
-                          : edge.kind === "feedback"
-                            ? 0.24
-                            : 0.18
-                    }
-                  />
-                );
-              })}
-            </g>
-
-            {/* Center Meaning Sun Node */}
-            <g
-              role="button"
-              tabIndex={0}
-              aria-label="Meaning Of Life"
-              transform="translate(0,0)"
-              className="cursor-pointer outline-none"
-              opacity={nodeOpacity(meaningNode)}
-              onMouseEnter={() => setHoveredKey("meaning")}
-              onMouseLeave={() => setHoveredKey(null)}
-              onClick={() => {
-                if (suppressClickRef.current) return;
-                meaningNode.onClick();
-              }}
-              onKeyDown={(e) => {
-                if (e.key === "Enter" || e.key === " ") {
-                  e.preventDefault();
-                  meaningNode.onClick();
-                }
-              }}
-            >
-              {effectiveRing === "meaning" && (
+                {/* Outer Compass Degree Bezel */}
                 <circle
                   cx={0}
                   cy={0}
-                  r={meaningR + 22}
+                  r={bezelR}
                   fill="none"
+                  stroke="var(--map-border-strong)"
+                  strokeWidth={1.1}
+                  opacity={0.5}
+                  pointerEvents="none"
+                />
+                {bezelTicks.map((t) => (
+                  <line
+                    key={t.deg}
+                    x1={t.x1}
+                    y1={t.y1}
+                    x2={t.x2}
+                    y2={t.y2}
+                    stroke={
+                      t.major
+                        ? "var(--map-text-secondary)"
+                        : "var(--map-border-strong)"
+                    }
+                    strokeWidth={t.major ? 1.2 : 0.75}
+                    opacity={t.major ? 0.62 : 0.38}
+                    pointerEvents="none"
+                  />
+                ))}
+
+                {/* Cardinal Bearings */}
+                {[
+                  { label: "N · 0°", deg: -90 },
+                  { label: "E · 90°", deg: 0 },
+                  { label: "S · 180°", deg: 90 },
+                  { label: "W · 270°", deg: 180 },
+                ].map((b) => {
+                  const pt = polar(bezelR + 20, b.deg);
+                  return (
+                    <text
+                      key={b.label}
+                      x={pt.x}
+                      y={pt.y + 3.5}
+                      textAnchor="middle"
+                      fontSize={10}
+                      fontWeight={600}
+                      letterSpacing="0.08em"
+                      fill="var(--map-text-muted)"
+                      opacity={0.82}
+                      pointerEvents="none"
+                    >
+                      {b.label}
+                    </text>
+                  );
+                })}
+
+                {/* Core Category Sector Dividers & Curved Labels */}
+                {graph.categorySectors.length > 1 &&
+                  graph.categorySectors.map((sec) => {
+                    const d1 = polar(coreR - 14, sec.startDeg - 4);
+                    const d2 = polar(coreR + 14, sec.startDeg - 4);
+                    return (
+                      <line
+                        key={`div-${sec.id}`}
+                        x1={d1.x}
+                        y1={d1.y}
+                        x2={d2.x}
+                        y2={d2.y}
+                        stroke="var(--map-border-strong)"
+                        strokeWidth={1}
+                        opacity={0.5}
+                        pointerEvents="none"
+                      />
+                    );
+                  })}
+                {graph.categorySectors.map((sec) => (
+                  <text
+                    key={`arc-${sec.id}`}
+                    fontSize={9}
+                    fontWeight={600}
+                    letterSpacing="0.08em"
+                    fill={
+                      effectiveRing === "core"
+                        ? "var(--map-accent)"
+                        : "var(--map-text-muted)"
+                    }
+                    opacity={
+                      connectedKeys && effectiveRing !== "core"
+                        ? 0.25
+                        : effectiveRing === "core"
+                          ? 0.96
+                          : 0.68
+                    }
+                    style={{ textTransform: "uppercase" }}
+                    pointerEvents="none"
+                  >
+                    <textPath
+                      href={`#compass-sector-${sec.id}`}
+                      startOffset="50%"
+                      textAnchor="middle"
+                    >
+                      {sec.name}
+                    </textPath>
+                  </text>
+                ))}
+              </g>
+
+              {/* Constellation Relationship Arcs */}
+              <g pointerEvents="none">
+                {graph.edges.map((edge) => {
+                  const a = graph.nodeByKey.get(edge.from);
+                  const b = graph.nodeByKey.get(edge.to);
+                  if (!a || !b) return null;
+
+                  const isHighlighted =
+                    activeNodeKey !== null &&
+                    (edge.from === activeNodeKey || edge.to === activeNodeKey);
+
+                  if (edge.kind === "anchor" && !isHighlighted) {
+                    return (
+                      <line
+                        key={edge.id}
+                        x1={a.x}
+                        y1={a.y}
+                        x2={b.x}
+                        y2={b.y}
+                        stroke="var(--map-spine)"
+                        strokeWidth={0.7}
+                        opacity={activeNodeKey ? 0.05 : 0.16}
+                      />
+                    );
+                  }
+
+                  const d = describeCurvedPath(
+                    a.x,
+                    a.y,
+                    b.x,
+                    b.y,
+                    edge.curvePull ?? 0.25,
+                  );
+                  const stroke =
+                    edge.kind === "feedback"
+                      ? "var(--map-evergreen)"
+                      : isHighlighted
+                        ? "var(--map-accent)"
+                        : "var(--map-spine)";
+
+                  return (
+                    <path
+                      key={edge.id}
+                      d={d}
+                      fill="none"
+                      stroke={stroke}
+                      strokeWidth={isHighlighted ? 1.9 : 0.9}
+                      strokeDasharray={edge.kind === "feedback" ? "4 4" : undefined}
+                      opacity={
+                        isHighlighted
+                          ? 0.94
+                          : activeNodeKey
+                            ? 0.04
+                            : edge.kind === "feedback"
+                              ? 0.24
+                              : 0.18
+                      }
+                    />
+                  );
+                })}
+              </g>
+
+              {/* Center Meaning Sun Node (Gentle pulse when Motion = Calm / Lively) */}
+              <g
+                role="button"
+                tabIndex={0}
+                aria-label="Meaning Of Life"
+                transform="translate(0,0)"
+                className="cursor-pointer outline-none"
+                opacity={nodeOpacity(meaningNode)}
+                onMouseEnter={() => setHoveredKey("meaning")}
+                onMouseLeave={() => setHoveredKey(null)}
+                onClick={() => handleNodeClick(meaningNode)}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter" || e.key === " ") {
+                    e.preventDefault();
+                    handleNodeClick(meaningNode);
+                  }
+                }}
+              >
+                {motionMode === "lively" && (
+                  <circle
+                    cx={0}
+                    cy={0}
+                    r={meaningR + 12}
+                    fill="none"
+                    stroke="var(--map-accent)"
+                    strokeWidth={1.2}
+                    className="compass-sun-ripple-lively"
+                    pointerEvents="none"
+                  />
+                )}
+                {effectiveRing === "meaning" && (
+                  <circle
+                    cx={0}
+                    cy={0}
+                    r={meaningR + 22}
+                    fill="none"
+                    stroke="var(--map-accent)"
+                    strokeWidth={5}
+                    opacity={0.14}
+                  />
+                )}
+                <circle
+                  cx={0}
+                  cy={0}
+                  r={meaningR + 14}
+                  fill="var(--map-accent-soft)"
                   stroke="var(--map-accent)"
-                  strokeWidth={5}
+                  strokeWidth={
+                    effectiveRing === "meaning" || meaningNode.selected ? 1.8 : 0.9
+                  }
+                  opacity={
+                    effectiveRing === "meaning" || meaningNode.selected ? 0.96 : 0.58
+                  }
+                  className={sunPulseClass}
+                />
+                <circle
+                  cx={0}
+                  cy={0}
+                  r={meaningR}
+                  fill="var(--map-surface)"
+                  stroke={
+                    effectiveRing === "meaning" || meaningNode.selected
+                      ? "var(--map-accent)"
+                      : "var(--map-border-strong)"
+                  }
+                  strokeWidth={
+                    effectiveRing === "meaning" || meaningNode.selected ? 2.2 : 1.4
+                  }
+                />
+                <path
+                  d="M 0 -54 L 6 -6 L 54 0 L 6 6 L 0 54 L -6 6 L -54 0 L -6 -6 Z"
+                  fill="var(--map-accent)"
                   opacity={0.14}
                 />
-              )}
-              <circle
-                cx={0}
-                cy={0}
-                r={meaningR + 14}
-                fill="var(--map-accent-soft)"
-                stroke="var(--map-accent)"
-                strokeWidth={
-                  effectiveRing === "meaning" || meaningNode.selected ? 1.8 : 0.85
-                }
-                opacity={
-                  effectiveRing === "meaning" || meaningNode.selected ? 0.96 : 0.55
-                }
-              />
-              <circle
-                cx={0}
-                cy={0}
-                r={meaningR}
-                fill="var(--map-surface)"
-                stroke={
-                  effectiveRing === "meaning" || meaningNode.selected
-                    ? "var(--map-accent)"
-                    : "var(--map-border-strong)"
-                }
-                strokeWidth={
-                  effectiveRing === "meaning" || meaningNode.selected ? 2.2 : 1.4
-                }
-              />
-              <path
-                d="M 0 -54 L 6 -6 L 54 0 L 6 6 L 0 54 L -6 6 L -54 0 L -6 -6 Z"
-                fill="var(--map-accent)"
-                opacity={0.14}
-              />
-              <text
-                x={0}
-                y={isFull ? -8 : -2}
-                textAnchor="middle"
-                fontSize={13}
-                fontWeight={700}
-                letterSpacing="0.02em"
-                fill="var(--map-text-primary)"
-              >
-                Meaning
-              </text>
-              <text
-                x={0}
-                y={isFull ? 9 : 14}
-                textAnchor="middle"
-                fontSize={10}
-                fontWeight={500}
-                fill="var(--map-accent)"
-              >
-                → Happiness
-              </text>
-              {isFull && (
                 <text
                   x={0}
-                  y={27}
+                  y={isFull ? -8 : -2}
                   textAnchor="middle"
-                  fontSize={9}
-                  fill="var(--map-text-muted)"
+                  fontSize={inspectorOpen ? 14 : 13}
+                  fontWeight={700}
+                  letterSpacing="0.02em"
+                  fill="var(--map-text-primary)"
                 >
-                  {compass.meaning.linkedNoteIds.length} notes
+                  Meaning
                 </text>
-              )}
-            </g>
-
-            {/* All Orbital Nodes */}
-            {graph.nodes
-              .filter((n) => n.ring !== "meaning")
-              .map((n) => {
-                const isActive = hoveredKey === n.key || Boolean(n.selected);
-                const isRelated =
-                  connectedKeys !== null && connectedKeys.has(n.key);
-                const dimOpacity = nodeOpacity(n);
-                const placement = getLabelPlacement(n.angleDeg, n.r);
-                const isNorthStar = n.ring === "stars";
-                const isAction = n.ring === "actions";
-                const isFeedback = n.ring === "feedback";
-
-                return (
-                  <g
-                    key={n.key}
-                    role="button"
-                    tabIndex={0}
-                    aria-label={n.title}
-                    transform={`translate(${n.x.toFixed(1)}, ${n.y.toFixed(1)})`}
-                    opacity={dimOpacity}
-                    className="cursor-pointer outline-none"
-                    style={{ transition: "opacity 140ms ease" }}
-                    onMouseEnter={() => setHoveredKey(n.key)}
-                    onMouseLeave={() => setHoveredKey(null)}
-                    onClick={() => {
-                      if (suppressClickRef.current) return;
-                      n.onClick();
-                    }}
-                    onKeyDown={(e) => {
-                      if (e.key === "Enter" || e.key === " ") {
-                        e.preventDefault();
-                        n.onClick();
-                      }
-                    }}
+                <text
+                  x={0}
+                  y={isFull ? 9 : 14}
+                  textAnchor="middle"
+                  fontSize={inspectorOpen ? 11 : 10}
+                  fontWeight={500}
+                  fill="var(--map-accent)"
+                >
+                  → Happiness
+                </text>
+                {isFull && (
+                  <text
+                    x={0}
+                    y={27}
+                    textAnchor="middle"
+                    fontSize={9}
+                    fill="var(--map-text-muted)"
                   >
-                    <circle cx={0} cy={0} r={Math.max(19, n.r + 8)} fill="transparent" />
+                    {compass.meaning.linkedNoteIds.length} notes
+                  </text>
+                )}
+              </g>
 
-                    {(isActive || (isRelated && connectedKeys !== null)) && (
+              {/* All Anchored Orbital Nodes */}
+              {graph.nodes
+                .filter((n) => n.ring !== "meaning")
+                .map((n) => {
+                  const isActive = hoveredKey === n.key || Boolean(n.selected);
+                  const isRelated =
+                    connectedKeys !== null && connectedKeys.has(n.key);
+                  const dimOpacity = nodeOpacity(n);
+                  const scaledR = n.r * emblemScale;
+                  const placement = getLabelPlacement(n.angleDeg, scaledR);
+                  const isNorthStar = n.ring === "stars";
+                  const isAction = n.ring === "actions";
+                  const isFeedback = n.ring === "feedback";
+
+                  return (
+                    <g
+                      key={n.key}
+                      role="button"
+                      tabIndex={0}
+                      aria-label={n.title}
+                      transform={`translate(${n.x.toFixed(1)}, ${n.y.toFixed(1)})`}
+                      opacity={dimOpacity}
+                      className="cursor-pointer outline-none"
+                      style={{ transition: "opacity 140ms ease" }}
+                      onMouseEnter={() => setHoveredKey(n.key)}
+                      onMouseLeave={() => setHoveredKey(null)}
+                      onClick={() => handleNodeClick(n)}
+                      onKeyDown={(e) => {
+                        if (e.key === "Enter" || e.key === " ") {
+                          e.preventDefault();
+                          handleNodeClick(n);
+                        }
+                      }}
+                    >
                       <circle
                         cx={0}
                         cy={0}
-                        r={n.r + 7}
-                        fill={
-                          isFeedback || isAction
-                            ? "var(--map-evergreen-soft)"
-                            : "var(--map-accent-soft)"
-                        }
-                        stroke={
-                          isFeedback || isAction
-                            ? "var(--map-evergreen)"
-                            : "var(--map-accent)"
-                        }
-                        strokeWidth={1.1}
-                        opacity={isActive ? 0.96 : 0.65}
+                        r={Math.max(20, scaledR + 8)}
+                        fill="transparent"
                       />
-                    )}
 
-                    {renderNodeGlyph(n, isActive)}
+                      <g transform={`scale(${emblemScale})`}>
+                        {(isActive || (isRelated && connectedKeys !== null)) && (
+                          <circle
+                            cx={0}
+                            cy={0}
+                            r={n.r + 7}
+                            fill={
+                              isFeedback || isAction
+                                ? "var(--map-evergreen-soft)"
+                                : "var(--map-accent-soft)"
+                            }
+                            stroke={
+                              isFeedback || isAction
+                                ? "var(--map-evergreen)"
+                                : "var(--map-accent)"
+                            }
+                            strokeWidth={1.1}
+                            opacity={isActive ? 0.96 : 0.65}
+                          />
+                        )}
+                        {renderNodeGlyph(n, isActive)}
+                      </g>
 
-                    <text
-                      x={placement.dx}
-                      y={placement.dy}
-                      textAnchor={placement.textAnchor}
-                      fontSize={isNorthStar ? 12 : isAction ? 11 : 10.5}
-                      fontWeight={isNorthStar || isAction || isActive ? 650 : 500}
-                      fill={
-                        isActive
-                          ? isAction || isFeedback
-                            ? "var(--map-evergreen)"
-                            : "var(--map-accent)"
-                          : isNorthStar || n.ring === "core" || n.ring === "systems"
-                            ? "var(--map-text-primary)"
-                            : "var(--map-text-secondary)"
-                      }
-                      stroke="var(--map-halo)"
-                      strokeWidth={3}
-                      paintOrder="stroke"
-                      pointerEvents="none"
-                    >
-                      {isFull ? truncateText(n.title, 26) : n.shortTitle}
-                    </text>
-
-                    {isFull && (
                       <text
                         x={placement.dx}
-                        y={placement.subDy}
+                        y={placement.dy}
                         textAnchor={placement.textAnchor}
-                        fontSize={9.2}
-                        fill="var(--map-text-muted)"
+                        fontSize={
+                          (isNorthStar ? 12 : isAction ? 11 : 10.5) +
+                          (inspectorOpen ? 1 : 0)
+                        }
+                        fontWeight={
+                          isNorthStar || isAction || isActive ? 650 : 500
+                        }
+                        fill={
+                          isActive
+                            ? isAction || isFeedback
+                              ? "var(--map-evergreen)"
+                              : "var(--map-accent)"
+                            : isNorthStar ||
+                                n.ring === "core" ||
+                                n.ring === "systems"
+                              ? "var(--map-text-primary)"
+                              : "var(--map-text-secondary)"
+                        }
                         stroke="var(--map-halo)"
-                        strokeWidth={2.5}
+                        strokeWidth={3}
                         paintOrder="stroke"
                         pointerEvents="none"
                       >
-                        {truncateText(n.subtitle, 28)}
+                        {isFull ? truncateText(n.title, 26) : n.shortTitle}
                       </text>
-                    )}
+
+                      {isFull && (
+                        <text
+                          x={placement.dx}
+                          y={placement.subDy}
+                          textAnchor={placement.textAnchor}
+                          fontSize={inspectorOpen ? 10 : 9.2}
+                          fill="var(--map-text-muted)"
+                          stroke="var(--map-halo)"
+                          strokeWidth={2.5}
+                          paintOrder="stroke"
+                          pointerEvents="none"
+                        >
+                          {truncateText(n.subtitle, 28)}
+                        </text>
+                      )}
+                    </g>
+                  );
+                })}
+
+              {/* Slow Animated Inward Return Lines Spawned by Feedback Portal */}
+              <g pointerEvents="none">
+                {portalArcs.map((arc) => (
+                  <g key={arc.id}>
+                    <path
+                      d={arc.d}
+                      pathLength={100}
+                      fill="none"
+                      stroke="var(--map-evergreen)"
+                      strokeWidth={1.7}
+                      strokeLinecap="round"
+                      strokeDasharray="100"
+                      strokeDashoffset={portalHovered ? 0 : 100}
+                      opacity={portalHovered ? 0.82 : 0}
+                      style={{
+                        transitionProperty: "stroke-dashoffset, opacity",
+                        transitionDuration: portalHovered
+                          ? `${arc.durationMs}ms, 260ms`
+                          : "260ms, 220ms",
+                        transitionTimingFunction:
+                          "cubic-bezier(0.22, 1, 0.36, 1), ease",
+                        transitionDelay: portalHovered
+                          ? `${arc.delayMs}ms, ${arc.delayMs}ms`
+                          : "0ms, 0ms",
+                      }}
+                    />
+                    <circle
+                      cx={arc.tx}
+                      cy={arc.ty}
+                      r={3.2}
+                      fill="var(--map-evergreen)"
+                      stroke="var(--map-halo)"
+                      strokeWidth={1.2}
+                      opacity={portalHovered ? 0.96 : 0}
+                      style={{
+                        transition: portalHovered
+                          ? `opacity 240ms ease ${arc.delayMs + Math.round(arc.durationMs * 0.72)}ms`
+                          : "opacity 160ms ease 0ms",
+                      }}
+                    />
                   </g>
-                );
-              })}
+                ))}
+              </g>
 
-            {/* Slow Animated Inward Return Lines Spawned by Feedback Portal */}
-            <g pointerEvents="none">
-              {portalArcs.map((arc) => (
-                <g key={arc.id}>
-                  <path
-                    d={arc.d}
-                    pathLength={100}
-                    fill="none"
-                    stroke="var(--map-evergreen)"
-                    strokeWidth={1.7}
-                    strokeLinecap="round"
-                    strokeDasharray="100"
-                    strokeDashoffset={portalHovered ? 0 : 100}
-                    opacity={portalHovered ? 0.82 : 0}
-                    style={{
-                      transitionProperty: "stroke-dashoffset, opacity",
-                      transitionDuration: portalHovered
-                        ? `${arc.durationMs}ms, 260ms`
-                        : "260ms, 220ms",
-                      transitionTimingFunction:
-                        "cubic-bezier(0.22, 1, 0.36, 1), ease",
-                      transitionDelay: portalHovered ? `${arc.delayMs}ms, ${arc.delayMs}ms` : "0ms, 0ms",
-                    }}
-                  />
-                  <circle
-                    cx={arc.tx}
-                    cy={arc.ty}
-                    r={3.2}
-                    fill="var(--map-evergreen)"
-                    stroke="var(--map-halo)"
-                    strokeWidth={1.2}
-                    opacity={portalHovered ? 0.96 : 0}
-                    style={{
-                      transition: portalHovered
-                        ? `opacity 240ms ease ${arc.delayMs + Math.round(arc.durationMs * 0.72)}ms`
-                        : "opacity 160ms ease 0ms",
-                    }}
-                  />
-                </g>
-              ))}
-            </g>
-
-            {/* South Feedback Portal (Gravitational Swirl with Concentric Event Rings) */}
-            <g
-              role="button"
-              tabIndex={0}
-              aria-label="Feedback Portal"
-              transform={`translate(0, ${feedbackR})`}
-              className="cursor-pointer outline-none"
-              onMouseEnter={() => {
-                setHoveredKey(null);
-                setPortalHovered(true);
-              }}
-              onMouseLeave={() => setPortalHovered(false)}
-              onFocus={() => setPortalHovered(true)}
-              onBlur={() => setPortalHovered(false)}
-              onClick={() => {
-                if (suppressClickRef.current) return;
-                if (onOpenLogFeedback) {
-                  onOpenLogFeedback();
-                } else {
-                  const firstFb = compass.feedbackEntries[0];
-                  if (firstFb) onSelect({ kind: "feedback", id: firstFb.id });
-                }
-              }}
-              onKeyDown={(e) => {
-                if (e.key === "Enter" || e.key === " ") {
-                  e.preventDefault();
-                  if (onOpenLogFeedback) {
+              {/* South Feedback Portal */}
+              <g
+                role="button"
+                tabIndex={0}
+                aria-label="Feedback Portal"
+                transform={`translate(0, ${feedbackR})`}
+                className="cursor-pointer outline-none"
+                onMouseEnter={() => {
+                  setHoveredKey(null);
+                  setPortalHovered(true);
+                }}
+                onMouseLeave={() => setPortalHovered(false)}
+                onFocus={() => setPortalHovered(true)}
+                onBlur={() => setPortalHovered(false)}
+                onClick={() => {
+                  if (suppressClickRef.current) return;
+                  if (inspectorOpen) {
+                    setInspectTarget({ kind: "ring", ring: "feedback" });
+                  } else if (onOpenLogFeedback) {
                     onOpenLogFeedback();
                   } else {
                     const firstFb = compass.feedbackEntries[0];
                     if (firstFb) onSelect({ kind: "feedback", id: firstFb.id });
                   }
-                }
-              }}
-            >
-              {/* Generous invisible hit zone */}
-              <circle cx={0} cy={0} r={38} fill="transparent" />
-
-              {/* Outer dashed gravitational horizon */}
-              <circle
-                cx={0}
-                cy={0}
-                r={portalHovered ? 33 : 28}
-                fill="var(--map-evergreen-soft)"
-                stroke="var(--map-evergreen)"
-                strokeWidth={portalHovered ? 1.4 : 0.95}
-                strokeDasharray="3 4"
-                opacity={portalHovered ? 0.95 : 0.55}
-                style={{
-                  transition: "r 420ms cubic-bezier(0.22, 1, 0.36, 1), opacity 280ms ease",
                 }}
-              />
-
-              {/* Middle concentric event ring */}
-              <circle
-                cx={0}
-                cy={0}
-                r={portalHovered ? 23.5 : 20}
-                fill="none"
-                stroke="var(--map-evergreen)"
-                strokeWidth={portalHovered ? 1.35 : 0.9}
-                opacity={portalHovered ? 0.88 : 0.45}
-                style={{
-                  transition: "r 360ms cubic-bezier(0.22, 1, 0.36, 1), opacity 260ms ease",
-                }}
-              />
-
-              {/* Dark gravitational singularity core */}
-              <circle
-                cx={0}
-                cy={0}
-                r={14}
-                fill="url(#compass-portal-core)"
-                stroke="var(--map-evergreen)"
-                strokeWidth={portalHovered ? 2 : 1.4}
-              />
-
-              {/* 3 logarithmic swirl arms winding gently on hover */}
-              <g
-                style={{
-                  transform: portalHovered ? "rotate(220deg)" : "rotate(0deg)",
-                  transformOrigin: "0px 0px",
-                  transition: "transform 2200ms cubic-bezier(0.22, 1, 0.36, 1)",
+                onKeyDown={(e) => {
+                  if (e.key === "Enter" || e.key === " ") {
+                    e.preventDefault();
+                    if (inspectorOpen) {
+                      setInspectTarget({ kind: "ring", ring: "feedback" });
+                    } else if (onOpenLogFeedback) {
+                      onOpenLogFeedback();
+                    }
+                  }
                 }}
               >
-                {[0, 120, 240].map((rot) => (
-                  <path
-                    key={rot}
-                    d="M 0 -11.5 C 7 -10.5 10.5 -3.5 6.8 2.5 C 4.5 6.2 0.8 5.2 0 1.8"
-                    transform={`rotate(${rot})`}
-                    fill="none"
-                    stroke="var(--map-evergreen)"
-                    strokeWidth={portalHovered ? 1.65 : 1.25}
-                    strokeLinecap="round"
-                    opacity={portalHovered ? 0.96 : 0.72}
-                  />
-                ))}
+                <circle cx={0} cy={0} r={38} fill="transparent" />
+                <circle
+                  cx={0}
+                  cy={0}
+                  r={portalHovered ? 33 : 28}
+                  fill="var(--map-evergreen-soft)"
+                  stroke="var(--map-evergreen)"
+                  strokeWidth={portalHovered ? 1.4 : 0.95}
+                  strokeDasharray="3 4"
+                  opacity={portalHovered ? 0.95 : 0.55}
+                  style={{
+                    transition:
+                      "r 420ms cubic-bezier(0.22, 1, 0.36, 1), opacity 280ms ease",
+                  }}
+                />
+                <circle
+                  cx={0}
+                  cy={0}
+                  r={portalHovered ? 23.5 : 20}
+                  fill="none"
+                  stroke="var(--map-evergreen)"
+                  strokeWidth={portalHovered ? 1.35 : 0.9}
+                  opacity={portalHovered ? 0.88 : 0.45}
+                  style={{
+                    transition:
+                      "r 360ms cubic-bezier(0.22, 1, 0.36, 1), opacity 260ms ease",
+                  }}
+                />
+                <circle
+                  cx={0}
+                  cy={0}
+                  r={14}
+                  fill="url(#compass-portal-core)"
+                  stroke="var(--map-evergreen)"
+                  strokeWidth={portalHovered ? 2 : 1.4}
+                />
+                <g
+                  style={{
+                    transform: portalHovered ? "rotate(220deg)" : "rotate(0deg)",
+                    transformOrigin: "0px 0px",
+                    transition: "transform 2200ms cubic-bezier(0.22, 1, 0.36, 1)",
+                  }}
+                >
+                  {[0, 120, 240].map((rot) => (
+                    <path
+                      key={rot}
+                      d="M 0 -11.5 C 7 -10.5 10.5 -3.5 6.8 2.5 C 4.5 6.2 0.8 5.2 0 1.8"
+                      transform={`rotate(${rot})`}
+                      fill="none"
+                      stroke="var(--map-evergreen)"
+                      strokeWidth={portalHovered ? 1.65 : 1.25}
+                      strokeLinecap="round"
+                      opacity={portalHovered ? 0.96 : 0.72}
+                    />
+                  ))}
+                </g>
+                <circle cx={0} cy={0} r={3.2} fill="#04070d" />
+                <text
+                  x={0}
+                  y={41}
+                  textAnchor="middle"
+                  fontSize={10}
+                  fontWeight={650}
+                  letterSpacing="0.06em"
+                  fill="var(--map-evergreen)"
+                  stroke="var(--map-halo)"
+                  strokeWidth={3.5}
+                  paintOrder="stroke"
+                  style={{ textTransform: "uppercase" }}
+                  pointerEvents="none"
+                >
+                  Feedback Portal
+                </text>
               </g>
 
-              {/* Calm dark singularity eye */}
-              <circle cx={0} cy={0} r={3.2} fill="#04070d" />
+              {compass.coreCards.length === 0 && (
+                <text
+                  x={0}
+                  y={coreR + 24}
+                  textAnchor="middle"
+                  fontSize={10.5}
+                  fontStyle="italic"
+                  fill="var(--map-text-muted)"
+                  pointerEvents="none"
+                >
+                  Add Core Of Code Cards In Flow View To Populate This Ring
+                </text>
+              )}
+            </svg>
+          </div>
+        </div>
 
-              {/* Portal label tucked neatly beneath outer ring */}
-              <text
-                x={0}
-                y={41}
-                textAnchor="middle"
-                fontSize={10}
-                fontWeight={650}
-                letterSpacing="0.06em"
-                fill="var(--map-evergreen)"
-                stroke="var(--map-halo)"
-                strokeWidth={3.5}
-                paintOrder="stroke"
-                style={{ textTransform: "uppercase" }}
-                pointerEvents="none"
-              >
-                Feedback Portal
-              </text>
-            </g>
+        {/* Top-Left: Quiet Interactive Ring Legend */}
+        <div className="absolute top-3 left-3 max-w-[calc(100%-13.5rem)] z-10 pointer-events-auto">
+          <div
+            className="hidden sm:flex flex-wrap items-center gap-2.5 px-3 py-1.5 rounded-lg border text-[11px]"
+            style={{
+              backgroundColor: "var(--map-surface)",
+              borderColor: "var(--map-border)",
+              color: "var(--map-text-muted)",
+            }}
+          >
+            {RING_LEGEND.map((item) => {
+              const lit = effectiveRing === item.key;
+              return (
+                <button
+                  key={item.key}
+                  type="button"
+                  onMouseEnter={() => setHoveredRing(item.key)}
+                  onMouseLeave={() => setHoveredRing(null)}
+                  onClick={() => {
+                    if (inspectorOpen) {
+                      setInspectTarget({ kind: "ring", ring: item.key });
+                    }
+                  }}
+                  className="inline-flex items-center gap-1.5 cursor-pointer transition-opacity"
+                  style={{
+                    color: lit ? "var(--map-text-primary)" : "var(--map-text-muted)",
+                    fontWeight: lit ? 600 : 400,
+                    opacity: effectiveRing && !lit ? 0.42 : 1,
+                  }}
+                >
+                  <span
+                    className="w-1.5 h-1.5 rounded-full shrink-0"
+                    style={{ backgroundColor: item.colorVar }}
+                  />
+                  <span>{item.label}</span>
+                </button>
+              );
+            })}
+          </div>
+        </div>
 
-            {compass.coreCards.length === 0 && (
-              <text
-                x={0}
-                y={coreR + 24}
-                textAnchor="middle"
-                fontSize={10.5}
-                fontStyle="italic"
-                fill="var(--map-text-muted)"
-                pointerEvents="none"
+        {/* Top-Right: Consolidated Display Popover & Inspector Mode Button */}
+        <div className="absolute top-3 right-3 flex items-center gap-1.5 z-20 pointer-events-auto">
+          {/* Display Tabbed Popover */}
+          <div ref={displayMenuRef} className="relative">
+            <button
+              type="button"
+              onClick={() => setDisplayMenuOpen((prev) => !prev)}
+              aria-expanded={displayMenuOpen}
+              aria-label="Map Display Options"
+              className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border text-[11px] font-medium cursor-pointer transition-colors hover:bg-[var(--map-surface-hover)]"
+              style={{
+                backgroundColor: "var(--map-surface)",
+                borderColor: displayMenuOpen
+                  ? "var(--map-accent)"
+                  : "var(--map-border)",
+                color: "var(--map-text-primary)",
+              }}
+            >
+              <SlidersHorizontal
+                className="w-3.5 h-3.5 shrink-0"
+                style={{ color: "var(--map-text-muted)" }}
+              />
+              <span>Display</span>
+            </button>
+
+            {displayMenuOpen && (
+              <div
+                className="absolute right-0 mt-1.5 w-72 rounded-xl border p-2 shadow-lg z-30 space-y-2.5"
+                style={{
+                  backgroundColor: "var(--map-surface)",
+                  borderColor: "var(--map-border-strong)",
+                }}
               >
-                Add Core Of Code Cards In Flow View To Populate This Ring
-              </text>
+                {/* Segmented Tabs: Display | Backdrop */}
+                <div
+                  className="grid grid-cols-2 gap-1 p-0.5 rounded-lg border"
+                  style={{
+                    backgroundColor: "var(--map-bg)",
+                    borderColor: "var(--map-border)",
+                  }}
+                >
+                  {(["display", "backdrop"] as const).map((tab) => {
+                    const active = displayTab === tab;
+                    return (
+                      <button
+                        key={tab}
+                        type="button"
+                        onClick={() => setDisplayTab(tab)}
+                        className="py-1 text-[11px] font-medium rounded-md cursor-pointer transition-colors"
+                        style={{
+                          backgroundColor: active
+                            ? "var(--map-accent)"
+                            : "transparent",
+                          color: active
+                            ? "var(--map-accent-fg)"
+                            : "var(--map-text-secondary)",
+                        }}
+                      >
+                        {tab === "display" ? "Display" : "Backdrop"}
+                      </button>
+                    );
+                  })}
+                </div>
+
+                {displayTab === "display" ? (
+                  <div className="space-y-3 px-0.5 pb-0.5">
+                    {/* Labels: Compact | Full */}
+                    <div className="space-y-1.5">
+                      <div
+                        className="text-[10.5px] font-semibold uppercase tracking-wider px-0.5"
+                        style={{ color: "var(--map-text-muted)" }}
+                      >
+                        Labels
+                      </div>
+                      <div
+                        className="grid grid-cols-2 gap-1 p-0.5 rounded-lg border"
+                        style={{
+                          backgroundColor: "var(--map-bg)",
+                          borderColor: "var(--map-border)",
+                        }}
+                      >
+                        {(["compact", "full"] as const).map((mode) => {
+                          const active = labelMode === mode;
+                          return (
+                            <button
+                              key={mode}
+                              type="button"
+                              onClick={() => toggleLabelMode(mode)}
+                              className="py-1.5 text-[11px] font-medium rounded-md cursor-pointer transition-colors"
+                              style={{
+                                backgroundColor: active
+                                  ? "var(--map-surface)"
+                                  : "transparent",
+                                color: active
+                                  ? "var(--map-text-primary)"
+                                  : "var(--map-text-muted)",
+                              }}
+                            >
+                              {mode === "compact" ? "Compact" : "Full"}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+
+                    {/* Sun Motion: Off | Calm | Lively */}
+                    <div className="space-y-1.5">
+                      <div
+                        className="text-[10.5px] font-semibold uppercase tracking-wider px-0.5"
+                        style={{ color: "var(--map-text-muted)" }}
+                      >
+                        Meaning Sun Motion
+                      </div>
+                      <div
+                        className="grid grid-cols-3 gap-1 p-0.5 rounded-lg border"
+                        style={{
+                          backgroundColor: "var(--map-bg)",
+                          borderColor: "var(--map-border)",
+                        }}
+                      >
+                        {(["off", "calm", "lively"] as const).map((mode) => {
+                          const active = motionMode === mode;
+                          return (
+                            <button
+                              key={mode}
+                              type="button"
+                              onClick={() => selectMotionMode(mode)}
+                              className="py-1.5 text-[11px] font-medium rounded-md cursor-pointer transition-colors capitalize"
+                              style={{
+                                backgroundColor: active
+                                  ? "var(--map-surface)"
+                                  : "transparent",
+                                color: active
+                                  ? "var(--map-text-primary)"
+                                  : "var(--map-text-muted)",
+                              }}
+                            >
+                              {mode}
+                            </button>
+                          );
+                        })}
+                      </div>
+                      <p
+                        className="text-[10.5px] px-0.5"
+                        style={{ color: "var(--map-text-muted)" }}
+                      >
+                        Gentle pulse on the center sun while keeping orbital nodes anchored.
+                      </p>
+                    </div>
+                  </div>
+                ) : (
+                  <div className="space-y-0.5 max-h-72 overflow-y-auto pr-0.5">
+                    {MAP_BACKGROUND_OPTIONS.map((opt) => {
+                      const active = opt.id === bgId;
+                      return (
+                        <button
+                          key={opt.id}
+                          type="button"
+                          onClick={() => selectBg(opt.id)}
+                          className="w-full flex items-center gap-2.5 px-2 py-2 rounded-lg text-left cursor-pointer transition-colors hover:bg-[var(--map-surface-hover)]"
+                          style={{
+                            backgroundColor: active
+                              ? "var(--map-accent-soft)"
+                              : "transparent",
+                          }}
+                        >
+                          <span
+                            className="w-8 h-6 rounded border shrink-0 relative overflow-hidden"
+                            style={{
+                              background: opt.swatchBackground,
+                              borderColor: active
+                                ? "var(--map-accent)"
+                                : "var(--map-border-strong)",
+                            }}
+                          >
+                            <span
+                              className="absolute w-1.5 h-1.5 rounded-full"
+                              style={{
+                                right: 4,
+                                bottom: 4,
+                                backgroundColor: opt.swatchAccent,
+                              }}
+                            />
+                          </span>
+                          <div className="min-w-0 flex-1">
+                            <div
+                              className="text-xs font-medium truncate"
+                              style={{ color: "var(--map-text-primary)" }}
+                            >
+                              {opt.label}
+                            </div>
+                            <div
+                              className="text-[10.5px] truncate"
+                              style={{ color: "var(--map-text-muted)" }}
+                            >
+                              {opt.description}
+                            </div>
+                          </div>
+                          {active && (
+                            <Check
+                              className="w-3.5 h-3.5 shrink-0"
+                              style={{ color: "var(--map-accent)" }}
+                            />
+                          )}
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
             )}
-          </svg>
-        </div>
-      </div>
+          </div>
 
-      {/* Top-Left: Label Mode Toggle & Interactive Ring Legend */}
-      <div className="absolute top-3 left-3 flex flex-wrap items-center gap-2 max-w-[calc(100%-9.5rem)] z-10 pointer-events-auto">
+          {/* 2-Pane Inspector Toggle Button */}
+          <button
+            type="button"
+            onClick={toggleInspector}
+            aria-pressed={inspectorOpen}
+            aria-label="Toggle Inspector Mode"
+            className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border text-[11px] font-medium cursor-pointer transition-colors"
+            style={{
+              backgroundColor: inspectorOpen
+                ? "var(--map-accent)"
+                : "var(--map-surface)",
+              borderColor: inspectorOpen
+                ? "var(--map-accent)"
+                : "var(--map-border)",
+              color: inspectorOpen
+                ? "var(--map-accent-fg)"
+                : "var(--map-text-primary)",
+            }}
+          >
+            <PanelRight className="w-3.5 h-3.5 shrink-0" />
+            <span>Inspector</span>
+          </button>
+        </div>
+
+        {/* Bottom-Left: Quiet Floating Caption (No Box, No Counts, Title Case) */}
         <div
-          className="flex items-center p-0.5 rounded-lg border"
+          className="absolute bottom-3.5 left-4 max-w-[min(460px,calc(100%-10.5rem))] text-[11.5px] z-10 pointer-events-none truncate flex items-center gap-2"
           style={{
-            backgroundColor: "var(--map-surface)",
-            borderColor: "var(--map-border)",
-          }}
-        >
-          {(["compact", "full"] as const).map((mode) => {
-            const active = labelMode === mode;
-            return (
-              <button
-                key={mode}
-                type="button"
-                onClick={() => toggleLabelMode(mode)}
-                className="px-2.5 py-1 text-[11px] font-medium rounded-md cursor-pointer transition-colors"
-                style={{
-                  backgroundColor: active ? "var(--map-accent)" : "transparent",
-                  color: active ? "var(--map-accent-fg)" : "var(--map-text-secondary)",
-                }}
-              >
-                {mode === "compact" ? "Compact" : "Full"}
-              </button>
-            );
-          })}
-        </div>
-
-        <div
-          className="hidden md:flex items-center gap-2.5 px-3 py-1.5 rounded-lg border text-[11px]"
-          style={{
-            backgroundColor: "var(--map-surface)",
-            borderColor: "var(--map-border)",
-            color: "var(--map-text-muted)",
-          }}
-        >
-          {RING_LEGEND.map((item) => {
-            const lit = effectiveRing === item.key;
-            return (
-              <button
-                key={item.key}
-                type="button"
-                onMouseEnter={() => setHoveredRing(item.key)}
-                onMouseLeave={() => setHoveredRing(null)}
-                className="inline-flex items-center gap-1.5 cursor-pointer transition-opacity"
-                style={{
-                  color: lit ? "var(--map-text-primary)" : "var(--map-text-muted)",
-                  fontWeight: lit ? 600 : 400,
-                  opacity: effectiveRing && !lit ? 0.42 : 1,
-                }}
-              >
-                <span
-                  className="w-1.5 h-1.5 rounded-full shrink-0"
-                  style={{ backgroundColor: item.colorVar }}
-                />
-                <span>{item.label}</span>
-              </button>
-            );
-          })}
-        </div>
-      </div>
-
-      {/* Top-Right: Creative Background Picker */}
-      <div ref={bgMenuRef} className="absolute top-3 right-3 z-20 pointer-events-auto">
-        <button
-          type="button"
-          onClick={() => setBgMenuOpen((prev) => !prev)}
-          aria-expanded={bgMenuOpen}
-          aria-label="Change Map Background"
-          className="inline-flex items-center gap-2 px-2.5 py-1.5 rounded-lg border text-[11px] font-medium cursor-pointer transition-colors hover:bg-[var(--map-surface-hover)]"
-          style={{
-            backgroundColor: "var(--map-surface)",
-            borderColor: bgMenuOpen ? "var(--map-accent)" : "var(--map-border)",
-            color: "var(--map-text-primary)",
+            textShadow: "0 1px 2px var(--map-halo), 0 0 8px var(--map-halo)",
           }}
         >
           <span
-            className="w-3 h-3 rounded-full border shrink-0"
+            className="w-1.5 h-1.5 rounded-full shrink-0"
             style={{
-              background: activeBgOption.swatchBackground,
-              borderColor: activeBgOption.swatchAccent,
+              backgroundColor: portalHovered
+                ? "var(--map-evergreen)"
+                : activeDotColor,
             }}
           />
-          <Palette className="w-3.5 h-3.5 shrink-0" style={{ color: "var(--map-text-muted)" }} />
-          <span className="hidden sm:inline">{activeBgOption.label}</span>
-        </button>
-
-        {bgMenuOpen && (
-          <div
-            className="absolute right-0 mt-1.5 w-64 rounded-xl border p-1.5 shadow-lg z-30"
-            style={{
-              backgroundColor: "var(--map-surface)",
-              borderColor: "var(--map-border-strong)",
-            }}
-          >
-            <div
-              className="px-2.5 py-1.5 text-[10.5px] font-semibold uppercase tracking-wider"
-              style={{ color: "var(--map-text-muted)" }}
-            >
-              Map Backdrop
-            </div>
-            <div className="space-y-0.5">
-              {MAP_BACKGROUND_OPTIONS.map((opt) => {
-                const active = opt.id === bgId;
-                return (
-                  <button
-                    key={opt.id}
-                    type="button"
-                    onClick={() => selectBg(opt.id)}
-                    className="w-full flex items-center gap-2.5 px-2 py-2 rounded-lg text-left cursor-pointer transition-colors hover:bg-[var(--map-surface-hover)]"
-                    style={{
-                      backgroundColor: active ? "var(--map-accent-soft)" : "transparent",
-                    }}
-                  >
-                    <span
-                      className="w-8 h-6 rounded border shrink-0 relative overflow-hidden"
-                      style={{
-                        background: opt.swatchBackground,
-                        borderColor: active
-                          ? "var(--map-accent)"
-                          : "var(--map-border-strong)",
-                      }}
-                    >
-                      <span
-                        className="absolute w-1.5 h-1.5 rounded-full"
-                        style={{
-                          right: 4,
-                          bottom: 4,
-                          backgroundColor: opt.swatchAccent,
-                        }}
-                      />
-                    </span>
-                    <div className="min-w-0 flex-1">
-                      <div
-                        className="text-xs font-medium truncate"
-                        style={{ color: "var(--map-text-primary)" }}
-                      >
-                        {opt.label}
-                      </div>
-                      <div
-                        className="text-[10.5px] truncate"
-                        style={{ color: "var(--map-text-muted)" }}
-                      >
-                        {opt.description}
-                      </div>
-                    </div>
-                    {active && (
-                      <Check
-                        className="w-3.5 h-3.5 shrink-0"
-                        style={{ color: "var(--map-accent)" }}
-                      />
-                    )}
-                  </button>
-                );
-              })}
-            </div>
-          </div>
-        )}
-      </div>
-
-      {/* Bottom-Left: Quiet Floating Caption (No Box, No Counts, Title Case) */}
-      <div
-        className="absolute bottom-3.5 left-4 max-w-[min(520px,calc(100%-10.5rem))] text-[11.5px] z-10 pointer-events-none truncate flex items-center gap-2"
-        style={{
-          textShadow: "0 1px 2px var(--map-halo), 0 0 8px var(--map-halo)",
-        }}
-      >
-        <span
-          className="w-1.5 h-1.5 rounded-full shrink-0"
-          style={{
-            backgroundColor: portalHovered ? "var(--map-evergreen)" : activeDotColor,
-          }}
-        />
-        {portalHovered ? (
-          <span className="truncate">
-            <span
-              className="font-semibold"
-              style={{ color: "var(--map-text-primary)" }}
-            >
-              Feedback Portal
+          {portalHovered ? (
+            <span className="truncate">
+              <span
+                className="font-semibold"
+                style={{ color: "var(--map-text-primary)" }}
+              >
+                Feedback Portal
+              </span>
+              <span
+                aria-hidden="true"
+                className="mx-1.5"
+                style={{ color: "var(--map-text-muted)" }}
+              >
+                ·
+              </span>
+              <span style={{ color: "var(--map-text-secondary)" }}>
+                Feedback Loop Ring
+              </span>
+              <span
+                aria-hidden="true"
+                className="mx-1.5"
+                style={{ color: "var(--map-text-muted)" }}
+              >
+                ·
+              </span>
+              <span style={{ color: "var(--map-evergreen)" }}>
+                {inspectorOpen ? "Click To Inspect Ring" : "Click To Log Feedback"}
+              </span>
             </span>
-            <span aria-hidden="true" className="mx-1.5" style={{ color: "var(--map-text-muted)" }}>
-              ·
+          ) : activeNode ? (
+            <span className="truncate">
+              <span
+                className="font-semibold"
+                style={{ color: "var(--map-text-primary)" }}
+              >
+                {toTitleCase(activeNode.title)}
+              </span>
+              <span
+                aria-hidden="true"
+                className="mx-1.5"
+                style={{ color: "var(--map-text-muted)" }}
+              >
+                ·
+              </span>
+              <span style={{ color: "var(--map-text-secondary)" }}>
+                {toTitleCase(activeNode.layerLabel)}
+              </span>
+              <span
+                aria-hidden="true"
+                className="mx-1.5"
+                style={{ color: "var(--map-text-muted)" }}
+              >
+                ·
+              </span>
+              <span style={{ color: "var(--map-accent)" }}>
+                {toTitleCase(
+                  inspectorOpen ? activeNode.inspectHint : activeNode.hint,
+                )}
+              </span>
             </span>
+          ) : (
             <span style={{ color: "var(--map-text-secondary)" }}>
-              Feedback Loop Ring
+              {inspectorOpen
+                ? "Click Any Node Or Ring To Edit"
+                : "Drag To Pan · Scroll To Zoom · Click Any Node"}
             </span>
-            <span aria-hidden="true" className="mx-1.5" style={{ color: "var(--map-text-muted)" }}>
-              ·
-            </span>
-            <span style={{ color: "var(--map-evergreen)" }}>
-              Click To Log Feedback
-            </span>
-          </span>
-        ) : activeNode ? (
-          <span className="truncate">
-            <span
-              className="font-semibold"
-              style={{ color: "var(--map-text-primary)" }}
-            >
-              {toTitleCase(activeNode.title)}
-            </span>
-            <span aria-hidden="true" className="mx-1.5" style={{ color: "var(--map-text-muted)" }}>
-              ·
-            </span>
-            <span style={{ color: "var(--map-text-secondary)" }}>
-              {toTitleCase(activeNode.layerLabel)}
-            </span>
-            <span aria-hidden="true" className="mx-1.5" style={{ color: "var(--map-text-muted)" }}>
-              ·
-            </span>
-            <span style={{ color: "var(--map-accent)" }}>
-              {toTitleCase(activeNode.hint)}
-            </span>
-          </span>
-        ) : (
-          <span style={{ color: "var(--map-text-secondary)" }}>
-            Drag To Pan · Scroll To Zoom · Click Any Node
-          </span>
-        )}
-      </div>
+          )}
+        </div>
 
-      {/* Bottom-Right: Zoom & Fit Controls */}
-      <div
-        className="absolute bottom-3 right-3 flex items-center p-0.5 rounded-lg border z-10 pointer-events-auto"
-        style={{
-          backgroundColor: "var(--map-surface)",
-          borderColor: "var(--map-border)",
-        }}
-      >
-        <button
-          type="button"
-          onClick={() => stepZoom(0.84)}
-          title="Zoom out"
-          aria-label="Zoom out"
-          className="p-1.5 rounded-md cursor-pointer transition-colors hover:bg-[var(--map-surface-hover)]"
-          style={{ color: "var(--map-text-secondary)" }}
-        >
-          <Minus className="w-3.5 h-3.5" />
-        </button>
-        <button
-          type="button"
-          onClick={() => fitToViewport()}
-          title="Reset zoom to fit map"
-          aria-label="Reset zoom to fit map"
-          className="px-2 py-1 text-[11px] font-medium tabular-nums rounded-md cursor-pointer transition-colors hover:bg-[var(--map-surface-hover)] min-w-[44px]"
-          style={{ color: "var(--map-text-primary)" }}
-        >
-          {Math.round(zoom * 100)}%
-        </button>
-        <button
-          type="button"
-          onClick={() => stepZoom(1.19)}
-          title="Zoom in"
-          aria-label="Zoom in"
-          className="p-1.5 rounded-md cursor-pointer transition-colors hover:bg-[var(--map-surface-hover)]"
-          style={{ color: "var(--map-text-secondary)" }}
-        >
-          <Plus className="w-3.5 h-3.5" />
-        </button>
+        {/* Bottom-Right: Zoom & Fit Controls */}
         <div
-          className="w-px h-4 mx-0.5"
-          style={{ backgroundColor: "var(--map-border)" }}
-        />
-        <button
-          type="button"
-          onClick={() => fitToViewport()}
-          title="Fit map in view"
-          aria-label="Fit map in view"
-          className="p-1.5 rounded-md cursor-pointer transition-colors hover:bg-[var(--map-surface-hover)]"
-          style={{ color: "var(--map-text-secondary)" }}
+          className="absolute bottom-3 right-3 flex items-center p-0.5 rounded-lg border z-10 pointer-events-auto"
+          style={{
+            backgroundColor: "var(--map-surface)",
+            borderColor: "var(--map-border)",
+          }}
         >
-          <Maximize2 className="w-3.5 h-3.5" />
-        </button>
+          <button
+            type="button"
+            onClick={() => stepZoom(0.84)}
+            title="Zoom out"
+            aria-label="Zoom out"
+            className="p-1.5 rounded-md cursor-pointer transition-colors hover:bg-[var(--map-surface-hover)]"
+            style={{ color: "var(--map-text-secondary)" }}
+          >
+            <Minus className="w-3.5 h-3.5" />
+          </button>
+          <button
+            type="button"
+            onClick={() => fitToViewport()}
+            title="Reset zoom to fit map"
+            aria-label="Reset zoom to fit map"
+            className="px-2 py-1 text-[11px] font-medium tabular-nums rounded-md cursor-pointer transition-colors hover:bg-[var(--map-surface-hover)] min-w-[44px]"
+            style={{ color: "var(--map-text-primary)" }}
+          >
+            {Math.round(zoom * 100)}%
+          </button>
+          <button
+            type="button"
+            onClick={() => stepZoom(1.19)}
+            title="Zoom in"
+            aria-label="Zoom in"
+            className="p-1.5 rounded-md cursor-pointer transition-colors hover:bg-[var(--map-surface-hover)]"
+            style={{ color: "var(--map-text-secondary)" }}
+          >
+            <Plus className="w-3.5 h-3.5" />
+          </button>
+          <div
+            className="w-px h-4 mx-0.5"
+            style={{ backgroundColor: "var(--map-border)" }}
+          />
+          <button
+            type="button"
+            onClick={() => fitToViewport()}
+            title="Fit map in view"
+            aria-label="Fit map in view"
+            className="p-1.5 rounded-md cursor-pointer transition-colors hover:bg-[var(--map-surface-hover)]"
+            style={{ color: "var(--map-text-secondary)" }}
+          >
+            <Maximize2 className="w-3.5 h-3.5" />
+          </button>
+        </div>
       </div>
+
+      {/* Right Pane: 40% Inspector Drawer (when 2-pane mode is ON) */}
+      {inspectorOpen && (
+        <aside
+          className="h-[52%] lg:h-full w-full lg:w-[40%] min-h-0 flex flex-col border-t lg:border-t-0 lg:border-l overflow-hidden shrink-0"
+          style={{
+            borderColor: "var(--border-subtle)",
+            backgroundColor: "var(--bg-surface)",
+          }}
+        >
+          <CompassMapInspectorPane
+            compass={compass}
+            target={inspectTarget}
+            families={families}
+            skills={skills}
+            resources={resources}
+            lists={lists}
+            listItems={listItems}
+            notes={notes}
+            focusCount={focusCount}
+            recentLogsCount={recentLogsCount}
+            achievementsCount={achievementsCount}
+            onSelectTarget={setInspectTarget}
+            onClosePane={closeInspector}
+            onUpdateCompass={onUpdateCompass}
+            onOpenAddCard={onOpenAddCard}
+            onOpenLogFeedback={onOpenLogFeedback}
+            onJumpToFamily={onJumpToFamily}
+            onJumpToList={onJumpToList}
+            onJumpToNote={onJumpToNote}
+            onJumpToView={onJumpToView}
+            onToast={onToast}
+          />
+        </aside>
+      )}
     </div>
   );
 };

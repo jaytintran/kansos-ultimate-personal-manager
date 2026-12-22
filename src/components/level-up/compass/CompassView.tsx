@@ -411,11 +411,14 @@ export const CompassView: React.FC<CompassViewProps> = ({
           recentLogsCount={recentLogsCount}
           achievementsCount={achievementsCount}
           onSelect={handleSelect}
+          onUpdateCompass={onUpdateCompass}
+          onOpenAddCard={(categoryId) => setAddCardState({ open: true, categoryId })}
           onJumpToFamily={onJumpToFamily}
           onJumpToList={onJumpToList}
           onJumpToNote={onJumpToNote}
           onJumpToView={onJumpToView}
           onOpenLogFeedback={() => setLogFeedbackOpen(true)}
+          onToast={onToast}
         />
       )}
 

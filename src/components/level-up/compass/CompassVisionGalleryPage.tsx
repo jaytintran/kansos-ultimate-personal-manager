@@ -34,6 +34,7 @@ interface CompassVisionGalleryPageProps {
   onBack: () => void;
   onUpdate: (patch: Partial<CompassNorthStar>) => void;
   onToast: (message: string, tone?: "neutral" | "success") => void;
+  embedded?: boolean;
 }
 
 export const CompassVisionGalleryPage: React.FC<CompassVisionGalleryPageProps> = ({
@@ -41,6 +42,7 @@ export const CompassVisionGalleryPage: React.FC<CompassVisionGalleryPageProps> =
   onBack,
   onUpdate,
   onToast,
+  embedded = false,
 }) => {
   const categories =
     star.visionCategories && star.visionCategories.length > 0
@@ -151,7 +153,13 @@ export const CompassVisionGalleryPage: React.FC<CompassVisionGalleryPageProps> =
 
   return (
     <div className="flex-1 min-h-0 overflow-y-auto">
-      <div className="max-w-6xl mx-auto px-4 sm:px-8 py-6 pb-20 space-y-6">
+      <div
+        className={
+          embedded
+            ? "px-4 py-4 pb-12 space-y-4"
+            : "max-w-6xl mx-auto px-4 sm:px-8 py-6 pb-20 space-y-6"
+        }
+      >
         {/* Top Bar */}
         <div className="flex flex-wrap items-center justify-between gap-3">
           <button
@@ -161,7 +169,7 @@ export const CompassVisionGalleryPage: React.FC<CompassVisionGalleryPageProps> =
             style={{ color: "var(--text-secondary)" }}
           >
             <ArrowLeft className="w-3.5 h-3.5" />
-            <span>Back to Compass</span>
+            <span>{embedded ? "Back" : "Back to Compass"}</span>
           </button>
 
           <div className="flex items-center gap-1.5">

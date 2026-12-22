@@ -9,6 +9,7 @@ import {
 } from "lucide-react";
 import type { CompassMeaningAnchor, Entry } from "../../../types";
 import { TiptapEditor } from "../../TiptapEditor";
+import { AutoWrapTitleField } from "../../ui/AutoWrapTitleField";
 import { stripHtmlToPlainText } from "../../../lib/compassUtils";
 
 interface CompassMeaningPageProps {
@@ -17,6 +18,7 @@ interface CompassMeaningPageProps {
   onBack: () => void;
   onUpdate: (patch: Partial<CompassMeaningAnchor>) => void;
   onJumpToNote: (noteId: string) => void;
+  embedded?: boolean;
 }
 
 export const CompassMeaningPage: React.FC<CompassMeaningPageProps> = ({
@@ -25,6 +27,7 @@ export const CompassMeaningPage: React.FC<CompassMeaningPageProps> = ({
   onBack,
   onUpdate,
   onJumpToNote,
+  embedded = false,
 }) => {
   const [notePickerOpen, setNotePickerOpen] = useState(false);
   const [noteQuery, setNoteQuery] = useState("");
@@ -75,7 +78,13 @@ export const CompassMeaningPage: React.FC<CompassMeaningPageProps> = ({
 
   return (
     <div className="flex-1 min-h-0 overflow-y-auto">
-      <div className="max-w-4xl mx-auto px-4 sm:px-8 py-6 pb-20 space-y-6">
+      <div
+        className={
+          embedded
+            ? "px-4 py-4 pb-12 space-y-4"
+            : "max-w-4xl mx-auto px-4 sm:px-8 py-6 pb-20 space-y-6"
+        }
+      >
         {/* Top Breadcrumb Bar */}
         <div className="flex flex-wrap items-center justify-between gap-3">
           <button
@@ -85,7 +94,7 @@ export const CompassMeaningPage: React.FC<CompassMeaningPageProps> = ({
             style={{ color: "var(--text-secondary)" }}
           >
             <ArrowLeft className="w-3.5 h-3.5" />
-            <span>Back to Compass</span>
+            <span>{embedded ? "Back" : "Back to Compass"}</span>
           </button>
 
           <div
@@ -110,7 +119,11 @@ export const CompassMeaningPage: React.FC<CompassMeaningPageProps> = ({
 
         {/* Editable Page Surface */}
         <article
-          className="rounded-xl border px-5 sm:px-10 py-8 space-y-6"
+          className={
+            embedded
+              ? "rounded-xl border px-4 py-5 space-y-4"
+              : "rounded-xl border px-5 sm:px-10 py-8 space-y-6"
+          }
           style={{
             backgroundColor: "var(--bg-surface)",
             borderColor: "var(--border-subtle)",
@@ -121,24 +134,18 @@ export const CompassMeaningPage: React.FC<CompassMeaningPageProps> = ({
             className="pb-4 border-b space-y-1.5"
             style={{ borderColor: "var(--border-subtle)" }}
           >
-            <label
-              htmlFor="compass-meaning-title"
-              className="sr-only"
-            >
-              Meaning headline
-            </label>
-            <textarea
-              id="compass-meaning-title"
-              rows={2}
+            <AutoWrapTitleField
+              entityKey="compass-meaning-page-title"
               value={meaning.statement}
-              onChange={(e) =>
+              onChange={(nextVal) =>
                 onUpdate({
-                  statement: e.target.value,
+                  statement: nextVal,
                   updatedAt: new Date().toISOString(),
                 })
               }
               placeholder="Write your core Meaning of Life → Happiness anchor…"
-              className="w-full resize-none bg-transparent text-2xl sm:text-3xl font-semibold leading-snug tracking-tight focus:outline-none placeholder:opacity-50"
+              ariaLabel="Meaning of Life headline"
+              className="text-2xl sm:text-3xl font-semibold leading-snug tracking-tight placeholder:opacity-50"
               style={{ color: "var(--text-primary)" }}
             />
             <p className="text-xs" style={{ color: "var(--text-muted)" }}>

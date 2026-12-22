@@ -35,6 +35,7 @@ interface CompassSectionsPageProps {
   onJumpToFamily: (family: string, target: "skill-tree" | "cockpit") => void;
   onJumpToList: (listId: string) => void;
   onJumpToNote: (noteId: string) => void;
+  embedded?: boolean;
 }
 
 export const CompassSectionsPage: React.FC<CompassSectionsPageProps> = ({
@@ -47,6 +48,7 @@ export const CompassSectionsPage: React.FC<CompassSectionsPageProps> = ({
   onJumpToFamily,
   onJumpToList,
   onJumpToNote,
+  embedded = false,
 }) => {
   const isMission = star.key === "mission";
   const mode: CompassMissionMode = isMission
@@ -218,7 +220,13 @@ export const CompassSectionsPage: React.FC<CompassSectionsPageProps> = ({
 
   return (
     <div className="flex-1 min-h-0 overflow-y-auto">
-      <div className="max-w-4xl mx-auto px-4 sm:px-8 py-6 pb-20 space-y-6">
+      <div
+        className={
+          embedded
+            ? "px-4 py-4 pb-12 space-y-4"
+            : "max-w-4xl mx-auto px-4 sm:px-8 py-6 pb-20 space-y-6"
+        }
+      >
         {/* Top Bar */}
         <div className="flex flex-wrap items-center justify-between gap-3">
           <button
@@ -228,7 +236,7 @@ export const CompassSectionsPage: React.FC<CompassSectionsPageProps> = ({
             style={{ color: "var(--text-secondary)" }}
           >
             <ArrowLeft className="w-3.5 h-3.5" />
-            <span>Back to Compass</span>
+            <span>{embedded ? "Back" : "Back to Compass"}</span>
           </button>
 
           <div className="flex items-center gap-2">

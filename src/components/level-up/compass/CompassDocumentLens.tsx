@@ -25,8 +25,11 @@ import {
   NORTH_STAR_KEYS,
   NORTH_STAR_META,
   STRATEGY_ROLE_META,
+  stripHtmlToPlainText,
 } from "../../../lib/compassUtils";
 import { CompassImage } from "./CompassImage";
+import { AutoWrapTitleField } from "../../ui/AutoWrapTitleField";
+import { RichContent } from "../../RichContent";
 import type { CompassSelection } from "./CompassTypes";
 
 interface CompassDocumentLensProps {
@@ -310,42 +313,92 @@ export const CompassDocumentLens: React.FC<CompassDocumentLensProps> = ({
             </div>
 
             <div
-              className="rounded-xl border p-5 space-y-3"
+              className="rounded-xl border px-5 py-4 space-y-3"
               style={{
                 backgroundColor: "var(--bg-surface)",
                 borderColor: "var(--border-subtle)",
               }}
             >
-              <textarea
-                rows={2}
+              <AutoWrapTitleField
+                entityKey="compass-meaning-statement"
                 value={compass.meaning.statement}
-                onChange={(e) =>
+                onChange={(nextVal) =>
                   onUpdateCompass((prev) => ({
                     ...prev,
                     meaning: {
                       ...prev.meaning,
-                      statement: e.target.value,
+                      statement: nextVal,
                       updatedAt: new Date().toISOString(),
                     },
                   }))
                 }
                 placeholder="Write your core Meaning of Life → Happiness headline…"
-                className="w-full resize-none bg-transparent text-lg sm:text-xl font-medium leading-relaxed focus:outline-none placeholder:opacity-50"
+                ariaLabel="Meaning of Life headline"
+                className="text-lg sm:text-xl font-medium leading-snug placeholder:opacity-50"
                 style={{ color: "var(--text-primary)" }}
               />
+
               <div
-                className="flex flex-wrap items-center justify-between gap-2 pt-3 border-t text-xs"
-                style={{
-                  borderColor: "var(--border-subtle)",
-                  color: "var(--text-muted)",
-                }}
+                className="border-t pt-3"
+                style={{ borderColor: "var(--border-subtle)" }}
               >
-                <span>
-                  {hasRichContent(compass.meaning.bodyHtml)
-                    ? "Full Markdown page written"
-                    : "No full Markdown body written yet"}
-                </span>
-                <div className="flex flex-wrap items-center gap-3">
+                {(() => {
+                  const hasHtml = hasRichContent(compass.meaning.bodyHtml);
+                  const plain = stripHtmlToPlainText(compass.meaning.bodyHtml);
+                  const summary = compass.meaning.summary.trim();
+                  const shouldFade =
+                    plain.length > 260 ||
+                    plain.split("\n").length > 5 ||
+                    /<(h[1-6]|ul|ol|blockquote|pre|table)\b/i.test(
+                      compass.meaning.bodyHtml || "",
+                    );
+
+                  return (
+                    <div
+                      role="button"
+                      tabIndex={0}
+                      onClick={() => onSelect({ kind: "meaning" })}
+                      onKeyDown={(e) => {
+                        if (e.key === "Enter" || e.key === " ") {
+                          e.preventDefault();
+                          onSelect({ kind: "meaning" });
+                        }
+                      }}
+                      title="Open full Meaning page"
+                      aria-label="Open full Meaning of Life page"
+                      className="w-full text-left cursor-pointer transition-opacity duration-150 hover:opacity-80 focus:outline-none focus-visible:opacity-80"
+                    >
+                      {hasHtml ? (
+                        <RichContent
+                          html={compass.meaning.bodyHtml || ""}
+                          fade={shouldFade}
+                          className="max-h-[8.75rem] overflow-hidden pointer-events-none"
+                        />
+                      ) : summary.length > 0 ? (
+                        <p
+                          className="text-sm leading-relaxed whitespace-pre-line line-clamp-5"
+                          style={{ color: "var(--text-secondary)" }}
+                        >
+                          {summary}
+                        </p>
+                      ) : (
+                        <p
+                          className="text-sm leading-relaxed italic"
+                          style={{ color: "var(--text-muted)" }}
+                        >
+                          Begin writing your Meaning of Life reflection…
+                        </p>
+                      )}
+                    </div>
+                  );
+                })()}
+              </div>
+
+              {compass.meaning.linkedNoteIds.some((nid) => noteById.has(nid)) && (
+                <div
+                  className="flex flex-wrap items-center gap-3 pt-3 border-t text-xs"
+                  style={{ borderColor: "var(--border-subtle)" }}
+                >
                   {compass.meaning.linkedNoteIds.map((nid) => {
                     const note = noteById.get(nid);
                     if (!note) return null;
@@ -363,7 +416,7 @@ export const CompassDocumentLens: React.FC<CompassDocumentLensProps> = ({
                     );
                   })}
                 </div>
-              </div>
+              )}
             </div>
           </section>
 
