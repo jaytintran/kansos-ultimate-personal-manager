@@ -568,6 +568,7 @@ export const CompassMapLens: React.FC<CompassMapLensProps> = ({
   const liveZoomRef = useRef(0.68);
   const isGesturingRef = useRef(false);
   const activePointersRef = useRef<Map<number, { x: number; y: number }>>(new Map());
+  const orbitElapsedRef = useRef(0);
   const inertiaRafRef = useRef<number>(0);
   const velocityRef = useRef({ vx: 0, vy: 0, lastX: 0, lastY: 0, lastTs: 0 });
   const pinchRef = useRef({
@@ -588,6 +589,7 @@ export const CompassMapLens: React.FC<CompassMapLensProps> = ({
   const dragStateRef = useRef<{
     active: boolean;
     pointerId: number;
+    pointerType: string;
     startX: number;
     startY: number;
     originX: number;
@@ -596,6 +598,7 @@ export const CompassMapLens: React.FC<CompassMapLensProps> = ({
   }>({
     active: false,
     pointerId: -1,
+    pointerType: "",
     startX: 0,
     startY: 0,
     originX: 0,
@@ -619,27 +622,49 @@ export const CompassMapLens: React.FC<CompassMapLensProps> = ({
   const applyLiveViewBox = useCallback((px: number, py: number, z: number) => {
     const svg = svgRef.current;
     if (!svg) return;
-    const safeZ = Math.max(0.1, z);
+    const safeZ = Number.isFinite(z) ? Math.max(0.1, z) : 0.68;
+    const safePx = Number.isFinite(px) ? px : 0;
+    const safePy = Number.isFinite(py) ? py : 0;
     const vpW = Math.max(1, viewportRef.current.width || 900);
     const vpH = Math.max(1, viewportRef.current.height || 680);
     const vbW = vpW / safeZ;
     const vbH = vpH / safeZ;
-    const vbX = -px / safeZ - vbW / 2;
-    const vbY = -py / safeZ - vbH / 2;
+    const vbX = -safePx / safeZ - vbW / 2;
+    const vbY = -safePy / safeZ - vbH / 2;
     svg.setAttribute(
       "viewBox",
       `${vbX.toFixed(2)} ${vbY.toFixed(2)} ${vbW.toFixed(2)} ${vbH.toFixed(2)}`,
     );
   }, []);
 
-  const stopInertia = useCallback(() => {
+  const stopInertia = useCallback((releaseGesture = false) => {
     if (inertiaRafRef.current) {
       window.cancelAnimationFrame(inertiaRafRef.current);
       inertiaRafRef.current = 0;
     }
+    if (releaseGesture && isGesturingRef.current) {
+      isGesturingRef.current = false;
+      setPan({ ...livePanRef.current });
+    }
   }, []);
 
-  useEffect(() => () => stopInertia(), [stopInertia]);
+  const resetAllPointers = useCallback(() => {
+    activePointersRef.current.clear();
+    pinchRef.current.active = false;
+    pinchRef.current.wasPinch = false;
+    dragStateRef.current.active = false;
+    dragStateRef.current.moved = false;
+    if (isGesturingRef.current && !inertiaRafRef.current) {
+      isGesturingRef.current = false;
+      setIsDragging(false);
+      setZoom(Number(Math.min(2.4, Math.max(0.3, liveZoomRef.current)).toFixed(3)));
+      setPan({ ...livePanRef.current });
+    } else {
+      setIsDragging(false);
+    }
+  }, []);
+
+  useEffect(() => () => stopInertia(false), [stopInertia]);
 
   const activeBgOption = useMemo(
     () =>
@@ -1640,19 +1665,34 @@ export const CompassMapLens: React.FC<CompassMapLensProps> = ({
           (w - padding) / (strataLayout.worldWidth - 60),
           (h - padding) / (strataLayout.worldHeight - 40),
         );
-        const scale = Math.min(1.15, Math.max(0.28, baseScale));
-        setZoom(Number(scale.toFixed(3)));
+        const scale = Number(Math.min(1.15, Math.max(0.28, baseScale)).toFixed(3));
+        stopInertia(false);
+        isGesturingRef.current = false;
+        activePointersRef.current.clear();
+        dragStateRef.current.active = false;
+        pinchRef.current.active = false;
+        liveZoomRef.current = scale;
+        livePanRef.current = { x: 0, y: 0 };
+        applyLiveViewBox(0, 0, scale);
+        setZoom(scale);
         setPan({ x: 0, y: 0 });
         return;
       }
       const padding = enlarged ? 20 : 36;
       const diameter = (graph.radii.bezelR + (enlarged ? 58 : 92)) * 2;
       const baseScale = Math.min((w - padding) / diameter, (h - padding) / diameter);
-      const scale = Math.min(
-        1.25,
-        Math.max(0.32, enlarged ? baseScale * 1.12 : baseScale),
+      const scale = Number(
+        Math.min(1.25, Math.max(0.32, enlarged ? baseScale * 1.12 : baseScale)).toFixed(3),
       );
-      setZoom(Number(scale.toFixed(3)));
+      stopInertia(false);
+      isGesturingRef.current = false;
+      activePointersRef.current.clear();
+      dragStateRef.current.active = false;
+      pinchRef.current.active = false;
+      liveZoomRef.current = scale;
+      livePanRef.current = { x: 0, y: 0 };
+      applyLiveViewBox(0, 0, scale);
+      setZoom(scale);
       setPan({ x: 0, y: 0 });
     },
     [
@@ -1663,6 +1703,8 @@ export const CompassMapLens: React.FC<CompassMapLensProps> = ({
       mapLayout,
       strataLayout.worldWidth,
       strataLayout.worldHeight,
+      stopInertia,
+      applyLiveViewBox,
     ],
   );
 
@@ -1708,63 +1750,125 @@ export const CompassMapLens: React.FC<CompassMapLensProps> = ({
   useEffect(() => {
     const el = containerRef.current;
     if (!el) return;
+
     const onWheel = (e: WheelEvent) => {
       e.preventDefault();
-      stopInertia();
+      e.stopPropagation();
+      stopInertia(false);
+      isGesturingRef.current = false;
+
       const rect = el.getBoundingClientRect();
       const cx = e.clientX - rect.left - rect.width / 2;
       const cy = e.clientY - rect.top - rect.height / 2;
-      const factor = e.deltaY < 0 ? 1.11 : 0.9;
-      setZoom((prevZoom) => {
-        const nextZoom = Math.min(2.4, Math.max(0.3, prevZoom * factor));
-        const ratio = nextZoom / prevZoom;
-        setPan((prevPan) => ({
-          x: cx - (cx - prevPan.x) * ratio,
-          y: cy - (cy - prevPan.y) * ratio,
-        }));
-        return nextZoom;
-      });
+      const prevZoom = Number.isFinite(liveZoomRef.current)
+        ? Math.max(0.1, liveZoomRef.current)
+        : 0.68;
+      const prevPan = {
+        x: Number.isFinite(livePanRef.current.x) ? livePanRef.current.x : 0,
+        y: Number.isFinite(livePanRef.current.y) ? livePanRef.current.y : 0,
+      };
+
+      // Normalize wheel delta cleanly across mouse wheels and trackpad pinch (ctrlKey)
+      const deltaNorm =
+        e.deltaMode === 1 ? e.deltaY * 16 : e.deltaMode === 2 ? e.deltaY * 320 : e.deltaY;
+      const sensitivity = e.ctrlKey ? 0.0085 : 0.0018;
+      const clampedDelta = Math.max(-180, Math.min(180, deltaNorm));
+      const factor = Math.exp(-clampedDelta * sensitivity);
+      const nextZoom = Number(Math.min(2.4, Math.max(0.3, prevZoom * factor)).toFixed(4));
+      const ratio = nextZoom / prevZoom;
+      const nextPan = {
+        x: cx - (cx - prevPan.x) * ratio,
+        y: cy - (cy - prevPan.y) * ratio,
+      };
+
+      if (!Number.isFinite(nextZoom) || !Number.isFinite(nextPan.x) || !Number.isFinite(nextPan.y)) {
+        return;
+      }
+
+      liveZoomRef.current = nextZoom;
+      livePanRef.current = nextPan;
+      applyLiveViewBox(nextPan.x, nextPan.y, nextZoom);
+      setZoom(nextZoom);
+      setPan(nextPan);
     };
+
+    const onTouchStart = (e: TouchEvent) => {
+      if (e.touches.length >= 2) {
+        e.preventDefault();
+      }
+    };
+
+    const onTouchMove = (e: TouchEvent) => {
+      // Prevent mobile Chrome/Safari pull-to-refresh or rubber-band bounce inside map canvas
+      e.preventDefault();
+    };
+
+    const onTouchEnd = (e: TouchEvent) => {
+      if (e.touches.length === 0 && activePointersRef.current.size > 0) {
+        resetAllPointers();
+      }
+    };
+
+    const onWindowBlur = () => {
+      resetAllPointers();
+    };
+
     el.addEventListener("wheel", onWheel, { passive: false });
-    return () => el.removeEventListener("wheel", onWheel);
-  }, []);
+    el.addEventListener("touchstart", onTouchStart, { passive: false });
+    el.addEventListener("touchmove", onTouchMove, { passive: false });
+    el.addEventListener("touchend", onTouchEnd, { passive: true });
+    el.addEventListener("touchcancel", onTouchEnd, { passive: true });
+    window.addEventListener("blur", onWindowBlur);
+    return () => {
+      el.removeEventListener("wheel", onWheel);
+      el.removeEventListener("touchstart", onTouchStart);
+      el.removeEventListener("touchmove", onTouchMove);
+      el.removeEventListener("touchend", onTouchEnd);
+      el.removeEventListener("touchcancel", onTouchEnd);
+      window.removeEventListener("blur", onWindowBlur);
+    };
+  }, [applyLiveViewBox, resetAllPointers, stopInertia]);
 
   const handlePointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
-    if (e.pointerType === "mouse" && e.button !== 0) return;
-    stopInertia();
-    activePointersRef.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    const isMouse = e.pointerType === "mouse";
+    if (isMouse && e.button !== 0) return;
 
-    // 2+ thumbs down -> enter focal-point pinch-to-zoom immediately!
-    if (activePointersRef.current.size >= 2) {
-      const pts = Array.from(activePointersRef.current.values());
-      const p1 = pts[0];
-      const p2 = pts[1];
-      const rect = containerRef.current?.getBoundingClientRect();
-      const midX = (p1.x + p2.x) / 2;
-      const midY = (p1.y + p2.y) / 2;
-      const relX = rect ? midX - rect.left - rect.width / 2 : 0;
-      const relY = rect ? midY - rect.top - rect.height / 2 : 0;
-      const curZ = liveZoomRef.current;
-      const curP = livePanRef.current;
+    const wasGliding = inertiaRafRef.current !== 0;
+    stopInertia(false);
+    if (wasGliding) {
+      isGesturingRef.current = false;
+    }
 
-      pinchRef.current = {
-        active: true,
-        wasPinch: true,
-        startDist: Math.max(12, Math.hypot(p2.x - p1.x, p2.y - p1.y)),
-        startZoom: curZ,
-        worldFocalX: (relX - curP.x) / curZ,
-        worldFocalY: (relY - curP.y) / curZ,
-      };
-      dragStateRef.current.active = false;
-      isGesturingRef.current = true;
-      suppressClickRef.current = true;
-      setIsDragging(true);
-      try {
-        e.currentTarget.setPointerCapture(e.pointerId);
-      } catch {
-        // ignore if unsupported
+    // Track ONLY touch/pen pointers for pinch-to-zoom so a stale mouse pointer can NEVER cause ghost pinch!
+    if (!isMouse) {
+      activePointersRef.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
+
+      if (activePointersRef.current.size >= 2) {
+        const pts = Array.from(activePointersRef.current.values());
+        const p1 = pts[0];
+        const p2 = pts[1];
+        const rect = containerRef.current?.getBoundingClientRect();
+        const midX = (p1.x + p2.x) / 2;
+        const midY = (p1.y + p2.y) / 2;
+        const relX = rect ? midX - rect.left - rect.width / 2 : 0;
+        const relY = rect ? midY - rect.top - rect.height / 2 : 0;
+        const curZ = Math.max(0.1, liveZoomRef.current || 0.68);
+        const curP = livePanRef.current;
+
+        pinchRef.current = {
+          active: true,
+          wasPinch: true,
+          startDist: Math.max(12, Math.hypot(p2.x - p1.x, p2.y - p1.y)),
+          startZoom: curZ,
+          worldFocalX: (relX - curP.x) / curZ,
+          worldFocalY: (relY - curP.y) / curZ,
+        };
+        dragStateRef.current.active = false;
+        isGesturingRef.current = true;
+        suppressClickRef.current = true;
+        setIsDragging(true);
+        return;
       }
-      return;
     }
 
     // Single finger / mouse pan
@@ -1772,6 +1876,7 @@ export const CompassMapLens: React.FC<CompassMapLensProps> = ({
     dragStateRef.current = {
       active: true,
       pointerId: e.pointerId,
+      pointerType: e.pointerType,
       startX: e.clientX,
       startY: e.clientY,
       originX: livePanRef.current.x,
@@ -1783,8 +1888,69 @@ export const CompassMapLens: React.FC<CompassMapLensProps> = ({
     suppressClickRef.current = false;
   };
 
+  const finishSingleDrag = (pointerId: number) => {
+    const wasDragging = dragStateRef.current.moved;
+    dragStateRef.current.active = false;
+    dragStateRef.current.moved = false;
+    try {
+      if (containerRef.current?.hasPointerCapture?.(pointerId)) {
+        containerRef.current.releasePointerCapture(pointerId);
+      }
+    } catch {
+      // ignore if already released
+    }
+
+    if (!wasDragging) {
+      isGesturingRef.current = false;
+      setIsDragging(false);
+      return;
+    }
+
+    setIsDragging(false);
+    const stale = performance.now() - velocityRef.current.lastTs > 90;
+    let vx = stale ? 0 : Math.max(-1.8, Math.min(1.8, velocityRef.current.vx));
+    let vy = stale ? 0 : Math.max(-1.8, Math.min(1.8, velocityRef.current.vy));
+    const speed = Math.hypot(vx, vy);
+
+    if (speed > 0.08) {
+      let lastTs = performance.now();
+      const glide = (now: number) => {
+        const dt = Math.min(32, Math.max(1, now - lastTs));
+        lastTs = now;
+        const decay = Math.pow(0.91, dt / 16.67);
+        vx *= decay;
+        vy *= decay;
+        livePanRef.current = {
+          x: livePanRef.current.x + vx * dt,
+          y: livePanRef.current.y + vy * dt,
+        };
+        applyLiveViewBox(livePanRef.current.x, livePanRef.current.y, liveZoomRef.current);
+
+        if (Math.hypot(vx, vy) > 0.025) {
+          inertiaRafRef.current = window.requestAnimationFrame(glide);
+        } else {
+          inertiaRafRef.current = 0;
+          isGesturingRef.current = false;
+          setPan({ ...livePanRef.current });
+        }
+      };
+      inertiaRafRef.current = window.requestAnimationFrame(glide);
+    } else {
+      isGesturingRef.current = false;
+      setPan({ ...livePanRef.current });
+    }
+  };
+
   const handlePointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
-    if (activePointersRef.current.has(e.pointerId)) {
+    const isMouse = e.pointerType === "mouse";
+
+    // Auto-recover if mouse button was released outside the iframe / window
+    if (isMouse && dragStateRef.current.active && (e.buttons & 1) === 0) {
+      finishSingleDrag(e.pointerId);
+      return;
+    }
+
+    if (!isMouse && activePointersRef.current.has(e.pointerId)) {
       activePointersRef.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
     }
 
@@ -1806,9 +1972,11 @@ export const CompassMapLens: React.FC<CompassMapLensProps> = ({
       const nextPanX = relX - pinchRef.current.worldFocalX * nextZoom;
       const nextPanY = relY - pinchRef.current.worldFocalY * nextZoom;
 
-      liveZoomRef.current = nextZoom;
-      livePanRef.current = { x: nextPanX, y: nextPanY };
-      applyLiveViewBox(nextPanX, nextPanY, nextZoom);
+      if (Number.isFinite(nextZoom) && Number.isFinite(nextPanX) && Number.isFinite(nextPanY)) {
+        liveZoomRef.current = nextZoom;
+        livePanRef.current = { x: nextPanX, y: nextPanY };
+        applyLiveViewBox(nextPanX, nextPanY, nextZoom);
+      }
       return;
     }
 
@@ -1821,10 +1989,13 @@ export const CompassMapLens: React.FC<CompassMapLensProps> = ({
       isGesturingRef.current = true;
       suppressClickRef.current = true;
       setIsDragging(true);
-      try {
-        e.currentTarget.setPointerCapture(e.pointerId);
-      } catch {
-        // ignore if unsupported
+      // Only capture mouse drags so multi-touch never steals a second thumb's pointer stream
+      if (isMouse) {
+        try {
+          e.currentTarget.setPointerCapture(e.pointerId);
+        } catch {
+          // ignore if unsupported
+        }
       }
     }
     if (d.moved) {
@@ -1838,7 +2009,6 @@ export const CompassMapLens: React.FC<CompassMapLensProps> = ({
       if (dt > 4) {
         const rawVx = (e.clientX - velocityRef.current.lastX) / dt;
         const rawVy = (e.clientY - velocityRef.current.lastY) / dt;
-        // Smooth velocity slightly so flicks feel velvety and predictable
         velocityRef.current.vx = velocityRef.current.vx * 0.35 + rawVx * 0.65;
         velocityRef.current.vy = velocityRef.current.vy * 0.35 + rawVy * 0.65;
         velocityRef.current.lastX = e.clientX;
@@ -1849,12 +2019,18 @@ export const CompassMapLens: React.FC<CompassMapLensProps> = ({
   };
 
   const handlePointerUp = (e: React.PointerEvent<HTMLDivElement>) => {
-    activePointersRef.current.delete(e.pointerId);
-    try {
-      e.currentTarget.releasePointerCapture(e.pointerId);
-    } catch {
-      // ignore if already released
+    const isMouse = e.pointerType === "mouse";
+
+    if (isMouse) {
+      if (dragStateRef.current.active && dragStateRef.current.pointerId === e.pointerId) {
+        finishSingleDrag(e.pointerId);
+      } else {
+        setIsDragging(false);
+      }
+      return;
     }
+
+    activePointersRef.current.delete(e.pointerId);
 
     // Transition smoothly from 2-thumb pinch back to 1-thumb pan with zero jump
     if (pinchRef.current.active && activePointersRef.current.size === 1) {
@@ -1863,6 +2039,7 @@ export const CompassMapLens: React.FC<CompassMapLensProps> = ({
       dragStateRef.current = {
         active: true,
         pointerId: remId,
+        pointerType: e.pointerType,
         startX: remPt.x,
         startY: remPt.y,
         originX: livePanRef.current.x,
@@ -1876,65 +2053,44 @@ export const CompassMapLens: React.FC<CompassMapLensProps> = ({
     // All fingers lifted — settle state & semantic zoom (or glide smoothly with inertia!)
     if (activePointersRef.current.size === 0) {
       const wasPinch = pinchRef.current.wasPinch;
-      const wasDragging = dragStateRef.current.moved;
       pinchRef.current.active = false;
       pinchRef.current.wasPinch = false;
-      dragStateRef.current.active = false;
 
       if (wasPinch) {
+        dragStateRef.current.active = false;
+        dragStateRef.current.moved = false;
         isGesturingRef.current = false;
         setIsDragging(false);
-        const settledZoom = Number(liveZoomRef.current.toFixed(3));
+        const settledZoom = Number(Math.min(2.4, Math.max(0.3, liveZoomRef.current)).toFixed(3));
         const settledPan = { ...livePanRef.current };
         liveZoomRef.current = settledZoom;
+        applyLiveViewBox(settledPan.x, settledPan.y, settledZoom);
         setZoom(settledZoom);
         setPan(settledPan);
         return;
       }
 
-      if (wasDragging) {
-        setIsDragging(false);
-        const stale = performance.now() - velocityRef.current.lastTs > 90;
-        let vx = stale ? 0 : Math.max(-1.8, Math.min(1.8, velocityRef.current.vx));
-        let vy = stale ? 0 : Math.max(-1.8, Math.min(1.8, velocityRef.current.vy));
-        const speed = Math.hypot(vx, vy);
-
-        if (speed > 0.08) {
-          let lastTs = performance.now();
-          const glide = (now: number) => {
-            const dt = Math.min(32, Math.max(1, now - lastTs));
-            lastTs = now;
-            const decay = Math.pow(0.91, dt / 16.67);
-            vx *= decay;
-            vy *= decay;
-            livePanRef.current = {
-              x: livePanRef.current.x + vx * dt,
-              y: livePanRef.current.y + vy * dt,
-            };
-            applyLiveViewBox(livePanRef.current.x, livePanRef.current.y, liveZoomRef.current);
-
-            if (Math.hypot(vx, vy) > 0.025) {
-              inertiaRafRef.current = window.requestAnimationFrame(glide);
-            } else {
-              inertiaRafRef.current = 0;
-              isGesturingRef.current = false;
-              setPan({ ...livePanRef.current });
-            }
-          };
-          inertiaRafRef.current = window.requestAnimationFrame(glide);
-        } else {
-          isGesturingRef.current = false;
-          setPan({ ...livePanRef.current });
-        }
+      if (dragStateRef.current.active) {
+        finishSingleDrag(e.pointerId);
       }
     }
   };
 
   const stepZoom = (multiplier: number) => {
-    stopInertia();
-    setZoom((z) =>
-      Math.min(2.4, Math.max(0.3, Number((z * multiplier).toFixed(3)))),
-    );
+    stopInertia(false);
+    isGesturingRef.current = false;
+    const prevZoom = Number.isFinite(liveZoomRef.current) ? liveZoomRef.current : zoom;
+    const nextZoom = Number(Math.min(2.4, Math.max(0.3, prevZoom * multiplier)).toFixed(3));
+    const ratio = prevZoom > 0 ? nextZoom / prevZoom : 1;
+    const nextPan = {
+      x: (Number.isFinite(livePanRef.current.x) ? livePanRef.current.x : pan.x) * ratio,
+      y: (Number.isFinite(livePanRef.current.y) ? livePanRef.current.y : pan.y) * ratio,
+    };
+    liveZoomRef.current = nextZoom;
+    livePanRef.current = nextPan;
+    applyLiveViewBox(nextPan.x, nextPan.y, nextZoom);
+    setZoom(nextZoom);
+    setPan(nextPan);
   };
 
   const bezelTicks = useMemo(() => {
@@ -1964,15 +2120,17 @@ export const CompassMapLens: React.FC<CompassMapLensProps> = ({
   const isFull = labelMode === "full";
 
   // Native SVG viewBox pan/zoom keeps every vector line, icon, and text label razor sharp at all zoom levels
-  const renderZoom = isGesturingRef.current ? liveZoomRef.current : zoom;
-  const renderPan = isGesturingRef.current ? livePanRef.current : pan;
-  const safeZoom = Math.max(0.1, renderZoom);
+  const rawZoom = isGesturingRef.current ? liveZoomRef.current : zoom;
+  const rawPan = isGesturingRef.current ? livePanRef.current : pan;
+  const safeZoom = Number.isFinite(rawZoom) ? Math.max(0.1, rawZoom) : 0.68;
+  const safePanX = Number.isFinite(rawPan.x) ? rawPan.x : 0;
+  const safePanY = Number.isFinite(rawPan.y) ? rawPan.y : 0;
   const vpW = Math.max(1, viewport.width || 900);
   const vpH = Math.max(1, viewport.height || 680);
   const vbW = vpW / safeZoom;
   const vbH = vpH / safeZoom;
-  const vbX = -renderPan.x / safeZoom - vbW / 2;
-  const vbY = -renderPan.y / safeZoom - vbH / 2;
+  const vbX = -safePanX / safeZoom - vbW / 2;
+  const vbY = -safePanY / safeZoom - vbH / 2;
   const dynamicViewBox = `${vbX.toFixed(2)} ${vbY.toFixed(2)} ${vbW.toFixed(2)} ${vbH.toFixed(2)}`;
 
   const portalArcs = useMemo(() => {
@@ -2327,20 +2485,25 @@ export const CompassMapLens: React.FC<CompassMapLensProps> = ({
     };
 
     if (motionMode !== "lively" || mapLayout !== "orbital" || prefersReduced) {
+      orbitElapsedRef.current = 0;
       if (mapLayout === "orbital") applyPositions(0);
       return;
     }
 
+    // Preserve orbital phase across zoom-driven graph rebuilds so rings/nodes never snap back to 0°!
+    applyPositions(orbitElapsedRef.current);
     let rafId = 0;
-    const startTs = performance.now();
+    let lastTs = performance.now();
     const tick = (now: number) => {
-      applyPositions((now - startTs) / 1000);
+      const dt = Math.min(0.1, Math.max(0, (now - lastTs) / 1000));
+      lastTs = now;
+      orbitElapsedRef.current += dt;
+      applyPositions(orbitElapsedRef.current);
       rafId = window.requestAnimationFrame(tick);
     };
     rafId = window.requestAnimationFrame(tick);
     return () => {
       window.cancelAnimationFrame(rafId);
-      if (mapLayout === "orbital") applyPositions(0);
     };
   }, [motionMode, mapLayout, graph, emblemScale, feedbackR, orbitSpeedMult, ringDriftOn]);
 
@@ -2724,6 +2887,7 @@ export const CompassMapLens: React.FC<CompassMapLensProps> = ({
           onPointerMove={handlePointerMove}
           onPointerUp={handlePointerUp}
           onPointerCancel={handlePointerUp}
+          onLostPointerCapture={handlePointerUp}
           onClick={(e) => {
             if (suppressClickRef.current) return;
             if (
@@ -2752,8 +2916,8 @@ export const CompassMapLens: React.FC<CompassMapLensProps> = ({
                 height="100%"
                 viewBox={dynamicViewBox}
                 preserveAspectRatio="xMidYMid meet"
-                className="block w-full h-full pointer-events-auto"
-                style={{ shapeRendering: "geometricPrecision", textRendering: "geometricPrecision" }}
+                className="block w-full h-full pointer-events-auto touch-none"
+                style={{ shapeRendering: "geometricPrecision", textRendering: "geometricPrecision", touchAction: "none" }}
               >
                 <defs>
                   <radialGradient id="compass-portal-core-cs" cx="50%" cy="50%" r="50%">
@@ -3621,8 +3785,8 @@ export const CompassMapLens: React.FC<CompassMapLensProps> = ({
               height="100%"
               viewBox={dynamicViewBox}
               preserveAspectRatio="xMidYMid meet"
-              className="block w-full h-full pointer-events-auto"
-              style={{ shapeRendering: "geometricPrecision", textRendering: "geometricPrecision" }}
+              className="block w-full h-full pointer-events-auto touch-none"
+              style={{ shapeRendering: "geometricPrecision", textRendering: "geometricPrecision", touchAction: "none" }}
             >
               <defs>
                 <radialGradient id="compass-portal-core" cx="50%" cy="50%" r="50%">
