@@ -26,10 +26,13 @@ import type {
 } from "../../../types";
 import {
   FEEDBACK_ROUTE_META,
+  getCodeCardBodyHtml,
   NORTH_STAR_META,
   STRATEGY_ROLE_META,
+  stripHtmlToPlainText,
 } from "../../../lib/compassUtils";
 import { levelUpUid } from "../../../lib/levelUpUtils";
+import { TiptapEditor } from "../../TiptapEditor";
 import type { CompassSelection } from "./CompassTypes";
 
 const ALL_ROUTES: CompassFeedbackRoute[] = [
@@ -617,23 +620,35 @@ export const CompassInspector: React.FC<CompassInspectorProps> = ({
             />
           </label>
 
-          <label className="block space-y-1.5">
-            <span className="text-xs font-semibold" style={{ color: "var(--text-primary)" }}>
-              Description
+          <div className="space-y-1.5">
+            <span className="block text-xs font-semibold" style={{ color: "var(--text-primary)" }}>
+              Content
             </span>
-            <textarea
-              rows={4}
-              value={card.summary}
-              onChange={(e) => patchCard({ summary: e.target.value })}
-              placeholder="Explain how this shapes your decisions and daily conduct..."
-              className="w-full px-3 py-2.5 rounded-xl border text-xs bg-transparent focus:outline-none focus:border-[var(--accent)] resize-y leading-relaxed"
+            <div
+              className="rounded-xl border px-3.5 py-3 transition-colors focus-within:border-[var(--accent)]"
               style={{
                 borderColor: "var(--border-subtle)",
                 backgroundColor: "var(--bg-canvas)",
-                color: "var(--text-primary)",
               }}
-            />
-          </label>
+            >
+              <TiptapEditor
+                docId={`compass-core-card-${card.id}`}
+                content={getCodeCardBodyHtml(card)}
+                variant="borderless"
+                minHeight={220}
+                allNotes={notes}
+                onOpenNote={(noteId) => onJumpToNote(noteId)}
+                placeholder="Write the rule, belief, or mental model — supports headings, lists, checklists, quotes, bold, and [[links]]…"
+                onChange={(html) => {
+                  const plain = stripHtmlToPlainText(html);
+                  patchCard({
+                    bodyHtml: html,
+                    summary: plain.slice(0, 280),
+                  });
+                }}
+              />
+            </div>
+          </div>
 
           <FamilyLinker
             families={families}

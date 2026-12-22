@@ -26,12 +26,14 @@ import type {
 import {
   countSectionBullets,
   FEEDBACK_ROUTE_META,
+  getCodeCardBodyHtml,
   getSortedVisionPhotos,
   hasRichContent,
   NORTH_STAR_KEYS,
   NORTH_STAR_META,
   STRATEGY_ROLE_META,
 } from "../../../lib/compassUtils";
+import { RichContent } from "../../RichContent";
 import { CompassImage } from "./CompassImage";
 import type { CompassSelection } from "./CompassTypes";
 
@@ -502,14 +504,25 @@ export const CompassFlowLens: React.FC<CompassFlowLensProps> = ({
                           >
                             {card.title}
                           </div>
-                          {card.summary && (
-                            <p
-                              className="text-xs leading-relaxed line-clamp-2"
-                              style={{ color: "var(--text-secondary)" }}
-                            >
-                              {card.summary}
-                            </p>
-                          )}
+                          {(() => {
+                            const richHtml = getCodeCardBodyHtml(card);
+                            if (!hasRichContent(richHtml)) return null;
+                            return (
+                              <div
+                                className="mt-2 rounded-lg border px-3 py-2.5 overflow-hidden"
+                                style={{
+                                  borderColor: "var(--border-subtle)",
+                                  backgroundColor: "var(--bg-surface)",
+                                }}
+                              >
+                                <RichContent
+                                  html={richHtml}
+                                  className="text-xs leading-relaxed pointer-events-none max-h-[11rem] overflow-hidden"
+                                  fade
+                                />
+                              </div>
+                            );
+                          })()}
                         </div>
 
                         {(validNotesCount > 0 ||

@@ -199,6 +199,7 @@ export interface CompassCodeCard {
   categoryId: string;
   title: string;
   summary: string;
+  bodyHtml?: string;
   linkedNoteIds: string[];
   linkedFamilyNames: string[];
   sortOrder: number;

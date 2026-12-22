@@ -8,8 +8,9 @@ import type {
   Entry,
   ListCollection,
 } from "../../../types";
-import { FEEDBACK_ROUTE_META } from "../../../lib/compassUtils";
+import { FEEDBACK_ROUTE_META, stripHtmlToPlainText } from "../../../lib/compassUtils";
 import { levelUpUid } from "../../../lib/levelUpUtils";
+import { TiptapEditor } from "../../TiptapEditor";
 
 const ALL_FEEDBACK_ROUTES: CompassFeedbackRoute[] = [
   "exp-system",
@@ -37,7 +38,8 @@ export const CreateCodeCardModal: React.FC<{
   const titleRef = useRef<HTMLInputElement>(null);
   const [categoryId, setCategoryId] = useState(resolvedCategoryId);
   const [title, setTitle] = useState("");
-  const [summary, setSummary] = useState("");
+  const [bodyHtml, setBodyHtml] = useState("");
+  const [editorKey, setEditorKey] = useState(0);
   const [linkedFamilyNames, setLinkedFamilyNames] = useState<string[]>([]);
   const [linkedNoteIds, setLinkedNoteIds] = useState<string[]>([]);
   const [noteQuery, setNoteQuery] = useState("");
@@ -73,22 +75,25 @@ export const CreateCodeCardModal: React.FC<{
         onSubmit={(e) => {
           e.preventDefault();
           if (!title.trim()) return;
+          const plain = stripHtmlToPlainText(bodyHtml);
           onCreate({
             categoryId,
             title: title.trim(),
-            summary: summary.trim(),
+            summary: plain.slice(0, 280),
+            bodyHtml: plain ? bodyHtml : "",
             linkedFamilyNames,
             linkedNoteIds,
           });
           setAddedCount((c) => c + 1);
           setTitle("");
-          setSummary("");
+          setBodyHtml("");
+          setEditorKey((k) => k + 1);
           setLinkedFamilyNames([]);
           setLinkedNoteIds([]);
           setNoteQuery("");
           requestAnimationFrame(() => titleRef.current?.focus());
         }}
-        className="w-full max-w-lg max-h-[90vh] overflow-y-auto rounded-xl border p-5 space-y-4"
+        className="w-full max-w-2xl max-h-[90vh] overflow-y-auto rounded-xl border p-5 space-y-4"
         style={{
           backgroundColor: "var(--bg-elevated)",
           borderColor: "var(--border-strong)",
@@ -152,14 +157,24 @@ export const CreateCodeCardModal: React.FC<{
           style={{ borderColor: "var(--border-subtle)", color: "var(--text-primary)" }}
         />
 
-        <textarea
-          rows={3}
-          value={summary}
-          onChange={(e) => setSummary(e.target.value)}
-          placeholder="Short meaning or how this shows up in decisions..."
-          className="w-full px-3 py-2 rounded-lg border text-xs bg-transparent focus:outline-none focus:border-[var(--accent)] resize-y leading-relaxed"
-          style={{ borderColor: "var(--border-subtle)", color: "var(--text-primary)" }}
-        />
+        <div
+          className="rounded-xl border px-3.5 py-3 transition-colors focus-within:border-[var(--accent)]"
+          style={{
+            borderColor: "var(--border-subtle)",
+            backgroundColor: "var(--bg-canvas)",
+          }}
+        >
+          <TiptapEditor
+            key={`create-core-card-${editorKey}`}
+            docId={`compass-create-card-${editorKey}`}
+            content={bodyHtml}
+            variant="borderless"
+            minHeight={180}
+            allNotes={notes}
+            placeholder="Write how this shapes your decisions and conduct — supports Markdown shortcuts, lists, quotes, bold, and [[links]]…"
+            onChange={(html) => setBodyHtml(html)}
+          />
+        </div>
 
         {families.length > 0 && (
           <div className="space-y-1.5">

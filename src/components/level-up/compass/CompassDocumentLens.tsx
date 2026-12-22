@@ -20,6 +20,7 @@ import {
   countSectionBullets,
   FEEDBACK_ROUTE_META,
   formatCompassAsMarkdown,
+  getCodeCardBodyHtml,
   getSortedVisionPhotos,
   hasRichContent,
   NORTH_STAR_KEYS,
@@ -30,6 +31,7 @@ import {
 import { CompassImage } from "./CompassImage";
 import { AutoWrapTitleField } from "../../ui/AutoWrapTitleField";
 import { RichContent } from "../../RichContent";
+import { TiptapEditor } from "../../TiptapEditor";
 import type { CompassSelection } from "./CompassTypes";
 
 interface CompassDocumentLensProps {
@@ -533,27 +535,39 @@ export const CompassDocumentLens: React.FC<CompassDocumentLensProps> = ({
                               Links
                             </button>
                           </div>
-                          <textarea
-                            rows={2}
-                            value={card.summary}
-                            onChange={(e) =>
-                              onUpdateCompass((prev) => ({
-                                ...prev,
-                                coreCards: prev.coreCards.map((c) =>
-                                  c.id === card.id
-                                    ? {
-                                        ...c,
-                                        summary: e.target.value,
-                                        updatedAt: new Date().toISOString(),
-                                      }
-                                    : c,
-                                ),
-                              }))
-                            }
-                            placeholder="Write the rule or conviction behind this card…"
-                            className="w-full resize-none bg-transparent text-sm leading-relaxed focus:outline-none placeholder:opacity-50"
-                            style={{ color: "var(--text-secondary)" }}
-                          />
+                          <div
+                            className="rounded-lg border px-3.5 py-2.5 mt-1 transition-colors focus-within:border-[var(--accent)]"
+                            style={{
+                              borderColor: "var(--border-subtle)",
+                              backgroundColor: "var(--bg-canvas)",
+                            }}
+                          >
+                            <TiptapEditor
+                              docId={`compass-doc-card-${card.id}`}
+                              content={getCodeCardBodyHtml(card)}
+                              variant="borderless"
+                              minHeight={140}
+                              allNotes={notes}
+                              onOpenNote={(noteId) => onJumpToNote(noteId)}
+                              placeholder="Write the rule or conviction behind this card…"
+                              onChange={(html) => {
+                                const plain = stripHtmlToPlainText(html);
+                                onUpdateCompass((prev) => ({
+                                  ...prev,
+                                  coreCards: prev.coreCards.map((c) =>
+                                    c.id === card.id
+                                      ? {
+                                          ...c,
+                                          bodyHtml: html,
+                                          summary: plain.slice(0, 280),
+                                          updatedAt: new Date().toISOString(),
+                                        }
+                                      : c,
+                                  ),
+                                }));
+                              }}
+                            />
+                          </div>
                           {(card.linkedFamilyNames.length > 0 ||
                             card.linkedNoteIds.length > 0) && (
                             <div

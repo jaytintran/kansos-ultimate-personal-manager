@@ -146,6 +146,31 @@ export function hasRichContent(html: string | undefined): boolean {
   return stripHtmlToPlainText(html).length > 0;
 }
 
+function escapeHtmlText(text: string): string {
+  return text
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;");
+}
+
+/** Seed TipTap editor with bodyHtml if present, otherwise convert legacy plain-text summary into safe HTML paragraphs. */
+export function getCodeCardBodyHtml(card: Pick<CompassCodeCard, "bodyHtml" | "summary">): string {
+  if (card.bodyHtml && card.bodyHtml.length > 0) return card.bodyHtml;
+  const trimmed = (card.summary ?? "").trim();
+  if (!trimmed) return "";
+  return trimmed
+    .split(/\n{2,}/)
+    .map((block) => `<p>${escapeHtmlText(block).replace(/\n/g, "<br />")}</p>`)
+    .join("");
+}
+
+/** Return clean plain-text content for previews and Markdown export. */
+export function getCodeCardPlainText(card: Pick<CompassCodeCard, "bodyHtml" | "summary">): string {
+  const fromHtml = stripHtmlToPlainText(card.bodyHtml);
+  if (fromHtml) return fromHtml;
+  return (card.summary ?? "").trim();
+}
+
 export function countSectionBullets(sections: CompassPurposeSection[] | undefined): number {
   if (!sections) return 0;
   return sections.reduce((sum, sec) => sum + sec.bullets.length, 0);
@@ -361,6 +386,7 @@ export function normalizeLevelUpCompass(raw: unknown): LevelUpCompass {
         : fallbackCategoryId,
       title: typeof card.title === "string" ? card.title : "",
       summary: typeof card.summary === "string" ? card.summary : "",
+      bodyHtml: typeof card.bodyHtml === "string" ? card.bodyHtml : undefined,
       linkedNoteIds: asStringArray(card.linkedNoteIds),
       linkedFamilyNames: asStringArray(card.linkedFamilyNames),
       sortOrder: typeof card.sortOrder === "number" ? card.sortOrder : idx,
@@ -724,8 +750,9 @@ export function formatCompassAsMarkdown(
             `Notes: ${card.linkedNoteIds.map((id) => `[[${noteTitle(id)}]]`).join(", ")}`,
           );
         }
+        const bodyText = getCodeCardPlainText(card);
         lines.push(
-          `- **${card.title}**${card.summary ? ` — ${card.summary}` : ""}${meta.length > 0 ? ` (${meta.join(" · ")})` : ""}`,
+          `- **${card.title}**${bodyText ? ` — ${bodyText.replace(/\n+/g, " ")}` : ""}${meta.length > 0 ? ` (${meta.join(" · ")})` : ""}`,
         );
       }
     }
