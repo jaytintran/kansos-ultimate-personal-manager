@@ -4766,63 +4766,6 @@ export const CompassMapLens: React.FC<CompassMapLensProps> = ({
             )}
         </div>
 
-        {/* Top-Left: Single Active Ring Indicator Box */}
-        <div className="absolute top-3 left-3 max-w-[calc(100%-11.5rem)] z-10 pointer-events-auto">
-          {effectiveRing ? (
-            <button
-              type="button"
-              onClick={() => {
-                if (inspectorOpen) {
-                  setInspectTarget({ kind: "ring", ring: effectiveRing });
-                }
-              }}
-              className={`flex items-center gap-2.5 px-3 py-1.5 rounded-lg border text-left transition-all shadow-sm ${
-                inspectorOpen
-                  ? "cursor-pointer hover:bg-[var(--map-surface-hover)]"
-                  : "cursor-default"
-              }`}
-              style={{
-                backgroundColor: "var(--map-surface)",
-                borderColor: "var(--map-border-strong)",
-              }}
-            >
-              <span
-                className="w-2 h-2 rounded-full shrink-0"
-                style={{ backgroundColor: RING_META[effectiveRing].colorVar }}
-              />
-              <div className="min-w-0 leading-tight">
-                <div
-                  className="text-[11.5px] font-semibold truncate"
-                  style={{ color: "var(--map-text-primary)" }}
-                >
-                  {RING_META[effectiveRing].label}
-                </div>
-                <div
-                  className="text-[10px] truncate hidden sm:block mt-0.5"
-                  style={{ color: "var(--map-text-muted)" }}
-                >
-                  {RING_META[effectiveRing].subtitle}
-                </div>
-              </div>
-            </button>
-          ) : (
-            <div
-              className="flex items-center gap-2 px-3 py-1.5 rounded-lg border text-[11px]"
-              style={{
-                backgroundColor: "var(--map-surface)",
-                borderColor: "var(--map-border)",
-                color: "var(--map-text-muted)",
-              }}
-            >
-              <span
-                className="w-1.5 h-1.5 rounded-full shrink-0 opacity-60"
-                style={{ backgroundColor: "var(--map-text-muted)" }}
-              />
-              <span className="truncate">Hover or select a ring</span>
-            </div>
-          )}
-        </div>
-
         {/* Top-Right: Consolidated Display Popover & Inspector Mode Button */}
         <div className="absolute top-3 right-3 flex items-center gap-1.5 z-20 pointer-events-auto">
           {/* Display Tabbed Popover */}
