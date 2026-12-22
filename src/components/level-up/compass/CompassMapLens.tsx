@@ -88,6 +88,9 @@ interface MapNode {
   planRole?: CompassStrategyRole;
   actionId?: "focus" | "timeline" | "achievements";
   labelBelowOffset?: number;
+  coreCategoryId?: string;
+  coreTier?: number;
+  coreSubRingSpeed?: number;
   inspectTarget: MapInspectTarget;
   onDirectClick: () => void;
 }
@@ -314,6 +317,76 @@ const ORBIT_SPEED_DEG_PER_SEC: Partial<Record<MapRingKey, number>> = {
   feedback: 0.42,
 };
 
+interface CoreCategoryStyle {
+  tier: number;
+  radius: number;
+  stroke: string;
+  fillSoft: string;
+  orbitDash: string | undefined;
+  orbitSpeed: number;
+  shape: "star4" | "double-orb" | "prism-diamond" | "cut-hex";
+}
+
+const CORE_CATEGORY_STYLES: CoreCategoryStyle[] = [
+  // Tier 0: Values — largest, radiant 4-point star, primary accent tint
+  {
+    tier: 0,
+    radius: 9.5,
+    stroke: "var(--map-accent)",
+    fillSoft: "color-mix(in srgb, var(--map-accent) 22%, var(--map-surface))",
+    orbitDash: undefined,
+    orbitSpeed: 2.6,
+    shape: "star4",
+  },
+  // Tier 1: Beliefs — double concentric conviction orb, warm accent-primary blend
+  {
+    tier: 1,
+    radius: 8,
+    stroke: "color-mix(in srgb, var(--map-accent) 55%, var(--map-text-primary))",
+    fillSoft: "color-mix(in srgb, var(--map-accent) 12%, var(--map-surface))",
+    orbitDash: "8 5",
+    orbitSpeed: 2.2,
+    shape: "double-orb",
+  },
+  // Tier 2: Paradigms — prism diamond frame, cool evergreen-accent blend
+  {
+    tier: 2,
+    radius: 7,
+    stroke: "color-mix(in srgb, var(--map-evergreen) 58%, var(--map-accent))",
+    fillSoft: "color-mix(in srgb, var(--map-evergreen) 14%, var(--map-surface))",
+    orbitDash: "4 5",
+    orbitSpeed: 1.85,
+    shape: "prism-diamond",
+  },
+  // Tier 3: Principles — smallest, crisp cut hexagon, grounded evergreen-secondary blend
+  {
+    tier: 3,
+    radius: 6,
+    stroke: "color-mix(in srgb, var(--map-evergreen) 42%, var(--map-text-secondary))",
+    fillSoft: "color-mix(in srgb, var(--map-evergreen) 10%, var(--map-surface))",
+    orbitDash: "2 4",
+    orbitSpeed: 1.55,
+    shape: "cut-hex",
+  },
+];
+
+function resolveCoreCategoryTier(
+  cat: { id?: string; name?: string; sortOrder?: number } | undefined,
+  fallbackIndex: number,
+): number {
+  const key = `${cat?.id ?? ""} ${cat?.name ?? ""}`.toLowerCase();
+  if (key.includes("value")) return 0;
+  if (key.includes("belief")) return 1;
+  if (key.includes("paradigm")) return 2;
+  if (key.includes("principle")) return 3;
+  return (cat?.sortOrder ?? fallbackIndex) % CORE_CATEGORY_STYLES.length;
+}
+
+function getCoreCategoryStyle(tier: number | undefined): CoreCategoryStyle {
+  if (tier === undefined || !Number.isFinite(tier)) return CORE_CATEGORY_STYLES[0];
+  return CORE_CATEGORY_STYLES[((tier % CORE_CATEGORY_STYLES.length) + CORE_CATEGORY_STYLES.length) % CORE_CATEGORY_STYLES.length];
+}
+
 const HEX_POINTS = regularPolygonPoints(6, 12.5, 0);
 const OCT_POINTS = regularPolygonPoints(8, 11.5, 22.5);
 const DIAMOND_POINTS = regularPolygonPoints(4, 12.5, -90);
@@ -525,22 +598,85 @@ export const CompassMapLens: React.FC<CompassMapLensProps> = ({
     const fbCount = compass.feedbackEntries.length;
 
     const meaningR = inspectorOpen ? 78 : 72;
-    const coreR = Math.max(
-      inspectorOpen ? 190 : 178,
-      Math.ceil((Math.max(1, coreCount) * 52) / (2 * Math.PI)),
-    );
-    const starR = coreR + (inspectorOpen ? 132 : 124);
+
+    // Group Core of Code cards by category in canonical order (Values -> Beliefs -> Paradigms -> Principles)
+    const cardsByCat = new Map<string, typeof compass.coreCards>();
+    for (const cat of sortedCategories) cardsByCat.set(cat.id, []);
+    for (const c of compass.coreCards) {
+      const bucket = cardsByCat.get(c.categoryId);
+      if (bucket) bucket.push(c);
+      else {
+        const first = sortedCategories[0]?.id ?? c.categoryId;
+        if (!cardsByCat.has(first)) cardsByCat.set(first, []);
+        cardsByCat.get(first)!.push(c);
+      }
+    }
+
+    const activeCatGroups = sortedCategories
+      .map((cat, idx) => ({
+        cat,
+        tier: resolveCoreCategoryTier(cat, idx),
+        cards: cardsByCat.get(cat.id) ?? [],
+      }))
+      .filter((g) => g.cards.length > 0)
+      .sort((a, b) => a.tier - b.tier);
+
+    // 4 concentric sub-rings radiating outward: Values (inner) -> Beliefs -> Paradigms -> Principles (outer)
+    const coreSubStep = inspectorOpen ? 48 : 44;
+    const minSubRingBase = meaningR + (inspectorOpen ? 56 : 52);
+    const coreSubRings: Array<{
+      id: string;
+      name: string;
+      tier: number;
+      r: number;
+      count: number;
+      labelAngleDeg: number;
+      speedDegPerSec: number;
+      dash: string | undefined;
+      stroke: string;
+      fillSoft: string;
+    }> = [];
+
+    let prevSubR = minSubRingBase - coreSubStep;
+    activeCatGroups.forEach((group, groupIdx) => {
+      const style = getCoreCategoryStyle(group.tier);
+      const minForCards = Math.ceil((group.cards.length * 46) / (2 * Math.PI));
+      const subR = Math.max(prevSubR + coreSubStep, minForCards);
+      prevSubR = subR;
+      const fanAngles = [-90, -68, -46, -24];
+      coreSubRings.push({
+        id: group.cat.id,
+        name: group.cat.name,
+        tier: group.tier,
+        r: subR,
+        count: group.cards.length,
+        labelAngleDeg: fanAngles[groupIdx % fanAngles.length],
+        speedDegPerSec: style.orbitSpeed,
+        dash: style.orbitDash,
+        stroke: style.stroke,
+        fillSoft: style.fillSoft,
+      });
+    });
+
+    const coreR =
+      coreSubRings.length > 0
+        ? coreSubRings[coreSubRings.length - 1].r + (inspectorOpen ? 28 : 24)
+        : Math.max(
+            inspectorOpen ? 190 : 178,
+            Math.ceil((Math.max(1, coreCount) * 52) / (2 * Math.PI)),
+          );
+    const starR = coreR + (inspectorOpen ? 116 : 108);
     const familyR = Math.max(
-      starR + (inspectorOpen ? 134 : 128),
+      starR + (inspectorOpen ? 132 : 126),
       Math.ceil((Math.max(1, famCount) * 84) / (2 * Math.PI)),
     );
     const planR = Math.max(
-      familyR + (inspectorOpen ? 120 : 114),
+      familyR + (inspectorOpen ? 118 : 112),
       Math.ceil((Math.max(1, planCount) * 76) / (2 * Math.PI)),
     );
-    const actionsR = planR + (inspectorOpen ? 114 : 108);
+    const actionsR = planR + (inspectorOpen ? 112 : 106);
     const feedbackR = Math.max(
-      actionsR + (inspectorOpen ? 108 : 102),
+      actionsR + (inspectorOpen ? 106 : 100),
       Math.ceil(((fbCount + 2) * 74) / (2 * Math.PI)),
     );
     const bezelR = feedbackR + 62;
@@ -576,91 +712,54 @@ export const CompassMapLens: React.FC<CompassMapLensProps> = ({
       onDirectClick: () => onSelect({ kind: "meaning" }),
     });
 
-    // 1. Ring 1 — Core of Code
-    const categorySectors: Array<{
-      id: string;
-      name: string;
-      startDeg: number;
-      endDeg: number;
-      midDeg: number;
-      count: number;
-    }> = [];
+    // 1. Ring 1 — Core of Code (4 concentric sub-rings: Values inner -> Principles outer)
+    const phaseOffsetsDeg = [-90, -55, -25, 10];
+    activeCatGroups.forEach((group, groupIdx) => {
+      const subRing = coreSubRings[groupIdx];
+      const style = getCoreCategoryStyle(group.tier);
+      const startPhase = phaseOffsetsDeg[groupIdx % phaseOffsetsDeg.length];
 
-    const cardsByCat = new Map<string, typeof compass.coreCards>();
-    for (const cat of sortedCategories) cardsByCat.set(cat.id, []);
-    for (const c of compass.coreCards) {
-      const bucket = cardsByCat.get(c.categoryId);
-      if (bucket) bucket.push(c);
-      else {
-        const first = sortedCategories[0]?.id ?? c.categoryId;
-        if (!cardsByCat.has(first)) cardsByCat.set(first, []);
-        cardsByCat.get(first)!.push(c);
-      }
-    }
-
-    const activeCatGroups = sortedCategories
-      .map((cat) => ({ cat, cards: cardsByCat.get(cat.id) ?? [] }))
-      .filter((g) => g.cards.length > 0);
-
-    if (activeCatGroups.length > 0) {
-      const totalCards = activeCatGroups.reduce((s, g) => s + g.cards.length, 0);
-      const gapDeg = activeCatGroups.length > 1 ? 8 : 0;
-      const availableDeg = 360 - gapDeg * activeCatGroups.length;
-      let cursor = -90 + gapDeg / 2;
-
-      for (const group of activeCatGroups) {
-        const spanDeg = (group.cards.length / totalCards) * availableDeg;
-        const startDeg = cursor;
-        const endDeg = cursor + spanDeg;
-        categorySectors.push({
-          id: group.cat.id,
-          name: group.cat.name,
-          startDeg,
-          endDeg,
-          midDeg: startDeg + spanDeg / 2,
-          count: group.cards.length,
+      group.cards.forEach((card, idx) => {
+        const angle =
+          group.cards.length === 1
+            ? startPhase
+            : startPhase + (idx / group.cards.length) * 360;
+        const pt = polar(subRing.r, angle);
+        const key = `card:${card.id}`;
+        const catName = categoryById.get(card.categoryId)?.name ?? group.cat.name;
+        pushNode({
+          key,
+          ring: "core",
+          title: card.title,
+          shortTitle: truncateText(card.title, 15),
+          subtitle: catName,
+          layerLabel: `Core Of Code · ${catName}`,
+          hint: "Click To Inspect Card",
+          inspectHint: "Click To Edit Card",
+          x: pt.x,
+          y: pt.y,
+          baseRadius: subRing.r,
+          angleDeg: angle,
+          r: style.radius,
+          color: "primary",
+          coreCategoryId: group.cat.id,
+          coreTier: group.tier,
+          coreSubRingSpeed: style.orbitSpeed,
+          selected:
+            (selection?.kind === "code-card" && selection.id === card.id) ||
+            inspectedNodeKey === key,
+          inspectTarget: { kind: "code-card", id: card.id },
+          onDirectClick: () => onSelect({ kind: "code-card", id: card.id }),
         });
-
-        group.cards.forEach((card, idx) => {
-          const frac = (idx + 0.5) / group.cards.length;
-          const angle = startDeg + frac * spanDeg;
-          const radialOffset = coreCount > 14 ? (idx % 2 === 0 ? -10 : 12) : 0;
-          const pt = polar(coreR + radialOffset, angle);
-          const key = `card:${card.id}`;
-          const catName = categoryById.get(card.categoryId)?.name ?? "Core";
-          pushNode({
-            key,
-            ring: "core",
-            title: card.title,
-            shortTitle: truncateText(card.title, 15),
-            subtitle: catName,
-            layerLabel: `Core Of Code · ${catName}`,
-            hint: "Click To Inspect Card",
-            inspectHint: "Click To Edit Card",
-            x: pt.x,
-            y: pt.y,
-            baseRadius: coreR + radialOffset,
-            angleDeg: angle,
-            r: 7,
-            color: "primary",
-            selected:
-              (selection?.kind === "code-card" && selection.id === card.id) ||
-              inspectedNodeKey === key,
-            inspectTarget: { kind: "code-card", id: card.id },
-            onDirectClick: () => onSelect({ kind: "code-card", id: card.id }),
-          });
-          edges.push({
-            id: `e-m-${card.id}`,
-            from: "meaning",
-            to: key,
-            kind: "anchor",
-            curvePull: 0,
-          });
+        edges.push({
+          id: `e-m-${card.id}`,
+          from: "meaning",
+          to: key,
+          kind: "anchor",
+          curvePull: 0,
         });
-
-        cursor = endDeg + gapDeg;
-      }
-    }
+      });
+    });
 
     // 2. Ring 2 — North Stars
     for (const key of NORTH_STAR_KEYS) {
@@ -956,7 +1055,7 @@ export const CompassMapLens: React.FC<CompassMapLensProps> = ({
       nodes,
       nodeByKey,
       edges,
-      categorySectors,
+      coreSubRings,
       starTriangle,
     };
   }, [
@@ -1006,45 +1105,131 @@ export const CompassMapLens: React.FC<CompassMapLensProps> = ({
     const actionNodes = graph.nodes.filter((n) => n.ring === "actions");
     const feedbackNodes = graph.nodes.filter((n) => n.ring === "feedback");
 
+    // Split Core nodes into stacked horizontal sub-rows by category (Values -> Beliefs -> Paradigms -> Principles)
+    const coreGroupsByCat = new Map<string, MapNode[]>();
+    for (const n of coreNodes) {
+      const catId = n.coreCategoryId ?? "default";
+      if (!coreGroupsByCat.has(catId)) coreGroupsByCat.set(catId, []);
+      coreGroupsByCat.get(catId)!.push(n);
+    }
+
+    const coreSubRowsRaw = graph.coreSubRings
+      .map((sr) => ({
+        id: sr.id,
+        name: sr.name,
+        tier: sr.tier,
+        stroke: sr.stroke,
+        nodes: coreGroupsByCat.get(sr.id) ?? [],
+      }))
+      .filter((r) => r.nodes.length > 0);
+
+    const maxCoreRowCount = coreSubRowsRaw.reduce(
+      (max, row) => Math.max(max, row.nodes.length),
+      1,
+    );
+
     const maxCount = Math.max(
       1,
-      coreNodes.length,
+      maxCoreRowCount,
       systemNodes.length,
       planNodes.length,
       feedbackNodes.length,
     );
-    const spanWidth = Math.max(820, Math.min(1640, maxCount * 116));
+    const spanWidth = Math.max(820, Math.min(1640, maxCount * 124));
     const halfSpan = spanWidth / 2;
-    const labelMarginLeft = 175;
+    const labelMarginLeft = 185;
     const worldWidth = spanWidth + labelMarginLeft * 2 + 120;
-    const worldHeight = 1320;
+
+    // Build dynamic Y coordinates giving Core 4 comfortable stacked sub-rows
+    const subRowGap = 68;
+    const coreTopY = -360;
+    const coreSubRowCount = Math.max(1, coreSubRowsRaw.length);
+    const coreBandHeight = (coreSubRowCount - 1) * subRowGap;
+    const coreBottomY = coreTopY + coreBandHeight;
+    const coreMidY = (coreTopY + coreBottomY) / 2;
+
+    const meaningY = coreTopY - 145;
+    const starsY = coreBottomY + 122;
+    const systemsY = starsY + 148;
+    const plansY = systemsY + 148;
+    const actionsY = plansY + 148;
+    const feedbackY = actionsY + 138;
+    const portalPos = { x: 0, y: feedbackY + 122 };
+    const worldHeight = Math.max(1380, portalPos.y - meaningY + 260);
+    // Re-center vertically around 0
+    const yShift = -(meaningY + portalPos.y) / 2;
+    const mY = meaningY + yShift;
+    const cTopY = coreTopY + yShift;
+    const cBottomY = coreBottomY + yShift;
+    const cMidY = coreMidY + yShift;
+    const stY = starsY + yShift;
+    const syY = systemsY + yShift;
+    const plY = plansY + yShift;
+    const acY = actionsY + yShift;
+    const fbY = feedbackY + yShift;
+    const pPos = { x: 0, y: portalPos.y + yShift };
+
+    const coreSubRows = coreSubRowsRaw.map((row, idx) => ({
+      ...row,
+      y: cTopY + idx * subRowGap,
+    }));
 
     const strataDefs: Array<{
       key: MapRingKey;
       label: string;
       y: number;
+      bandTop?: number;
+      bandBottom?: number;
       colorVar: string;
       nodes: MapNode[];
     }> = [
-      { key: "meaning", label: "Meaning", y: -470, colorVar: "var(--map-accent)", nodes: [] },
-      { key: "core", label: "Core of Code", y: -305, colorVar: "var(--map-text-primary)", nodes: coreNodes },
-      { key: "stars", label: "North Stars", y: -145, colorVar: "var(--map-accent)", nodes: starNodes },
-      { key: "systems", label: "Systems", y: 15, colorVar: "var(--map-text-secondary)", nodes: systemNodes },
-      { key: "plans", label: "Goals & Plans", y: 175, colorVar: "var(--map-accent)", nodes: planNodes },
-      { key: "actions", label: "Actions", y: 335, colorVar: "var(--map-evergreen)", nodes: actionNodes },
-      { key: "feedback", label: "Feedback", y: 480, colorVar: "var(--map-evergreen)", nodes: feedbackNodes },
+      { key: "meaning", label: "Meaning", y: mY, colorVar: "var(--map-accent)", nodes: [] },
+      {
+        key: "core",
+        label: "Core of Code",
+        y: cMidY,
+        bandTop: cTopY - 30,
+        bandBottom: cBottomY + 34,
+        colorVar: "var(--map-text-primary)",
+        nodes: coreNodes,
+      },
+      { key: "stars", label: "North Stars", y: stY, colorVar: "var(--map-accent)", nodes: starNodes },
+      { key: "systems", label: "Systems", y: syY, colorVar: "var(--map-text-secondary)", nodes: systemNodes },
+      { key: "plans", label: "Goals & Plans", y: plY, colorVar: "var(--map-accent)", nodes: planNodes },
+      { key: "actions", label: "Actions", y: acY, colorVar: "var(--map-evergreen)", nodes: actionNodes },
+      { key: "feedback", label: "Feedback", y: fbY, colorVar: "var(--map-evergreen)", nodes: feedbackNodes },
     ];
 
     const posByKey = new Map<string, { x: number; y: number; staggerBelow: number }>();
-    posByKey.set("meaning", { x: 0, y: -470, staggerBelow: 0 });
+    posByKey.set("meaning", { x: 0, y: mY, staggerBelow: 0 });
 
+    // Place Core nodes along their respective category sub-row
+    for (const row of coreSubRows) {
+      const count = row.nodes.length;
+      if (count === 0) continue;
+      const usableHalf = Math.min(halfSpan - 44, Math.max(220, (count - 1) * 95));
+      row.nodes.forEach((n, idx) => {
+        const x =
+          count === 1
+            ? 0
+            : -usableHalf + (idx / (count - 1)) * (usableHalf * 2);
+        posByKey.set(n.key, {
+          x,
+          y: row.y,
+          staggerBelow: 0,
+        });
+      });
+    }
+
+    // Place all other strata
     for (const s of strataDefs) {
-      if (s.key === "meaning") continue;
+      if (s.key === "meaning" || s.key === "core") continue;
       const count = s.nodes.length;
       if (count === 0) continue;
-      const usableHalf = s.key === "stars" || s.key === "actions"
-        ? Math.min(halfSpan * 0.62, 300)
-        : halfSpan - 36;
+      const usableHalf =
+        s.key === "stars" || s.key === "actions"
+          ? Math.min(halfSpan * 0.62, 300)
+          : halfSpan - 36;
       const needsStagger = count > 8;
       s.nodes.forEach((n, idx) => {
         const x =
@@ -1060,79 +1245,77 @@ export const CompassMapLens: React.FC<CompassMapLensProps> = ({
       });
     }
 
-    const portalPos = { x: 0, y: 605 };
-
     // Graceful sweeping upward arcs from the bottom Feedback Portal back to every stratum
     const returnArcs = [
       {
         id: "cs-act",
         tx: 0,
-        ty: 335 + 22,
-        d: `M 0 ${portalPos.y - 16} Q ${halfSpan * 0.08} 475 0 ${335 + 22}`,
+        ty: acY + 22,
+        d: `M 0 ${pPos.y - 16} Q ${halfSpan * 0.08} ${(pPos.y + acY) / 2} 0 ${acY + 22}`,
         delayMs: 0,
         durationMs: 600,
       },
       {
         id: "cs-plan-l",
         tx: -halfSpan + 12,
-        ty: 175,
-        d: `M -12 ${portalPos.y - 12} C ${-halfSpan * 0.86} 560, ${-halfSpan - 58} 340, ${-halfSpan + 12} 175`,
+        ty: plY,
+        d: `M -12 ${pPos.y - 12} C ${-halfSpan * 0.86} ${pPos.y - 45}, ${-halfSpan - 58} ${(pPos.y + plY) / 2}, ${-halfSpan + 12} ${plY}`,
         delayMs: 120,
         durationMs: 780,
       },
       {
         id: "cs-plan-r",
         tx: halfSpan - 12,
-        ty: 175,
-        d: `M 12 ${portalPos.y - 12} C ${halfSpan * 0.86} 560, ${halfSpan + 58} 340, ${halfSpan - 12} 175`,
+        ty: plY,
+        d: `M 12 ${pPos.y - 12} C ${halfSpan * 0.86} ${pPos.y - 45}, ${halfSpan + 58} ${(pPos.y + plY) / 2}, ${halfSpan - 12} ${plY}`,
         delayMs: 120,
         durationMs: 780,
       },
       {
         id: "cs-sys-l",
         tx: -halfSpan + 12,
-        ty: 15,
-        d: `M -14 ${portalPos.y - 12} C ${-halfSpan * 1.04} 520, ${-halfSpan - 82} 220, ${-halfSpan + 12} 15`,
+        ty: syY,
+        d: `M -14 ${pPos.y - 12} C ${-halfSpan * 1.04} ${pPos.y - 85}, ${-halfSpan - 82} ${(pPos.y + syY) / 2}, ${-halfSpan + 12} ${syY}`,
         delayMs: 220,
         durationMs: 880,
       },
       {
         id: "cs-sys-r",
         tx: halfSpan - 12,
-        ty: 15,
-        d: `M 14 ${portalPos.y - 12} C ${halfSpan * 1.04} 520, ${halfSpan + 82} 220, ${halfSpan - 12} 15`,
+        ty: syY,
+        d: `M 14 ${pPos.y - 12} C ${halfSpan * 1.04} ${pPos.y - 85}, ${halfSpan + 82} ${(pPos.y + syY) / 2}, ${halfSpan - 12} ${syY}`,
         delayMs: 220,
         durationMs: 880,
       },
       {
         id: "cs-star-l",
         tx: -halfSpan + 18,
-        ty: -145,
-        d: `M -16 ${portalPos.y - 12} C ${-halfSpan * 1.16} 470, ${-halfSpan - 102} 80, ${-halfSpan + 18} -145`,
+        ty: stY,
+        d: `M -16 ${pPos.y - 12} C ${-halfSpan * 1.16} ${pPos.y - 135}, ${-halfSpan - 102} ${(pPos.y + stY) / 2}, ${-halfSpan + 18} ${stY}`,
         delayMs: 320,
         durationMs: 960,
       },
       {
         id: "cs-star-r",
         tx: halfSpan - 18,
-        ty: -145,
-        d: `M 16 ${portalPos.y - 12} C ${halfSpan * 1.16} 470, ${halfSpan + 102} 80, ${halfSpan - 18} -145`,
+        ty: stY,
+        d: `M 16 ${pPos.y - 12} C ${halfSpan * 1.16} ${pPos.y - 135}, ${halfSpan + 102} ${(pPos.y + stY) / 2}, ${halfSpan - 18} ${stY}`,
         delayMs: 320,
         durationMs: 960,
       },
       {
         id: "cs-core-l",
         tx: -halfSpan + 24,
-        ty: -305,
-        d: `M -18 ${portalPos.y - 12} C ${-halfSpan * 1.24} 420, ${-halfSpan - 122} -60, ${-halfSpan + 24} -305`,
+        ty: cMidY,
+        d: `M -18 ${pPos.y - 12} C ${-halfSpan * 1.24} ${pPos.y - 185}, ${-halfSpan - 122} ${(pPos.y + cMidY) / 2}, ${-halfSpan + 24} ${cMidY}`,
         delayMs: 420,
         durationMs: 1040,
       },
       {
         id: "cs-core-r",
         tx: halfSpan - 24,
-        ty: -305,
-        d: `M 18 ${portalPos.y - 12} C ${halfSpan * 1.24} 420, ${halfSpan + 122} -60, ${halfSpan - 24} -305`,
+        ty: cMidY,
+        d: `M 18 ${pPos.y - 12} C ${halfSpan * 1.24} ${pPos.y - 185}, ${halfSpan + 122} ${(pPos.y + cMidY) / 2}, ${halfSpan - 24} ${cMidY}`,
         delayMs: 420,
         durationMs: 1040,
       },
@@ -1140,14 +1323,16 @@ export const CompassMapLens: React.FC<CompassMapLensProps> = ({
 
     return {
       strata: strataDefs,
+      coreSubRows,
       posByKey,
       halfSpan,
       worldWidth,
       worldHeight,
-      portalPos,
+      meaningY: mY,
+      portalPos: pPos,
       returnArcs,
     };
-  }, [graph.nodes]);
+  }, [graph.nodes, graph.coreSubRings]);
 
   const activeNodeKey = hoveredKey;
   const activeNode = activeNodeKey
@@ -1509,7 +1694,7 @@ export const CompassMapLens: React.FC<CompassMapLensProps> = ({
           livePos.set(n.key, { x: 0, y: 0 });
           continue;
         }
-        const speed = ORBIT_SPEED_DEG_PER_SEC[n.ring] ?? 0;
+        const speed = n.coreSubRingSpeed ?? ORBIT_SPEED_DEG_PER_SEC[n.ring] ?? 0;
         const angle = n.angleDeg + speed * elapsedSec;
         const pt = polar(n.baseRadius, angle);
         livePos.set(n.key, pt);
@@ -1594,11 +1779,15 @@ export const CompassMapLens: React.FC<CompassMapLensProps> = ({
         }
       }
 
-      // Update live core category arcs & dividers
-      const coreRot = (ORBIT_SPEED_DEG_PER_SEC.core ?? 0) * elapsedSec;
-      const sectorGrp = svg.querySelector<SVGGElement>("[data-core-sectors]");
-      if (sectorGrp) {
-        sectorGrp.setAttribute("transform", `rotate(${coreRot.toFixed(2)})`);
+      // Spin each concentric Core sub-ring at its own meditative speed (Values fastest, Principles slowest)
+      for (const sub of graph.coreSubRings) {
+        const subEl = svg.querySelector<SVGCircleElement>(
+          `[data-core-subring="${CSS.escape(sub.id)}"]`,
+        );
+        if (subEl) {
+          const deg = sub.speedDegPerSec * elapsedSec;
+          subEl.setAttribute("transform", `rotate(${deg.toFixed(2)})`);
+        }
       }
 
       // Update Feedback Portal return arcs to track moving action/star targets
@@ -1670,7 +1859,7 @@ export const CompassMapLens: React.FC<CompassMapLensProps> = ({
     ? activeNode.ring === "actions" || activeNode.ring === "feedback"
       ? "var(--map-evergreen)"
       : activeNode.ring === "core"
-        ? "var(--map-text-primary)"
+        ? getCoreCategoryStyle(activeNode.coreTier).stroke
         : activeNode.ring === "systems"
           ? "var(--map-text-secondary)"
           : "var(--map-accent)"
@@ -1851,6 +2040,97 @@ export const CompassMapLens: React.FC<CompassMapLensProps> = ({
       );
     }
 
+    if (n.ring === "core") {
+      const style = getCoreCategoryStyle(n.coreTier);
+      const stroke = isActive ? "var(--map-accent)" : style.stroke;
+      const fill = isActive ? "var(--map-accent)" : style.fillSoft;
+      const ink = isActive ? "var(--map-accent-fg)" : style.stroke;
+      const r = n.r;
+
+      if (style.shape === "star4") {
+        // Tier 0: Values — radiant 4-point compass star (largest)
+        const inner = r * 0.34;
+        return (
+          <>
+            <circle
+              cx={0}
+              cy={0}
+              r={r * 1.1}
+              fill={style.fillSoft}
+              opacity={isActive ? 0.9 : 0.45}
+            />
+            <path
+              d={`M 0 ${-r * 1.25} L ${inner} ${-inner} L ${r * 1.25} 0 L ${inner} ${inner} L 0 ${r * 1.25} L ${-inner} ${inner} L ${-r * 1.25} 0 L ${-inner} ${-inner} Z`}
+              fill={fill}
+              stroke={stroke}
+              strokeWidth={isActive ? 1.8 : 1.4}
+              strokeLinejoin="round"
+            />
+            <circle cx={0} cy={0} r={r * 0.24} fill={isActive ? "var(--map-accent-fg)" : "var(--map-bg)"} />
+          </>
+        );
+      }
+
+      if (style.shape === "double-orb") {
+        // Tier 1: Beliefs — concentric double conviction orb
+        return (
+          <>
+            <circle
+              cx={0}
+              cy={0}
+              r={r}
+              fill={fill}
+              stroke={stroke}
+              strokeWidth={isActive ? 1.9 : 1.45}
+            />
+            <circle cx={0} cy={0} r={r * 0.44} fill={ink} />
+          </>
+        );
+      }
+
+      if (style.shape === "prism-diamond") {
+        // Tier 2: Paradigms — prism diamond mental-lens frame
+        const d = r * 1.15;
+        return (
+          <>
+            <polygon
+              points={`0,${-d} ${d},0 0,${d} ${-d},0`}
+              fill={fill}
+              stroke={stroke}
+              strokeWidth={isActive ? 1.8 : 1.35}
+              strokeLinejoin="round"
+            />
+            <line
+              x1={-d * 0.42}
+              y1={0}
+              x2={d * 0.42}
+              y2={0}
+              stroke={ink}
+              strokeWidth={1.1}
+              strokeLinecap="round"
+              opacity={0.85}
+            />
+            <circle cx={0} cy={0} r={1.3} fill={ink} />
+          </>
+        );
+      }
+
+      // Tier 3: Principles — crisp small cut hexagon (smallest)
+      const hexPts = regularPolygonPoints(6, r * 1.1, 30);
+      return (
+        <>
+          <polygon
+            points={hexPts}
+            fill={fill}
+            stroke={stroke}
+            strokeWidth={isActive ? 1.7 : 1.3}
+            strokeLinejoin="round"
+          />
+          <circle cx={0} cy={0} r={1.45} fill={ink} />
+        </>
+      );
+    }
+
     const color = nodeAccentColor(n.color);
     return (
       <circle
@@ -1860,6 +2140,46 @@ export const CompassMapLens: React.FC<CompassMapLensProps> = ({
         fill={isActive ? "var(--map-accent)" : color}
         stroke="var(--map-bg)"
         strokeWidth={2}
+      />
+    );
+  };
+
+  const renderCoreMiniGlyph = (tier: number, stroke: string) => {
+    const style = getCoreCategoryStyle(tier);
+    if (style.shape === "star4") {
+      return (
+        <path
+          d="M 0 -5 L 1.6 -1.6 L 5 0 L 1.6 1.6 L 0 5 L -1.6 1.6 L -5 0 L -1.6 -1.6 Z"
+          fill={stroke}
+        />
+      );
+    }
+    if (style.shape === "double-orb") {
+      return (
+        <>
+          <circle cx={0} cy={0} r={3.9} fill="none" stroke={stroke} strokeWidth={1.2} />
+          <circle cx={0} cy={0} r={1.6} fill={stroke} />
+        </>
+      );
+    }
+    if (style.shape === "prism-diamond") {
+      return (
+        <polygon
+          points="0,-4.4 4.4,0 0,4.4 -4.4,0"
+          fill="none"
+          stroke={stroke}
+          strokeWidth={1.25}
+          strokeLinejoin="round"
+        />
+      );
+    }
+    return (
+      <polygon
+        points={regularPolygonPoints(6, 3.7, 30)}
+        fill="none"
+        stroke={stroke}
+        strokeWidth={1.2}
+        strokeLinejoin="round"
       />
     );
   };
@@ -1954,7 +2274,7 @@ export const CompassMapLens: React.FC<CompassMapLensProps> = ({
                 {/* Subtle Vertical Meridian Spine */}
                 <line
                   x1={0}
-                  y1={-470}
+                  y1={strataLayout.meaningY}
                   x2={0}
                   y2={strataLayout.portalPos.y}
                   stroke="var(--map-spine)"
@@ -1974,6 +2294,162 @@ export const CompassMapLens: React.FC<CompassMapLensProps> = ({
                       : s.colorVar;
                     const railStartX = -strataLayout.halfSpan;
                     const railEndX = strataLayout.halfSpan;
+
+                    if (s.key === "core" && strataLayout.coreSubRows.length > 0) {
+                      const bandTop = s.bandTop ?? s.y - 40;
+                      const bandBottom = s.bandBottom ?? s.y + 40;
+                      const bandHeight = bandBottom - bandTop;
+                      return (
+                        <g key={s.key} style={{ transition: "opacity 280ms ease" }}>
+                          {inspectorOpen && (
+                            <rect
+                              x={railStartX - 165}
+                              y={bandTop}
+                              width={strataLayout.halfSpan * 2 + 180}
+                              height={bandHeight}
+                              rx={10}
+                              fill="transparent"
+                              className="cursor-pointer"
+                              onMouseEnter={() => setHoveredRing("core")}
+                              onMouseLeave={() => setHoveredRing(null)}
+                              onClick={() => handleRingClick("core")}
+                            />
+                          )}
+                          {/* Subtle tinted bracket band framing the 4 stacked Core sub-rows */}
+                          <rect
+                            x={railStartX - 4}
+                            y={bandTop}
+                            width={strataLayout.halfSpan * 2 + 8}
+                            height={bandHeight}
+                            rx={12}
+                            fill={lit ? "var(--map-accent-soft)" : "var(--map-surface)"}
+                            stroke={
+                              lit || isFeedbackTarget
+                                ? strokeColor
+                                : "var(--map-border)"
+                            }
+                            strokeWidth={lit ? 1.3 : 0.75}
+                            strokeDasharray={lit ? undefined : "4 6"}
+                            opacity={
+                              portalActive
+                                ? 0.42
+                                : effectiveRing && !lit
+                                  ? 0.14
+                                  : lit
+                                    ? 0.55
+                                    : 0.24
+                            }
+                            pointerEvents="none"
+                          />
+                          {/* Left-side Core group heading bracket */}
+                          <text
+                            x={railStartX - 122}
+                            y={s.y + 3.5}
+                            textAnchor="end"
+                            fontSize={10}
+                            fontWeight={lit ? 700 : 650}
+                            letterSpacing="0.09em"
+                            fill={lit || isFeedbackTarget ? strokeColor : "var(--map-text-muted)"}
+                            opacity={
+                              portalActive
+                                ? 0.92
+                                : effectiveRing && !lit
+                                  ? 0.28
+                                  : 0.78
+                            }
+                            style={{ textTransform: "uppercase" }}
+                            pointerEvents="none"
+                          >
+                            Core of Code
+                          </text>
+                          <line
+                            x1={railStartX - 110}
+                            y1={bandTop + 18}
+                            x2={railStartX - 110}
+                            y2={bandBottom - 18}
+                            stroke={lit || isFeedbackTarget ? strokeColor : "var(--map-border-strong)"}
+                            strokeWidth={1}
+                            opacity={effectiveRing && !lit && !portalActive ? 0.22 : 0.55}
+                            pointerEvents="none"
+                          />
+                          {/* 4 stacked Core category sub-rows (Values top -> Principles bottom) */}
+                          {strataLayout.coreSubRows.map((row) => {
+                            const rowStyle = getCoreCategoryStyle(row.tier);
+                            const rowColor = isFeedbackTarget
+                              ? "var(--map-evergreen)"
+                              : row.stroke;
+                            const isRowActive =
+                              activeNode?.ring === "core" &&
+                              activeNode.coreCategoryId === row.id;
+                            return (
+                              <g key={row.id}>
+                                {(lit || isRowActive) && (
+                                  <line
+                                    x1={railStartX + 8}
+                                    y1={row.y}
+                                    x2={railEndX - 8}
+                                    y2={row.y}
+                                    stroke={rowColor}
+                                    strokeWidth={isRowActive ? 4.5 : 2.5}
+                                    opacity={isRowActive ? 0.16 : 0.08}
+                                    pointerEvents="none"
+                                  />
+                                )}
+                                <line
+                                  x1={railStartX + 8}
+                                  y1={row.y}
+                                  x2={railEndX - 8}
+                                  y2={row.y}
+                                  stroke={rowColor}
+                                  strokeWidth={isRowActive ? 1.4 : 0.85}
+                                  strokeDasharray={isRowActive ? undefined : rowStyle.orbitDash}
+                                  opacity={
+                                    portalActive
+                                      ? 0.52
+                                      : effectiveRing && !lit
+                                        ? 0.22
+                                        : isRowActive
+                                          ? 0.92
+                                          : 0.52
+                                  }
+                                  pointerEvents="none"
+                                />
+                                <g
+                                  transform={`translate(${railStartX - 14}, ${row.y})`}
+                                  opacity={effectiveRing && !lit && !portalActive ? 0.3 : 0.92}
+                                  pointerEvents="none"
+                                >
+                                  {renderCoreMiniGlyph(row.tier, rowColor)}
+                                </g>
+                                <text
+                                  x={railStartX - 24}
+                                  y={row.y + 3.2}
+                                  textAnchor="end"
+                                  fontSize={9.4}
+                                  fontWeight={isRowActive || lit ? 700 : 600}
+                                  letterSpacing="0.08em"
+                                  fill={rowColor}
+                                  opacity={
+                                    portalActive
+                                      ? 0.88
+                                      : effectiveRing && !lit
+                                        ? 0.28
+                                        : isRowActive
+                                          ? 0.98
+                                          : 0.82
+                                  }
+                                  style={{ textTransform: "uppercase" }}
+                                  pointerEvents="none"
+                                >
+                                  {row.name}
+                                </text>
+                              </g>
+                            );
+                          })}
+                        </g>
+                      );
+                    }
+
                     return (
                       <g key={s.key} style={{ transition: "opacity 280ms ease" }}>
                         {inspectorOpen && (
@@ -2094,7 +2570,10 @@ export const CompassMapLens: React.FC<CompassMapLensProps> = ({
 
                 {/* Top Anchor: Meaning Sun */}
                 {(() => {
-                  const pos = strataLayout.posByKey.get("meaning") ?? { x: 0, y: -470 };
+                  const pos = strataLayout.posByKey.get("meaning") ?? {
+                    x: 0,
+                    y: strataLayout.meaningY,
+                  };
                   return (
                     <g
                       role="button"
@@ -2226,14 +2705,18 @@ export const CompassMapLens: React.FC<CompassMapLensProps> = ({
                               cy={0}
                               r={n.r + 7}
                               fill={
-                                isFeedback || isAction
-                                  ? "var(--map-evergreen-soft)"
-                                  : "var(--map-accent-soft)"
+                                n.ring === "core"
+                                  ? getCoreCategoryStyle(n.coreTier).fillSoft
+                                  : isFeedback || isAction
+                                    ? "var(--map-evergreen-soft)"
+                                    : "var(--map-accent-soft)"
                               }
                               stroke={
-                                isFeedback || isAction
-                                  ? "var(--map-evergreen)"
-                                  : "var(--map-accent)"
+                                n.ring === "core"
+                                  ? getCoreCategoryStyle(n.coreTier).stroke
+                                  : isFeedback || isAction
+                                    ? "var(--map-evergreen)"
+                                    : "var(--map-accent)"
                               }
                               strokeWidth={1.1}
                               opacity={isActive ? 0.96 : 0.65}
@@ -2249,9 +2732,11 @@ export const CompassMapLens: React.FC<CompassMapLensProps> = ({
                           fontWeight={isNorthStar || isAction || isActive ? 650 : 500}
                           fill={
                             isActive
-                              ? isAction || isFeedback
-                                ? "var(--map-evergreen)"
-                                : "var(--map-accent)"
+                              ? n.ring === "core"
+                                ? getCoreCategoryStyle(n.coreTier).stroke
+                                : isAction || isFeedback
+                                  ? "var(--map-evergreen)"
+                                  : "var(--map-accent)"
                               : isNorthStar || n.ring === "core" || n.ring === "systems"
                                 ? "var(--map-text-primary)"
                                 : "var(--map-text-secondary)"
@@ -2447,17 +2932,6 @@ export const CompassMapLens: React.FC<CompassMapLensProps> = ({
               className="block overflow-visible pointer-events-auto"
             >
               <defs>
-                {graph.categorySectors.map((sec) => {
-                  const normalized = ((sec.midDeg % 360) + 360) % 360;
-                  const isBottom = normalized > 15 && normalized < 165;
-                  const arcR = coreR - 22;
-                  const pathD = isBottom
-                    ? describeArcPath(arcR, sec.endDeg - 2, sec.startDeg + 2)
-                    : describeArcPath(arcR, sec.startDeg + 2, sec.endDeg - 2);
-                  return (
-                    <path key={sec.id} id={`compass-sector-${sec.id}`} d={pathD} />
-                  );
-                })}
                 <radialGradient id="compass-portal-core" cx="50%" cy="50%" r="50%">
                   <stop offset="0%" stopColor="#04070d" stopOpacity="1" />
                   <stop offset="68%" stopColor="#09181b" stopOpacity="0.96" />
@@ -2665,57 +3139,103 @@ export const CompassMapLens: React.FC<CompassMapLensProps> = ({
                   );
                 })}
 
-                {/* Core Category Sector Dividers & Curved Labels */}
-                <g data-core-sectors="true">
-                  {graph.categorySectors.length > 1 &&
-                    graph.categorySectors.map((sec) => {
-                      const d1 = polar(coreR - 14, sec.startDeg - 4);
-                      const d2 = polar(coreR + 14, sec.startDeg - 4);
-                      return (
-                        <line
-                          key={`div-${sec.id}`}
-                          x1={d1.x}
-                          y1={d1.y}
-                          x2={d2.x}
-                          y2={d2.y}
-                          stroke="var(--map-border-strong)"
-                          strokeWidth={1}
-                          opacity={0.5}
+                {/* 4 Concentric Core of Code Sub-Rings (Values inner -> Beliefs -> Paradigms -> Principles outer) */}
+                {graph.coreSubRings.map((sub) => {
+                  const isFeedbackTarget = portalActive;
+                  const isCoreLit = effectiveRing === "core";
+                  const isSubActive =
+                    activeNode?.ring === "core" &&
+                    activeNode.coreCategoryId === sub.id;
+                  const subStroke = isFeedbackTarget
+                    ? "var(--map-evergreen)"
+                    : sub.stroke;
+                  const labelPt = polar(sub.r, sub.labelAngleDeg);
+                  return (
+                    <g key={`sub-${sub.id}`}>
+                      {inspectorOpen && (
+                        <circle
+                          cx={0}
+                          cy={0}
+                          r={sub.r}
+                          fill="none"
+                          stroke="transparent"
+                          strokeWidth={20}
+                          className="cursor-pointer"
+                          onMouseEnter={() => setHoveredRing("core")}
+                          onMouseLeave={() => setHoveredRing(null)}
+                          onClick={() => handleRingClick("core")}
+                        />
+                      )}
+                      {(isSubActive || isCoreLit) && (
+                        <circle
+                          cx={0}
+                          cy={0}
+                          r={sub.r}
+                          fill="none"
+                          stroke={subStroke}
+                          strokeWidth={isSubActive ? 5.5 : 3}
+                          opacity={isSubActive ? 0.18 : 0.08}
                           pointerEvents="none"
                         />
-                      );
-                    })}
-                  {graph.categorySectors.map((sec) => (
-                    <text
-                      key={`arc-${sec.id}`}
-                      fontSize={9}
-                      fontWeight={600}
-                      letterSpacing="0.08em"
-                      fill={
-                        effectiveRing === "core"
-                          ? "var(--map-accent)"
-                          : "var(--map-text-muted)"
-                      }
-                      opacity={
-                        connectedKeys && effectiveRing !== "core"
-                          ? 0.25
-                          : effectiveRing === "core"
-                            ? 0.96
-                            : 0.68
-                      }
-                      style={{ textTransform: "uppercase" }}
-                      pointerEvents="none"
-                    >
-                      <textPath
-                        href={`#compass-sector-${sec.id}`}
-                        startOffset="50%"
-                        textAnchor="middle"
+                      )}
+                      <circle
+                        data-core-subring={sub.id}
+                        cx={0}
+                        cy={0}
+                        r={sub.r}
+                        fill="none"
+                        stroke={subStroke}
+                        strokeWidth={isSubActive ? 1.85 : isCoreLit ? 1.35 : 0.95}
+                        strokeDasharray={isSubActive ? undefined : sub.dash}
+                        opacity={
+                          portalActive
+                            ? 0.56
+                            : effectiveRing && !isCoreLit
+                              ? 0.24
+                              : isSubActive
+                                ? 0.96
+                                : 0.64
+                        }
+                        pointerEvents="none"
+                      />
+                      <g
+                        transform={`translate(${labelPt.x.toFixed(1)}, ${labelPt.y.toFixed(1)})`}
+                        opacity={
+                          portalActive
+                            ? 0.9
+                            : effectiveRing && !isCoreLit
+                              ? 0.28
+                              : isSubActive
+                                ? 1
+                                : 0.84
+                        }
+                        pointerEvents="none"
                       >
-                        {sec.name}
-                      </textPath>
-                    </text>
-                  ))}
-                </g>
+                        <rect
+                          x={-28}
+                          y={-7.5}
+                          width={56}
+                          height={15}
+                          rx={7.5}
+                          fill="var(--map-halo)"
+                          opacity={0.85}
+                        />
+                        <text
+                          x={0}
+                          y={3}
+                          textAnchor="middle"
+                          fontSize={7.8}
+                          fontWeight={isSubActive || isCoreLit ? 700 : 600}
+                          letterSpacing="0.09em"
+                          fill={subStroke}
+                          style={{ textTransform: "uppercase" }}
+                        >
+                          {sub.name}
+                        </text>
+                      </g>
+                    </g>
+                  );
+                })}
               </g>
 
               {/* Constellation Relationship Arcs */}
@@ -2939,14 +3459,18 @@ export const CompassMapLens: React.FC<CompassMapLensProps> = ({
                             cy={0}
                             r={n.r + 7}
                             fill={
-                              isFeedback || isAction
-                                ? "var(--map-evergreen-soft)"
-                                : "var(--map-accent-soft)"
+                              n.ring === "core"
+                                ? getCoreCategoryStyle(n.coreTier).fillSoft
+                                : isFeedback || isAction
+                                  ? "var(--map-evergreen-soft)"
+                                  : "var(--map-accent-soft)"
                             }
                             stroke={
-                              isFeedback || isAction
-                                ? "var(--map-evergreen)"
-                                : "var(--map-accent)"
+                              n.ring === "core"
+                                ? getCoreCategoryStyle(n.coreTier).stroke
+                                : isFeedback || isAction
+                                  ? "var(--map-evergreen)"
+                                  : "var(--map-accent)"
                             }
                             strokeWidth={1.1}
                             opacity={isActive ? 0.96 : 0.65}
@@ -2969,9 +3493,11 @@ export const CompassMapLens: React.FC<CompassMapLensProps> = ({
                         }
                         fill={
                           isActive
-                            ? isAction || isFeedback
-                              ? "var(--map-evergreen)"
-                              : "var(--map-accent)"
+                            ? n.ring === "core"
+                              ? getCoreCategoryStyle(n.coreTier).stroke
+                              : isAction || isFeedback
+                                ? "var(--map-evergreen)"
+                                : "var(--map-accent)"
                             : isNorthStar ||
                                 n.ring === "core" ||
                                 n.ring === "systems"
