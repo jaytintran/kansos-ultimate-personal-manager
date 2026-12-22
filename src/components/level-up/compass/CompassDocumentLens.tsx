@@ -175,7 +175,6 @@ export const CompassDocumentLens: React.FC<CompassDocumentLensProps> = ({
     () => compass.categories[0]?.id ?? "all",
   );
   const [editingCardId, setEditingCardId] = useState<string | null>(null);
-  const [editingMeaning, setEditingMeaning] = useState(false);
   const [editingStarKey, setEditingStarKey] = useState<string | null>(null);
   const [feedbackFilter, setFeedbackFilter] = useState<FeedbackFilter>("open");
 
@@ -315,17 +314,16 @@ export const CompassDocumentLens: React.FC<CompassDocumentLensProps> = ({
 
   // Escape closes active card editor cleanly
   useEffect(() => {
-    if (!editingCardId && !editingMeaning && !editingStarKey) return;
+    if (!editingCardId && !editingStarKey) return;
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === "Escape") {
         setEditingCardId(null);
-        setEditingMeaning(false);
         setEditingStarKey(null);
       }
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [editingCardId, editingMeaning, editingStarKey]);
+  }, [editingCardId, editingStarKey]);
 
   // Scrollspy in Flow mode only
   useEffect(() => {
@@ -1127,7 +1125,7 @@ export const CompassDocumentLens: React.FC<CompassDocumentLensProps> = ({
             )}
           </header>
 
-          {/* 01 Meaning of Life — Full Inline Note Directly on Canvas */}
+          {/* 01 Meaning of Life — Full Live-Editable Markdown Note Directly on Canvas */}
           {showSection("doc-meaning") && (() => {
             const meaningBodyHtml =
               compass.meaning.bodyHtml !== undefined &&
@@ -1140,8 +1138,6 @@ export const CompassDocumentLens: React.FC<CompassDocumentLensProps> = ({
                       .replace(/</g, "&lt;")
                       .replace(/>/g, "&gt;")}</p>`
                   : "";
-            const hasHtml = hasRichContent(compass.meaning.bodyHtml);
-            const summary = compass.meaning.summary.trim();
             const linkedMeaningNotes = compass.meaning.linkedNoteIds.filter((nid) =>
               noteById.has(nid),
             );
@@ -1163,60 +1159,32 @@ export const CompassDocumentLens: React.FC<CompassDocumentLensProps> = ({
                       Meaning of Life → Happiness
                     </h2>
                   </div>
-                  <div className="flex items-center gap-3 shrink-0">
-                    {!editingMeaning ? (
-                      <button
-                        type="button"
-                        onClick={() => setEditingMeaning(true)}
-                        className="text-xs font-medium hover:underline cursor-pointer"
-                        style={{ color: "var(--text-secondary)" }}
-                      >
-                        Edit inline
-                      </button>
-                    ) : (
-                      <button
-                        type="button"
-                        onClick={() => setEditingMeaning(false)}
-                        className="px-2.5 py-1 rounded-md text-xs font-medium cursor-pointer hover:opacity-90"
-                        style={{
-                          backgroundColor: "var(--accent)",
-                          color: "var(--accent-fg)",
-                        }}
-                      >
-                        Done
-                      </button>
-                    )}
-                    <button
-                      type="button"
-                      onClick={() => onSelect({ kind: "meaning" })}
-                      className="text-xs font-medium inline-flex items-center gap-1 hover:underline cursor-pointer"
-                      style={{ color: "var(--accent)" }}
-                    >
-                      <span>
-                        {linkedMeaningNotes.length > 0
-                          ? `Links (${linkedMeaningNotes.length})`
-                          : "Manage links"}
-                      </span>
-                      <ArrowRight className="w-3.5 h-3.5" />
-                    </button>
-                  </div>
+                  <button
+                    type="button"
+                    onClick={() => onSelect({ kind: "meaning" })}
+                    className="text-xs font-medium inline-flex items-center gap-1 hover:underline cursor-pointer shrink-0"
+                    style={{ color: "var(--accent)" }}
+                  >
+                    <span>
+                      {linkedMeaningNotes.length > 0
+                        ? `Links (${linkedMeaningNotes.length})`
+                        : "Manage links"}
+                    </span>
+                    <ArrowRight className="w-3.5 h-3.5" />
+                  </button>
                 </div>
 
-                <div
-                  className="rounded-xl border p-5 sm:p-6 space-y-4 transition-colors"
+                <article
+                  className="rounded-xl border px-5 sm:px-8 py-6 sm:py-7 space-y-5"
                   style={{
-                    backgroundColor: editingMeaning
-                      ? "var(--bg-elevated)"
-                      : "color-mix(in srgb, var(--accent) 4%, var(--bg-surface))",
-                    borderColor: editingMeaning
-                      ? "var(--accent)"
-                      : "var(--border-subtle)",
-                    boxShadow: editingMeaning
-                      ? "inset 3px 0 0 var(--accent), var(--shadow-card)"
-                      : "inset 3px 0 0 var(--accent)",
+                    backgroundColor: "var(--bg-surface)",
+                    borderColor: "var(--border-subtle)",
                   }}
                 >
-                  {editingMeaning ? (
+                  <div
+                    className="pb-4 border-b"
+                    style={{ borderColor: "var(--border-subtle)" }}
+                  >
                     <AutoWrapTitleField
                       entityKey="compass-meaning-statement"
                       value={compass.meaning.statement}
@@ -1232,93 +1200,38 @@ export const CompassDocumentLens: React.FC<CompassDocumentLensProps> = ({
                       }
                       placeholder="Write your core Meaning of Life → Happiness headline…"
                       ariaLabel="Meaning of Life headline"
-                      className="text-xl sm:text-2xl font-semibold leading-snug placeholder:opacity-50"
+                      className="text-2xl sm:text-[26px] font-semibold leading-snug tracking-tight placeholder:opacity-50"
                       style={{ color: "var(--text-primary)" }}
                     />
-                  ) : (
-                    <button
-                      type="button"
-                      onClick={() => setEditingMeaning(true)}
-                      className="w-full text-left text-xl sm:text-2xl font-semibold leading-snug cursor-pointer hover:opacity-80 transition-opacity"
-                      style={{
-                        color: compass.meaning.statement.trim()
-                          ? "var(--text-primary)"
-                          : "var(--text-muted)",
-                      }}
-                    >
-                      {compass.meaning.statement.trim() ||
-                        "Click to write your core Meaning of Life → Happiness headline…"}
-                    </button>
-                  )}
+                  </div>
 
-                  <div
-                    className="border-t pt-4"
-                    style={{ borderColor: "var(--border-subtle)" }}
-                  >
-                    {editingMeaning ? (
-                      <TiptapEditor
-                        docId="compass-doc-meaning-body"
-                        content={meaningBodyHtml}
-                        variant="borderless"
-                        minHeight={220}
-                        allNotes={notes}
-                        onOpenNote={(noteId) => onJumpToNote(noteId)}
-                        placeholder="Write your full Meaning of Life reflection…"
-                        onChange={(html) => {
-                          const plain = stripHtmlToPlainText(html);
-                          onUpdateCompass((prev) => ({
-                            ...prev,
-                            meaning: {
-                              ...prev.meaning,
-                              bodyHtml: html,
-                              summary: plain.slice(0, 280),
-                              updatedAt: new Date().toISOString(),
-                            },
-                          }));
-                        }}
-                      />
-                    ) : (
-                      <div
-                        role="button"
-                        tabIndex={0}
-                        onClick={() => setEditingMeaning(true)}
-                        onKeyDown={(e) => {
-                          if (e.key === "Enter" || e.key === " ") {
-                            e.preventDefault();
-                            setEditingMeaning(true);
-                          }
-                        }}
-                        title="Click to edit Meaning note inline"
-                        aria-label="Edit Meaning of Life note inline"
-                        className="w-full text-left cursor-pointer rounded-md focus:outline-none focus-visible:ring-1 focus-visible:ring-[var(--accent)]"
-                      >
-                        {hasHtml ? (
-                          <RichContent
-                            html={compass.meaning.bodyHtml || ""}
-                            className="pointer-events-none"
-                          />
-                        ) : summary.length > 0 ? (
-                          <p
-                            className="text-[15px] leading-relaxed whitespace-pre-line"
-                            style={{ color: "var(--text-secondary)" }}
-                          >
-                            {summary}
-                          </p>
-                        ) : (
-                          <p
-                            className="text-sm leading-relaxed italic"
-                            style={{ color: "var(--text-muted)" }}
-                          >
-                            Click to write your Meaning of Life reflection…
-                          </p>
-                        )}
-                      </div>
-                    )}
+                  <div className="min-h-[260px]">
+                    <TiptapEditor
+                      docId="compass-meaning-anchor"
+                      content={meaningBodyHtml}
+                      variant="borderless"
+                      minHeight={260}
+                      allNotes={notes}
+                      onOpenNote={(noteId) => onJumpToNote(noteId)}
+                      placeholder="Explore what makes life meaningful and genuinely happy for you…"
+                      onChange={(html) => {
+                        const plain = stripHtmlToPlainText(html);
+                        onUpdateCompass((prev) => ({
+                          ...prev,
+                          meaning: {
+                            ...prev.meaning,
+                            bodyHtml: html,
+                            summary: plain.slice(0, 280),
+                            updatedAt: new Date().toISOString(),
+                          },
+                        }));
+                      }}
+                    />
                   </div>
 
                   {linkedMeaningNotes.length > 0 && (
                     <div
-                      className="flex flex-wrap items-center gap-3 pt-3 border-t text-xs"
+                      className="flex flex-wrap items-center gap-3 pt-4 border-t text-xs"
                       style={{ borderColor: "var(--border-subtle)" }}
                     >
                       {linkedMeaningNotes.map((nid) => {
@@ -1339,7 +1252,7 @@ export const CompassDocumentLens: React.FC<CompassDocumentLensProps> = ({
                       })}
                     </div>
                   )}
-                </div>
+                </article>
               </section>
             );
           })()}
