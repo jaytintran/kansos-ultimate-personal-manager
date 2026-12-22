@@ -1531,9 +1531,18 @@ export const CompassMapLens: React.FC<CompassMapLensProps> = ({
 
   const { meaningR, coreR, starR, familyR, planR, actionsR, feedbackR, bezelR } =
     graph.radii;
-  const worldSize = graph.worldRadius * 2;
   const meaningNode = graph.nodeByKey.get("meaning")!;
   const isFull = labelMode === "full";
+
+  // Native SVG viewBox pan/zoom keeps every vector line, icon, and text label razor sharp at all zoom levels
+  const safeZoom = Math.max(0.1, zoom);
+  const vpW = Math.max(1, viewport.width || 900);
+  const vpH = Math.max(1, viewport.height || 680);
+  const vbW = vpW / safeZoom;
+  const vbH = vpH / safeZoom;
+  const vbX = -pan.x / safeZoom - vbW / 2;
+  const vbY = -pan.y / safeZoom - vbH / 2;
+  const dynamicViewBox = `${vbX.toFixed(2)} ${vbY.toFixed(2)} ${vbW.toFixed(2)} ${vbH.toFixed(2)}`;
 
   const portalArcs = useMemo(() => {
     const startX = 0;
@@ -2237,31 +2246,15 @@ export const CompassMapLens: React.FC<CompassMapLensProps> = ({
           className={`w-full h-full relative overflow-hidden ${isDragging ? "cursor-grabbing" : "cursor-grab"}`}
           style={{ touchAction: "none" }}
         >
-          <div
-            className="absolute left-1/2 top-1/2 pointer-events-none"
-            style={{
-              width: mapLayout === "constellation" ? strataLayout.worldWidth : worldSize,
-              height: mapLayout === "constellation" ? strataLayout.worldHeight : worldSize,
-              marginLeft:
-                mapLayout === "constellation"
-                  ? -strataLayout.worldWidth / 2
-                  : -graph.worldRadius,
-              marginTop:
-                mapLayout === "constellation"
-                  ? -strataLayout.worldHeight / 2
-                  : -graph.worldRadius,
-              transform: `translate3d(${pan.x}px, ${pan.y}px, 0) scale(${zoom})`,
-              transformOrigin: "center center",
-              willChange: "transform",
-            }}
-          >
             {mapLayout === "constellation" ? (
               <svg
                 ref={svgRef}
-                width={strataLayout.worldWidth}
-                height={strataLayout.worldHeight}
-                viewBox={`${-strataLayout.worldWidth / 2} ${-strataLayout.worldHeight / 2} ${strataLayout.worldWidth} ${strataLayout.worldHeight}`}
-                className="block overflow-visible pointer-events-auto"
+                width="100%"
+                height="100%"
+                viewBox={dynamicViewBox}
+                preserveAspectRatio="xMidYMid meet"
+                className="block w-full h-full pointer-events-auto"
+                style={{ shapeRendering: "geometricPrecision", textRendering: "geometricPrecision" }}
               >
                 <defs>
                   <radialGradient id="compass-portal-core-cs" cx="50%" cy="50%" r="50%">
@@ -2926,10 +2919,12 @@ export const CompassMapLens: React.FC<CompassMapLensProps> = ({
             ) : (
             <svg
               ref={svgRef}
-              width={worldSize}
-              height={worldSize}
-              viewBox={`${-graph.worldRadius} ${-graph.worldRadius} ${worldSize} ${worldSize}`}
-              className="block overflow-visible pointer-events-auto"
+              width="100%"
+              height="100%"
+              viewBox={dynamicViewBox}
+              preserveAspectRatio="xMidYMid meet"
+              className="block w-full h-full pointer-events-auto"
+              style={{ shapeRendering: "geometricPrecision", textRendering: "geometricPrecision" }}
             >
               <defs>
                 <radialGradient id="compass-portal-core" cx="50%" cy="50%" r="50%">
@@ -3705,7 +3700,6 @@ export const CompassMapLens: React.FC<CompassMapLensProps> = ({
               )}
             </svg>
             )}
-          </div>
         </div>
 
         {/* Top-Left: Single Active Ring Indicator Box */}
