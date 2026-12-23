@@ -6,6 +6,7 @@ import {
   GitBranch,
   Plus,
   Trophy,
+  X,
 } from "lucide-react";
 import {
   SKILL_LEVELS,
@@ -36,6 +37,10 @@ interface SkillTreeDocumentModeProps {
   selectedSkillId: string | null;
   proofCountBySkill: Map<string, number>;
   resourceCountBySkill: Map<string, number>;
+  families?: string[];
+  domainsByFamily?: Record<string, string[]>;
+  activeFamilyFilter?: string;
+  isFiltering?: boolean;
   onSelectSkill: (id: string) => void;
   onAddSkill?: (
     family?: string,
@@ -43,6 +48,7 @@ interface SkillTreeDocumentModeProps {
     level?: LevelUpSkillLevel,
     status?: LevelUpSkillStatus,
   ) => void;
+  onAddDomain?: (family: string, domainName: string) => void;
 }
 
 function getGroupMeta(
@@ -96,8 +102,13 @@ export const SkillTreeDocumentMode: React.FC<SkillTreeDocumentModeProps> = ({
   selectedSkillId,
   proofCountBySkill,
   resourceCountBySkill,
+  families = [],
+  domainsByFamily = {},
+  activeFamilyFilter = "all",
+  isFiltering = false,
   onSelectSkill,
   onAddSkill,
+  onAddDomain,
 }) => {
   const effectiveThenBy: SkillThenBy = thenBy === groupBy ? "none" : thenBy;
 
@@ -112,6 +123,17 @@ export const SkillTreeDocumentMode: React.FC<SkillTreeDocumentModeProps> = ({
       if (bucket) bucket.items.push(sk);
       else map.set(meta.rawKey, { ...meta, items: [sk] });
     }
+    if (!isFiltering && groupBy === "domain") {
+      const scopeFamilies =
+        activeFamilyFilter === "all" ? families : [activeFamilyFilter];
+      for (const fam of scopeFamilies) {
+        for (const dom of domainsByFamily[fam] ?? []) {
+          if (!map.has(dom)) {
+            map.set(dom, { rawKey: dom, label: dom, items: [] });
+          }
+        }
+      }
+    }
     return Array.from(map.values())
       .map((entry) => ({
         rawKey: entry.rawKey,
@@ -125,12 +147,37 @@ export const SkillTreeDocumentMode: React.FC<SkillTreeDocumentModeProps> = ({
           { rawKey: b.rawKey, label: b.key },
         ),
       );
-  }, [skills, groupBy]);
+  }, [skills, groupBy, isFiltering, activeFamilyFilter, families, domainsByFamily]);
 
   const [activeGroupKey, setActiveGroupKey] = useState<string>("all");
   const [collapsedSubgroups, setCollapsedSubgroups] = useState<Set<string>>(
     () => new Set(),
   );
+  const [addingDomainChapterKey, setAddingDomainChapterKey] = useState<string | null>(
+    null,
+  );
+  const [newDomainName, setNewDomainName] = useState("");
+  const [newDomainFamily, setNewDomainFamily] = useState("");
+
+  const openAddDomain = (chapterKey: string, defaultFamily: string) => {
+    setAddingDomainChapterKey(chapterKey);
+    setNewDomainName("");
+    setNewDomainFamily(defaultFamily);
+  };
+
+  const cancelAddDomain = () => {
+    setAddingDomainChapterKey(null);
+    setNewDomainName("");
+  };
+
+  const submitAddDomain = (e: React.FormEvent, fallbackFamily: string) => {
+    e.preventDefault();
+    const clean = newDomainName.trim();
+    const targetFam = newDomainFamily || fallbackFamily;
+    if (!clean || !targetFam || !onAddDomain) return;
+    onAddDomain(targetFam, clean);
+    cancelAddDomain();
+  };
 
   const toggleSubgroup = (subId: string) => {
     setCollapsedSubgroups((prev) => {
@@ -392,6 +439,17 @@ export const SkillTreeDocumentMode: React.FC<SkillTreeDocumentModeProps> = ({
                       if (bucket) bucket.items.push(sk);
                       else subMap.set(meta.rawKey, { ...meta, items: [sk] });
                     }
+                    if (
+                      !isFiltering &&
+                      groupBy === "family" &&
+                      effectiveThenBy === "domain"
+                    ) {
+                      for (const dom of domainsByFamily[grp.rawKey] ?? []) {
+                        if (!subMap.has(dom)) {
+                          subMap.set(dom, { rawKey: dom, label: dom, items: [] });
+                        }
+                      }
+                    }
                     return Array.from(subMap.values())
                       .map((entry) => ({
                         rawKey: entry.rawKey,
@@ -403,51 +461,128 @@ export const SkillTreeDocumentMode: React.FC<SkillTreeDocumentModeProps> = ({
                       );
                   })();
 
+            const defaultChapterFamily =
+              groupBy === "family"
+                ? grp.rawKey
+                : first?.family ??
+                  (activeFamilyFilter !== "all" ? activeFamilyFilter : families[0] ?? "");
+            const isAddingDomainHere = addingDomainChapterKey === grp.rawKey;
+
             return (
               <section key={grp.rawKey} className="space-y-3">
                 <div
-                  className="flex items-baseline justify-between gap-3 pb-2 border-b"
+                  className="pb-2 border-b space-y-2"
                   style={{ borderColor: "var(--border-subtle)" }}
                 >
-                  <div className="min-w-0">
-                    <h3
-                      className="font-display text-lg font-semibold tracking-tight truncate"
-                      style={{ color: "var(--text-primary)" }}
-                    >
-                      {grp.key}
-                    </h3>
-                    <div
-                      className="text-[11.5px] mt-0.5 flex items-center gap-2 tabular-nums"
-                      style={{ color: "var(--text-muted)" }}
-                    >
-                      <span>{grp.items.length} skills</span>
-                      <span aria-hidden="true">·</span>
-                      <span>Avg rank {avg}/5</span>
+                  <div className="flex items-baseline justify-between gap-3">
+                    <div className="min-w-0">
+                      <h3
+                        className="font-display text-lg font-semibold tracking-tight truncate"
+                        style={{ color: "var(--text-primary)" }}
+                      >
+                        {grp.key}
+                      </h3>
+                      <div
+                        className="text-[11.5px] mt-0.5 flex items-center gap-2 tabular-nums"
+                        style={{ color: "var(--text-muted)" }}
+                      >
+                        <span>{grp.items.length} skills</span>
+                        <span aria-hidden="true">·</span>
+                        <span>Avg rank {avg}/5</span>
+                      </div>
                     </div>
+                    {onAddDomain && (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          isAddingDomainHere
+                            ? cancelAddDomain()
+                            : openAddDomain(grp.rawKey, defaultChapterFamily)
+                        }
+                        className="h-7 px-2.5 rounded-md border text-[11px] font-medium inline-flex items-center gap-1 cursor-pointer hover:bg-[var(--bg-surface-hover)] shrink-0"
+                        style={{
+                          borderColor: isAddingDomainHere
+                            ? "var(--accent)"
+                            : "var(--border-subtle)",
+                          color: isAddingDomainHere
+                            ? "var(--accent)"
+                            : "var(--text-secondary)",
+                          backgroundColor: isAddingDomainHere
+                            ? "var(--accent-soft)"
+                            : "var(--bg-surface)",
+                        }}
+                      >
+                        <Plus className="w-3 h-3" />
+                        <span>Add Domain</span>
+                      </button>
+                    )}
                   </div>
-                  {onAddSkill && (
-                    <button
-                      type="button"
-                      onClick={() =>
-                        onAddSkill(
-                          groupBy === "family" ? grp.rawKey : first?.family,
-                          groupBy === "domain" ? grp.rawKey : first?.domain,
-                          undefined,
-                          groupBy === "status"
-                            ? (grp.rawKey as LevelUpSkillStatus)
-                            : undefined,
-                        )
-                      }
-                      className="h-7 px-2.5 rounded-md border text-[11px] font-medium inline-flex items-center gap-1 cursor-pointer hover:bg-[var(--bg-surface-hover)] shrink-0"
-                      style={{
-                        borderColor: "var(--border-subtle)",
-                        color: "var(--text-secondary)",
-                        backgroundColor: "var(--bg-surface)",
-                      }}
+
+                  {isAddingDomainHere && (
+                    <form
+                      onSubmit={(e) => submitAddDomain(e, defaultChapterFamily)}
+                      className="flex flex-wrap items-center gap-2 pt-1"
                     >
-                      <Plus className="w-3 h-3" />
-                      <span>Add Skill</span>
-                    </button>
+                      <input
+                        type="text"
+                        autoFocus
+                        value={newDomainName}
+                        onChange={(e) => setNewDomainName(e.target.value)}
+                        onKeyDown={(e) => {
+                          if (e.key === "Escape") cancelAddDomain();
+                        }}
+                        placeholder="New domain name..."
+                        className="h-7.5 flex-1 min-w-[180px] max-w-xs px-2.5 rounded-md border text-xs focus:outline-none focus:border-[var(--accent)]"
+                        style={{
+                          borderColor: "var(--border-strong)",
+                          backgroundColor: "var(--bg-canvas)",
+                          color: "var(--text-primary)",
+                        }}
+                      />
+                      {groupBy !== "family" && families.length > 1 && (
+                        <select
+                          value={newDomainFamily || defaultChapterFamily}
+                          onChange={(e) => setNewDomainFamily(e.target.value)}
+                          className="h-7.5 px-2 rounded-md border text-xs focus:outline-none focus:border-[var(--accent)] cursor-pointer"
+                          style={{
+                            borderColor: "var(--border-subtle)",
+                            backgroundColor: "var(--bg-surface)",
+                            color: "var(--text-secondary)",
+                          }}
+                          aria-label="Target family for new domain"
+                        >
+                          {families.map((fam) => (
+                            <option key={fam} value={fam}>
+                              {fam}
+                            </option>
+                          ))}
+                        </select>
+                      )}
+                      <button
+                        type="submit"
+                        disabled={!newDomainName.trim()}
+                        className="h-7.5 px-3 rounded-md text-xs font-medium cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed"
+                        style={{
+                          backgroundColor: "var(--accent)",
+                          color: "var(--accent-fg)",
+                        }}
+                      >
+                        Add
+                      </button>
+                      <button
+                        type="button"
+                        onClick={cancelAddDomain}
+                        className="h-7.5 w-7.5 rounded-md border flex items-center justify-center cursor-pointer hover:bg-[var(--bg-surface-hover)]"
+                        style={{
+                          borderColor: "var(--border-subtle)",
+                          color: "var(--text-muted)",
+                          backgroundColor: "var(--bg-surface)",
+                        }}
+                        aria-label="Cancel add domain"
+                      >
+                        <X className="w-3.5 h-3.5" />
+                      </button>
+                    </form>
                   )}
                 </div>
 
@@ -559,15 +694,59 @@ export const SkillTreeDocumentMode: React.FC<SkillTreeDocumentModeProps> = ({
 
                           {!isCollapsed && (
                             <div className="p-3">
-                              {renderSkillCards(sub.items)}
+                              {sub.items.length > 0 ? (
+                                renderSkillCards(sub.items)
+                              ) : (
+                                <p
+                                  className="text-xs italic py-1"
+                                  style={{ color: "var(--text-muted)" }}
+                                >
+                                  No skills yet.
+                                </p>
+                              )}
                             </div>
                           )}
                         </div>
                       );
                     })}
                   </div>
-                ) : (
+                ) : grp.items.length > 0 ? (
                   renderSkillCards(grp.items)
+                ) : (
+                  <div className="flex items-center gap-3 py-1">
+                    <p
+                      className="text-xs italic"
+                      style={{ color: "var(--text-muted)" }}
+                    >
+                      No skills yet.
+                    </p>
+                    {onAddSkill && (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          onAddSkill(
+                            groupBy === "family"
+                              ? grp.rawKey
+                              : first?.family ?? (defaultChapterFamily || undefined),
+                            groupBy === "domain" ? grp.rawKey : first?.domain,
+                            undefined,
+                            groupBy === "status"
+                              ? (grp.rawKey as LevelUpSkillStatus)
+                              : undefined,
+                          )
+                        }
+                        className="h-6.5 px-2 rounded-md border text-[11px] font-medium inline-flex items-center gap-1 cursor-pointer hover:bg-[var(--bg-surface-hover)]"
+                        style={{
+                          borderColor: "var(--border-subtle)",
+                          color: "var(--text-secondary)",
+                          backgroundColor: "var(--bg-surface)",
+                        }}
+                      >
+                        <Plus className="w-3 h-3" />
+                        <span>Add Skill</span>
+                      </button>
+                    )}
+                  </div>
                 )}
               </section>
             );

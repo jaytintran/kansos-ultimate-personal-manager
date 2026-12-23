@@ -128,6 +128,7 @@ interface SkillTreeViewProps {
     level?: LevelUpSkillLevel,
     status?: LevelUpSkillStatus,
   ) => void;
+  onAddDomain?: (family: LevelUpFamily, domainName: string) => void;
   onCreateFamily?: () => void;
   families?: LevelUpFamily[];
 }
@@ -151,6 +152,7 @@ export const SkillTreeView: React.FC<SkillTreeViewProps> = ({
   onOpenCell,
   onMoveSkill,
   onAddSkill,
+  onAddDomain,
   onCreateFamily,
   families: familiesProp,
 }) => {
@@ -1210,10 +1212,15 @@ export const SkillTreeView: React.FC<SkillTreeViewProps> = ({
           selectedSkillId={selectedSkillId}
           proofCountBySkill={proofCountBySkill}
           resourceCountBySkill={allLinkedResourceCountBySkill}
+          families={families}
+          domainsByFamily={config.domainsByFamily}
+          activeFamilyFilter={activeFamilyFilter}
+          isFiltering={Boolean(search.trim()) || statusFilter !== "all"}
           onSelectSkill={onSelectSkill}
           onAddSkill={(fam, dom, lvl, status) =>
             onAddSkill(fam, dom, lvl, status)
           }
+          onAddDomain={onAddDomain}
         />
       ) : displayPrefs.viewMode === "cards" ? (
         <div className="flex-1 min-h-0 overflow-y-auto p-4 sm:p-5 pb-24">

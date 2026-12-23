@@ -1841,6 +1841,22 @@ export const LevelUpView: React.FC<LevelUpViewProps> = ({
                       defaultStatus: status,
                     })
                   }
+                  onAddDomain={(fam, domainName) => {
+                    const clean = domainName.trim();
+                    if (!clean) return;
+                    const current = config.domainsByFamily[fam] ?? [];
+                    if (current.some((d) => d.toLowerCase() === clean.toLowerCase())) {
+                      pushToast(`Domain "${clean}" already exists in ${fam}`, "neutral");
+                      return;
+                    }
+                    updateLevelUpConfig({
+                      domainsByFamily: {
+                        ...config.domainsByFamily,
+                        [fam]: [...current, clean],
+                      },
+                    });
+                    pushToast(`Added domain "${clean}" to ${fam}`, "success");
+                  }}
                   onCreateFamily={() => setCreateFamilyOpen(true)}
                 />
               </div>
@@ -1885,6 +1901,22 @@ export const LevelUpView: React.FC<LevelUpViewProps> = ({
                     defaultStatus: status,
                   })
                 }
+                onAddDomain={(fam, domainName) => {
+                  const clean = domainName.trim();
+                  if (!clean) return;
+                  const current = config.domainsByFamily[fam] ?? [];
+                  if (current.some((d) => d.toLowerCase() === clean.toLowerCase())) {
+                    pushToast(`Domain "${clean}" already exists in ${fam}`, "neutral");
+                    return;
+                  }
+                  updateLevelUpConfig({
+                    domainsByFamily: {
+                      ...config.domainsByFamily,
+                      [fam]: [...current, clean],
+                    },
+                  });
+                  pushToast(`Added domain "${clean}" to ${fam}`, "success");
+                }}
                 onCreateFamily={() => setCreateFamilyOpen(true)}
               />
             </div>
