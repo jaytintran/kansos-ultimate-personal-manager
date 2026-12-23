@@ -5,8 +5,7 @@ import {
   SKILL_STATUS_LABELS,
   type LevelUpSkillNode,
 } from "../../types/levelUp";
-import { getSkillLevelIndex, stripHtmlPlain } from "../../lib/levelUpUtils";
-import { RichContent } from "../RichContent";
+import { getSkillLevelIndex } from "../../lib/levelUpUtils";
 import { getSkillAccentColor, SkillRankEmblem } from "./SkillRankEmblem";
 import type { SkillDensity, SkillGroupBy } from "./SkillTreeConstellationMap";
 
@@ -122,8 +121,8 @@ export const SkillTreeDocumentMode: React.FC<SkillTreeDocumentModeProps> = ({
       </aside>
 
       {/* Right Editorial Document Canvas */}
-      <div className="flex-1 min-h-0 overflow-y-auto px-4 sm:px-8 py-6 pb-24">
-        <div className="max-w-3xl mx-auto space-y-8">
+      <div className="flex-1 min-h-0 overflow-y-auto px-4 sm:px-6 py-5 pb-24">
+        <div className="w-full space-y-8">
           {visibleGroups.map((grp) => {
             const first = grp.items[0];
             const avg =
@@ -180,20 +179,30 @@ export const SkillTreeDocumentMode: React.FC<SkillTreeDocumentModeProps> = ({
                   )}
                 </div>
 
-                <div className={density === "compact" ? "space-y-1.5" : "space-y-3"}>
+                <div
+                  className={
+                    density === "compact"
+                      ? "flex flex-wrap items-stretch gap-2"
+                      : "grid grid-cols-[repeat(auto-fill,minmax(min(100%,260px),1fr))] gap-3"
+                  }
+                >
                   {grp.items.map((sk) => {
                     const isSelected = selectedSkillId === sk.id;
                     const accent = getSkillAccentColor(sk.status);
                     const proof = proofCountBySkill.get(sk.id) ?? 0;
                     const resCount = resourceCountBySkill.get(sk.id) ?? 0;
-                    const plainNotes = stripHtmlPlain(sk.notes);
+                    const hasBadges =
+                      showBadges &&
+                      (proof > 0 || resCount > 0 || sk.prerequisiteIds.length > 0);
 
                     return (
                       <article
                         key={sk.id}
                         onClick={() => onSelectSkill(sk.id)}
                         className={`rounded-xl border cursor-pointer transition-colors hover:bg-[var(--bg-surface-hover)] ${
-                          density === "compact" ? "px-3.5 py-2.5" : "px-5 py-4"
+                          density === "compact"
+                            ? "w-fit max-w-full px-3 py-2"
+                            : "h-full px-4 py-3 flex flex-col justify-center"
                         }`}
                         style={{
                           borderColor: isSelected
@@ -207,19 +216,31 @@ export const SkillTreeDocumentMode: React.FC<SkillTreeDocumentModeProps> = ({
                         }}
                       >
                         <div className="flex items-start justify-between gap-3">
-                          <div className="flex items-start gap-2.5 min-w-0 flex-1">
+                          <div
+                            className={`flex items-start gap-2.5 min-w-0 ${
+                              density === "compact" ? "" : "flex-1"
+                            }`}
+                          >
                             <div className="mt-0.5 shrink-0">
-                              <SkillRankEmblem level={sk.level} status={sk.status} size={18} />
+                              <SkillRankEmblem
+                                level={sk.level}
+                                status={sk.status}
+                                size={density === "compact" ? 16 : 18}
+                              />
                             </div>
-                            <div className="min-w-0 flex-1">
+                            <div className="min-w-0">
                               <h4
-                                className="text-sm font-semibold leading-snug"
+                                className={`${
+                                  density === "compact" ? "text-xs" : "text-sm"
+                                } font-semibold leading-snug`}
                                 style={{ color: "var(--text-primary)" }}
                               >
                                 {sk.name}
                               </h4>
                               <div
-                                className="text-[11px] mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5"
+                                className={`${
+                                  density === "compact" ? "text-[10.5px]" : "text-[11px]"
+                                } mt-0.5 flex flex-wrap items-center gap-x-1.5 gap-y-0.5`}
                                 style={{ color: "var(--text-muted)" }}
                               >
                                 <span style={{ color: accent }}>
@@ -243,25 +264,34 @@ export const SkillTreeDocumentMode: React.FC<SkillTreeDocumentModeProps> = ({
                             </div>
                           </div>
 
-                          {showBadges && (
+                          {hasBadges && (
                             <div
-                              className="flex items-center gap-2.5 text-[11px] tabular-nums shrink-0"
+                              className="flex items-center gap-2 text-[11px] tabular-nums shrink-0 pl-1"
                               style={{ color: "var(--text-muted)" }}
                             >
                               {proof > 0 && (
-                                <span className="inline-flex items-center gap-1" title="Proof of Work">
+                                <span
+                                  className="inline-flex items-center gap-1"
+                                  title="Proof of Work"
+                                >
                                   <Trophy className="w-3 h-3" />
                                   {proof}
                                 </span>
                               )}
                               {resCount > 0 && (
-                                <span className="inline-flex items-center gap-1" title="Linked resources">
+                                <span
+                                  className="inline-flex items-center gap-1"
+                                  title="Linked resources"
+                                >
                                   <BookOpen className="w-3 h-3" />
                                   {resCount}
                                 </span>
                               )}
                               {sk.prerequisiteIds.length > 0 && (
-                                <span className="inline-flex items-center gap-1" title="Prerequisites">
+                                <span
+                                  className="inline-flex items-center gap-1"
+                                  title="Prerequisites"
+                                >
                                   <GitBranch className="w-3 h-3" />
                                   {sk.prerequisiteIds.length}
                                 </span>
@@ -269,15 +299,6 @@ export const SkillTreeDocumentMode: React.FC<SkillTreeDocumentModeProps> = ({
                             </div>
                           )}
                         </div>
-
-                        {density === "comfortable" && plainNotes && (
-                          <div
-                            className="mt-2.5 pl-7 text-xs line-clamp-3 opacity-85"
-                            style={{ color: "var(--text-secondary)" }}
-                          >
-                            <RichContent html={sk.notes ?? ""} />
-                          </div>
-                        )}
                       </article>
                     );
                   })}
