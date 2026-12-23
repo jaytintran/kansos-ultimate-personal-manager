@@ -778,6 +778,7 @@ export const CreateSkillModal: React.FC<{
             domain: domain.trim() || "General",
             level,
             status,
+            parentSkillId: null,
             prerequisiteIds: [],
             proofOfWork: [],
             notes: null,

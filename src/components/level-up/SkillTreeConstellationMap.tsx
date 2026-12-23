@@ -157,11 +157,11 @@ export const SkillTreeConstellationMap: React.FC<SkillTreeConstellationMapProps>
       to: PositionedNode;
     }> = [];
     for (const node of nodes) {
-      for (const pid of node.skill.prerequisiteIds) {
-        const parent = posById.get(pid);
-        if (!parent) continue;
-        edges.push({ key: `${pid}->${node.skill.id}`, from: parent, to: node });
-      }
+      const pid = node.skill.parentSkillId;
+      if (!pid || pid === node.skill.id) continue;
+      const parent = posById.get(pid);
+      if (!parent) continue;
+      edges.push({ key: `${pid}->${node.skill.id}`, from: parent, to: node });
     }
 
     return { clusters, nodes, edges };
@@ -384,7 +384,7 @@ export const SkillTreeConstellationMap: React.FC<SkillTreeConstellationMapProps>
           </g>
         ))}
 
-        {/* Prerequisite curves */}
+        {/* Parent / Sub-skill curves */}
         {layout.edges.map((edge) => {
           const isHot =
             Boolean(activeFocusId) &&

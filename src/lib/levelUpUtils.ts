@@ -130,6 +130,9 @@ export function getAllLevelUpFamilies(
     seen.add(clean);
     ordered.push(clean);
   };
+  if (Array.isArray(config?.familyOrder)) {
+    for (const fam of config.familyOrder) push(fam);
+  }
   for (const fam of LEVEL_UP_FAMILIES) push(fam);
   if (Array.isArray(config?.customFamilies)) {
     for (const fam of config.customFamilies) push(fam);
@@ -256,12 +259,24 @@ export function normalizeLevelUpConfig(
     }
   }
 
+  const familyOrder = Array.isArray(raw.familyOrder)
+    ? Array.from(
+        new Set(
+          raw.familyOrder
+            .filter((f): f is string => typeof f === "string")
+            .map((f) => f.trim())
+            .filter(Boolean),
+        ),
+      )
+    : undefined;
+
   return {
     quietDays,
     staleDays,
     splitView: Boolean(raw.splitView),
     customResourceFormats,
     customFamilies,
+    ...(familyOrder && familyOrder.length > 0 ? { familyOrder } : {}),
     slotLimitByFamily,
     domainsByFamily,
   };
@@ -578,8 +593,32 @@ export function normalizeLevelUpSkill(
         .filter((p) => preserve || p.title.length > 0)
     : [];
 
+  const selfId = typeof raw.id === "string" && raw.id ? raw.id : levelUpUid("skn");
+  const normalizedPrereqs = Array.isArray(raw.prerequisiteIds)
+    ? Array.from(
+        new Set(
+          raw.prerequisiteIds.filter(
+            (id): id is string =>
+              typeof id === "string" && id.length > 0 && id !== selfId,
+          ),
+        ),
+      )
+    : [];
+
+  let parentSkillId: string | null = null;
+  if (raw.parentSkillId !== undefined) {
+    parentSkillId =
+      typeof raw.parentSkillId === "string" &&
+      raw.parentSkillId.length > 0 &&
+      raw.parentSkillId !== selfId
+        ? raw.parentSkillId
+        : null;
+  } else if (normalizedPrereqs.length > 0) {
+    parentSkillId = normalizedPrereqs[0];
+  }
+
   return {
-    id: typeof raw.id === "string" && raw.id ? raw.id : levelUpUid("skn"),
+    id: selfId,
     name:
       typeof raw.name === "string"
         ? preserve
@@ -593,16 +632,8 @@ export function normalizeLevelUpSkill(
     family,
     level,
     status,
-    prerequisiteIds: Array.isArray(raw.prerequisiteIds)
-      ? Array.from(
-          new Set(
-            raw.prerequisiteIds.filter(
-              (id): id is string =>
-                typeof id === "string" && id.length > 0 && id !== raw.id,
-            ),
-          ),
-        )
-      : [],
+    prerequisiteIds: normalizedPrereqs,
+    parentSkillId,
     proofOfWork,
     notes:
       typeof raw.notes === "string"
@@ -627,6 +658,97 @@ export function normalizeLevelUpSkill(
     createdAt: typeof raw.createdAt === "string" && raw.createdAt ? raw.createdAt : now,
     updatedAt: typeof raw.updatedAt === "string" && raw.updatedAt ? raw.updatedAt : now,
   };
+}
+
+// ============================================================================
+// Parent Skill / Sub-Skills Hierarchy & Manual Ordering Helpers
+// ============================================================================
+
+export function resolveSkillParentId(
+  skill: LevelUpSkillNode,
+  validIds?: Set<string>,
+): string | null {
+  const pid = skill.parentSkillId ?? null;
+  if (!pid || pid === skill.id) return null;
+  if (validIds && !validIds.has(pid)) return null;
+  return pid;
+}
+
+export function getSkillDescendants(
+  skills: LevelUpSkillNode[],
+  rootId: string,
+): Set<string> {
+  const childrenByParent = new Map<string, string[]>();
+  for (const sk of skills) {
+    const pid = sk.parentSkillId ?? null;
+    if (!pid || pid === sk.id) continue;
+    const list = childrenByParent.get(pid);
+    if (list) list.push(sk.id);
+    else childrenByParent.set(pid, [sk.id]);
+  }
+  const result = new Set<string>();
+  const stack = [...(childrenByParent.get(rootId) ?? [])];
+  while (stack.length > 0) {
+    const cur = stack.pop()!;
+    if (result.has(cur) || cur === rootId) continue;
+    result.add(cur);
+    const kids = childrenByParent.get(cur);
+    if (kids) {
+      for (const k of kids) stack.push(k);
+    }
+  }
+  return result;
+}
+
+export function wouldCreateSkillCycle(
+  skills: LevelUpSkillNode[],
+  skillId: string,
+  candidateParentId: string | null | undefined,
+): boolean {
+  if (!candidateParentId) return false;
+  if (candidateParentId === skillId) return true;
+  const descendants = getSkillDescendants(skills, skillId);
+  return descendants.has(candidateParentId);
+}
+
+export function compareSkillsByManualOrder(
+  a: LevelUpSkillNode,
+  b: LevelUpSkillNode,
+): number {
+  const hasA = typeof a.sortOrder === "number" && Number.isFinite(a.sortOrder);
+  const hasB = typeof b.sortOrder === "number" && Number.isFinite(b.sortOrder);
+  if (hasA && hasB && a.sortOrder !== b.sortOrder) {
+    return (a.sortOrder as number) - (b.sortOrder as number);
+  }
+  if (hasA !== hasB) return hasA ? -1 : 1;
+  const rankDiff = getSkillLevelIndex(b.level) - getSkillLevelIndex(a.level);
+  if (rankDiff !== 0) return rankDiff;
+  return a.name.localeCompare(b.name);
+}
+
+export function getDirectSubSkills(
+  skills: LevelUpSkillNode[],
+  parentId: string,
+): LevelUpSkillNode[] {
+  return skills
+    .filter((sk) => sk.parentSkillId === parentId && sk.id !== parentId)
+    .sort(compareSkillsByManualOrder);
+}
+
+export function arrayMoveItem<T>(arr: T[], fromIndex: number, toIndex: number): T[] {
+  if (
+    fromIndex === toIndex ||
+    fromIndex < 0 ||
+    toIndex < 0 ||
+    fromIndex >= arr.length ||
+    toIndex >= arr.length
+  ) {
+    return arr;
+  }
+  const next = arr.slice();
+  const [item] = next.splice(fromIndex, 1);
+  next.splice(toIndex, 0, item);
+  return next;
 }
 
 // ============================================================================
@@ -695,9 +817,8 @@ export function computeSkillTreeLayout(
     const skill = byId.get(id);
     let maxParent = -1;
     if (skill) {
-      for (const pid of skill.prerequisiteIds) {
-        if (!byId.has(pid)) continue;
-        // Compute tier across same family to keep lane layout clean
+      const pid = skill.parentSkillId;
+      if (pid && byId.has(pid) && pid !== skill.id) {
         const parent = byId.get(pid)!;
         if (parent.family === skill.family) {
           maxParent = Math.max(maxParent, computeTier(pid));
@@ -808,19 +929,19 @@ export function computeSkillTreeLayout(
   for (const s of skills) {
     const target = nodePosById.get(s.id);
     if (!target) continue;
-    for (const pid of s.prerequisiteIds) {
-      const source = nodePosById.get(pid);
-      if (!source) continue;
-      edges.push({
-        id: `${pid}->${s.id}`,
-        fromId: pid,
-        toId: s.id,
-        x1: source.x + source.width,
-        y1: source.y + source.height / 2,
-        x2: target.x,
-        y2: target.y + target.height / 2,
-      });
-    }
+    const pid = s.parentSkillId;
+    if (!pid || pid === s.id) continue;
+    const source = nodePosById.get(pid);
+    if (!source) continue;
+    edges.push({
+      id: `${pid}->${s.id}`,
+      fromId: pid,
+      toId: s.id,
+      x1: source.x + source.width,
+      y1: source.y + source.height / 2,
+      x2: target.x,
+      y2: target.y + target.height / 2,
+    });
   }
 
   const canvasWidth =

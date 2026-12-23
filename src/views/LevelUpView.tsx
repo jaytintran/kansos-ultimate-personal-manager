@@ -44,6 +44,8 @@ import {
   BacklogResourceRow,
   ResourceFormatIcon,
 } from "../components/level-up/LevelUpResourceCard";
+import { DraggableFamilyTabStrip } from "../components/level-up/DraggableFamilyTabStrip";
+import { DropActionPill } from "../components/level-up/DragDockBar";
 import {
   LevelUpSkillInspector,
 } from "../components/level-up/LevelUpInspector";
@@ -156,6 +158,10 @@ export const LevelUpView: React.FC<LevelUpViewProps> = ({
     upsertLevelUpSkill,
     deleteLevelUpSkill,
     createLevelUpFamily,
+    reorderLevelUpFamilies,
+    reorderLevelUpDomains,
+    moveLevelUpDomain,
+    batchUpdateLevelUpSkills,
     updateLevelUpConfig,
     updateLevelUpCompass,
     loadLevelUpStarterData,
@@ -183,6 +189,8 @@ export const LevelUpView: React.FC<LevelUpViewProps> = ({
   const [selection, setSelection] = useState<InspectorSelection>(null);
   const [returnCell, setReturnCell] = useState<CellRef | null>(null);
   const [familyTab, setFamilyTab] = useState<FamilyTab>(readStoredFamilyTab);
+  const [dragResourceId, setDragResourceId] = useState<string | null>(null);
+  const [unassignedDropHot, setUnassignedDropHot] = useState(false);
 
   useEffect(() => {
     try {
@@ -757,14 +765,8 @@ export const LevelUpView: React.FC<LevelUpViewProps> = ({
   const isSplitActive = config.splitView && subView === "cockpit";
 
   const renderFamilyTabsBar = () => (
-    <div
-      className="px-2.5 sm:px-4 border-b flex items-center justify-between gap-2 shrink-0"
-      style={{
-        borderColor: "var(--border-subtle)",
-        backgroundColor: "var(--bg-surface)",
-      }}
-    >
-      <div className="flex items-center gap-0.5 overflow-x-auto no-scrollbar min-w-0">
+    <DraggableFamilyTabStrip
+      pinnedStart={
         <button
           type="button"
           onClick={() => setFamilyTab("all")}
@@ -787,61 +789,73 @@ export const LevelUpView: React.FC<LevelUpViewProps> = ({
             />
           )}
         </button>
-
-        {families.map((fam) => {
-          const stat = familyStats.get(fam);
-          const activeCount = stat?.active.length ?? 0;
-          const limit = stat?.slotLimit ?? 3;
-          const backlogCount = stat?.backlogTotal ?? 0;
-          const active = familyTab === fam;
-          return (
-            <button
-              key={fam}
-              type="button"
-              onClick={() => setFamilyTab(fam)}
-              className="relative h-10 px-3 text-xs font-medium whitespace-nowrap cursor-pointer transition-colors inline-flex items-center gap-1.5 shrink-0"
-              style={{
-                color: active ? "var(--text-primary)" : "var(--text-muted)",
-              }}
-            >
-              <span>{fam}</span>
-              <span
-                className="text-[10px] tabular-nums"
-                style={{ color: active ? "var(--accent)" : "var(--text-muted)" }}
-              >
-                {activeCount}/{limit} · {backlogCount}
-              </span>
-              {active && (
-                <span
-                  className="absolute inset-x-2 bottom-0 h-[2px] rounded-t-full"
-                  style={{ backgroundColor: "var(--accent)" }}
-                />
-              )}
-            </button>
-          );
-        })}
-
-        {(unassignedResources.length > 0 || familyTab === "unassigned") && (
+      }
+      items={families.map((fam) => {
+        const stat = familyStats.get(fam);
+        const activeCount = stat?.active.length ?? 0;
+        const limit = stat?.slotLimit ?? 3;
+        const backlogCount = stat?.backlogTotal ?? 0;
+        return {
+          id: fam,
+          label: fam,
+          meta: `${activeCount}/${limit} · ${backlogCount}`,
+          active: familyTab === fam,
+        };
+      })}
+      pinnedAfterFamilies={
+        (unassignedResources.length > 0 ||
+          familyTab === "unassigned" ||
+          Boolean(dragResourceId)) ? (
           <button
             type="button"
             onClick={() => setFamilyTab("unassigned")}
-            className="relative h-10 px-3 text-xs font-medium whitespace-nowrap cursor-pointer transition-colors inline-flex items-center gap-1.5 shrink-0"
+            onDragOver={(e) => {
+              if (!dragResourceId) return;
+              e.preventDefault();
+              e.dataTransfer.dropEffect = "move";
+              if (!unassignedDropHot) setUnassignedDropHot(true);
+            }}
+            onDragLeave={() => {
+              if (unassignedDropHot) setUnassignedDropHot(false);
+            }}
+            onDrop={(e) => {
+              e.preventDefault();
+              const rid =
+                dragResourceId || e.dataTransfer.getData("text/kanso-resource");
+              setUnassignedDropHot(false);
+              setDragResourceId(null);
+              if (rid) handleAssignResourceFamily(rid, null);
+            }}
+            className="relative h-10 px-3 text-xs font-medium whitespace-nowrap cursor-pointer transition-colors inline-flex items-center gap-1.5 shrink-0 rounded-t-md"
             style={{
-              color:
-                familyTab === "unassigned" ? "var(--text-primary)" : "var(--text-muted)",
+              color: unassignedDropHot
+                ? "var(--accent)"
+                : familyTab === "unassigned"
+                  ? "var(--text-primary)"
+                  : "var(--text-muted)",
+              backgroundColor: unassignedDropHot
+                ? "var(--accent-soft)"
+                : undefined,
+              outline: unassignedDropHot
+                ? "1.5px dashed var(--accent)"
+                : undefined,
             }}
           >
             <Inbox className="w-3 h-3 shrink-0" />
             <span>Unassigned</span>
-            <span
-              className="text-[10px] tabular-nums"
-              style={{
-                color:
-                  familyTab === "unassigned" ? "var(--accent)" : "var(--warning)",
-              }}
-            >
-              {unassignedOpenCount}
-            </span>
+            {unassignedDropHot ? (
+              <DropActionPill label="Unassign" tone="accent" />
+            ) : (
+              <span
+                className="text-[10px] tabular-nums"
+                style={{
+                  color:
+                    familyTab === "unassigned" ? "var(--accent)" : "var(--warning)",
+                }}
+              >
+                {unassignedOpenCount}
+              </span>
+            )}
             {familyTab === "unassigned" && (
               <span
                 className="absolute inset-x-2 bottom-0 h-[2px] rounded-t-full"
@@ -849,23 +863,21 @@ export const LevelUpView: React.FC<LevelUpViewProps> = ({
               />
             )}
           </button>
-        )}
-
-        <button
-          type="button"
-          onClick={() => setCreateFamilyOpen(true)}
-          className="h-7 px-2 ml-1 rounded-md border border-dashed text-[11px] font-medium whitespace-nowrap cursor-pointer transition-colors hover:bg-[var(--bg-surface-hover)] inline-flex items-center gap-1 shrink-0"
-          style={{
-            borderColor: "var(--border-strong)",
-            color: "var(--text-secondary)",
-          }}
-          title="Create a new skill family with 3 starter empty skills"
-        >
-          <Plus className="w-3 h-3" />
-          <span>Family</span>
-        </button>
-      </div>
-    </div>
+        ) : undefined
+      }
+      onSelect={(fam) => setFamilyTab(fam)}
+      onReorder={(nextOrder) => reorderLevelUpFamilies(nextOrder)}
+      onCreateFamily={() => setCreateFamilyOpen(true)}
+      externalDragActive={Boolean(dragResourceId)}
+      externalDragLabel="Move here"
+      onExternalDropOnFamily={(fam, e) => {
+        const rid =
+          dragResourceId || e.dataTransfer.getData("text/kanso-resource");
+        setDragResourceId(null);
+        setUnassignedDropHot(false);
+        if (rid) handleAssignResourceFamily(rid, fam);
+      }}
+    />
   );
 
   const renderAllFamiliesOverview = () => (
@@ -1203,53 +1215,69 @@ export const LevelUpView: React.FC<LevelUpViewProps> = ({
                 <div className={`grid gap-3.5 ${slotGridClass}`}>
                   {Array.from({ length: currentScopeSlotLimit }, (_, idx) => {
                     const slotIndex = idx + 1;
+                    const slotRes = slotResources[idx];
                     return (
-                      <ActiveSlotCard
+                      <div
                         key={slotIndex}
-                        slotIndex={slotIndex}
-                        resource={slotResources[idx]}
-                        skillsById={skillsById}
-                        quietDays={config.quietDays}
-                        staleDays={config.staleDays}
-                        selected={resourceModal?.id === slotResources[idx]?.id}
-                        onSelect={(id) => openResourceModal(id)}
-                        onAddIntoSlot={(slot) =>
-                          openCreateResourceModal({
-                            targetSlot: slot,
-                            defaultFamily: currentScopeFamily,
-                          })
-                        }
-                        onToggleMode={(res) =>
-                          upsertLevelUpResource({
-                            ...res,
-                            mode: res.mode === "build" ? "learn" : "build",
-                          })
-                        }
-                        onOpenLogSession={(res) => setLogSessionTarget(res)}
-                        onToggleChecklistItem={(resourceId, itemId) =>
-                          logLevelUpSession(resourceId, { checkItemId: itemId })
-                        }
-                        onChangeManualProgress={(resourceId, val) => {
-                          const target = resources.find((r) => r.id === resourceId);
-                          if (!target) return;
-                          upsertLevelUpResource({
-                            ...target,
-                            manualProgressPercent: val,
-                          });
+                        draggable={Boolean(slotRes)}
+                        onDragStart={(e) => {
+                          if (!slotRes) return;
+                          setDragResourceId(slotRes.id);
+                          e.dataTransfer.setData("text/kanso-resource", slotRes.id);
+                          e.dataTransfer.effectAllowed = "move";
                         }}
-                        onSendToFocus={handleSendToFocus}
-                        onComplete={(id) => {
-                          completeLevelUpResource(id);
-                          pushToast("Marked completed — moved to Archive", "success");
+                        onDragEnd={() => {
+                          setDragResourceId(null);
+                          setUnassignedDropHot(false);
                         }}
-                        onMoveToBacklog={(id) => {
-                          moveLevelUpResourceToBacklog(id);
-                          pushToast("Returned to Backlog");
-                        }}
-                        onRequestDrop={(res) => setDropTarget(res)}
-                        onJumpToSkill={handleJumpToSkill}
-                        onOpenLinkedRef={handleOpenLinkedRef}
-                      />
+                        className={slotRes && dragResourceId === slotRes.id ? "opacity-45" : ""}
+                      >
+                        <ActiveSlotCard
+                          slotIndex={slotIndex}
+                          resource={slotRes}
+                          skillsById={skillsById}
+                          quietDays={config.quietDays}
+                          staleDays={config.staleDays}
+                          selected={resourceModal?.id === slotRes?.id}
+                          onSelect={(id) => openResourceModal(id)}
+                          onAddIntoSlot={(slot) =>
+                            openCreateResourceModal({
+                              targetSlot: slot,
+                              defaultFamily: currentScopeFamily,
+                            })
+                          }
+                          onToggleMode={(res) =>
+                            upsertLevelUpResource({
+                              ...res,
+                              mode: res.mode === "build" ? "learn" : "build",
+                            })
+                          }
+                          onOpenLogSession={(res) => setLogSessionTarget(res)}
+                          onToggleChecklistItem={(resourceId, itemId) =>
+                            logLevelUpSession(resourceId, { checkItemId: itemId })
+                          }
+                          onChangeManualProgress={(resourceId, val) => {
+                            const target = resources.find((r) => r.id === resourceId);
+                            if (!target) return;
+                            upsertLevelUpResource({
+                              ...target,
+                              manualProgressPercent: val,
+                            });
+                          }}
+                          onSendToFocus={handleSendToFocus}
+                          onComplete={(id) => {
+                            completeLevelUpResource(id);
+                            pushToast("Marked completed — moved to Archive", "success");
+                          }}
+                          onMoveToBacklog={(id) => {
+                            moveLevelUpResourceToBacklog(id);
+                            pushToast("Returned to Backlog");
+                          }}
+                          onRequestDrop={(res) => setDropTarget(res)}
+                          onJumpToSkill={handleJumpToSkill}
+                          onOpenLinkedRef={handleOpenLinkedRef}
+                        />
+                      </div>
                     );
                   })}
                 </div>
@@ -1374,24 +1402,38 @@ export const LevelUpView: React.FC<LevelUpViewProps> = ({
                         </div>
                       ) : (
                         backlogJit.map((res) => (
-                          <BacklogResourceRow
+                          <div
                             key={res.id}
-                            resource={res}
-                            skillsById={skillsById}
-                            selected={resourceModal?.id === res.id}
-                            onSelect={(id) => openResourceModal(id)}
-                            onActivate={handleActivate}
-                            onRequestDrop={(r) => setDropTarget(r)}
-                            onJumpToSkill={handleJumpToSkill}
-                            assignableFamilies={
-                              familyTab === "unassigned" ? families : undefined
-                            }
-                            onAssignFamily={
-                              familyTab === "unassigned"
-                                ? handleAssignResourceFamily
-                                : undefined
-                            }
-                          />
+                            draggable
+                            onDragStart={(e) => {
+                              setDragResourceId(res.id);
+                              e.dataTransfer.setData("text/kanso-resource", res.id);
+                              e.dataTransfer.effectAllowed = "move";
+                            }}
+                            onDragEnd={() => {
+                              setDragResourceId(null);
+                              setUnassignedDropHot(false);
+                            }}
+                            className={dragResourceId === res.id ? "opacity-45" : ""}
+                          >
+                            <BacklogResourceRow
+                              resource={res}
+                              skillsById={skillsById}
+                              selected={resourceModal?.id === res.id}
+                              onSelect={(id) => openResourceModal(id)}
+                              onActivate={handleActivate}
+                              onRequestDrop={(r) => setDropTarget(r)}
+                              onJumpToSkill={handleJumpToSkill}
+                              assignableFamilies={
+                                familyTab === "unassigned" ? families : undefined
+                              }
+                              onAssignFamily={
+                                familyTab === "unassigned"
+                                  ? handleAssignResourceFamily
+                                  : undefined
+                              }
+                            />
+                          </div>
                         ))
                       )}
                     </div>
@@ -1423,25 +1465,39 @@ export const LevelUpView: React.FC<LevelUpViewProps> = ({
                         </div>
                       ) : (
                         backlogJic.map((res) => (
-                          <BacklogResourceRow
+                          <div
                             key={res.id}
-                            resource={res}
-                            skillsById={skillsById}
-                            muted
-                            selected={resourceModal?.id === res.id}
-                            onSelect={(id) => openResourceModal(id)}
-                            onActivate={handleActivate}
-                            onRequestDrop={(r) => setDropTarget(r)}
-                            onJumpToSkill={handleJumpToSkill}
-                            assignableFamilies={
-                              familyTab === "unassigned" ? families : undefined
-                            }
-                            onAssignFamily={
-                              familyTab === "unassigned"
-                                ? handleAssignResourceFamily
-                                : undefined
-                            }
-                          />
+                            draggable
+                            onDragStart={(e) => {
+                              setDragResourceId(res.id);
+                              e.dataTransfer.setData("text/kanso-resource", res.id);
+                              e.dataTransfer.effectAllowed = "move";
+                            }}
+                            onDragEnd={() => {
+                              setDragResourceId(null);
+                              setUnassignedDropHot(false);
+                            }}
+                            className={dragResourceId === res.id ? "opacity-45" : ""}
+                          >
+                            <BacklogResourceRow
+                              resource={res}
+                              skillsById={skillsById}
+                              muted
+                              selected={resourceModal?.id === res.id}
+                              onSelect={(id) => openResourceModal(id)}
+                              onActivate={handleActivate}
+                              onRequestDrop={(r) => setDropTarget(r)}
+                              onJumpToSkill={handleJumpToSkill}
+                              assignableFamilies={
+                                familyTab === "unassigned" ? families : undefined
+                              }
+                              onAssignFamily={
+                                familyTab === "unassigned"
+                                  ? handleAssignResourceFamily
+                                  : undefined
+                              }
+                            />
+                          </div>
                         ))
                       )}
                     </div>
@@ -1857,6 +1913,23 @@ export const LevelUpView: React.FC<LevelUpViewProps> = ({
                     });
                     pushToast(`Added domain "${clean}" to ${fam}`, "success");
                   }}
+                  onReorderFamilies={(nextOrder) => reorderLevelUpFamilies(nextOrder)}
+                  onReorderDomains={(fam, nextDomains) =>
+                    reorderLevelUpDomains(fam, nextDomains)
+                  }
+                  onMoveDomain={(fromFam, domainName, toFam, targetIdx) => {
+                    const res = moveLevelUpDomain(fromFam, domainName, toFam, targetIdx);
+                    if (res.moved) {
+                      pushToast(
+                        res.reason === "merged"
+                          ? `Merged "${domainName}" into "${res.domain}" under ${toFam}`
+                          : `Moved "${domainName}" to ${toFam}`,
+                        "success",
+                      );
+                    }
+                  }}
+                  onBatchUpdateSkills={(updates) => batchUpdateLevelUpSkills(updates)}
+                  onNotify={(msg, tone) => pushToast(msg, tone ?? "neutral")}
                   onCreateFamily={() => setCreateFamilyOpen(true)}
                 />
               </div>
@@ -1917,6 +1990,23 @@ export const LevelUpView: React.FC<LevelUpViewProps> = ({
                   });
                   pushToast(`Added domain "${clean}" to ${fam}`, "success");
                 }}
+                onReorderFamilies={(nextOrder) => reorderLevelUpFamilies(nextOrder)}
+                onReorderDomains={(fam, nextDomains) =>
+                  reorderLevelUpDomains(fam, nextDomains)
+                }
+                onMoveDomain={(fromFam, domainName, toFam, targetIdx) => {
+                  const res = moveLevelUpDomain(fromFam, domainName, toFam, targetIdx);
+                  if (res.moved) {
+                    pushToast(
+                      res.reason === "merged"
+                        ? `Merged "${domainName}" into "${res.domain}" under ${toFam}`
+                        : `Moved "${domainName}" to ${toFam}`,
+                      "success",
+                    );
+                  }
+                }}
+                onBatchUpdateSkills={(updates) => batchUpdateLevelUpSkills(updates)}
+                onNotify={(msg, tone) => pushToast(msg, tone ?? "neutral")}
                 onCreateFamily={() => setCreateFamilyOpen(true)}
               />
             </div>
@@ -2068,6 +2158,7 @@ export const LevelUpView: React.FC<LevelUpViewProps> = ({
                 onUpdate={(patch) =>
                   upsertLevelUpSkill({ ...selectedSkill, ...patch })
                 }
+                onBatchUpdateSkills={(updates) => batchUpdateLevelUpSkills(updates)}
                 onDelete={(id) => {
                   deleteLevelUpSkill(id);
                   closeDrawer();
@@ -2233,8 +2324,15 @@ export const LevelUpView: React.FC<LevelUpViewProps> = ({
           defaultLevel={createSkillState.defaultLevel}
           defaultStatus={createSkillState.defaultStatus}
           onClose={() => setCreateSkillState({ open: false })}
-          onCreate={(draft, linkedResourceIds) => {
+          onCreate={(draft, linkedResourceIds, subSkillIds) => {
             const created = upsertLevelUpSkill(draft);
+            if (subSkillIds && subSkillIds.length > 0) {
+              batchUpdateLevelUpSkills(
+                subSkillIds
+                  .filter((id) => id !== created.id)
+                  .map((id) => ({ id, patch: { parentSkillId: created.id } })),
+              );
+            }
             if (linkedResourceIds.length > 0) {
               for (const rid of linkedResourceIds) {
                 const res = resources.find((r) => r.id === rid);

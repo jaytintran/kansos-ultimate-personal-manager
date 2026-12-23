@@ -4,6 +4,7 @@ import {
   BookOpen,
   FileText,
   GitBranch,
+  GripVertical,
   LayoutGrid,
   Network,
   Plus,
@@ -24,7 +25,12 @@ import {
   type LevelUpSkillNode,
   type LevelUpSkillStatus,
 } from "../../types/levelUp";
-import { getAllLevelUpFamilies, getSkillLevelIndex } from "../../lib/levelUpUtils";
+import {
+  arrayMoveItem,
+  getAllLevelUpFamilies,
+  getSkillLevelIndex,
+  wouldCreateSkillCycle,
+} from "../../lib/levelUpUtils";
 import {
   getSkillAccentColor,
   SKILL_LEVEL_ROMAN,
@@ -41,6 +47,15 @@ import {
   SkillTreeDocumentMode,
   type SkillThenBy,
 } from "./SkillTreeDocumentMode";
+import { DraggableFamilyTabStrip } from "./DraggableFamilyTabStrip";
+import {
+  buildSubSkillCountMap,
+  computeSkillReorderUpdates,
+  getSkillDropIntent,
+  type SkillDropIntent,
+} from "./levelUpDnd";
+import { useDragAutoScroll } from "./useDragAutoScroll";
+import { DragDockBar, DropActionPill } from "./DragDockBar";
 
 type SkillViewMode = "matrix" | "cards" | "constellation" | "document";
 
@@ -130,6 +145,18 @@ interface SkillTreeViewProps {
   ) => void;
   onAddDomain?: (family: LevelUpFamily, domainName: string) => void;
   onCreateFamily?: () => void;
+  onReorderFamilies?: (orderedFamilies: LevelUpFamily[]) => void;
+  onReorderDomains?: (family: LevelUpFamily, orderedDomains: string[]) => void;
+  onMoveDomain?: (
+    fromFamily: LevelUpFamily,
+    domainName: string,
+    toFamily: LevelUpFamily,
+    targetIndex?: number,
+  ) => void;
+  onBatchUpdateSkills?: (
+    updates: Array<{ id: string; patch: Partial<LevelUpSkillNode> }>,
+  ) => void;
+  onNotify?: (message: string, tone?: "neutral" | "success" | "warning") => void;
   families?: LevelUpFamily[];
 }
 
@@ -140,6 +167,11 @@ interface SwimlaneRow {
   showFamilyDivider: boolean;
   skills: LevelUpSkillNode[];
 }
+
+type MatrixDragItem =
+  | { kind: "skill"; id: string; label: string }
+  | { kind: "domain"; family: LevelUpFamily; domain: string; label: string }
+  | { kind: "family"; family: LevelUpFamily; label: string };
 
 export const SkillTreeView: React.FC<SkillTreeViewProps> = ({
   skills,
@@ -154,12 +186,41 @@ export const SkillTreeView: React.FC<SkillTreeViewProps> = ({
   onAddSkill,
   onAddDomain,
   onCreateFamily,
+  onReorderFamilies,
+  onReorderDomains,
+  onMoveDomain,
+  onBatchUpdateSkills,
+  onNotify,
   families: familiesProp,
 }) => {
   const [search, setSearch] = useState("");
   const [statusFilter, setStatusFilter] = useState<"all" | LevelUpSkillStatus>("all");
   const [dragSkillId, setDragSkillId] = useState<string | null>(null);
   const [dropCellKey, setDropCellKey] = useState<string | null>(null);
+  const [matrixDrag, setMatrixDrag] = useState<MatrixDragItem | null>(null);
+  const [skillDropTarget, setSkillDropTarget] = useState<{
+    id: string;
+    intent: SkillDropIntent;
+  } | null>(null);
+  const [domainDropTarget, setDomainDropTarget] = useState<{
+    key: string;
+    family: LevelUpFamily;
+    domain: string;
+    side: "before" | "after";
+  } | null>(null);
+  const [familyDropTarget, setFamilyDropTarget] = useState<{
+    family: LevelUpFamily;
+    side: "before" | "after";
+    mode: "family" | "domain";
+  } | null>(null);
+  const [touchGhost, setTouchGhost] = useState<{
+    label: string;
+    x: number;
+    y: number;
+  } | null>(null);
+  const [dropRankHeader, setDropRankHeader] =
+    useState<LevelUpSkillLevel | null>(null);
+  const [dropCardGroupKey, setDropCardGroupKey] = useState<string | null>(null);
   const [focusedDomain, setFocusedDomain] = useState<{
     family: LevelUpFamily;
     domain: string;
@@ -167,6 +228,50 @@ export const SkillTreeView: React.FC<SkillTreeViewProps> = ({
   const [displayPrefs, setDisplayPrefs] = useState<SkillDisplayPrefs>(loadDisplayPrefs);
   const [displayOpen, setDisplayOpen] = useState(false);
   const displayRef = useRef<HTMLDivElement | null>(null);
+  const matrixScrollRef = useRef<HTMLDivElement | null>(null);
+  const cardsScrollRef = useRef<HTMLDivElement | null>(null);
+  const focusedScrollRef = useRef<HTMLDivElement | null>(null);
+  const familyDividerRefs = useRef(new Map<string, HTMLDivElement>());
+  const domainRailRefs = useRef(new Map<string, HTMLDivElement>());
+  const matrixDragRef = useRef<MatrixDragItem | null>(null);
+  matrixDragRef.current = matrixDrag;
+  const domainDropRef = useRef(domainDropTarget);
+  domainDropRef.current = domainDropTarget;
+  const familyDropRef = useRef(familyDropTarget);
+  familyDropRef.current = familyDropTarget;
+  const clearMatrixDrag = () => {
+    setDragSkillId(null);
+    setDropCellKey(null);
+    setDropRankHeader(null);
+    setDropCardGroupKey(null);
+    setMatrixDrag(null);
+    setSkillDropTarget(null);
+    setDomainDropTarget(null);
+    setFamilyDropTarget(null);
+    setTouchGhost(null);
+  };
+
+  useDragAutoScroll(
+    displayPrefs.viewMode !== "document" && Boolean(matrixDrag || dragSkillId),
+    () => {
+      const out: Array<{ element: HTMLElement; axis: "x" | "y" | "both" }> = [];
+      if (matrixScrollRef.current) {
+        out.push({ element: matrixScrollRef.current, axis: "both" });
+      }
+      if (cardsScrollRef.current) {
+        out.push({ element: cardsScrollRef.current, axis: "y" });
+      }
+      if (focusedScrollRef.current) {
+        out.push({ element: focusedScrollRef.current, axis: "x" });
+      }
+      return out;
+    },
+  );
+
+  const activeDraggedSkill = useMemo(
+    () => (dragSkillId ? skills.find((s) => s.id === dragSkillId) ?? null : null),
+    [dragSkillId, skills],
+  );
 
   useEffect(() => {
     try {
@@ -239,6 +344,14 @@ export const SkillTreeView: React.FC<SkillTreeViewProps> = ({
     for (const sk of skills) {
       map.set(sk.id, sk.proofOfWork.length);
     }
+    return map;
+  }, [skills]);
+
+  const subSkillCounts = useMemo(() => buildSubSkillCountMap(skills), [skills]);
+
+  const skillNameById = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const sk of skills) map.set(sk.id, sk.name);
     return map;
   }, [skills]);
 
@@ -363,15 +476,182 @@ export const SkillTreeView: React.FC<SkillTreeViewProps> = ({
     return rows;
   }, [filteredSkills, activeFamilyFilter, families, config.domainsByFamily, search, statusFilter]);
 
-  const handleDragStart = (e: React.DragEvent, skillId: string) => {
-    setDragSkillId(skillId);
-    e.dataTransfer.setData("text/plain", skillId);
+  const getFullFamilyDomains = (fam: LevelUpFamily): string[] => {
+    const configured = config.domainsByFamily[fam] ?? [];
+    const seen = new Set<string>();
+    const out: string[] = [];
+    for (const d of configured) {
+      if (!seen.has(d)) {
+        seen.add(d);
+        out.push(d);
+      }
+    }
+    for (const sk of skills) {
+      if (sk.family === fam && !seen.has(sk.domain)) {
+        seen.add(sk.domain);
+        out.push(sk.domain);
+      }
+    }
+    return out;
+  };
+
+  const commitFamilyDrop = (
+    sourceFamily: LevelUpFamily,
+    targetFamily: LevelUpFamily,
+    side: "before" | "after",
+  ) => {
+    if (!onReorderFamilies || sourceFamily === targetFamily) return;
+    const fromIdx = families.indexOf(sourceFamily);
+    const toIdx = families.indexOf(targetFamily);
+    if (fromIdx === -1 || toIdx === -1) return;
+    let insertIdx = side === "before" ? toIdx : toIdx + 1;
+    if (fromIdx < insertIdx) insertIdx -= 1;
+    if (insertIdx === fromIdx) return;
+    onReorderFamilies(arrayMoveItem(families, fromIdx, insertIdx));
+  };
+
+  const commitDomainDropOnLane = (
+    fromFamily: LevelUpFamily,
+    domainName: string,
+    toFamily: LevelUpFamily,
+    targetDomain: string,
+    side: "before" | "after",
+  ) => {
+    if (fromFamily === toFamily) {
+      if (!onReorderDomains || domainName === targetDomain) return;
+      const fullList = getFullFamilyDomains(toFamily);
+      const fromIdx = fullList.indexOf(domainName);
+      const toIdx = fullList.indexOf(targetDomain);
+      if (fromIdx === -1 || toIdx === -1) return;
+      let insertIdx = side === "before" ? toIdx : toIdx + 1;
+      if (fromIdx < insertIdx) insertIdx -= 1;
+      if (insertIdx === fromIdx) return;
+      onReorderDomains(toFamily, arrayMoveItem(fullList, fromIdx, insertIdx));
+      return;
+    }
+    if (!onMoveDomain) return;
+    const targetFull = getFullFamilyDomains(toFamily);
+    const toIdx = targetFull.indexOf(targetDomain);
+    const insertIdx = toIdx === -1 ? targetFull.length : side === "before" ? toIdx : toIdx + 1;
+    onMoveDomain(fromFamily, domainName, toFamily, insertIdx);
+  };
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") clearMatrixDrag();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, []);
+
+  const commitFamilyDropRef = useRef(commitFamilyDrop);
+  commitFamilyDropRef.current = commitFamilyDrop;
+  const commitDomainDropRef = useRef(commitDomainDropOnLane);
+  commitDomainDropRef.current = commitDomainDropOnLane;
+  const onMoveDomainRef = useRef(onMoveDomain);
+  onMoveDomainRef.current = onMoveDomain;
+
+  const startTouchDrag = (
+    e: React.PointerEvent,
+    item: MatrixDragItem,
+  ) => {
+    if (e.pointerType !== "touch" && e.pointerType !== "pen") return;
+    e.preventDefault();
+    e.stopPropagation();
+    setMatrixDrag(item);
+    setTouchGhost({ label: item.label, x: e.clientX, y: e.clientY });
+
+    const onMove = (ev: PointerEvent) => {
+      ev.preventDefault();
+      setTouchGhost({ label: item.label, x: ev.clientX, y: ev.clientY });
+
+      if (item.kind === "family") {
+        let hit: { family: LevelUpFamily; side: "before" | "after"; mode: "family" | "domain" } | null = null;
+        familyDividerRefs.current.forEach((el, fam) => {
+          if (hit) return;
+          const rect = el.getBoundingClientRect();
+          if (ev.clientY >= rect.top && ev.clientY <= rect.bottom) {
+            const side = ev.clientY < rect.top + rect.height / 2 ? "before" : "after";
+            hit = { family: fam as LevelUpFamily, side, mode: "family" };
+          }
+        });
+        setFamilyDropTarget(hit);
+        setDomainDropTarget(null);
+      } else if (item.kind === "domain") {
+        let domHit: {
+          key: string;
+          family: LevelUpFamily;
+          domain: string;
+          side: "before" | "after";
+        } | null = null;
+        domainRailRefs.current.forEach((el, key) => {
+          if (domHit) return;
+          const rect = el.getBoundingClientRect();
+          if (ev.clientY >= rect.top && ev.clientY <= rect.bottom) {
+            const [fam, ...rest] = key.split("::");
+            const dom = rest.join("::");
+            const side = ev.clientY < rect.top + rect.height / 2 ? "before" : "after";
+            domHit = { key, family: fam as LevelUpFamily, domain: dom, side };
+          }
+        });
+        if (domHit) {
+          setDomainDropTarget(domHit);
+          setFamilyDropTarget(null);
+          return;
+        }
+        let famHit: { family: LevelUpFamily; side: "before" | "after"; mode: "family" | "domain" } | null = null;
+        familyDividerRefs.current.forEach((el, fam) => {
+          if (famHit) return;
+          const rect = el.getBoundingClientRect();
+          if (ev.clientY >= rect.top && ev.clientY <= rect.bottom) {
+            famHit = { family: fam as LevelUpFamily, side: "before", mode: "domain" };
+          }
+        });
+        setFamilyDropTarget(famHit);
+        setDomainDropTarget(null);
+      }
+    };
+
+    const onUp = () => {
+      window.removeEventListener("pointermove", onMove);
+      window.removeEventListener("pointerup", onUp);
+      window.removeEventListener("pointercancel", onUp);
+      const activeItem = matrixDragRef.current;
+      const domHit = domainDropRef.current;
+      const famHit = familyDropRef.current;
+      if (activeItem?.kind === "family" && famHit && famHit.mode === "family") {
+        commitFamilyDropRef.current(activeItem.family, famHit.family, famHit.side);
+      } else if (activeItem?.kind === "domain") {
+        if (domHit) {
+          commitDomainDropRef.current(
+            activeItem.family,
+            activeItem.domain,
+            domHit.family,
+            domHit.domain,
+            domHit.side,
+          );
+        } else if (famHit && famHit.mode === "domain" && activeItem.family !== famHit.family) {
+          onMoveDomainRef.current?.(activeItem.family, activeItem.domain, famHit.family, 0);
+        }
+      }
+      clearMatrixDrag();
+    };
+
+    window.addEventListener("pointermove", onMove, { passive: false });
+    window.addEventListener("pointerup", onUp);
+    window.addEventListener("pointercancel", onUp);
+  };
+
+  const handleDragStart = (e: React.DragEvent, skill: LevelUpSkillNode) => {
+    setDragSkillId(skill.id);
+    setMatrixDrag({ kind: "skill", id: skill.id, label: skill.name });
+    e.dataTransfer.setData("text/plain", skill.id);
+    e.dataTransfer.setData("application/x-kanso-skill", skill.id);
     e.dataTransfer.effectAllowed = "move";
   };
 
   const handleDragEnd = () => {
-    setDragSkillId(null);
-    setDropCellKey(null);
+    clearMatrixDrag();
   };
 
   const handleDropCell = (
@@ -381,9 +661,16 @@ export const SkillTreeView: React.FC<SkillTreeViewProps> = ({
     level: LevelUpSkillLevel,
   ) => {
     e.preventDefault();
-    const skillId = dragSkillId || e.dataTransfer.getData("text/plain");
-    setDragSkillId(null);
-    setDropCellKey(null);
+    const active = matrixDragRef.current;
+    if (active && active.kind !== "skill") {
+      clearMatrixDrag();
+      return;
+    }
+    const skillId =
+      dragSkillId ||
+      e.dataTransfer.getData("application/x-kanso-skill") ||
+      e.dataTransfer.getData("text/plain");
+    clearMatrixDrag();
     if (!skillId || !onMoveSkill) return;
     const target = skills.find((s) => s.id === skillId);
     if (!target) return;
@@ -397,90 +684,266 @@ export const SkillTreeView: React.FC<SkillTreeViewProps> = ({
     onMoveSkill(skillId, { level, domain, family });
   };
 
-  const renderSkillChip = (sk: LevelUpSkillNode) => {
+  const handleDropOnSkill = (
+    e: React.DragEvent,
+    targetSkill: LevelUpSkillNode,
+    cellSiblings: LevelUpSkillNode[],
+  ) => {
+    e.preventDefault();
+    e.stopPropagation();
+    const active = matrixDragRef.current;
+    if (active && active.kind !== "skill") {
+      clearMatrixDrag();
+      return;
+    }
+    const sourceId =
+      dragSkillId ||
+      e.dataTransfer.getData("application/x-kanso-skill") ||
+      e.dataTransfer.getData("text/plain");
+    const rect = (e.currentTarget as HTMLElement).getBoundingClientRect();
+    const intent = getSkillDropIntent(e.clientX, e.clientY, rect, "vertical");
+    clearMatrixDrag();
+    if (!sourceId || sourceId === targetSkill.id) return;
+    const dragged = skills.find((s) => s.id === sourceId);
+    if (!dragged) return;
+
+    if (intent === "nest") {
+      if (wouldCreateSkillCycle(skills, dragged.id, targetSkill.id)) {
+        onNotify?.("Cannot nest a skill inside itself or one of its sub-skills", "warning");
+        return;
+      }
+      const patch: Partial<LevelUpSkillNode> = {
+        parentSkillId: targetSkill.id,
+        level: targetSkill.level,
+        domain: targetSkill.domain,
+        family: targetSkill.family,
+      };
+      if (onBatchUpdateSkills) {
+        onBatchUpdateSkills([{ id: dragged.id, patch }]);
+      } else {
+        onMoveSkill?.(dragged.id, {
+          level: targetSkill.level,
+          domain: targetSkill.domain,
+          family: targetSkill.family,
+        });
+      }
+      onNotify?.(`Nested "${dragged.name}" under "${targetSkill.name}"`, "success");
+      return;
+    }
+
+    const movedPatch: Partial<LevelUpSkillNode> = {
+      level: targetSkill.level,
+      domain: targetSkill.domain,
+      family: targetSkill.family,
+    };
+    if (onBatchUpdateSkills) {
+      const updates = computeSkillReorderUpdates(
+        cellSiblings,
+        dragged,
+        targetSkill.id,
+        intent,
+        movedPatch,
+      );
+      onBatchUpdateSkills(updates);
+      if (
+        dragged.level !== targetSkill.level ||
+        dragged.domain !== targetSkill.domain ||
+        dragged.family !== targetSkill.family
+      ) {
+        onNotify?.(
+          `Moved "${dragged.name}" to ${targetSkill.domain} · ${SKILL_LEVEL_LABELS[targetSkill.level]}`,
+          "neutral",
+        );
+      }
+    } else if (
+      dragged.level !== targetSkill.level ||
+      dragged.domain !== targetSkill.domain ||
+      dragged.family !== targetSkill.family
+    ) {
+      onMoveSkill?.(dragged.id, {
+        level: targetSkill.level,
+        domain: targetSkill.domain,
+        family: targetSkill.family,
+      });
+    }
+  };
+
+  const renderSkillChip = (
+    sk: LevelUpSkillNode,
+    cellSiblings?: LevelUpSkillNode[],
+  ) => {
     const selected = selectedSkillId === sk.id;
     const isDragging = dragSkillId === sk.id;
     const isLocked = sk.status === "locked";
     const edgeColor = getSkillAccentColor(sk.status);
     const proofCount = sk.proofOfWork.length;
     const resCount = allLinkedResourceCountBySkill.get(sk.id) ?? 0;
+    const subCount = subSkillCounts.get(sk.id) ?? 0;
+    const parentName =
+      sk.parentSkillId && sk.parentSkillId !== sk.id
+        ? skillNameById.get(sk.parentSkillId) ?? null
+        : null;
     const isComfortable = displayPrefs.density === "comfortable";
+    const dropIntent =
+      skillDropTarget && skillDropTarget.id === sk.id && dragSkillId !== sk.id
+        ? skillDropTarget.intent
+        : null;
+    const isInvalidCycle =
+      dropIntent === "nest" &&
+      dragSkillId !== null &&
+      wouldCreateSkillCycle(skills, dragSkillId, sk.id);
+    const canDragSkill = Boolean(onMoveSkill || onBatchUpdateSkills);
 
     return (
-      <button
+      <div
         key={sk.id}
-        type="button"
-        draggable={Boolean(onMoveSkill)}
-        onDragStart={(e) => handleDragStart(e, sk.id)}
-        onDragEnd={handleDragEnd}
-        onClick={() => onSelectSkill(sk.id)}
-        className={`w-full text-left rounded-md border cursor-pointer transition-all flex items-center gap-1.5 overflow-hidden hover:bg-[var(--bg-surface-hover)] ${
-          isComfortable ? "px-2.5 py-2" : "px-2 py-1.5"
-        }`}
-        style={{
-          borderStyle: isLocked ? "dashed" : "solid",
-          borderTopColor: selected
-            ? "var(--accent)"
-            : sk.status === "self-identity"
-              ? "var(--evergreen)"
-              : "var(--border-subtle)",
-          borderRightColor: selected
-            ? "var(--accent)"
-            : sk.status === "self-identity"
-              ? "var(--evergreen)"
-              : "var(--border-subtle)",
-          borderBottomColor: selected
-            ? "var(--accent)"
-            : sk.status === "self-identity"
-              ? "var(--evergreen)"
-              : "var(--border-subtle)",
-          borderLeftWidth: isLocked ? 1 : 3,
-          borderLeftColor: isLocked ? "var(--border-strong)" : edgeColor,
-          backgroundColor: selected ? "var(--bg-elevated)" : "var(--bg-surface)",
-          boxShadow: selected ? "var(--shadow-popover)" : "none",
-          opacity: isDragging ? 0.45 : isLocked ? 0.78 : 1,
+        className="relative"
+        onDragOver={(e) => {
+          if (!canDragSkill || !cellSiblings) return;
+          const active = matrixDragRef.current;
+          if (active?.kind !== "skill" || active.id === sk.id) return;
+          e.preventDefault();
+          e.stopPropagation();
+          const rect = (e.currentTarget as HTMLElement).getBoundingClientRect();
+          const intent = getSkillDropIntent(e.clientX, e.clientY, rect, "vertical");
+          const invalid =
+            intent === "nest" &&
+            wouldCreateSkillCycle(skills, active.id, sk.id);
+          e.dataTransfer.dropEffect = invalid ? "none" : "move";
+          if (
+            !skillDropTarget ||
+            skillDropTarget.id !== sk.id ||
+            skillDropTarget.intent !== intent
+          ) {
+            setSkillDropTarget({ id: sk.id, intent });
+          }
+          setDropCellKey(null);
         }}
-        title={`${sk.name} · ${SKILL_STATUS_LABELS[sk.status]} · ${SKILL_LEVEL_LABELS[sk.level]}`}
+        onDragLeave={() => {
+          if (skillDropTarget?.id === sk.id) setSkillDropTarget(null);
+        }}
+        onDrop={(e) => {
+          if (!cellSiblings) return;
+          handleDropOnSkill(e, sk, cellSiblings);
+        }}
       >
-        <SkillRankEmblem
-          level={sk.level}
-          status={sk.status}
-          size={isComfortable ? 16 : 14}
-        />
-        <span
-          className={`${isComfortable ? "text-xs" : "text-[11px]"} font-medium leading-tight truncate flex-1`}
-          style={{
-            color: isLocked ? "var(--text-secondary)" : "var(--text-primary)",
-          }}
-        >
-          {sk.name}
-        </span>
-        {displayPrefs.showBadges && (proofCount > 0 || resCount > 0 || sk.prerequisiteIds.length > 0) && (
-          <span
-            className="text-[9.5px] tabular-nums shrink-0 flex items-center gap-1"
-            style={{ color: "var(--text-muted)" }}
-          >
-            {proofCount > 0 && (
-              <span className="inline-flex items-center gap-0.5" title="Proof of Work">
-                <Trophy className="w-2.5 h-2.5" />
-                {proofCount}
-              </span>
-            )}
-            {resCount > 0 && (
-              <span className="inline-flex items-center gap-0.5" title="Linked resources">
-                <BookOpen className="w-2.5 h-2.5" />
-                {resCount}
-              </span>
-            )}
-            {sk.prerequisiteIds.length > 0 && (
-              <span className="inline-flex items-center gap-0.5" title="Prerequisites">
-                <GitBranch className="w-2.5 h-2.5" />
-                {sk.prerequisiteIds.length}
-              </span>
-            )}
-          </span>
+        {dropIntent === "before" && (
+          <div
+            className="absolute -top-0.5 inset-x-1 h-0.5 rounded-full z-20 pointer-events-none"
+            style={{ backgroundColor: "var(--accent)" }}
+          />
         )}
-      </button>
+        <button
+          type="button"
+          draggable={canDragSkill}
+          onDragStart={(e) => handleDragStart(e, sk)}
+          onDragEnd={handleDragEnd}
+          onClick={() => onSelectSkill(sk.id)}
+          className={`w-full text-left rounded-md border cursor-pointer transition-all flex items-center gap-1.5 overflow-hidden hover:bg-[var(--bg-surface-hover)] ${
+            isComfortable ? "px-2.5 py-2" : "px-2 py-1.5"
+          }`}
+          style={{
+            borderStyle: isLocked ? "dashed" : "solid",
+            borderTopColor: isInvalidCycle
+              ? "var(--danger)"
+              : dropIntent === "nest" || selected
+                ? "var(--accent)"
+                : sk.status === "self-identity"
+                  ? "var(--evergreen)"
+                  : "var(--border-subtle)",
+            borderRightColor: isInvalidCycle
+              ? "var(--danger)"
+              : dropIntent === "nest" || selected
+                ? "var(--accent)"
+                : sk.status === "self-identity"
+                  ? "var(--evergreen)"
+                  : "var(--border-subtle)",
+            borderBottomColor: isInvalidCycle
+              ? "var(--danger)"
+              : dropIntent === "nest" || selected
+                ? "var(--accent)"
+                : sk.status === "self-identity"
+                  ? "var(--evergreen)"
+                  : "var(--border-subtle)",
+            borderLeftWidth: isLocked ? 1 : 3,
+            borderLeftColor: isInvalidCycle
+              ? "var(--danger)"
+              : isLocked
+                ? "var(--border-strong)"
+                : edgeColor,
+            backgroundColor: isInvalidCycle
+              ? "color-mix(in srgb, var(--danger) 12%, transparent)"
+              : dropIntent === "nest"
+                ? "var(--accent-soft)"
+                : selected
+                  ? "var(--bg-elevated)"
+                  : "var(--bg-surface)",
+            boxShadow: isInvalidCycle
+              ? "0 0 0 2px color-mix(in srgb, var(--danger) 30%, transparent)"
+              : dropIntent === "nest"
+                ? "0 0 0 2px color-mix(in srgb, var(--accent) 28%, transparent)"
+                : selected
+                  ? "var(--shadow-popover)"
+                  : "none",
+            opacity: isDragging ? 0.35 : isLocked ? 0.78 : 1,
+          }}
+          title={`${sk.name} · ${SKILL_STATUS_LABELS[sk.status]} · ${SKILL_LEVEL_LABELS[sk.level]}${parentName ? ` · Sub-skill of ${parentName}` : ""}`}
+        >
+          <SkillRankEmblem
+            level={sk.level}
+            status={sk.status}
+            size={isComfortable ? 16 : 14}
+          />
+          <span
+            className={`${isComfortable ? "text-xs" : "text-[11px]"} font-medium leading-tight truncate flex-1`}
+            style={{
+              color: isLocked ? "var(--text-secondary)" : "var(--text-primary)",
+            }}
+          >
+            {sk.name}
+          </span>
+          {dropIntent === "nest" ? (
+            <DropActionPill
+              label={isInvalidCycle ? "Invalid: cycle" : "Sub-skill"}
+              tone={isInvalidCycle ? "danger" : "accent"}
+              className="shrink-0"
+            />
+          ) : (
+            displayPrefs.showBadges &&
+            (proofCount > 0 || resCount > 0 || subCount > 0) && (
+              <span
+                className="text-[9.5px] tabular-nums shrink-0 flex items-center gap-1"
+                style={{ color: "var(--text-muted)" }}
+              >
+                {proofCount > 0 && (
+                  <span className="inline-flex items-center gap-0.5" title="Proof of Work">
+                    <Trophy className="w-2.5 h-2.5" />
+                    {proofCount}
+                  </span>
+                )}
+                {resCount > 0 && (
+                  <span className="inline-flex items-center gap-0.5" title="Linked resources">
+                    <BookOpen className="w-2.5 h-2.5" />
+                    {resCount}
+                  </span>
+                )}
+                {subCount > 0 && (
+                  <span className="inline-flex items-center gap-0.5" title="Sub-skills">
+                    <GitBranch className="w-2.5 h-2.5" />
+                    {subCount}
+                  </span>
+                )}
+              </span>
+            )
+          )}
+        </button>
+        {dropIntent === "after" && (
+          <div
+            className="absolute -bottom-0.5 inset-x-1 h-0.5 rounded-full z-20 pointer-events-none"
+            style={{ backgroundColor: "var(--accent)" }}
+          />
+        )}
+      </div>
     );
   };
 
@@ -569,46 +1032,15 @@ export const SkillTreeView: React.FC<SkillTreeViewProps> = ({
           </button>
         </div>
       ) : (
-        <div
-          className="px-3 sm:px-4 border-b flex items-center justify-between gap-2 shrink-0"
-          style={{
-            borderColor: "var(--border-subtle)",
-            backgroundColor: "var(--bg-surface)",
-          }}
-        >
-          <div className="flex items-center gap-0.5 overflow-x-auto no-scrollbar min-w-0">
-            {families.map((fam) => {
-              const count = familyCounts.get(fam) ?? 0;
-              const active = activeFamilyFilter === fam;
-              return (
-                <button
-                  key={fam}
-                  type="button"
-                  onClick={() => {
-                    setFocusedDomain(null);
-                    onFamilyFilterChange(fam);
-                  }}
-                  className="relative h-10 px-3 text-xs font-medium whitespace-nowrap cursor-pointer transition-colors inline-flex items-center gap-1.5 shrink-0"
-                  style={{
-                    color: active ? "var(--text-primary)" : "var(--text-muted)",
-                  }}
-                >
-                  <span>{fam}</span>
-                  <span
-                    className="text-[10px] tabular-nums"
-                    style={{ color: active ? "var(--accent)" : "var(--text-muted)" }}
-                  >
-                    {count}
-                  </span>
-                  {active && (
-                    <span
-                      className="absolute inset-x-2 bottom-0 h-[2px] rounded-t-full"
-                      style={{ backgroundColor: "var(--accent)" }}
-                    />
-                  )}
-                </button>
-              );
-            })}
+        <DraggableFamilyTabStrip
+          items={families.map((fam) => ({
+            id: fam,
+            label: fam,
+            meta: String(familyCounts.get(fam) ?? 0),
+            active: activeFamilyFilter === fam,
+            title: fam,
+          }))}
+          pinnedStart={
             <button
               type="button"
               onClick={() => {
@@ -642,41 +1074,14 @@ export const SkillTreeView: React.FC<SkillTreeViewProps> = ({
                 />
               )}
             </button>
-            {onCreateFamily && (
-              <button
-                type="button"
-                onClick={onCreateFamily}
-                className="h-7 px-2 ml-1 rounded-md border border-dashed text-[11px] font-medium whitespace-nowrap cursor-pointer transition-colors hover:bg-[var(--bg-surface-hover)] inline-flex items-center gap-1 shrink-0"
-                style={{
-                  borderColor: "var(--border-strong)",
-                  color: "var(--text-secondary)",
-                }}
-                title="Create a new skill family with 3 starter skills"
-              >
-                <Plus className="w-3 h-3" />
-                <span>Family</span>
-              </button>
-            )}
-          </div>
-
-          <button
-            type="button"
-            onClick={() =>
-              onAddSkill(
-                activeFamilyFilter === "all" ? "AI & Technology" : activeFamilyFilter,
-              )
-            }
-            className="hidden sm:inline-flex h-7 px-2.5 rounded-md border text-[11px] font-medium items-center gap-1 cursor-pointer shrink-0 hover:bg-[var(--bg-surface-hover)]"
-            style={{
-              borderColor: "var(--border-strong)",
-              color: "var(--text-primary)",
-              backgroundColor: "var(--bg-canvas)",
-            }}
-          >
-            <Plus className="w-3 h-3" />
-            <span>Skill</span>
-          </button>
-        </div>
+          }
+          onSelect={(fam) => {
+            setFocusedDomain(null);
+            onFamilyFilterChange(fam);
+          }}
+          onReorder={onReorderFamilies}
+          onCreateFamily={onCreateFamily}
+        />
       )}
 
       {/* 2. Compact Tactical Overview & Filter Bar */}
@@ -1079,7 +1484,10 @@ export const SkillTreeView: React.FC<SkillTreeViewProps> = ({
 
       {/* 3. Main View: Focused Single-Domain 5-Column Board OR Full Matrix */}
       {focusedDomain ? (
-        <div className="flex-1 min-h-0 overflow-x-auto overflow-y-hidden">
+        <div
+          ref={focusedScrollRef}
+          className="flex-1 min-h-0 overflow-x-auto overflow-y-hidden"
+        >
           <div className="h-full min-w-[780px] grid grid-cols-5">
             {SKILL_LEVELS.map((lvl, colIdx) => {
               const cellKey = `${focusedDomain.family}::${focusedDomain.domain}::${lvl}`;
@@ -1165,7 +1573,7 @@ export const SkillTreeView: React.FC<SkillTreeViewProps> = ({
                   </div>
 
                   <div className="flex-1 min-h-0 overflow-y-auto p-2 space-y-1.5">
-                    {colSkills.map((sk) => renderSkillChip(sk))}
+                    {colSkills.map((sk) => renderSkillChip(sk, colSkills))}
                   </div>
                 </div>
               );
@@ -1205,6 +1613,7 @@ export const SkillTreeView: React.FC<SkillTreeViewProps> = ({
       ) : displayPrefs.viewMode === "document" ? (
         <SkillTreeDocumentMode
           skills={filteredSkills}
+          allSkills={skills}
           groupBy={displayPrefs.groupBy}
           thenBy={displayPrefs.thenBy}
           density={displayPrefs.density}
@@ -1221,9 +1630,19 @@ export const SkillTreeView: React.FC<SkillTreeViewProps> = ({
             onAddSkill(fam, dom, lvl, status)
           }
           onAddDomain={onAddDomain}
+          onReorderFamilies={onReorderFamilies}
+          onReorderDomains={onReorderDomains}
+          onMoveDomain={onMoveDomain}
+          onBatchUpdateSkills={onBatchUpdateSkills}
+          onNotify={onNotify}
         />
       ) : displayPrefs.viewMode === "cards" ? (
-        <div className="flex-1 min-h-0 overflow-y-auto p-4 sm:p-5 pb-24">
+        <div
+          ref={cardsScrollRef}
+          className={`flex-1 min-h-0 overflow-y-auto p-4 sm:p-5 ${
+            matrixDrag || dragSkillId ? "pb-44" : "pb-24"
+          }`}
+        >
           {cardGroups.length === 0 ? (
             <div className="py-16 text-center text-xs" style={{ color: "var(--text-muted)" }}>
               No skills match your current filter.
@@ -1248,25 +1667,108 @@ export const SkillTreeView: React.FC<SkillTreeViewProps> = ({
                     : "0.0";
                 const avgPct = Math.round((Number(avg) / 5) * 100);
                 const first = grp.items[0];
+                const isCardHot = dropCardGroupKey === grp.key;
+                const isSameGroup = Boolean(
+                  activeDraggedSkill &&
+                    ((displayPrefs.groupBy === "family" &&
+                      activeDraggedSkill.family === grp.key) ||
+                      (displayPrefs.groupBy === "domain" &&
+                        activeDraggedSkill.domain === grp.key) ||
+                      (displayPrefs.groupBy === "status" &&
+                        SKILL_STATUS_LABELS[activeDraggedSkill.status] === grp.key)),
+                );
+
                 return (
                   <section
                     key={grp.key}
-                    className={`rounded-xl border flex flex-col gap-3 ${
+                    onDragOver={(e) => {
+                      const active = matrixDragRef.current;
+                      if (active?.kind !== "skill") return;
+                      e.preventDefault();
+                      e.dataTransfer.dropEffect = isSameGroup ? "none" : "move";
+                      if (dropCardGroupKey !== grp.key) {
+                        setDropCardGroupKey(grp.key);
+                      }
+                    }}
+                    onDragLeave={(e) => {
+                      if (
+                        e.currentTarget.contains(e.relatedTarget as Node | null)
+                      ) {
+                        return;
+                      }
+                      if (dropCardGroupKey === grp.key) setDropCardGroupKey(null);
+                    }}
+                    onDrop={(e) => {
+                      const active = matrixDragRef.current;
+                      if (active?.kind !== "skill") return;
+                      e.preventDefault();
+                      const dragged = skills.find((s) => s.id === active.id);
+                      clearMatrixDrag();
+                      if (!dragged || isSameGroup) return;
+                      const patch: Partial<LevelUpSkillNode> =
+                        displayPrefs.groupBy === "family"
+                          ? { family: grp.key }
+                          : displayPrefs.groupBy === "status"
+                            ? {
+                                status:
+                                  (Object.entries(SKILL_STATUS_LABELS).find(
+                                    ([, label]) => label === grp.key,
+                                  )?.[0] as LevelUpSkillStatus | undefined) ??
+                                  dragged.status,
+                              }
+                            : {
+                                domain: grp.key,
+                                ...(first?.family ? { family: first.family } : {}),
+                              };
+                      if (onBatchUpdateSkills) {
+                        onBatchUpdateSkills([
+                          {
+                            id: dragged.id,
+                            patch: { ...patch, parentSkillId: null },
+                          },
+                        ]);
+                      } else {
+                        onMoveSkill?.(dragged.id, {
+                          level: dragged.level,
+                          domain: patch.domain ?? dragged.domain,
+                          family: patch.family ?? dragged.family,
+                        });
+                      }
+                      onNotify?.(`Moved "${dragged.name}" to ${grp.key}`, "success");
+                    }}
+                    className={`rounded-xl border flex flex-col gap-3 transition-all ${
                       displayPrefs.density === "compact" ? "p-3" : "p-4"
                     }`}
                     style={{
-                      borderColor: "var(--border-subtle)",
-                      backgroundColor: "var(--bg-surface)",
+                      borderColor: isCardHot
+                        ? isSameGroup
+                          ? "var(--danger)"
+                          : "var(--accent)"
+                        : "var(--border-subtle)",
+                      backgroundColor: isCardHot
+                        ? isSameGroup
+                          ? "color-mix(in srgb, var(--danger) 10%, transparent)"
+                          : "var(--accent-soft)"
+                        : "var(--bg-surface)",
+                      borderStyle: isCardHot ? "dashed" : "solid",
                     }}
                   >
                     <div className="flex items-start justify-between gap-2">
                       <div className="min-w-0">
-                        <h3
-                          className="text-sm font-semibold truncate"
-                          style={{ color: "var(--text-primary)" }}
-                        >
-                          {grp.key}
-                        </h3>
+                        <div className="flex items-center gap-1.5 min-w-0">
+                          <h3
+                            className="text-sm font-semibold truncate"
+                            style={{ color: "var(--text-primary)" }}
+                          >
+                            {grp.key}
+                          </h3>
+                          {isCardHot && (
+                            <DropActionPill
+                              label={isSameGroup ? "Current" : "Move here"}
+                              tone={isSameGroup ? "danger" : "accent"}
+                            />
+                          )}
+                        </div>
                         <div
                           className="text-[10.5px] tabular-nums mt-0.5 flex items-center gap-1.5"
                           style={{ color: "var(--text-muted)" }}
@@ -1310,7 +1812,7 @@ export const SkillTreeView: React.FC<SkillTreeViewProps> = ({
                     </div>
 
                     <div className={displayPrefs.density === "compact" ? "space-y-1" : "space-y-1.5"}>
-                      {grp.items.map((sk) => renderSkillChip(sk))}
+                      {grp.items.map((sk) => renderSkillChip(sk, grp.items))}
                     </div>
                   </section>
                 );
@@ -1319,9 +1821,14 @@ export const SkillTreeView: React.FC<SkillTreeViewProps> = ({
           )}
         </div>
       ) : (
-        <div className="flex-1 min-h-0 overflow-x-auto overflow-y-auto overscroll-contain pb-20 sm:pb-0">
+        <div
+          ref={matrixScrollRef}
+          className={`flex-1 min-h-0 overflow-x-auto overflow-y-auto overscroll-contain ${
+            matrixDrag || dragSkillId ? "pb-44" : "pb-20 sm:pb-0"
+          }`}
+        >
           <div className="min-w-[892px] flex flex-col">
-            {/* Sticky 5-Column Mastery Rank Header */}
+            {/* Sticky 5-Column Mastery Rank Header — Drop targets for quick rank change */}
             <div
               className="sticky top-0 z-20 grid border-b"
               style={{
@@ -1342,47 +1849,111 @@ export const SkillTreeView: React.FC<SkillTreeViewProps> = ({
                 <span className="tabular-nums">{filteredSkills.length}</span>
               </div>
 
-              {SKILL_LEVELS.map((lvl) => (
-                <div
-                  key={lvl}
-                  className="px-2.5 py-2 border-r last:border-r-0 flex items-center justify-between gap-1.5"
-                  style={{ borderColor: "var(--border-subtle)" }}
-                >
-                  <div className="flex items-center gap-1.5 min-w-0">
-                    <SkillRankEmblem
-                      level={lvl}
-                      status={
-                        lvl === "automated-expert"
-                          ? "self-identity"
-                          : "leveling-up"
+              {SKILL_LEVELS.map((lvl) => {
+                const isRankHot = dropRankHeader === lvl;
+                const isSameRank = activeDraggedSkill?.level === lvl;
+
+                return (
+                  <div
+                    key={lvl}
+                    onDragOver={(e) => {
+                      const active = matrixDragRef.current;
+                      if (active?.kind !== "skill") return;
+                      e.preventDefault();
+                      e.dataTransfer.dropEffect = isSameRank ? "none" : "move";
+                      if (dropRankHeader !== lvl) setDropRankHeader(lvl);
+                    }}
+                    onDragLeave={() => {
+                      if (dropRankHeader === lvl) setDropRankHeader(null);
+                    }}
+                    onDrop={(e) => {
+                      const active = matrixDragRef.current;
+                      if (active?.kind !== "skill") return;
+                      e.preventDefault();
+                      const dragged = skills.find((s) => s.id === active.id);
+                      clearMatrixDrag();
+                      if (!dragged || dragged.level === lvl) return;
+                      if (onBatchUpdateSkills) {
+                        onBatchUpdateSkills([
+                          { id: dragged.id, patch: { level: lvl } },
+                        ]);
+                      } else {
+                        onMoveSkill?.(dragged.id, {
+                          level: lvl,
+                          domain: dragged.domain,
+                          family: dragged.family,
+                        });
                       }
-                      size={15}
-                    />
-                    <span
-                      className="text-[11px] font-semibold truncate"
-                      style={{ color: "var(--text-primary)" }}
-                    >
-                      {SKILL_LEVEL_SHORT[lvl]}
-                    </span>
-                  </div>
-                  <div className="flex items-center gap-1.5 shrink-0">
-                    <span
-                      className="text-[9px] font-medium tracking-wider"
-                      style={{ color: "var(--text-muted)" }}
-                    >
-                      {SKILL_LEVEL_ROMAN[lvl]}
-                    </span>
-                    {columnCounts[lvl] > 0 && (
+                      onNotify?.(
+                        `Set "${dragged.name}" to ${SKILL_LEVEL_LABELS[lvl]}`,
+                        "success",
+                      );
+                    }}
+                    className="px-2.5 py-2 border-r last:border-r-0 flex items-center justify-between gap-1.5 transition-colors"
+                    style={{
+                      borderColor: isRankHot
+                        ? isSameRank
+                          ? "var(--danger)"
+                          : "var(--accent)"
+                        : "var(--border-subtle)",
+                      backgroundColor: isRankHot
+                        ? isSameRank
+                          ? "color-mix(in srgb, var(--danger) 12%, transparent)"
+                          : "var(--accent-soft)"
+                        : undefined,
+                    }}
+                  >
+                    <div className="flex items-center gap-1.5 min-w-0">
+                      <SkillRankEmblem
+                        level={lvl}
+                        status={
+                          lvl === "automated-expert"
+                            ? "self-identity"
+                            : "leveling-up"
+                        }
+                        size={15}
+                      />
                       <span
-                        className="text-[10px] font-semibold tabular-nums"
-                        style={{ color: "var(--text-secondary)" }}
+                        className="text-[11px] font-semibold truncate"
+                        style={{
+                          color: isRankHot
+                            ? isSameRank
+                              ? "var(--danger)"
+                              : "var(--accent)"
+                            : "var(--text-primary)",
+                        }}
                       >
-                        {columnCounts[lvl]}
+                        {SKILL_LEVEL_SHORT[lvl]}
                       </span>
-                    )}
+                    </div>
+                    <div className="flex items-center gap-1.5 shrink-0">
+                      {isRankHot ? (
+                        <DropActionPill
+                          label={isSameRank ? "Current" : "Set rank"}
+                          tone={isSameRank ? "danger" : "accent"}
+                        />
+                      ) : (
+                        <>
+                          <span
+                            className="text-[9px] font-medium tracking-wider"
+                            style={{ color: "var(--text-muted)" }}
+                          >
+                            {SKILL_LEVEL_ROMAN[lvl]}
+                          </span>
+                          {columnCounts[lvl] > 0 && (
+                            <span
+                              className="text-[10px] font-semibold tabular-nums"
+                              style={{ color: "var(--text-secondary)" }}
+                            >
+                              {columnCounts[lvl]}
+                            </span>
+                          )}
+                        </>
+                      )}
+                    </div>
                   </div>
-                </div>
-              ))}
+                );
+              })}
             </div>
 
             {swimlanes.length === 0 ? (
@@ -1404,17 +1975,118 @@ export const SkillTreeView: React.FC<SkillTreeViewProps> = ({
                       ).toFixed(1)
                     : null;
 
+                const isFamDividerHot =
+                  familyDropTarget?.family === lane.family;
+                const isDomRailHot = domainDropTarget?.key === lane.key;
+
                 return (
                   <React.Fragment key={lane.key}>
                     {lane.showFamilyDivider && (
                       <div
-                        className="sticky left-0 z-10 px-3 py-1.5 border-b text-[10px] font-semibold uppercase tracking-wider flex items-center gap-2"
+                        ref={(el) => {
+                          if (el) familyDividerRefs.current.set(lane.family, el);
+                          else familyDividerRefs.current.delete(lane.family);
+                        }}
+                        onDragOver={(e) => {
+                          const active = matrixDragRef.current;
+                          if (!active) return;
+                          if (active.kind === "family" && onReorderFamilies && active.family !== lane.family) {
+                            e.preventDefault();
+                            e.dataTransfer.dropEffect = "move";
+                            const rect = (e.currentTarget as HTMLElement).getBoundingClientRect();
+                            const side = e.clientY < rect.top + rect.height / 2 ? "before" : "after";
+                            if (
+                              !familyDropTarget ||
+                              familyDropTarget.family !== lane.family ||
+                              familyDropTarget.side !== side ||
+                              familyDropTarget.mode !== "family"
+                            ) {
+                              setFamilyDropTarget({ family: lane.family, side, mode: "family" });
+                            }
+                          } else if (active.kind === "domain" && onMoveDomain) {
+                            e.preventDefault();
+                            e.dataTransfer.dropEffect =
+                              active.family === lane.family ? "none" : "move";
+                            if (
+                              !familyDropTarget ||
+                              familyDropTarget.family !== lane.family ||
+                              familyDropTarget.mode !== "domain"
+                            ) {
+                              setFamilyDropTarget({ family: lane.family, side: "before", mode: "domain" });
+                            }
+                          }
+                        }}
+                        onDragLeave={() => {
+                          if (familyDropTarget?.family === lane.family) setFamilyDropTarget(null);
+                        }}
+                        onDrop={(e) => {
+                          const active = matrixDragRef.current;
+                          if (!active) return;
+                          e.preventDefault();
+                          if (active.kind === "family" && active.family !== lane.family) {
+                            const rect = (e.currentTarget as HTMLElement).getBoundingClientRect();
+                            const side = e.clientY < rect.top + rect.height / 2 ? "before" : "after";
+                            commitFamilyDrop(active.family, lane.family, side);
+                          } else if (active.kind === "domain" && active.family !== lane.family) {
+                            onMoveDomain?.(active.family, active.domain, lane.family, 0);
+                          }
+                          clearMatrixDrag();
+                        }}
+                        className="relative sticky left-0 z-10 px-3 py-1.5 border-b text-[10px] font-semibold uppercase tracking-wider flex items-center gap-1.5 transition-colors"
                         style={{
                           borderColor: "var(--border-subtle)",
-                          backgroundColor: "var(--bg-surface-subtle)",
-                          color: "var(--text-secondary)",
+                          backgroundColor:
+                            isFamDividerHot && familyDropTarget?.mode === "domain"
+                              ? matrixDrag?.kind === "domain" && matrixDrag.family === lane.family
+                                ? "color-mix(in srgb, var(--danger) 12%, transparent)"
+                                : "var(--accent-soft)"
+                              : "var(--bg-surface-subtle)",
+                          color:
+                            isFamDividerHot && familyDropTarget?.mode === "domain"
+                              ? matrixDrag?.kind === "domain" && matrixDrag.family === lane.family
+                                ? "var(--danger)"
+                                : "var(--accent)"
+                              : "var(--text-secondary)",
+                          opacity:
+                            matrixDrag?.kind === "family" && matrixDrag.family === lane.family
+                              ? 0.45
+                              : 1,
                         }}
                       >
+                        {isFamDividerHot && familyDropTarget?.mode === "family" && familyDropTarget.side === "before" && (
+                          <div
+                            className="absolute top-0 inset-x-0 h-0.5 pointer-events-none"
+                            style={{ backgroundColor: "var(--accent)" }}
+                          />
+                        )}
+                        {onReorderFamilies && (
+                          <span
+                            draggable
+                            onDragStart={(e) => {
+                              e.stopPropagation();
+                              setMatrixDrag({
+                                kind: "family",
+                                family: lane.family,
+                                label: lane.family,
+                              });
+                              e.dataTransfer.setData("application/x-kanso-family", lane.family);
+                              e.dataTransfer.effectAllowed = "move";
+                            }}
+                            onDragEnd={handleDragEnd}
+                            onPointerDown={(e) =>
+                              startTouchDrag(e, {
+                                kind: "family",
+                                family: lane.family,
+                                label: lane.family,
+                              })
+                            }
+                            className="touch-none cursor-grab active:cursor-grabbing p-0.5 -ml-1 rounded hover:bg-[var(--bg-surface-hover)] inline-flex items-center shrink-0"
+                            style={{ color: "var(--text-muted)" }}
+                            title="Drag to reorder family"
+                          >
+                            <GripVertical className="w-3 h-3" />
+                          </span>
+                        )}
                         <span>{lane.family}</span>
                         <span
                           className="font-normal tabular-nums"
@@ -1422,6 +2094,27 @@ export const SkillTreeView: React.FC<SkillTreeViewProps> = ({
                         >
                           {familyCounts.get(lane.family) ?? 0} skills
                         </span>
+                        {isFamDividerHot && familyDropTarget?.mode === "domain" && (
+                          <DropActionPill
+                            label={
+                              matrixDrag?.kind === "domain" && matrixDrag.family === lane.family
+                                ? "Current"
+                                : "Move domain"
+                            }
+                            tone={
+                              matrixDrag?.kind === "domain" && matrixDrag.family === lane.family
+                                ? "danger"
+                                : "accent"
+                            }
+                            className="ml-auto normal-case"
+                          />
+                        )}
+                        {isFamDividerHot && familyDropTarget?.mode === "family" && familyDropTarget.side === "after" && (
+                          <div
+                            className="absolute bottom-0 inset-x-0 h-0.5 pointer-events-none"
+                            style={{ backgroundColor: "var(--accent)" }}
+                          />
+                        )}
                       </div>
                     )}
 
@@ -1432,28 +2125,122 @@ export const SkillTreeView: React.FC<SkillTreeViewProps> = ({
                         borderColor: "var(--border-subtle)",
                       }}
                     >
-                      {/* Sticky Left Domain Rail — Click title to Focus */}
+                      {/* Sticky Left Domain Rail — Grip to reorder/move, Click title to Focus */}
                       <div
-                        className="sticky left-0 z-10 px-3 py-2 border-r flex flex-col justify-between gap-1"
-                        style={{
-                          borderColor: "var(--border-subtle)",
-                          backgroundColor: "var(--bg-surface)",
+                        ref={(el) => {
+                          if (el) domainRailRefs.current.set(lane.key, el);
+                          else domainRailRefs.current.delete(lane.key);
                         }}
-                      >
-                        <button
-                          type="button"
-                          onClick={() =>
-                            setFocusedDomain({
+                        onDragOver={(e) => {
+                          const active = matrixDragRef.current;
+                          if (active?.kind !== "domain") return;
+                          if (active.family === lane.family && active.domain === lane.domain) return;
+                          if (active.family === lane.family && !onReorderDomains) return;
+                          if (active.family !== lane.family && !onMoveDomain) return;
+                          e.preventDefault();
+                          e.dataTransfer.dropEffect = "move";
+                          const rect = (e.currentTarget as HTMLElement).getBoundingClientRect();
+                          const side = e.clientY < rect.top + rect.height / 2 ? "before" : "after";
+                          if (
+                            !domainDropTarget ||
+                            domainDropTarget.key !== lane.key ||
+                            domainDropTarget.side !== side
+                          ) {
+                            setDomainDropTarget({
+                              key: lane.key,
                               family: lane.family,
                               domain: lane.domain,
-                            })
+                              side,
+                            });
                           }
-                          className="text-left text-xs font-semibold leading-snug break-words cursor-pointer hover:text-[var(--accent)] transition-colors"
-                          style={{ color: "var(--text-primary)" }}
-                          title={`Focus ${lane.domain}`}
-                        >
-                          {lane.domain}
-                        </button>
+                        }}
+                        onDragLeave={() => {
+                          if (domainDropTarget?.key === lane.key) setDomainDropTarget(null);
+                        }}
+                        onDrop={(e) => {
+                          const active = matrixDragRef.current;
+                          if (active?.kind !== "domain") return;
+                          e.preventDefault();
+                          const rect = (e.currentTarget as HTMLElement).getBoundingClientRect();
+                          const side = e.clientY < rect.top + rect.height / 2 ? "before" : "after";
+                          commitDomainDropOnLane(
+                            active.family,
+                            active.domain,
+                            lane.family,
+                            lane.domain,
+                            side,
+                          );
+                          clearMatrixDrag();
+                        }}
+                        className="relative sticky left-0 z-10 px-2.5 py-2 border-r flex flex-col justify-between gap-1 transition-colors"
+                        style={{
+                          borderColor: "var(--border-subtle)",
+                          backgroundColor: isDomRailHot
+                            ? "var(--accent-soft)"
+                            : "var(--bg-surface)",
+                          opacity:
+                            matrixDrag?.kind === "domain" &&
+                            matrixDrag.family === lane.family &&
+                            matrixDrag.domain === lane.domain
+                              ? 0.45
+                              : 1,
+                        }}
+                      >
+                        {isDomRailHot && domainDropTarget?.side === "before" && (
+                          <div
+                            className="absolute top-0 inset-x-0 h-0.5 z-20 pointer-events-none"
+                            style={{ backgroundColor: "var(--accent)" }}
+                          />
+                        )}
+                        <div className="flex items-start gap-1 min-w-0">
+                          {(onReorderDomains || onMoveDomain) && (
+                            <span
+                              draggable
+                              onDragStart={(e) => {
+                                e.stopPropagation();
+                                setMatrixDrag({
+                                  kind: "domain",
+                                  family: lane.family,
+                                  domain: lane.domain,
+                                  label: lane.domain,
+                                });
+                                e.dataTransfer.setData(
+                                  "application/x-kanso-domain",
+                                  `${lane.family}::${lane.domain}`,
+                                );
+                                e.dataTransfer.effectAllowed = "move";
+                              }}
+                              onDragEnd={handleDragEnd}
+                              onPointerDown={(e) =>
+                                startTouchDrag(e, {
+                                  kind: "domain",
+                                  family: lane.family,
+                                  domain: lane.domain,
+                                  label: lane.domain,
+                                })
+                              }
+                              className="touch-none cursor-grab active:cursor-grabbing p-0.5 -ml-1 mt-0.5 rounded hover:bg-[var(--bg-surface-hover)] inline-flex items-center shrink-0"
+                              style={{ color: "var(--text-muted)" }}
+                              title="Drag to reorder domain or move to another family"
+                            >
+                              <GripVertical className="w-3 h-3" />
+                            </span>
+                          )}
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setFocusedDomain({
+                                family: lane.family,
+                                domain: lane.domain,
+                              })
+                            }
+                            className="text-left text-xs font-semibold leading-snug break-words cursor-pointer hover:text-[var(--accent)] transition-colors min-w-0 flex-1"
+                            style={{ color: "var(--text-primary)" }}
+                            title={`Focus ${lane.domain}`}
+                          >
+                            {lane.domain}
+                          </button>
+                        </div>
                         <div
                           className="flex items-center justify-between text-[10px] tabular-nums"
                           style={{ color: "var(--text-muted)" }}
@@ -1464,9 +2251,15 @@ export const SkillTreeView: React.FC<SkillTreeViewProps> = ({
                           </span>
                           {laneAvg && <span>Avg {laneAvg}</span>}
                         </div>
+                        {isDomRailHot && domainDropTarget?.side === "after" && (
+                          <div
+                            className="absolute bottom-0 inset-x-0 h-0.5 z-20 pointer-events-none"
+                            style={{ backgroundColor: "var(--accent)" }}
+                          />
+                        )}
                       </div>
 
-                      {/* 6 Rank Cells — Priority Sorted, Capped at 6 + "+N more" */}
+                      {/* 6 Rank Cells — Priority/Manual Sorted, Capped at 6 + "+N more" */}
                       {SKILL_LEVELS.map((lvl, colIdx) => {
                         const cellKey = `${lane.key}::${lvl}`;
                         const sortedCell = sortSkillsByPriority(
@@ -1481,7 +2274,9 @@ export const SkillTreeView: React.FC<SkillTreeViewProps> = ({
                           <div
                             key={cellKey}
                             onDragOver={(e) => {
-                              if (!onMoveSkill) return;
+                              if (!onMoveSkill && !onBatchUpdateSkills) return;
+                              const active = matrixDragRef.current;
+                              if (active && active.kind !== "skill") return;
                               e.preventDefault();
                               e.dataTransfer.dropEffect = "move";
                               if (dropCellKey !== cellKey) setDropCellKey(cellKey);
@@ -1502,7 +2297,7 @@ export const SkillTreeView: React.FC<SkillTreeViewProps> = ({
                                   : "var(--bg-canvas)",
                             }}
                           >
-                            {visibleCell.map((sk) => renderSkillChip(sk))}
+                            {visibleCell.map((sk) => renderSkillChip(sk, sortedCell))}
 
                             {overflowCount > 0 && (
                               <button
@@ -1551,6 +2346,105 @@ export const SkillTreeView: React.FC<SkillTreeViewProps> = ({
               })
             )}
           </div>
+        </div>
+      )}
+
+      {displayPrefs.viewMode !== "document" && (
+        <DragDockBar
+          dragKind={
+            matrixDrag?.kind === "skill" || dragSkillId
+              ? "skill"
+              : matrixDrag?.kind === "domain"
+                ? "domain"
+                : null
+          }
+          dragLabel={
+            matrixDrag?.label ?? activeDraggedSkill?.name ?? ""
+          }
+          currentFamily={
+            matrixDrag?.kind === "domain"
+              ? matrixDrag.family
+              : activeDraggedSkill?.family
+          }
+          currentDomain={
+            matrixDrag?.kind === "domain"
+              ? matrixDrag.domain
+              : activeDraggedSkill?.domain
+          }
+          isSubSkill={Boolean(activeDraggedSkill?.parentSkillId)}
+          families={families}
+          domainsByFamily={config.domainsByFamily}
+          allSkills={skills}
+          onDropOnFamily={(fam) => {
+            if (matrixDrag?.kind === "domain" && matrixDrag.family !== fam) {
+              onMoveDomain?.(matrixDrag.family, matrixDrag.domain, fam, 0);
+            } else if (activeDraggedSkill) {
+              if (onBatchUpdateSkills) {
+                onBatchUpdateSkills([
+                  {
+                    id: activeDraggedSkill.id,
+                    patch: { family: fam, parentSkillId: null },
+                  },
+                ]);
+              } else {
+                onMoveSkill?.(activeDraggedSkill.id, {
+                  level: activeDraggedSkill.level,
+                  domain: activeDraggedSkill.domain,
+                  family: fam,
+                });
+              }
+              onNotify?.(`Moved "${activeDraggedSkill.name}" to ${fam}`, "success");
+            }
+            clearMatrixDrag();
+          }}
+          onDropOnDomain={(fam, dom) => {
+            if (activeDraggedSkill) {
+              if (onBatchUpdateSkills) {
+                onBatchUpdateSkills([
+                  {
+                    id: activeDraggedSkill.id,
+                    patch: { family: fam, domain: dom, parentSkillId: null },
+                  },
+                ]);
+              } else {
+                onMoveSkill?.(activeDraggedSkill.id, {
+                  level: activeDraggedSkill.level,
+                  domain: dom,
+                  family: fam,
+                });
+              }
+              onNotify?.(`Moved "${activeDraggedSkill.name}" to ${dom}`, "success");
+            }
+            clearMatrixDrag();
+          }}
+          onPromoteTopLevel={() => {
+            if (activeDraggedSkill && onBatchUpdateSkills) {
+              onBatchUpdateSkills([
+                { id: activeDraggedSkill.id, patch: { parentSkillId: null } },
+              ]);
+              onNotify?.(
+                `Promoted "${activeDraggedSkill.name}" to top level`,
+                "success",
+              );
+            }
+            clearMatrixDrag();
+          }}
+        />
+      )}
+
+      {touchGhost && (
+        <div
+          className="fixed z-50 pointer-events-none px-2.5 py-1.5 rounded-lg border text-xs font-medium shadow-lg"
+          style={{
+            left: touchGhost.x + 12,
+            top: touchGhost.y - 18,
+            backgroundColor: "var(--bg-elevated)",
+            borderColor: "var(--accent)",
+            color: "var(--text-primary)",
+            boxShadow: "var(--shadow-popover)",
+          }}
+        >
+          {touchGhost.label}
         </div>
       )}
     </div>

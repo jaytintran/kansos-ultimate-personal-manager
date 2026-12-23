@@ -39,6 +39,7 @@ interface CreateSkillFullModalProps {
   onCreate: (
     draft: Partial<LevelUpSkillNode> & { name: string },
     linkedResourceIds: string[],
+    subSkillIds?: string[],
   ) => void;
 }
 
@@ -70,17 +71,20 @@ export const CreateSkillFullModal: React.FC<CreateSkillFullModalProps> = ({
   const [level, setLevel] = useState<LevelUpSkillLevel>(resolvedLevel);
   const [status, setStatus] = useState<LevelUpSkillStatus>(defaultStatus ?? "leveling-up");
   const [notesHtml, setNotesHtml] = useState("");
-  const [prerequisiteIds, setPrerequisiteIds] = useState<string[]>([]);
+  const [parentSkillId, setParentSkillId] = useState<string | null>(null);
+  const [subSkillIds, setSubSkillIds] = useState<string[]>([]);
   const [linkedHabitIds, setLinkedHabitIds] = useState<string[]>([]);
   const [linkedResourceIds, setLinkedResourceIds] = useState<string[]>([]);
   const [proofOfWork, setProofOfWork] = useState<LevelUpProofOfWork[]>([]);
 
   const [proofTitle, setProofTitle] = useState("");
   const [proofUrl, setProofUrl] = useState("");
-  const [prereqSearch, setPrereqSearch] = useState("");
+  const [parentSearch, setParentSearch] = useState("");
+  const [subSkillSearch, setSubSkillSearch] = useState("");
   const [habitSearch, setHabitSearch] = useState("");
   const [resourceSearch, setResourceSearch] = useState("");
-  const [showPrereqPicker, setShowPrereqPicker] = useState(false);
+  const [showParentPicker, setShowParentPicker] = useState(false);
+  const [showSubSkillPicker, setShowSubSkillPicker] = useState(false);
   const [showHabitPicker, setShowHabitPicker] = useState(false);
   const [showResourcePicker, setShowResourcePicker] = useState(false);
   const [editorKey, setEditorKey] = useState(0);
@@ -113,12 +117,15 @@ export const CreateSkillFullModal: React.FC<CreateSkillFullModalProps> = ({
     setLevel(resolvedLevel);
     setStatus("leveling-up");
     setNotesHtml("");
-    setPrerequisiteIds([]);
+    setParentSkillId(null);
+    setSubSkillIds([]);
     setLinkedHabitIds([]);
     setLinkedResourceIds([]);
     setProofOfWork([]);
     setProofTitle("");
     setProofUrl("");
+    setParentSearch("");
+    setSubSkillSearch("");
     setEditorKey((k) => k + 1);
   };
 
@@ -147,9 +154,10 @@ export const CreateSkillFullModal: React.FC<CreateSkillFullModalProps> = ({
     );
   };
 
-  const prereqCandidates = useMemo(() => {
-    const q = prereqSearch.trim().toLowerCase();
+  const parentCandidates = useMemo(() => {
+    const q = parentSearch.trim().toLowerCase();
     return allSkills.filter((sk) => {
+      if (subSkillIds.includes(sk.id)) return false;
       if (!q) return true;
       return (
         sk.name.toLowerCase().includes(q) ||
@@ -157,7 +165,30 @@ export const CreateSkillFullModal: React.FC<CreateSkillFullModalProps> = ({
         sk.family.toLowerCase().includes(q)
       );
     });
-  }, [allSkills, prereqSearch]);
+  }, [allSkills, parentSearch, subSkillIds]);
+
+  const subSkillCandidates = useMemo(() => {
+    const q = subSkillSearch.trim().toLowerCase();
+    const blocked = new Set<string>();
+    if (parentSkillId) {
+      const byId = new Map(allSkills.map((s) => [s.id, s]));
+      let cur: string | null = parentSkillId;
+      while (cur && !blocked.has(cur)) {
+        blocked.add(cur);
+        const node = byId.get(cur);
+        cur = node?.parentSkillId ?? null;
+      }
+    }
+    return allSkills.filter((sk) => {
+      if (blocked.has(sk.id)) return false;
+      if (!q) return true;
+      return (
+        sk.name.toLowerCase().includes(q) ||
+        sk.domain.toLowerCase().includes(q) ||
+        sk.family.toLowerCase().includes(q)
+      );
+    });
+  }, [allSkills, subSkillSearch, parentSkillId]);
 
   const habitCandidates = useMemo(() => {
     const q = habitSearch.trim().toLowerCase();
@@ -192,12 +223,14 @@ export const CreateSkillFullModal: React.FC<CreateSkillFullModalProps> = ({
         domain: domain.trim() || "General",
         level,
         status,
-        prerequisiteIds,
+        parentSkillId,
+        prerequisiteIds: [],
         linkedHabitIds,
         proofOfWork,
         notes: isRichHtmlEmpty(notesHtml) ? null : notesHtml,
       },
       linkedResourceIds,
+      subSkillIds,
     );
     if (keepOpen) {
       setAddedCount((c) => c + 1);
@@ -603,33 +636,116 @@ export const CreateSkillFullModal: React.FC<CreateSkillFullModalProps> = ({
                 )}
               </section>
 
-              {/* Prerequisites */}
+              {/* Parent Skill */}
               <section className="pt-4 border-t space-y-2" style={{ borderColor: "var(--border-subtle)" }}>
                 <div className="flex items-center justify-between">
                   <h3 className="text-[11px] font-semibold tracking-wide inline-flex items-center gap-1.5" style={{ color: "var(--text-muted)" }}>
                     <GitBranch className="w-3.5 h-3.5" />
-                    <span>Prerequisites ({prerequisiteIds.length})</span>
+                    <span>Parent Skill</span>
                   </h3>
                   <button
                     type="button"
-                    onClick={() => setShowPrereqPicker((v) => !v)}
+                    onClick={() => setShowParentPicker((v) => !v)}
                     className="text-[11.5px] font-medium hover:underline cursor-pointer"
                     style={{ color: "var(--accent)" }}
                   >
-                    {showPrereqPicker ? "Done" : "+ Select"}
+                    {showParentPicker ? "Done" : parentSkillId ? "Change" : "+ Select"}
                   </button>
                 </div>
 
-                {prerequisiteIds.length > 0 && (
+                {parentSkillId && (() => {
+                  const sk = allSkills.find((s) => s.id === parentSkillId);
+                  if (!sk) return null;
+                  return (
+                    <div className="flex flex-wrap gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() => setParentSkillId(null)}
+                        className="h-6.5 px-2 rounded-md border text-[11px] inline-flex items-center gap-1.5 cursor-pointer"
+                        style={{
+                          borderColor: "var(--accent)",
+                          backgroundColor: "var(--accent-soft)",
+                          color: "var(--accent)",
+                        }}
+                      >
+                        <span>{sk.name}</span>
+                        <X className="w-2.5 h-2.5" />
+                      </button>
+                    </div>
+                  );
+                })()}
+
+                {showParentPicker && (
+                  <div className="rounded-xl border p-2 space-y-1.5" style={{ borderColor: "var(--border-subtle)", backgroundColor: "var(--bg-surface)" }}>
+                    <div className="relative">
+                      <Search className="w-3 h-3 absolute left-2 top-1/2 -translate-y-1/2 pointer-events-none" style={{ color: "var(--text-muted)" }} />
+                      <input
+                        type="text"
+                        value={parentSearch}
+                        onChange={(e) => setParentSearch(e.target.value)}
+                        placeholder="Search parent skill…"
+                        className="w-full h-7.5 pl-6.5 pr-2 rounded-md border text-xs focus:outline-none focus:border-[var(--accent)]"
+                        style={{
+                          borderColor: "var(--border-subtle)",
+                          backgroundColor: "var(--bg-canvas)",
+                          color: "var(--text-primary)",
+                        }}
+                      />
+                    </div>
+                    <div className="max-h-32 overflow-y-auto space-y-0.5">
+                      {parentCandidates.map((sk) => {
+                        const active = parentSkillId === sk.id;
+                        return (
+                          <button
+                            key={sk.id}
+                            type="button"
+                            onClick={() => {
+                              setParentSkillId(active ? null : sk.id);
+                              setSubSkillIds((prev) => prev.filter((id) => id !== sk.id));
+                              setShowParentPicker(false);
+                            }}
+                            className="w-full text-left px-2 py-1.5 rounded-md text-xs flex items-center justify-between gap-2 cursor-pointer hover:bg-[var(--bg-surface-hover)]"
+                            style={{ backgroundColor: active ? "var(--accent-soft)" : "transparent" }}
+                          >
+                            <span className="truncate font-medium" style={{ color: active ? "var(--accent)" : "var(--text-primary)" }}>
+                              {sk.name}
+                            </span>
+                            {active && <Check className="w-3 h-3 shrink-0" style={{ color: "var(--accent)" }} />}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                )}
+              </section>
+
+              {/* Sub-Skills */}
+              <section className="pt-4 border-t space-y-2" style={{ borderColor: "var(--border-subtle)" }}>
+                <div className="flex items-center justify-between">
+                  <h3 className="text-[11px] font-semibold tracking-wide inline-flex items-center gap-1.5" style={{ color: "var(--text-muted)" }}>
+                    <GitBranch className="w-3.5 h-3.5" />
+                    <span>Sub-Skills ({subSkillIds.length})</span>
+                  </h3>
+                  <button
+                    type="button"
+                    onClick={() => setShowSubSkillPicker((v) => !v)}
+                    className="text-[11.5px] font-medium hover:underline cursor-pointer"
+                    style={{ color: "var(--accent)" }}
+                  >
+                    {showSubSkillPicker ? "Done" : "+ Attach"}
+                  </button>
+                </div>
+
+                {subSkillIds.length > 0 && (
                   <div className="flex flex-wrap gap-1.5">
-                    {prerequisiteIds.map((pid) => {
-                      const sk = allSkills.find((s) => s.id === pid);
+                    {subSkillIds.map((sid) => {
+                      const sk = allSkills.find((s) => s.id === sid);
                       if (!sk) return null;
                       return (
                         <button
-                          key={pid}
+                          key={sid}
                           type="button"
-                          onClick={() => toggleInList(pid, setPrerequisiteIds)}
+                          onClick={() => toggleInList(sid, setSubSkillIds)}
                           className="h-6.5 px-2 rounded-md border text-[11px] inline-flex items-center gap-1.5 cursor-pointer"
                           style={{
                             borderColor: "var(--accent)",
@@ -645,15 +761,15 @@ export const CreateSkillFullModal: React.FC<CreateSkillFullModalProps> = ({
                   </div>
                 )}
 
-                {showPrereqPicker && (
+                {showSubSkillPicker && (
                   <div className="rounded-xl border p-2 space-y-1.5" style={{ borderColor: "var(--border-subtle)", backgroundColor: "var(--bg-surface)" }}>
                     <div className="relative">
                       <Search className="w-3 h-3 absolute left-2 top-1/2 -translate-y-1/2 pointer-events-none" style={{ color: "var(--text-muted)" }} />
                       <input
                         type="text"
-                        value={prereqSearch}
-                        onChange={(e) => setPrereqSearch(e.target.value)}
-                        placeholder="Search skills…"
+                        value={subSkillSearch}
+                        onChange={(e) => setSubSkillSearch(e.target.value)}
+                        placeholder="Search sub-skills…"
                         className="w-full h-7.5 pl-6.5 pr-2 rounded-md border text-xs focus:outline-none focus:border-[var(--accent)]"
                         style={{
                           borderColor: "var(--border-subtle)",
@@ -663,13 +779,13 @@ export const CreateSkillFullModal: React.FC<CreateSkillFullModalProps> = ({
                       />
                     </div>
                     <div className="max-h-32 overflow-y-auto space-y-0.5">
-                      {prereqCandidates.map((sk) => {
-                        const active = prerequisiteIds.includes(sk.id);
+                      {subSkillCandidates.map((sk) => {
+                        const active = subSkillIds.includes(sk.id);
                         return (
                           <button
                             key={sk.id}
                             type="button"
-                            onClick={() => toggleInList(sk.id, setPrerequisiteIds)}
+                            onClick={() => toggleInList(sk.id, setSubSkillIds)}
                             className="w-full text-left px-2 py-1.5 rounded-md text-xs flex items-center justify-between gap-2 cursor-pointer hover:bg-[var(--bg-surface-hover)]"
                             style={{ backgroundColor: active ? "var(--accent-soft)" : "transparent" }}
                           >

@@ -55,9 +55,13 @@ import {
   formatResourceKindLabel,
   getAllLevelUpFamilies,
   getAllResourceFormats,
+  getDirectSubSkills,
+  getSkillDescendants,
   getSkillLevelIndex,
   isRichHtmlEmpty,
   levelUpUid,
+  resolveSkillParentId,
+  wouldCreateSkillCycle,
 } from "../../lib/levelUpUtils";
 import { TiptapEditor } from "../TiptapEditor";
 import { LinkedRefIcon, ResourceFormatIcon } from "./LevelUpResourceCard";
@@ -1315,6 +1319,9 @@ interface SkillInspectorProps {
   habits: Habit[];
   onClose: () => void;
   onUpdate: (patch: Partial<LevelUpSkillNode>) => void;
+  onBatchUpdateSkills?: (
+    updates: Array<{ id: string; patch: Partial<LevelUpSkillNode> }>,
+  ) => void;
   onDelete: (id: string) => void;
   onMirrorProofOfWork: (skillId: string, proofId: string) => void;
   onSelectResource: (resourceId: string) => void;
@@ -1333,6 +1340,7 @@ export const LevelUpSkillInspector: React.FC<SkillInspectorProps> = ({
   habits,
   onClose,
   onUpdate,
+  onBatchUpdateSkills,
   onDelete,
   onMirrorProofOfWork,
   onSelectResource,
@@ -1343,7 +1351,10 @@ export const LevelUpSkillInspector: React.FC<SkillInspectorProps> = ({
   onBack,
 }) => {
   const [inspectorTab, setInspectorTab] = useState<SkillTab>("overview");
-  const [chainSearch, setChainSearch] = useState("");
+  const [parentSearch, setParentSearch] = useState("");
+  const [showParentPicker, setShowParentPicker] = useState(false);
+  const [subSkillSearch, setSubSkillSearch] = useState("");
+  const [showSubSkillPicker, setShowSubSkillPicker] = useState(false);
   const [proofTitle, setProofTitle] = useState("");
   const [proofUrl, setProofUrl] = useState("");
   const [showHabitPicker, setShowHabitPicker] = useState(false);
@@ -1384,12 +1395,24 @@ export const LevelUpSkillInspector: React.FC<SkillInspectorProps> = ({
     });
   };
 
-  const togglePrereq = (prereqId: string) => {
-    onUpdate({
-      prerequisiteIds: skill.prerequisiteIds.includes(prereqId)
-        ? skill.prerequisiteIds.filter((id) => id !== prereqId)
-        : [...skill.prerequisiteIds, prereqId],
-    });
+  const setParentSkill = (nextParentId: string | null) => {
+    if (nextParentId && wouldCreateSkillCycle(allSkills, skill.id, nextParentId)) {
+      return;
+    }
+    onUpdate({ parentSkillId: nextParentId });
+    setShowParentPicker(false);
+    setParentSearch("");
+  };
+
+  const attachSubSkill = (childId: string) => {
+    if (!onBatchUpdateSkills) return;
+    if (wouldCreateSkillCycle(allSkills, childId, skill.id)) return;
+    onBatchUpdateSkills([{ id: childId, patch: { parentSkillId: skill.id } }]);
+  };
+
+  const detachSubSkill = (childId: string) => {
+    if (!onBatchUpdateSkills) return;
+    onBatchUpdateSkills([{ id: childId, patch: { parentSkillId: null } }]);
   };
 
   const toggleHabit = (habitId: string) => {
@@ -1401,45 +1424,58 @@ export const LevelUpSkillInspector: React.FC<SkillInspectorProps> = ({
     });
   };
 
-  // Cycle-safe upstream & downstream prerequisite chains
-  const { upstreamNodes, downstreamNodes } = useMemo(() => {
+  // Cycle-safe Parent Skill, ancestor path, and direct Sub-Skills
+  const {
+    parentSkill,
+    ancestorNodes,
+    directSubSkills,
+    eligibleParents,
+    eligibleSubSkillCandidates,
+  } = useMemo(() => {
     const byId = new Map(allSkills.map((s) => [s.id, s]));
-    const upstream: Array<{ skill: LevelUpSkillNode; depth: number }> = [];
+    const validIds = new Set(byId.keys());
+    const resolvedParentId = resolveSkillParentId(skill, validIds);
+    const parent = resolvedParentId ? byId.get(resolvedParentId) ?? null : null;
+
+    const ancestors: LevelUpSkillNode[] = [];
     const seenUp = new Set<string>([skill.id]);
+    let cursorId = resolvedParentId;
+    while (cursorId && !seenUp.has(cursorId)) {
+      const node = byId.get(cursorId);
+      if (!node) break;
+      seenUp.add(cursorId);
+      ancestors.unshift(node);
+      cursorId = resolveSkillParentId(node, validIds);
+    }
 
-    const walkUp = (ids: string[], depth: number) => {
-      for (const pid of ids) {
-        if (seenUp.has(pid)) continue;
-        const parent = byId.get(pid);
-        if (!parent) continue;
-        seenUp.add(pid);
-        walkUp(parent.prerequisiteIds, depth + 1);
-        upstream.push({ skill: parent, depth });
-      }
+    const descendants = getSkillDescendants(allSkills, skill.id);
+    const directChildren = getDirectSubSkills(allSkills, skill.id);
+    const directChildIds = new Set(directChildren.map((c) => c.id));
+    const ancestorIds = new Set(ancestors.map((a) => a.id));
+
+    const parentPool = allSkills.filter(
+      (o) => o.id !== skill.id && !descendants.has(o.id),
+    );
+    const subPool = allSkills.filter(
+      (o) =>
+        o.id !== skill.id &&
+        !directChildIds.has(o.id) &&
+        !ancestorIds.has(o.id) &&
+        !wouldCreateSkillCycle(allSkills, o.id, skill.id),
+    );
+
+    return {
+      parentSkill: parent,
+      ancestorNodes: ancestors,
+      directSubSkills: directChildren,
+      eligibleParents: parentPool,
+      eligibleSubSkillCandidates: subPool,
     };
-    walkUp(skill.prerequisiteIds, 1);
+  }, [allSkills, skill]);
 
-    const downstream: Array<{ skill: LevelUpSkillNode; depth: number }> = [];
-    const seenDown = new Set<string>([skill.id]);
-
-    const walkDown = (parentId: string, depth: number) => {
-      const children = allSkills.filter(
-        (s) => s.prerequisiteIds.includes(parentId) && !seenDown.has(s.id),
-      );
-      for (const child of children) {
-        seenDown.add(child.id);
-        downstream.push({ skill: child, depth });
-        walkDown(child.id, depth + 1);
-      }
-    };
-    walkDown(skill.id, 1);
-
-    return { upstreamNodes: upstream, downstreamNodes: downstream };
-  }, [allSkills, skill.id, skill.prerequisiteIds]);
-
-  const filteredOtherSkills = useMemo(() => {
-    const q = chainSearch.trim().toLowerCase();
-    return otherSkills.filter((o) => {
+  const filteredParentCandidates = useMemo(() => {
+    const q = parentSearch.trim().toLowerCase();
+    return eligibleParents.filter((o) => {
       if (!q) return true;
       return (
         o.name.toLowerCase().includes(q) ||
@@ -1447,11 +1483,21 @@ export const LevelUpSkillInspector: React.FC<SkillInspectorProps> = ({
         o.family.toLowerCase().includes(q)
       );
     });
-  }, [otherSkills, chainSearch]);
+  }, [eligibleParents, parentSearch]);
 
-  const chainTotalCount =
-    skill.prerequisiteIds.length +
-    downstreamNodes.filter((d) => d.depth === 1).length;
+  const filteredSubSkillCandidates = useMemo(() => {
+    const q = subSkillSearch.trim().toLowerCase();
+    return eligibleSubSkillCandidates.filter((o) => {
+      if (!q) return true;
+      return (
+        o.name.toLowerCase().includes(q) ||
+        o.domain.toLowerCase().includes(q) ||
+        o.family.toLowerCase().includes(q)
+      );
+    });
+  }, [eligibleSubSkillCandidates, subSkillSearch]);
+
+  const chainTotalCount = (parentSkill ? 1 : 0) + directSubSkills.length;
   const linksTotalCount = linkedResources.length + linkedHabits.length;
 
   return (
@@ -1597,7 +1643,7 @@ export const LevelUpSkillInspector: React.FC<SkillInspectorProps> = ({
           />
           <InspectorTabButton
             active={inspectorTab === "chain"}
-            label="Chain"
+            label="Sub-Skills"
             icon={<GitBranch className="w-3.5 h-3.5" />}
             count={chainTotalCount > 0 ? chainTotalCount : undefined}
             onClick={() => setInspectorTab("chain")}
@@ -1812,17 +1858,73 @@ export const LevelUpSkillInspector: React.FC<SkillInspectorProps> = ({
 
         {inspectorTab === "chain" && (
           <div className="space-y-5">
-            {/* Upstream */}
+            {/* Parent Skill */}
             <div className="space-y-2">
-              <div
-                className="text-[11px] font-semibold flex items-center gap-1.5"
-                style={{ color: "var(--text-muted)" }}
-              >
-                <ArrowUp className="w-3.5 h-3.5" />
-                <span>Upstream Prerequisites ({upstreamNodes.length})</span>
+              <div className="flex items-center justify-between gap-2">
+                <div
+                  className="text-[11px] font-semibold flex items-center gap-1.5"
+                  style={{ color: "var(--text-muted)" }}
+                >
+                  <ArrowUp className="w-3.5 h-3.5" />
+                  <span>Parent Skill</span>
+                </div>
+                {eligibleParents.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => setShowParentPicker((v) => !v)}
+                    className="text-[11px] font-medium hover:underline cursor-pointer"
+                    style={{ color: "var(--accent)" }}
+                  >
+                    {showParentPicker ? "Done" : parentSkill ? "Change" : "+ Set Parent"}
+                  </button>
+                )}
               </div>
 
-              {upstreamNodes.length === 0 ? (
+              {parentSkill ? (
+                <div
+                  className="px-3 py-2.5 rounded-xl border flex items-center gap-2"
+                  style={{
+                    borderColor: "var(--border-subtle)",
+                    backgroundColor: "var(--bg-canvas)",
+                  }}
+                >
+                  <button
+                    type="button"
+                    onClick={() => onSelectSkill?.(parentSkill.id)}
+                    className="flex-1 min-w-0 flex items-center gap-2.5 text-left cursor-pointer hover:opacity-85 transition-opacity"
+                  >
+                    <SkillRankEmblem
+                      level={parentSkill.level}
+                      status={parentSkill.status}
+                      size={17}
+                    />
+                    <div className="min-w-0 flex-1">
+                      <div
+                        className="text-xs font-medium truncate"
+                        style={{ color: "var(--text-primary)" }}
+                      >
+                        {parentSkill.name}
+                      </div>
+                      <div
+                        className="text-[10.5px] truncate"
+                        style={{ color: "var(--text-muted)" }}
+                      >
+                        {parentSkill.domain} · {SKILL_LEVEL_SHORT[parentSkill.level]}
+                      </div>
+                    </div>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setParentSkill(null)}
+                    className="p-1 rounded-md hover:bg-[var(--bg-surface-hover)] cursor-pointer shrink-0"
+                    style={{ color: "var(--text-muted)" }}
+                    title="Promote to top-level skill"
+                    aria-label="Remove parent skill"
+                  >
+                    <X className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+              ) : (
                 <div
                   className="px-3.5 py-3 rounded-xl border border-dashed text-xs"
                   style={{
@@ -1831,51 +1933,108 @@ export const LevelUpSkillInspector: React.FC<SkillInspectorProps> = ({
                     color: "var(--text-muted)",
                   }}
                 >
-                  Foundation node — no prerequisite skills linked.
+                  Top-level skill — no parent assigned.
                 </div>
-              ) : (
-                <div className="relative pl-3.5 space-y-1.5">
-                  <div
-                    className="absolute left-[6px] top-2 bottom-2 w-px"
-                    style={{ backgroundColor: "var(--border-strong)" }}
-                    aria-hidden="true"
-                  />
-                  {upstreamNodes.map(({ skill: parent, depth }) => (
-                    <button
-                      key={parent.id}
-                      type="button"
-                      onClick={() => onSelectSkill?.(parent.id)}
-                      className="relative w-full text-left px-3 py-2.5 rounded-xl border flex items-center gap-2.5 cursor-pointer hover:bg-[var(--bg-surface-hover)] transition-colors"
+              )}
+
+              {showParentPicker && eligibleParents.length > 0 && (
+                <div
+                  className="rounded-xl border p-2 space-y-1.5"
+                  style={{
+                    borderColor: "var(--border-subtle)",
+                    backgroundColor: "var(--bg-canvas)",
+                  }}
+                >
+                  <div className="relative">
+                    <Search
+                      className="w-3.5 h-3.5 absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none"
+                      style={{ color: "var(--text-muted)" }}
+                    />
+                    <input
+                      type="text"
+                      value={parentSearch}
+                      onChange={(e) => setParentSearch(e.target.value)}
+                      placeholder="Search parent skill..."
+                      className="w-full h-8 pl-8 pr-3 rounded-lg border text-xs bg-transparent focus:outline-none focus:border-[var(--accent)]"
                       style={{
                         borderColor: "var(--border-subtle)",
-                        backgroundColor: "var(--bg-canvas)",
+                        backgroundColor: "var(--bg-surface)",
+                        color: "var(--text-primary)",
                       }}
-                    >
-                      <SkillRankEmblem
-                        level={parent.level}
-                        status={parent.status}
-                        size={17}
-                      />
-                      <div className="min-w-0 flex-1">
-                        <div
-                          className="text-xs font-medium truncate"
-                          style={{ color: "var(--text-primary)" }}
+                    />
+                  </div>
+                  <div className="max-h-48 overflow-y-auto space-y-0.5">
+                    {parentSkill && (
+                      <button
+                        type="button"
+                        onClick={() => setParentSkill(null)}
+                        className="w-full text-left px-2.5 py-2 rounded-lg text-xs hover:bg-[var(--bg-surface-hover)] cursor-pointer"
+                        style={{ color: "var(--text-secondary)" }}
+                      >
+                        None (Top-level skill)
+                      </button>
+                    )}
+                    {filteredParentCandidates.map((other) => {
+                      const isCurrent = parentSkill?.id === other.id;
+                      return (
+                        <button
+                          key={other.id}
+                          type="button"
+                          onClick={() => setParentSkill(other.id)}
+                          className="w-full text-left px-2.5 py-2 rounded-lg text-xs flex items-center justify-between gap-2 hover:bg-[var(--bg-surface-hover)] cursor-pointer"
                         >
-                          {parent.name}
-                        </div>
-                        <div
-                          className="text-[10.5px] truncate"
-                          style={{ color: "var(--text-muted)" }}
-                        >
-                          {parent.domain} · {SKILL_LEVEL_SHORT[parent.level]}
-                          {depth > 1 ? ` · step -${depth}` : ""}
-                        </div>
-                      </div>
-                      <ChevronRight
-                        className="w-3.5 h-3.5 shrink-0"
-                        style={{ color: "var(--text-muted)" }}
-                      />
-                    </button>
+                          <div className="flex items-center gap-2 min-w-0">
+                            <SkillRankEmblem
+                              level={other.level}
+                              status={other.status}
+                              size={15}
+                            />
+                            <div className="min-w-0">
+                              <div
+                                className="truncate font-medium"
+                                style={{ color: "var(--text-primary)" }}
+                              >
+                                {other.name}
+                              </div>
+                              <div
+                                className="text-[10.5px] truncate"
+                                style={{ color: "var(--text-muted)" }}
+                              >
+                                {other.family} · {other.domain}
+                              </div>
+                            </div>
+                          </div>
+                          {isCurrent && (
+                            <Check
+                              className="w-3.5 h-3.5 shrink-0"
+                              style={{ color: "var(--accent)" }}
+                            />
+                          )}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
+
+              {ancestorNodes.length > 1 && (
+                <div
+                  className="text-[10.5px] flex flex-wrap items-center gap-1 px-1"
+                  style={{ color: "var(--text-muted)" }}
+                >
+                  <span>Path:</span>
+                  {ancestorNodes.map((anc, idx) => (
+                    <React.Fragment key={anc.id}>
+                      {idx > 0 && <span>/</span>}
+                      <button
+                        type="button"
+                        onClick={() => onSelectSkill?.(anc.id)}
+                        className="hover:underline cursor-pointer"
+                        style={{ color: "var(--text-secondary)" }}
+                      >
+                        {anc.name}
+                      </button>
+                    </React.Fragment>
                   ))}
                 </div>
               )}
@@ -1903,17 +2062,29 @@ export const LevelUpSkillInspector: React.FC<SkillInspectorProps> = ({
               </div>
             </div>
 
-            {/* Downstream */}
+            {/* Direct Sub-Skills */}
             <div className="space-y-2">
-              <div
-                className="text-[11px] font-semibold flex items-center gap-1.5"
-                style={{ color: "var(--text-muted)" }}
-              >
-                <ArrowDown className="w-3.5 h-3.5" />
-                <span>Downstream Skills ({downstreamNodes.length})</span>
+              <div className="flex items-center justify-between gap-2">
+                <div
+                  className="text-[11px] font-semibold flex items-center gap-1.5"
+                  style={{ color: "var(--text-muted)" }}
+                >
+                  <ArrowDown className="w-3.5 h-3.5" />
+                  <span>Sub-Skills ({directSubSkills.length})</span>
+                </div>
+                {onBatchUpdateSkills && eligibleSubSkillCandidates.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => setShowSubSkillPicker((v) => !v)}
+                    className="text-[11px] font-medium hover:underline cursor-pointer"
+                    style={{ color: "var(--accent)" }}
+                  >
+                    {showSubSkillPicker ? "Done" : "+ Attach Skill"}
+                  </button>
+                )}
               </div>
 
-              {downstreamNodes.length === 0 ? (
+              {directSubSkills.length === 0 ? (
                 <div
                   className="px-3.5 py-3 rounded-xl border border-dashed text-xs"
                   style={{
@@ -1922,7 +2093,7 @@ export const LevelUpSkillInspector: React.FC<SkillInspectorProps> = ({
                     color: "var(--text-muted)",
                   }}
                 >
-                  No skills list this node as a prerequisite yet.
+                  No sub-skills nested under this skill yet. Drag another skill onto it or use Attach Skill.
                 </div>
               ) : (
                 <div className="relative pl-3.5 space-y-1.5">
@@ -1931,88 +2102,93 @@ export const LevelUpSkillInspector: React.FC<SkillInspectorProps> = ({
                     style={{ backgroundColor: "var(--border-strong)" }}
                     aria-hidden="true"
                   />
-                  {downstreamNodes.map(({ skill: child, depth }) => (
-                    <button
+                  {directSubSkills.map((child) => (
+                    <div
                       key={child.id}
-                      type="button"
-                      onClick={() => onSelectSkill?.(child.id)}
-                      className="relative w-full text-left px-3 py-2.5 rounded-xl border flex items-center gap-2.5 cursor-pointer hover:bg-[var(--bg-surface-hover)] transition-colors"
+                      className="relative px-3 py-2.5 rounded-xl border flex items-center gap-2"
                       style={{
                         borderColor: "var(--border-subtle)",
                         backgroundColor: "var(--bg-canvas)",
                       }}
                     >
-                      <SkillRankEmblem
-                        level={child.level}
-                        status={child.status}
-                        size={17}
-                      />
-                      <div className="min-w-0 flex-1">
-                        <div
-                          className="text-xs font-medium truncate"
-                          style={{ color: "var(--text-primary)" }}
-                        >
-                          {child.name}
+                      <button
+                        type="button"
+                        onClick={() => onSelectSkill?.(child.id)}
+                        className="flex-1 min-w-0 flex items-center gap-2.5 text-left cursor-pointer hover:opacity-85 transition-opacity"
+                      >
+                        <SkillRankEmblem
+                          level={child.level}
+                          status={child.status}
+                          size={17}
+                        />
+                        <div className="min-w-0 flex-1">
+                          <div
+                            className="text-xs font-medium truncate"
+                            style={{ color: "var(--text-primary)" }}
+                          >
+                            {child.name}
+                          </div>
+                          <div
+                            className="text-[10.5px] truncate"
+                            style={{ color: "var(--text-muted)" }}
+                          >
+                            {child.domain} · {SKILL_LEVEL_SHORT[child.level]}
+                          </div>
                         </div>
-                        <div
-                          className="text-[10.5px] truncate"
+                      </button>
+                      {onBatchUpdateSkills && (
+                        <button
+                          type="button"
+                          onClick={() => detachSubSkill(child.id)}
+                          className="p-1 rounded-md hover:bg-[var(--bg-surface-hover)] cursor-pointer shrink-0"
                           style={{ color: "var(--text-muted)" }}
+                          title="Un-nest sub-skill to top level"
+                          aria-label={`Un-nest ${child.name}`}
                         >
-                          {child.domain} · {SKILL_LEVEL_SHORT[child.level]}
-                          {depth > 1 ? ` · step +${depth}` : ""}
-                        </div>
-                      </div>
+                          <X className="w-3.5 h-3.5" />
+                        </button>
+                      )}
                       <ChevronRight
-                        className="w-3.5 h-3.5 shrink-0"
+                        className="w-3.5 h-3.5 shrink-0 pointer-events-none"
                         style={{ color: "var(--text-muted)" }}
                       />
-                    </button>
+                    </div>
                   ))}
                 </div>
               )}
-            </div>
 
-            {/* Edit Direct Prerequisites */}
-            {otherSkills.length > 0 && (
-              <div
-                className="pt-4 border-t space-y-2.5"
-                style={{ borderColor: "var(--border-subtle)" }}
-              >
-                <div className="text-xs font-semibold" style={{ color: "var(--text-primary)" }}>
-                  Edit Direct Prerequisites
-                </div>
-                <div className="relative">
-                  <Search
-                    className="w-3.5 h-3.5 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none"
-                    style={{ color: "var(--text-muted)" }}
-                  />
-                  <input
-                    type="text"
-                    value={chainSearch}
-                    onChange={(e) => setChainSearch(e.target.value)}
-                    placeholder="Search skills..."
-                    className="w-full h-9 pl-8.5 pr-3 rounded-lg border text-xs bg-transparent focus:outline-none focus:border-[var(--accent)]"
-                    style={{
-                      borderColor: "var(--border-subtle)",
-                      backgroundColor: "var(--bg-canvas)",
-                      color: "var(--text-primary)",
-                    }}
-                  />
-                </div>
+              {showSubSkillPicker && onBatchUpdateSkills && eligibleSubSkillCandidates.length > 0 && (
                 <div
-                  className="max-h-56 overflow-y-auto rounded-xl border p-1.5 space-y-0.5"
+                  className="rounded-xl border p-2 space-y-1.5"
                   style={{
                     borderColor: "var(--border-subtle)",
                     backgroundColor: "var(--bg-canvas)",
                   }}
                 >
-                  {filteredOtherSkills.map((other) => {
-                    const checked = skill.prerequisiteIds.includes(other.id);
-                    return (
+                  <div className="relative">
+                    <Search
+                      className="w-3.5 h-3.5 absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none"
+                      style={{ color: "var(--text-muted)" }}
+                    />
+                    <input
+                      type="text"
+                      value={subSkillSearch}
+                      onChange={(e) => setSubSkillSearch(e.target.value)}
+                      placeholder="Search skills to nest..."
+                      className="w-full h-8 pl-8 pr-3 rounded-lg border text-xs bg-transparent focus:outline-none focus:border-[var(--accent)]"
+                      style={{
+                        borderColor: "var(--border-subtle)",
+                        backgroundColor: "var(--bg-surface)",
+                        color: "var(--text-primary)",
+                      }}
+                    />
+                  </div>
+                  <div className="max-h-52 overflow-y-auto space-y-0.5">
+                    {filteredSubSkillCandidates.map((other) => (
                       <button
                         key={other.id}
                         type="button"
-                        onClick={() => togglePrereq(other.id)}
+                        onClick={() => attachSubSkill(other.id)}
                         className="w-full text-left px-2.5 py-2 rounded-lg text-xs flex items-center justify-between gap-2 hover:bg-[var(--bg-surface-hover)] cursor-pointer"
                       >
                         <div className="flex items-center gap-2 min-w-0">
@@ -2036,18 +2212,16 @@ export const LevelUpSkillInspector: React.FC<SkillInspectorProps> = ({
                             </div>
                           </div>
                         </div>
-                        {checked && (
-                          <Check
-                            className="w-3.5 h-3.5 shrink-0"
-                            style={{ color: "var(--accent)" }}
-                          />
-                        )}
+                        <Plus
+                          className="w-3.5 h-3.5 shrink-0"
+                          style={{ color: "var(--accent)" }}
+                        />
                       </button>
-                    );
-                  })}
+                    ))}
+                  </div>
                 </div>
-              </div>
-            )}
+              )}
+            </div>
           </div>
         )}
 

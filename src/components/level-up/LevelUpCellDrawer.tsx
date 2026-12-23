@@ -31,6 +31,12 @@ export function sortSkillsByPriority(
     status === "leveling-up" ? 0 : status === "self-identity" ? 1 : 2;
 
   return [...skills].sort((a, b) => {
+    const ao = typeof a.sortOrder === "number" && Number.isFinite(a.sortOrder) ? a.sortOrder : null;
+    const bo = typeof b.sortOrder === "number" && Number.isFinite(b.sortOrder) ? b.sortOrder : null;
+    if (ao !== null && bo !== null && ao !== bo) return ao - bo;
+    if (ao !== null && bo === null) return -1;
+    if (ao === null && bo !== null) return 1;
+
     const sw = statusWeight(a.status) - statusWeight(b.status);
     if (sw !== 0) return sw;
     const ra = activeResourceCountBySkill.get(a.id) ?? 0;
@@ -68,6 +74,17 @@ export const LevelUpCellDrawer: React.FC<LevelUpCellDrawerProps> = ({
 }) => {
   const [query, setQuery] = useState("");
   const [statusFilter, setStatusFilter] = useState<CellStatusFilter>("all");
+
+  const subSkillCounts = useMemo(() => {
+    const valid = new Set(skills.map((s) => s.id));
+    const counts = new Map<string, number>();
+    for (const sk of skills) {
+      const pid = sk.parentSkillId;
+      if (!pid || pid === sk.id || !valid.has(pid)) continue;
+      counts.set(pid, (counts.get(pid) ?? 0) + 1);
+    }
+    return counts;
+  }, [skills]);
 
   const scopedSkills = useMemo(() => {
     const scoped = skills.filter(
@@ -303,10 +320,10 @@ export const LevelUpCellDrawer: React.FC<LevelUpCellDrawerProps> = ({
             const resCount = activeResourceCountBySkill.get(sk.id) ?? 0;
             const powCount = sk.proofOfWork.length;
             const habitCount = (sk.linkedHabitIds ?? []).length;
-            const prereqCount = sk.prerequisiteIds.length;
+            const subSkillCount = subSkillCounts.get(sk.id) ?? 0;
             const edgeColor = getSkillAccentColor(sk.status);
             const hasMeta =
-              resCount > 0 || powCount > 0 || habitCount > 0 || prereqCount > 0;
+              resCount > 0 || powCount > 0 || habitCount > 0 || subSkillCount > 0;
 
             return (
               <button
@@ -379,10 +396,10 @@ export const LevelUpCellDrawer: React.FC<LevelUpCellDrawerProps> = ({
                           <span>{habitCount}</span>
                         </span>
                       )}
-                      {prereqCount > 0 && (
-                        <span className="inline-flex items-center gap-1">
+                      {subSkillCount > 0 && (
+                        <span className="inline-flex items-center gap-1" title="Sub-skills">
                           <GitBranch className="w-3 h-3" />
-                          <span>{prereqCount}</span>
+                          <span>{subSkillCount}</span>
                         </span>
                       )}
                     </div>

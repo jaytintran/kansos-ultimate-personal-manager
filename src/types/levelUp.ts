@@ -113,6 +113,7 @@ export interface LevelUpSkillNode {
   level: LevelUpSkillLevel;
   status: LevelUpSkillStatus;
   prerequisiteIds: string[];
+  parentSkillId?: string | null;
   proofOfWork: LevelUpProofOfWork[];
   notes: string | null;
   linkedHabitIds?: string[];
@@ -127,6 +128,7 @@ export interface LevelUpConfig {
   splitView: boolean;
   customResourceFormats: string[];
   customFamilies: string[];
+  familyOrder?: string[];
   slotLimitByFamily: Record<string, number>;
   domainsByFamily: Record<LevelUpFamily, string[]>;
 }

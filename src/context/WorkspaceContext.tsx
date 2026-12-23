@@ -82,6 +82,7 @@ import {
   DossierResume,
   LevelUpCompass,
   LevelUpConfig,
+  LevelUpFamily,
   LevelUpResource,
   LevelUpSkillNode,
   ScratchpadCard,
@@ -2528,6 +2529,17 @@ interface WorkspaceContextValue {
     name: string,
     initialDomain?: string,
   ) => { created: boolean; family: string };
+  reorderLevelUpFamilies: (orderedFamilies: string[]) => void;
+  reorderLevelUpDomains: (family: LevelUpFamily, orderedDomains: string[]) => void;
+  moveLevelUpDomain: (
+    fromFamily: LevelUpFamily,
+    domainName: string,
+    toFamily: LevelUpFamily,
+    targetIndex?: number,
+  ) => { moved: boolean; domain: string; reason?: string };
+  batchUpdateLevelUpSkills: (
+    updates: Array<{ id: string; patch: Partial<LevelUpSkillNode> }>,
+  ) => void;
   updateLevelUpConfig: (patch: Partial<LevelUpConfig>) => void;
   updateLevelUpCompass: (
     updater: LevelUpCompass | ((prev: LevelUpCompass) => LevelUpCompass),
@@ -14564,15 +14576,23 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
         ...prev,
         levelUpSkills: (prev.levelUpSkills ?? [])
           .filter((s) => s.id !== id)
-          .map((s) =>
-            s.prerequisiteIds.includes(id)
-              ? {
-                  ...s,
-                  prerequisiteIds: s.prerequisiteIds.filter((pid) => pid !== id),
-                  updatedAt: now,
-                }
-              : s,
-          ),
+          .map((s) => {
+            const hadPrereq = s.prerequisiteIds.includes(id);
+            const hadParent = s.parentSkillId === id;
+            if (!hadPrereq && !hadParent) return s;
+            return {
+              ...s,
+              ...(hadPrereq
+                ? {
+                    prerequisiteIds: s.prerequisiteIds.filter(
+                      (pid) => pid !== id,
+                    ),
+                  }
+                : {}),
+              ...(hadParent ? { parentSkillId: null } : {}),
+              updatedAt: now,
+            };
+          }),
         levelUpResources: (prev.levelUpResources ?? []).map((r) =>
           r.skillIds.includes(id)
             ? {
@@ -14616,6 +14636,9 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
         const nextConfig = normalizeLevelUpConfig({
           ...cfg,
           customFamilies: [...cfg.customFamilies, cleanName],
+          ...(Array.isArray(cfg.familyOrder) && cfg.familyOrder.length > 0
+            ? { familyOrder: [...cfg.familyOrder, cleanName] }
+            : {}),
           domainsByFamily: {
             ...cfg.domainsByFamily,
             [cleanName]: [domain],
@@ -14632,6 +14655,174 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
         };
       });
       return { created, family: resolvedFamily };
+    },
+    [mutateWorkspace],
+  );
+
+  const reorderLevelUpFamilies = useCallback(
+    (orderedFamilies: string[]) => {
+      mutateWorkspace((prev) => {
+        const cfg = prev.levelUpConfig ?? createDefaultLevelUpConfig();
+        const currentAll = getAllLevelUpFamilies(
+          cfg,
+          prev.levelUpSkills,
+          prev.levelUpResources,
+        );
+        const validSet = new Set(currentAll);
+        const nextOrder: string[] = [];
+        const seen = new Set<string>();
+        for (const fam of orderedFamilies) {
+          if (validSet.has(fam) && !seen.has(fam)) {
+            seen.add(fam);
+            nextOrder.push(fam);
+          }
+        }
+        for (const fam of currentAll) {
+          if (!seen.has(fam)) {
+            seen.add(fam);
+            nextOrder.push(fam);
+          }
+        }
+        return {
+          ...prev,
+          levelUpConfig: normalizeLevelUpConfig({
+            ...cfg,
+            familyOrder: nextOrder,
+          }),
+        };
+      });
+    },
+    [mutateWorkspace],
+  );
+
+  const reorderLevelUpDomains = useCallback(
+    (family: LevelUpFamily, orderedDomains: string[]) => {
+      mutateWorkspace((prev) => {
+        const cfg = prev.levelUpConfig ?? createDefaultLevelUpConfig();
+        const existing = cfg.domainsByFamily[family] ?? [];
+        const derivedFromSkills = (prev.levelUpSkills ?? [])
+          .filter((s) => s.family === family)
+          .map((s) => s.domain);
+        const allKnown = Array.from(new Set([...existing, ...derivedFromSkills]));
+        const nextList: string[] = [];
+        const seen = new Set<string>();
+        for (const d of orderedDomains) {
+          const clean = d.trim();
+          if (clean && !seen.has(clean)) {
+            seen.add(clean);
+            nextList.push(clean);
+          }
+        }
+        for (const d of allKnown) {
+          if (!seen.has(d)) {
+            seen.add(d);
+            nextList.push(d);
+          }
+        }
+        if (nextList.length === 0) return prev;
+        return {
+          ...prev,
+          levelUpConfig: normalizeLevelUpConfig({
+            ...cfg,
+            domainsByFamily: {
+              ...cfg.domainsByFamily,
+              [family]: nextList,
+            },
+          }),
+        };
+      });
+    },
+    [mutateWorkspace],
+  );
+
+  const moveLevelUpDomain = useCallback(
+    (
+      fromFamily: LevelUpFamily,
+      domainName: string,
+      toFamily: LevelUpFamily,
+      targetIndex?: number,
+    ): { moved: boolean; domain: string; reason?: string } => {
+      const cleanDomain = domainName.trim();
+      if (!cleanDomain || fromFamily === toFamily) {
+        return { moved: false, domain: cleanDomain };
+      }
+      const now = new Date().toISOString();
+      let moved = false;
+      let reason: string | undefined;
+      let finalDomain = cleanDomain;
+      mutateWorkspace((prev) => {
+        const cfg = prev.levelUpConfig ?? createDefaultLevelUpConfig();
+        const fromList = (cfg.domainsByFamily[fromFamily] ?? []).filter(
+          (d) => d !== cleanDomain,
+        );
+        const toList = [...(cfg.domainsByFamily[toFamily] ?? [])];
+        const collision = toList.find(
+          (d) => d.toLowerCase() === cleanDomain.toLowerCase(),
+        );
+        if (collision) {
+          finalDomain = collision;
+          reason = "merged";
+        } else {
+          if (
+            typeof targetIndex === "number" &&
+            targetIndex >= 0 &&
+            targetIndex <= toList.length
+          ) {
+            toList.splice(targetIndex, 0, cleanDomain);
+          } else {
+            toList.push(cleanDomain);
+          }
+        }
+        moved = true;
+        return {
+          ...prev,
+          levelUpConfig: normalizeLevelUpConfig({
+            ...cfg,
+            domainsByFamily: {
+              ...cfg.domainsByFamily,
+              [fromFamily]: fromList.length > 0 ? fromList : ["Foundations"],
+              [toFamily]: toList,
+            },
+          }),
+          levelUpSkills: (prev.levelUpSkills ?? []).map((sk) =>
+            sk.family === fromFamily && sk.domain === cleanDomain
+              ? {
+                  ...sk,
+                  family: toFamily,
+                  domain: finalDomain,
+                  updatedAt: now,
+                }
+              : sk,
+          ),
+        };
+      });
+      return { moved, domain: finalDomain, reason };
+    },
+    [mutateWorkspace],
+  );
+
+  const batchUpdateLevelUpSkills = useCallback(
+    (updates: Array<{ id: string; patch: Partial<LevelUpSkillNode> }>) => {
+      if (updates.length === 0) return;
+      const now = new Date().toISOString();
+      const patchMap = new Map(updates.map((u) => [u.id, u.patch]));
+      mutateWorkspace((prev) => {
+        const currentList = prev.levelUpSkills ?? [];
+        const nextList = currentList.map((sk) => {
+          const patch = patchMap.get(sk.id);
+          if (!patch) return sk;
+          return normalizeLevelUpSkill(
+            {
+              ...sk,
+              ...patch,
+              id: sk.id,
+              updatedAt: now,
+            },
+            { preserveWhitespace: true },
+          );
+        });
+        return { ...prev, levelUpSkills: nextList };
+      });
     },
     [mutateWorkspace],
   );
@@ -16614,6 +16805,10 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
       upsertLevelUpSkill,
       deleteLevelUpSkill,
       createLevelUpFamily,
+      reorderLevelUpFamilies,
+      reorderLevelUpDomains,
+      moveLevelUpDomain,
+      batchUpdateLevelUpSkills,
       updateLevelUpConfig,
       updateLevelUpCompass,
       loadLevelUpStarterData,
@@ -16900,6 +17095,10 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
       upsertLevelUpSkill,
       deleteLevelUpSkill,
       createLevelUpFamily,
+      reorderLevelUpFamilies,
+      reorderLevelUpDomains,
+      moveLevelUpDomain,
+      batchUpdateLevelUpSkills,
       updateLevelUpConfig,
       updateLevelUpCompass,
       loadLevelUpStarterData,
