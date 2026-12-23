@@ -139,6 +139,7 @@ export interface ListsItemVisibility {
   dragHandle: boolean;
   status: boolean;
   subtitle: boolean;
+  content: boolean;
   dueDate: boolean;
   tags: boolean;
   link: boolean;
@@ -153,6 +154,7 @@ export const DEFAULT_LISTS_ITEM_VISIBILITY: ListsItemVisibility = {
   dragHandle: true,
   status: true,
   subtitle: true,
+  content: true,
   dueDate: true,
   tags: true,
   link: true,
@@ -659,7 +661,7 @@ export const GridListCard: React.FC<CommonItemHandlersProps> = ({
 
   const secondaryBody =
     (visibility.subtitle && item.subtitle?.trim()) ||
-    (snippet?.trim() ? snippet.trim() : "");
+    (visibility.content && snippet?.trim() ? snippet.trim() : "");
 
   const statusTint = colorCardsByStatus
     ? getStatusCardTint(item.status, isResourceItem)

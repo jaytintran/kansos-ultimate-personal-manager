@@ -322,6 +322,7 @@ const ALL_SHOWN_ITEM_VISIBILITY: ListsItemVisibility = {
   dragHandle: true,
   status: true,
   subtitle: true,
+  content: true,
   dueDate: true,
   tags: true,
   link: true,
@@ -6423,6 +6424,10 @@ export const ListsView: React.FC<ListsViewProps> = ({
                                   key: "subtitle" as const,
                                   label: "Subtitle",
                                 },
+                                {
+                                  key: "content" as const,
+                                  label: "Content",
+                                },
                                 { key: "cover" as const, label: "Cover" },
                                 { key: "dueDate" as const, label: "Due Date" },
                                 { key: "tags" as const, label: "Tags" },
@@ -7579,6 +7584,12 @@ export const ListsView: React.FC<ListsViewProps> = ({
                                               key: "subtitle",
                                               label: "Subtitle",
                                               icon: FileText,
+                                            },
+                                            {
+                                              key: "content",
+                                              label: "Content",
+                                              icon: FileText,
+                                              hint: "Grid",
                                             },
                                             {
                                               key: "resourceBadge",

@@ -983,6 +983,7 @@ export const MobileListsFilterSheet: React.FC<MobileListsFilterSheetProps> = ({
                 { key: "dragHandle" as const, label: "Drag Handle" },
                 !hideStatusControls && { key: "status" as const, label: "Status" },
                 { key: "subtitle" as const, label: "Subtitle" },
+                { key: "content" as const, label: "Content" },
                 { key: "cover" as const, label: "Cover" },
                 { key: "dueDate" as const, label: "Due Date" },
                 { key: "tags" as const, label: "Tags" },
