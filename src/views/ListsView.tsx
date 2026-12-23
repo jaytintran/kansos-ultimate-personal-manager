@@ -7683,10 +7683,17 @@ export const ListsView: React.FC<ListsViewProps> = ({
                           const renderItemsContainer = (
                             groupItems: ListItem[],
                             tableKeyOverride?: string,
+                            flushInCard = false,
                           ) => {
                             if (activeLayout.viewMode === "grid") {
                               return (
-                                <div className={gridClassName}>
+                                <div
+                                  className={
+                                    flushInCard
+                                      ? `p-2 ${gridClassName}`
+                                      : gridClassName
+                                  }
+                                >
                                   {groupItems.map(renderItemRow)}
                                 </div>
                               );
@@ -7694,14 +7701,28 @@ export const ListsView: React.FC<ListsViewProps> = ({
                             if (activeLayout.viewMode === "table") {
                               return (
                                 <div
-                                  className="rounded-xl border"
-                                  style={{
-                                    backgroundColor: "var(--bg-surface)",
-                                    borderColor: "var(--border-subtle)",
-                                  }}
+                                  className={
+                                    flushInCard
+                                      ? "w-full"
+                                      : "rounded-lg border"
+                                  }
+                                  style={
+                                    flushInCard
+                                      ? undefined
+                                      : {
+                                          backgroundColor: "var(--bg-surface)",
+                                          borderColor: "var(--border-subtle)",
+                                        }
+                                  }
                                 >
                                   {renderTableHeader(tableKeyOverride || groupKey)}
-                                  <div className="divide-y divide-[var(--border-subtle)] [&>*:last-child]:rounded-b-[11px]">
+                                  <div
+                                    className={`divide-y divide-[var(--border-subtle)] ${
+                                      flushInCard
+                                        ? ""
+                                        : "[&>*:last-child]:rounded-b-[7px]"
+                                    }`}
+                                  >
                                     {groupItems.map(renderItemRow)}
                                   </div>
                                 </div>
@@ -7709,450 +7730,515 @@ export const ListsView: React.FC<ListsViewProps> = ({
                             }
                             return (
                               <div
-                                className="rounded-xl border divide-y divide-[var(--border-subtle)] overflow-hidden"
-                                style={{
-                                  backgroundColor: "var(--bg-surface)",
-                                  borderColor: "var(--border-subtle)",
-                                }}
+                                className={
+                                  flushInCard
+                                    ? "divide-y divide-[var(--border-subtle)]"
+                                    : "rounded-lg border divide-y divide-[var(--border-subtle)] overflow-hidden"
+                                }
+                                style={
+                                  flushInCard
+                                    ? undefined
+                                    : {
+                                        backgroundColor: "var(--bg-surface)",
+                                        borderColor: "var(--border-subtle)",
+                                      }
+                                }
                               >
                                 {groupItems.map(renderItemRow)}
                               </div>
                             );
                           };
 
+                          const hasCardFrame = Boolean(group.label);
+                          const showOuterBody =
+                            !hasCardFrame || !collapsed || isAddingHere;
+
                           return (
                             <section
                               key={group.key}
-                              className={`group/panel space-y-2.5 transition-colors rounded-2xl ${
-                                isGroupDropHover
-                                  ? "p-2.5 ring-2 ring-[var(--accent)]"
-                                  : ""
+                              className={`group/panel transition-colors ${
+                                hasCardFrame
+                                  ? `rounded-lg border overflow-hidden shadow-sm ${
+                                      isGroupDropHover
+                                        ? "ring-2 ring-[var(--accent)]"
+                                        : ""
+                                    }`
+                                  : `space-y-2.5 rounded-lg ${
+                                      isGroupDropHover
+                                        ? "p-2 ring-2 ring-[var(--accent)]"
+                                        : ""
+                                    }`
                               }`}
-                              style={{
-                                backgroundColor: isGroupDropHover
-                                  ? "var(--accent-soft)"
-                                  : "transparent",
-                              }}
-                            >
-                              {group.label && (() => {
-                                const tierAccent =
-                                  isSublistGroup && group.color
-                                    ? group.color
-                                    : isStatusGroup && statusKey
-                                      ? STATUS_META[statusKey].color
-                                      : "var(--accent)";
-                                const TierStatusIcon =
-                                  isStatusGroup && statusKey
-                                    ? STATUS_META[statusKey].icon
-                                    : null;
-                                return (
-                                  <div
-                                    className="flex items-center justify-between gap-2 px-3 py-2 rounded-xl border transition-colors"
-                                    style={{
+                              style={
+                                hasCardFrame
+                                  ? {
                                       backgroundColor: isGroupDropHover
                                         ? "var(--accent-soft)"
-                                        : `color-mix(in srgb, ${tierAccent} 10%, var(--bg-surface))`,
-                                      borderTopColor: isGroupDropHover
+                                        : "var(--bg-elevated)",
+                                      borderColor: isGroupDropHover
                                         ? "var(--accent)"
-                                        : `color-mix(in srgb, ${tierAccent} 26%, var(--border-subtle))`,
-                                      borderRightColor: isGroupDropHover
-                                        ? "var(--accent)"
-                                        : `color-mix(in srgb, ${tierAccent} 26%, var(--border-subtle))`,
-                                      borderBottomColor: isGroupDropHover
-                                        ? "var(--accent)"
-                                        : `color-mix(in srgb, ${tierAccent} 26%, var(--border-subtle))`,
-                                      borderLeftWidth: 4,
-                                      borderLeftColor: isGroupDropHover
-                                        ? "var(--accent)"
-                                        : tierAccent,
-                                    }}
-                                  >
-                                    <button
-                                      ref={(el) => {
-                                        if (!statusKey) return;
-                                        if (el)
-                                          statusDropZoneRefs.current.set(
-                                            statusKey,
-                                            el,
-                                          );
-                                        else
-                                          statusDropZoneRefs.current.delete(
-                                            statusKey,
-                                          );
-                                      }}
-                                      type="button"
-                                      onDragOver={(e) => {
-                                        if (
-                                          !e.dataTransfer.types.includes(
-                                            "application/x-kanso-list-item-id",
-                                          )
-                                        ) {
-                                          return;
-                                        }
-                                        if (isStatusGroup && statusKey) {
-                                          e.preventDefault();
-                                          e.dataTransfer.dropEffect = "move";
-                                          setItemDropTarget(null);
-                                          setStatusGroupDropTarget(statusKey);
-                                        } else if (
-                                          isSublistGroup &&
-                                          sublistGroupId
-                                        ) {
-                                          e.preventDefault();
-                                          e.dataTransfer.dropEffect = "move";
-                                          setItemDropTarget(null);
-                                          setSublistGroupDropTarget(
-                                            sublistGroupId,
-                                          );
-                                        }
-                                      }}
-                                      onDragLeave={(e) => {
-                                        if (
-                                          !e.currentTarget.contains(
-                                            e.relatedTarget as Node,
-                                          )
-                                        ) {
-                                          if (statusKey) {
-                                            setStatusGroupDropTarget((prev) =>
-                                              prev === statusKey ? null : prev,
-                                            );
-                                          }
-                                          if (sublistGroupId) {
-                                            setSublistGroupDropTarget((prev) =>
-                                              prev === sublistGroupId
-                                                ? null
-                                                : prev,
-                                            );
-                                          }
-                                        }
-                                      }}
-                                      onDrop={(e) => {
-                                        if (
-                                          !e.dataTransfer.types.includes(
-                                            "application/x-kanso-list-item-id",
-                                          )
-                                        ) {
-                                          return;
-                                        }
-                                        const itemId =
-                                          e.dataTransfer.getData(
-                                            "application/x-kanso-list-item-id",
-                                          ) || activeDragItemIdRef.current;
-                                        clearAllDragStates();
-                                        if (!itemId) return;
-                                        if (isStatusGroup && statusKey) {
-                                          e.preventDefault();
-                                          handleChangeItemStatus(
-                                            itemId,
-                                            statusKey,
-                                          );
-                                        } else if (
-                                          isSublistGroup &&
-                                          sublistGroupId
-                                        ) {
-                                          e.preventDefault();
-                                          handleMoveItemToList(
-                                            itemId,
-                                            sublistGroupId,
-                                          );
-                                        }
-                                      }}
-                                      onClick={() =>
-                                        setLocalState((prev) => ({
-                                          ...prev,
-                                          collapsedGroups: {
-                                            ...prev.collapsedGroups,
-                                            [groupKey]:
-                                              !prev.collapsedGroups[groupKey],
-                                          },
-                                        }))
-                                      }
-                                      className="flex-1 min-w-0 flex items-center gap-2.5 text-sm sm:text-[15px] font-bold tracking-tight py-0.5 rounded-lg transition-colors cursor-pointer text-left"
+                                        : "var(--border-strong)",
+                                    }
+                                  : {
+                                      backgroundColor: isGroupDropHover
+                                        ? "var(--accent-soft)"
+                                        : "transparent",
+                                    }
+                              }
+                            >
+                              {group.label &&
+                                (() => {
+                                  const TierStatusIcon =
+                                    isStatusGroup && statusKey
+                                      ? STATUS_META[statusKey].icon
+                                      : null;
+                                  const hasBorderBottom =
+                                    !collapsed || isAddingHere;
+                                  return (
+                                    <div
+                                      className={`flex items-center justify-between gap-2 px-3 py-2 transition-colors ${
+                                        hasBorderBottom ? "border-b" : ""
+                                      }`}
                                       style={{
-                                        color: isGroupDropHover
-                                          ? "var(--accent)"
-                                          : "var(--text-primary)",
+                                        borderColor: "var(--border-subtle)",
+                                        backgroundColor: isGroupDropHover
+                                          ? "var(--accent-soft)"
+                                          : "var(--bg-elevated)",
                                       }}
                                     >
-                                      {collapsed ? (
-                                        <ChevronRight
-                                          className="w-4 h-4 shrink-0"
-                                          style={{ color: tierAccent }}
-                                        />
-                                      ) : (
-                                        <ChevronDown
-                                          className="w-4 h-4 shrink-0"
-                                          style={{ color: tierAccent }}
-                                        />
-                                      )}
-                                      {isSublistGroup && group.icon ? (
-                                        <CollectionIcon
-                                          name={group.icon}
-                                          className="w-4 h-4 shrink-0"
-                                          style={{ color: tierAccent }}
-                                        />
-                                      ) : TierStatusIcon ? (
-                                        <TierStatusIcon
-                                          className="w-4 h-4 shrink-0"
-                                          style={{ color: tierAccent }}
-                                        />
-                                      ) : null}
-                                      <span className="truncate">
-                                        {group.label}
-                                      </span>
-                                      <span
-                                        className="font-mono tabular-nums text-[11px] font-semibold px-2 py-0.5 rounded-full shrink-0"
-                                        style={{
-                                          backgroundColor: `color-mix(in srgb, ${tierAccent} 16%, transparent)`,
-                                          color: isGroupDropHover
-                                            ? "var(--accent)"
-                                            : tierAccent,
-                                        }}
-                                      >
-                                        {group.items.length}
-                                      </span>
-                                    </button>
-
-                                    <div className="flex items-center gap-1 shrink-0">
                                       <button
+                                        ref={(el) => {
+                                          if (!statusKey) return;
+                                          if (el)
+                                            statusDropZoneRefs.current.set(
+                                              statusKey,
+                                              el,
+                                            );
+                                          else
+                                            statusDropZoneRefs.current.delete(
+                                              statusKey,
+                                            );
+                                        }}
                                         type="button"
-                                        onClick={() => {
-                                          if (isAddingHere) {
-                                            setAddingGroupKey(null);
-                                            setGroupDraftText("");
-                                          } else {
-                                            setAddingGroupKey(group.key);
-                                            setGroupDraftText("");
+                                        onDragOver={(e) => {
+                                          if (
+                                            !e.dataTransfer.types.includes(
+                                              "application/x-kanso-list-item-id",
+                                            )
+                                          ) {
+                                            return;
+                                          }
+                                          if (isStatusGroup && statusKey) {
+                                            e.preventDefault();
+                                            e.dataTransfer.dropEffect = "move";
+                                            setItemDropTarget(null);
+                                            setStatusGroupDropTarget(statusKey);
+                                          } else if (
+                                            isSublistGroup &&
+                                            sublistGroupId
+                                          ) {
+                                            e.preventDefault();
+                                            e.dataTransfer.dropEffect = "move";
+                                            setItemDropTarget(null);
+                                            setSublistGroupDropTarget(
+                                              sublistGroupId,
+                                            );
                                           }
                                         }}
-                                        title={`Add item to ${group.label}`}
-                                        aria-label={`Add item to ${group.label}`}
-                                        className={`h-7 px-2 rounded-lg text-xs font-medium inline-flex items-center gap-1 transition-opacity hover:bg-[var(--bg-surface)] cursor-pointer ${
-                                          isAddingHere
-                                            ? "opacity-100"
-                                            : "opacity-100 sm:opacity-70 sm:hover:opacity-100 focus:opacity-100"
-                                        }`}
+                                        onDragLeave={(e) => {
+                                          if (
+                                            !e.currentTarget.contains(
+                                              e.relatedTarget as Node,
+                                            )
+                                          ) {
+                                            if (statusKey) {
+                                              setStatusGroupDropTarget((prev) =>
+                                                prev === statusKey
+                                                  ? null
+                                                  : prev,
+                                              );
+                                            }
+                                            if (sublistGroupId) {
+                                              setSublistGroupDropTarget(
+                                                (prev) =>
+                                                  prev === sublistGroupId
+                                                    ? null
+                                                    : prev,
+                                              );
+                                            }
+                                          }
+                                        }}
+                                        onDrop={(e) => {
+                                          if (
+                                            !e.dataTransfer.types.includes(
+                                              "application/x-kanso-list-item-id",
+                                            )
+                                          ) {
+                                            return;
+                                          }
+                                          const itemId =
+                                            e.dataTransfer.getData(
+                                              "application/x-kanso-list-item-id",
+                                            ) || activeDragItemIdRef.current;
+                                          clearAllDragStates();
+                                          if (!itemId) return;
+                                          if (isStatusGroup && statusKey) {
+                                            e.preventDefault();
+                                            handleChangeItemStatus(
+                                              itemId,
+                                              statusKey,
+                                            );
+                                          } else if (
+                                            isSublistGroup &&
+                                            sublistGroupId
+                                          ) {
+                                            e.preventDefault();
+                                            handleMoveItemToList(
+                                              itemId,
+                                              sublistGroupId,
+                                            );
+                                          }
+                                        }}
+                                        aria-expanded={!collapsed}
+                                        onClick={() =>
+                                          setLocalState((prev) => ({
+                                            ...prev,
+                                            collapsedGroups: {
+                                              ...prev.collapsedGroups,
+                                              [groupKey]:
+                                                !prev.collapsedGroups[groupKey],
+                                            },
+                                          }))
+                                        }
+                                        className="flex-1 min-w-0 flex items-center gap-2 text-[13px] font-semibold tracking-tight py-0.5 rounded-md transition-colors cursor-pointer text-left"
                                         style={{
-                                          color: isAddingHere
+                                          color: isGroupDropHover
                                             ? "var(--accent)"
-                                            : "var(--text-secondary)",
+                                            : "var(--text-primary)",
                                         }}
                                       >
-                                        <Plus className="w-3.5 h-3.5" />
-                                        <span className="hidden sm:inline">
-                                          Add
-                                        </span>
-                                      </button>
-
-                                      {isSublistGroup &&
-                                        sublistGroupId &&
-                                        !group.isDirect && (
-                                          <button
-                                            type="button"
-                                            onClick={() =>
-                                              handleSelectScope({
-                                                kind: "list",
-                                                listId: sublistGroupId,
-                                              })
-                                            }
-                                            className="text-[11px] font-medium px-2 py-1 rounded-lg hover:bg-[var(--bg-surface)] cursor-pointer shrink-0"
+                                        {collapsed ? (
+                                          <ChevronRight
+                                            className="w-3.5 h-3.5 shrink-0"
+                                            style={{
+                                              color: "var(--text-muted)",
+                                            }}
+                                          />
+                                        ) : (
+                                          <ChevronDown
+                                            className="w-3.5 h-3.5 shrink-0"
+                                            style={{
+                                              color: "var(--text-muted)",
+                                            }}
+                                          />
+                                        )}
+                                        {isSublistGroup && group.icon ? (
+                                          <CollectionIcon
+                                            name={group.icon}
+                                            className="w-3.5 h-3.5 shrink-0"
                                             style={{
                                               color: "var(--text-secondary)",
                                             }}
-                                            title={`Open ${group.label}`}
-                                          >
-                                            Open
-                                          </button>
-                                        )}
-                                    </div>
-                                  </div>
-                                );
-                              })()}
-
-                              {/* Inline Group Quick-Add Composer */}
-                              {isAddingHere && (
-                                <form
-                                  onSubmit={(e) => {
-                                    e.preventDefault();
-                                    handleInlineAddInGroup(
-                                      group,
-                                      groupDraftText,
-                                    );
-                                  }}
-                                  className="flex items-center gap-2 p-2 rounded-xl border"
-                                  style={{
-                                    backgroundColor: "var(--bg-surface)",
-                                    borderColor: "var(--accent)",
-                                  }}
-                                >
-                                  <input
-                                    type="text"
-                                    value={groupDraftText}
-                                    onChange={(e) =>
-                                      setGroupDraftText(e.target.value)
-                                    }
-                                    onKeyDown={(e) => {
-                                      if (e.key === "Escape") {
-                                        setAddingGroupKey(null);
-                                        setGroupDraftText("");
-                                      }
-                                    }}
-                                    placeholder={`Add to ${group.label}...`}
-                                    autoFocus
-                                    className="flex-1 min-w-0 bg-transparent text-xs outline-none px-1"
-                                    style={{ color: "var(--text-primary)" }}
-                                  />
-                                  <button
-                                    type="submit"
-                                    disabled={!groupDraftText.trim()}
-                                    className="h-9 sm:h-7 px-3 sm:px-2.5 rounded-lg text-xs font-semibold disabled:opacity-40 cursor-pointer"
-                                    style={{
-                                      backgroundColor: "var(--accent)",
-                                      color: "var(--accent-fg)",
-                                    }}
-                                  >
-                                    Add
-                                  </button>
-                                  <button
-                                    type="button"
-                                    onClick={() => {
-                                      setAddingGroupKey(null);
-                                      setGroupDraftText("");
-                                    }}
-                                    aria-label="Cancel inline add"
-                                    className="h-9 w-9 sm:h-7 sm:w-7 flex items-center justify-center rounded-lg hover:bg-[var(--bg-surface-subtle)] cursor-pointer"
-                                    style={{ color: "var(--text-muted)" }}
-                                  >
-                                    <X className="w-4 h-4 sm:w-3.5 sm:h-3.5" />
-                                  </button>
-                                </form>
-                              )}
-
-                              {!collapsed &&
-                                (group.hasSubGroups ? (
-                                  <div className="space-y-3.5 pt-0.5 pl-3 sm:pl-4">
-                                    {group.subGroups.map((sub) => {
-                                      const subGroupKey = `${groupKey}:${sub.key}`;
-                                      const subCollapsed = Boolean(
-                                        localState.collapsedGroups[subGroupKey],
-                                      );
-                                      const isSubSublist =
-                                        !isSmartScope &&
-                                        effectiveThenBy === "sublist" &&
-                                        Boolean(sub.listId);
-                                      const isSubStatus =
-                                        !isSmartScope &&
-                                        effectiveThenBy === "status";
-                                      const subStatusKey = isSubStatus
-                                        ? (sub.key as ListItemStatus)
-                                        : null;
-                                      const SubStatusIcon =
-                                        isSubStatus && subStatusKey
-                                          ? STATUS_META[subStatusKey].icon
-                                          : null;
-                                      const subAccent =
-                                        isSubSublist && sub.color
-                                          ? sub.color
-                                          : isSubStatus && subStatusKey
-                                            ? STATUS_META[subStatusKey].color
-                                            : group.color || "var(--accent)";
-                                      return (
-                                        <div
-                                          key={sub.key}
-                                          className="space-y-2"
-                                        >
-                                          <button
-                                            type="button"
-                                            aria-expanded={!subCollapsed}
-                                            onClick={() =>
-                                              setLocalState((prev) => ({
-                                                ...prev,
-                                                collapsedGroups: {
-                                                  ...prev.collapsedGroups,
-                                                  [subGroupKey]:
-                                                    !prev.collapsedGroups[
-                                                      subGroupKey
-                                                    ],
-                                                },
-                                              }))
-                                            }
-                                            className="w-full flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg border transition-colors hover:bg-[var(--bg-surface-hover)] cursor-pointer text-left"
+                                          />
+                                        ) : TierStatusIcon ? (
+                                          <TierStatusIcon
+                                            className="w-3.5 h-3.5 shrink-0"
                                             style={{
-                                              backgroundColor: `color-mix(in srgb, ${subAccent} 5%, var(--bg-elevated))`,
-                                              borderTopColor:
-                                                "var(--border-subtle)",
-                                              borderRightColor:
-                                                "var(--border-subtle)",
-                                              borderBottomColor:
-                                                "var(--border-subtle)",
-                                              borderLeftWidth: 3,
-                                              borderLeftColor: subAccent,
+                                              color: "var(--text-secondary)",
                                             }}
-                                          >
-                                            <span
-                                              className="min-w-0 flex items-center gap-2 text-[12.5px] sm:text-[13px] font-semibold"
+                                          />
+                                        ) : null}
+                                        <span className="truncate">
+                                          {group.label}
+                                        </span>
+                                        <span
+                                          className="font-mono tabular-nums text-[11px] font-medium px-1.5 py-0.5 rounded shrink-0"
+                                          style={{
+                                            backgroundColor:
+                                              "var(--bg-surface)",
+                                            color: isGroupDropHover
+                                              ? "var(--accent)"
+                                              : "var(--text-muted)",
+                                          }}
+                                        >
+                                          {group.items.length}
+                                        </span>
+                                      </button>
+
+                                      <div className="flex items-center gap-1 shrink-0">
+                                        <button
+                                          type="button"
+                                          onClick={() => {
+                                            if (isAddingHere) {
+                                              setAddingGroupKey(null);
+                                              setGroupDraftText("");
+                                            } else {
+                                              setAddingGroupKey(group.key);
+                                              setGroupDraftText("");
+                                            }
+                                          }}
+                                          title={`Add item to ${group.label}`}
+                                          aria-label={`Add item to ${group.label}`}
+                                          className={`h-6 px-2 rounded-md text-xs font-medium inline-flex items-center gap-1 transition-opacity hover:bg-[var(--bg-surface-hover)] cursor-pointer ${
+                                            isAddingHere
+                                              ? "opacity-100"
+                                              : "opacity-100 sm:opacity-70 sm:hover:opacity-100 focus:opacity-100"
+                                          }`}
+                                          style={{
+                                            color: isAddingHere
+                                              ? "var(--accent)"
+                                              : "var(--text-secondary)",
+                                          }}
+                                        >
+                                          <Plus className="w-3.5 h-3.5" />
+                                          <span className="hidden sm:inline">
+                                            Add
+                                          </span>
+                                        </button>
+
+                                        {isSublistGroup &&
+                                          sublistGroupId &&
+                                          !group.isDirect && (
+                                            <button
+                                              type="button"
+                                              onClick={() =>
+                                                handleSelectScope({
+                                                  kind: "list",
+                                                  listId: sublistGroupId,
+                                                })
+                                              }
+                                              className="text-[11px] font-medium h-6 px-2 rounded-md hover:bg-[var(--bg-surface-hover)] cursor-pointer shrink-0"
                                               style={{
-                                                color: "var(--text-primary)",
+                                                color: "var(--text-secondary)",
                                               }}
+                                              title={`Open ${group.label}`}
                                             >
-                                              {subCollapsed ? (
-                                                <ChevronRight
-                                                  className="w-3.5 h-3.5 shrink-0"
-                                                  style={{
-                                                    color: subAccent,
-                                                  }}
-                                                />
-                                              ) : (
-                                                <ChevronDown
-                                                  className="w-3.5 h-3.5 shrink-0"
-                                                  style={{
-                                                    color: subAccent,
-                                                  }}
-                                                />
-                                              )}
-                                              {isSubSublist && sub.icon ? (
-                                                <CollectionIcon
-                                                  name={sub.icon}
-                                                  className="w-3.5 h-3.5 shrink-0"
-                                                  style={{
-                                                    color: subAccent,
-                                                  }}
-                                                />
-                                              ) : SubStatusIcon ? (
-                                                <SubStatusIcon
-                                                  className="w-3.5 h-3.5 shrink-0"
-                                                  style={{
-                                                    color: subAccent,
-                                                  }}
-                                                />
-                                              ) : null}
-                                              <span className="truncate">
-                                                {sub.label}
-                                              </span>
-                                            </span>
-                                            <span
-                                              className="font-mono tabular-nums text-[11px] font-medium px-1.5 py-0.5 rounded-md shrink-0"
+                                              Open
+                                            </button>
+                                          )}
+                                      </div>
+                                    </div>
+                                  );
+                                })()}
+
+                              {showOuterBody && (
+                                <div
+                                  className={
+                                    hasCardFrame && isAddingHere
+                                      ? "divide-y divide-[var(--border-subtle)]"
+                                      : ""
+                                  }
+                                >
+                                  {/* Inline Group Quick-Add Composer */}
+                                  {isAddingHere && (
+                                    <form
+                                      onSubmit={(e) => {
+                                        e.preventDefault();
+                                        handleInlineAddInGroup(
+                                          group,
+                                          groupDraftText,
+                                        );
+                                      }}
+                                      className={`flex items-center gap-2 p-2 ${
+                                        hasCardFrame
+                                          ? ""
+                                          : "rounded-lg border mb-2"
+                                      }`}
+                                      style={{
+                                        backgroundColor: "var(--bg-surface)",
+                                        borderColor: hasCardFrame
+                                          ? undefined
+                                          : "var(--accent)",
+                                      }}
+                                    >
+                                      <input
+                                        type="text"
+                                        value={groupDraftText}
+                                        onChange={(e) =>
+                                          setGroupDraftText(e.target.value)
+                                        }
+                                        onKeyDown={(e) => {
+                                          if (e.key === "Escape") {
+                                            setAddingGroupKey(null);
+                                            setGroupDraftText("");
+                                          }
+                                        }}
+                                        placeholder={`Add to ${group.label}...`}
+                                        autoFocus
+                                        className="flex-1 min-w-0 bg-transparent text-xs outline-none px-1"
+                                        style={{ color: "var(--text-primary)" }}
+                                      />
+                                      <button
+                                        type="submit"
+                                        disabled={!groupDraftText.trim()}
+                                        className="h-9 sm:h-7 px-3 sm:px-2.5 rounded-md text-xs font-semibold disabled:opacity-40 cursor-pointer"
+                                        style={{
+                                          backgroundColor: "var(--accent)",
+                                          color: "var(--accent-fg)",
+                                        }}
+                                      >
+                                        Add
+                                      </button>
+                                      <button
+                                        type="button"
+                                        onClick={() => {
+                                          setAddingGroupKey(null);
+                                          setGroupDraftText("");
+                                        }}
+                                        aria-label="Cancel inline add"
+                                        className="h-9 w-9 sm:h-7 sm:w-7 flex items-center justify-center rounded-md hover:bg-[var(--bg-surface-subtle)] cursor-pointer"
+                                        style={{ color: "var(--text-muted)" }}
+                                      >
+                                        <X className="w-4 h-4 sm:w-3.5 sm:h-3.5" />
+                                      </button>
+                                    </form>
+                                  )}
+
+                                  {!collapsed &&
+                                    (group.hasSubGroups ? (
+                                      <div
+                                        className={
+                                          hasCardFrame
+                                            ? "p-2 space-y-2"
+                                            : "space-y-2"
+                                        }
+                                      >
+                                        {group.subGroups.map((sub) => {
+                                          const subGroupKey = `${groupKey}:${sub.key}`;
+                                          const subCollapsed = Boolean(
+                                            localState.collapsedGroups[
+                                              subGroupKey
+                                            ],
+                                          );
+                                          const isSubSublist =
+                                            !isSmartScope &&
+                                            effectiveThenBy === "sublist" &&
+                                            Boolean(sub.listId);
+                                          const isSubStatus =
+                                            !isSmartScope &&
+                                            effectiveThenBy === "status";
+                                          const subStatusKey = isSubStatus
+                                            ? (sub.key as ListItemStatus)
+                                            : null;
+                                          const SubStatusIcon =
+                                            isSubStatus && subStatusKey
+                                              ? STATUS_META[subStatusKey].icon
+                                              : null;
+                                          return (
+                                            <div
+                                              key={sub.key}
+                                              className="rounded-lg border overflow-hidden shadow-xs"
                                               style={{
                                                 backgroundColor:
                                                   "var(--bg-surface)",
-                                                color: "var(--text-secondary)",
+                                                borderColor:
+                                                  "var(--border-subtle)",
                                               }}
                                             >
-                                              {sub.items.length}
-                                            </span>
-                                          </button>
-                                          {!subCollapsed &&
-                                            renderItemsContainer(
-                                              sub.items,
-                                              subGroupKey,
-                                            )}
-                                        </div>
-                                      );
-                                    })}
-                                  </div>
-                                ) : (
-                                  renderItemsContainer(group.items)
-                                ))}
+                                              <button
+                                                type="button"
+                                                aria-expanded={!subCollapsed}
+                                                onClick={() =>
+                                                  setLocalState((prev) => ({
+                                                    ...prev,
+                                                    collapsedGroups: {
+                                                      ...prev.collapsedGroups,
+                                                      [subGroupKey]:
+                                                        !prev.collapsedGroups[
+                                                          subGroupKey
+                                                        ],
+                                                    },
+                                                  }))
+                                                }
+                                                className={`w-full flex items-center justify-between gap-2 px-2.5 py-2 transition-colors hover:bg-[var(--bg-surface-hover)] cursor-pointer text-left ${
+                                                  !subCollapsed
+                                                    ? "border-b"
+                                                    : ""
+                                                }`}
+                                                style={{
+                                                  borderColor:
+                                                    "var(--border-subtle)",
+                                                  backgroundColor:
+                                                    "var(--bg-surface)",
+                                                }}
+                                              >
+                                                <span
+                                                  className="min-w-0 flex items-center gap-2 text-[13px] font-semibold tracking-tight"
+                                                  style={{
+                                                    color:
+                                                      "var(--text-primary)",
+                                                  }}
+                                                >
+                                                  {subCollapsed ? (
+                                                    <ChevronRight
+                                                      className="w-3.5 h-3.5 shrink-0"
+                                                      style={{
+                                                        color:
+                                                          "var(--text-muted)",
+                                                      }}
+                                                    />
+                                                  ) : (
+                                                    <ChevronDown
+                                                      className="w-3.5 h-3.5 shrink-0"
+                                                      style={{
+                                                        color:
+                                                          "var(--text-muted)",
+                                                      }}
+                                                    />
+                                                  )}
+                                                  {isSubSublist && sub.icon ? (
+                                                    <CollectionIcon
+                                                      name={sub.icon}
+                                                      className="w-3.5 h-3.5 shrink-0"
+                                                      style={{
+                                                        color:
+                                                          "var(--text-secondary)",
+                                                      }}
+                                                    />
+                                                  ) : SubStatusIcon ? (
+                                                    <SubStatusIcon
+                                                      className="w-3.5 h-3.5 shrink-0"
+                                                      style={{
+                                                        color:
+                                                          "var(--text-secondary)",
+                                                      }}
+                                                    />
+                                                  ) : null}
+                                                  <span className="truncate">
+                                                    {sub.label}
+                                                  </span>
+                                                  <span
+                                                    className="font-mono tabular-nums text-[11px] font-medium px-1.5 py-0.5 rounded shrink-0"
+                                                    style={{
+                                                      backgroundColor:
+                                                        "var(--bg-elevated)",
+                                                      color:
+                                                        "var(--text-muted)",
+                                                    }}
+                                                  >
+                                                    {sub.items.length}
+                                                  </span>
+                                                </span>
+                                              </button>
+                                              {!subCollapsed &&
+                                                renderItemsContainer(
+                                                  sub.items,
+                                                  subGroupKey,
+                                                  true,
+                                                )}
+                                            </div>
+                                          );
+                                        })}
+                                      </div>
+                                    ) : (
+                                      renderItemsContainer(
+                                        group.items,
+                                        undefined,
+                                        hasCardFrame,
+                                      )
+                                    ))}
+                                </div>
+                              )}
                             </section>
                           );
                         })}
