@@ -129,6 +129,7 @@ export interface LevelUpConfig {
   customResourceFormats: string[];
   customFamilies: string[];
   familyOrder?: string[];
+  appliedSeedPacks?: string[];
   slotLimitByFamily: Record<string, number>;
   domainsByFamily: Record<LevelUpFamily, string[]>;
 }

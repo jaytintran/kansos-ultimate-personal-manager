@@ -34,6 +34,7 @@ import {
 import { addDaysToKey, buildDateAtTime, getTodayKey, pad2, parseLocalDateKey } from '../utils/date';
 import { createSeedDossierData, DEFAULT_DOSSIER_BIO } from '../lib/dossierUtils';
 import { createDefaultLevelUpConfig, createSeedLevelUpData } from '../lib/levelUpUtils';
+import { mergeArchitectAiSeedPack } from '../lib/architectSkillSeed';
 
 export const DEFAULT_AUDIO_STATE: AudioStudioState = {
   activeSlots: [],
@@ -1412,10 +1413,11 @@ export function createSeedWorkspace(): KansoWorkspace {
     ...createSeedDossierData(today),
     ...(() => {
       const lu = createSeedLevelUpData();
+      const merged = mergeArchitectAiSeedPack(lu.skills, lu.config);
       return {
         levelUpResources: lu.resources,
-        levelUpSkills: lu.skills,
-        levelUpConfig: lu.config,
+        levelUpSkills: merged.skills,
+        levelUpConfig: merged.config,
       };
     })(),
     settings: {

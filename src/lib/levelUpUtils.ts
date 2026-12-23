@@ -49,11 +49,15 @@ import {
 
 export const DEFAULT_DOMAINS_BY_FAMILY: Record<LevelUpFamily, string[]> = {
   "AI & Technology": [
-    "CS Fundamentals",
-    "Frontend",
-    "Backend",
-    "DevOps & Testing",
-    "AI Engineering",
+    "Coding Basics",
+    "Frontend Web",
+    "Backend APIs",
+    "Databases",
+    "AI & LLMs",
+    "AI Agents & Safety",
+    "Cloud & DevOps",
+    "Security",
+    "System Design & Leadership",
   ],
   Supermale: [
     "Presence & Charisma",
@@ -270,6 +274,17 @@ export function normalizeLevelUpConfig(
       )
     : undefined;
 
+  const appliedSeedPacks = Array.isArray(raw.appliedSeedPacks)
+    ? Array.from(
+        new Set(
+          raw.appliedSeedPacks
+            .filter((id): id is string => typeof id === "string")
+            .map((id) => id.trim())
+            .filter(Boolean),
+        ),
+      )
+    : undefined;
+
   return {
     quietDays,
     staleDays,
@@ -277,6 +292,9 @@ export function normalizeLevelUpConfig(
     customResourceFormats,
     customFamilies,
     ...(familyOrder && familyOrder.length > 0 ? { familyOrder } : {}),
+    ...(appliedSeedPacks && appliedSeedPacks.length > 0
+      ? { appliedSeedPacks }
+      : {}),
     slotLimitByFamily,
     domainsByFamily,
   };

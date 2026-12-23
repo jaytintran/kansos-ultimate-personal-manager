@@ -165,6 +165,7 @@ export const LevelUpView: React.FC<LevelUpViewProps> = ({
     updateLevelUpConfig,
     updateLevelUpCompass,
     loadLevelUpStarterData,
+    loadArchitectAiSkillPack,
     mirrorProofOfWorkToAchievement,
     sendLevelUpNextStepToFocus,
   } = useWorkspace();
@@ -2374,6 +2375,13 @@ export const LevelUpView: React.FC<LevelUpViewProps> = ({
           config={config}
           families={families}
           onUpdateConfig={updateLevelUpConfig}
+          onLoadArchitectPack={() => {
+            const res = loadArchitectAiSkillPack();
+            pushToast(
+              `Loaded ${res.addedSkillsCount} skills across ${res.addedDomainsCount} domains into AI & Technology`,
+              "success",
+            );
+          }}
           onLoadStarters={() => {
             loadLevelUpStarterData();
             pushToast("Starter examples loaded", "success");

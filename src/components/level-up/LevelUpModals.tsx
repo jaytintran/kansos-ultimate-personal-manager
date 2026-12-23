@@ -3,6 +3,7 @@ import {
   Check,
   Clock,
   Columns2,
+  Layers,
   Plus,
   Trash2,
   X,
@@ -26,6 +27,12 @@ import {
   MAX_FAMILY_SLOT_LIMIT,
   MIN_FAMILY_SLOT_LIMIT,
 } from "../../lib/levelUpUtils";
+import {
+  ARCHITECT_AI_SEED_DOMAINS,
+  ARCHITECT_AI_SEED_JUNIOR_COUNT,
+  ARCHITECT_AI_SEED_SENIOR_LEADER_COUNT,
+  ARCHITECT_AI_SEED_SKILL_COUNT,
+} from "../../lib/architectSkillSeed";
 
 // ============================================================================
 // Swap-One-Out Modal (Hard Cap of 3 Active Slots)
@@ -1031,9 +1038,17 @@ export const LevelUpOptionsModal: React.FC<{
   config: LevelUpConfig;
   families: LevelUpFamily[];
   onUpdateConfig: (patch: Partial<LevelUpConfig>) => void;
+  onLoadArchitectPack?: () => void;
   onLoadStarters: () => void;
   onClose: () => void;
-}> = ({ config, families, onUpdateConfig, onLoadStarters, onClose }) => {
+}> = ({
+  config,
+  families,
+  onUpdateConfig,
+  onLoadArchitectPack,
+  onLoadStarters,
+  onClose,
+}) => {
   const [newFormat, setNewFormat] = useState("");
   const [activeFamily, setActiveFamily] = useState<LevelUpFamily>(
     families[0] ?? "AI & Technology",
@@ -1408,6 +1423,53 @@ export const LevelUpOptionsModal: React.FC<{
             </button>
           </div>
         </div>
+
+        {onLoadArchitectPack && (
+          <div
+            className="rounded-lg border px-3 py-2.5 flex items-center justify-between gap-3"
+            style={{
+              borderColor: "var(--border-subtle)",
+              backgroundColor: "var(--bg-surface)",
+            }}
+          >
+            <div className="min-w-0 space-y-0.5">
+              <div
+                className="text-xs font-medium flex items-center gap-1.5"
+                style={{ color: "var(--text-primary)" }}
+              >
+                <Layers
+                  className="w-3.5 h-3.5 shrink-0"
+                  style={{ color: "var(--accent)" }}
+                />
+                <span className="truncate">
+                  Full Stack AI Back-End &amp; Architect Pack
+                </span>
+              </div>
+              <div
+                className="text-[11px] leading-snug"
+                style={{ color: "var(--text-muted)" }}
+              >
+                Replaces AI &amp; Technology with{" "}
+                {ARCHITECT_AI_SEED_SKILL_COUNT} plain-English skills &amp; tech
+                sub-skills across {ARCHITECT_AI_SEED_DOMAINS.length} domains (
+                {ARCHITECT_AI_SEED_JUNIOR_COUNT} Junior Leveling Up,{" "}
+                {ARCHITECT_AI_SEED_SENIOR_LEADER_COUNT} Senior/Leader Locked).
+                Other families are kept untouched.
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={onLoadArchitectPack}
+              className="h-8 px-3 rounded-lg border text-xs font-medium shrink-0 cursor-pointer transition-colors hover:bg-[var(--accent-soft)]"
+              style={{
+                borderColor: "var(--accent)",
+                color: "var(--accent)",
+              }}
+            >
+              Load pack
+            </button>
+          </div>
+        )}
 
         <div
           className="flex items-center justify-between pt-3 border-t"

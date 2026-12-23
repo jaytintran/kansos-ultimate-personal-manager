@@ -806,9 +806,7 @@ export const MobileListsFilterSheet: React.FC<MobileListsFilterSheetProps> = ({
               }}
             >
               <option value="none">None</option>
-              {hasSublists && groupBy !== "sublist" && (
-                <option value="sublist">Sublist</option>
-              )}
+              {hasSublists && <option value="sublist">Sublist</option>}
               {groupBy !== "date" && <option value="date">Date</option>}
               {groupBy !== "tag" && <option value="tag">Tag</option>}
               {!hideStatusControls && groupBy !== "status" && (

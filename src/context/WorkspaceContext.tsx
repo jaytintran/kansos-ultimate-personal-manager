@@ -240,6 +240,11 @@ import {
   normalizeLevelUpSkill,
 } from "../lib/levelUpUtils";
 import {
+  ARCHITECT_AI_SEED_PACK_ID,
+  mergeArchitectAiSeedPack,
+  type ApplySeedPackResult,
+} from "../lib/architectSkillSeed";
+import {
   createDefaultCompass,
   normalizeLevelUpCompass,
 } from "../lib/compassUtils";
@@ -1466,13 +1471,24 @@ function normalizeParsedWorkspace(
         rawLevelUpResources,
         levelUpSkills,
       );
-      const levelUpConfig = hasLevelUpField
+      const baseLevelUpConfig = hasLevelUpField
         ? normalizeLevelUpConfig(parsed.levelUpConfig)
         : normalizeLevelUpConfig(seed.levelUpConfig);
+      const needsArchitectPack = !(
+        baseLevelUpConfig.appliedSeedPacks ?? []
+      ).includes(ARCHITECT_AI_SEED_PACK_ID);
+      const mergedPack = needsArchitectPack
+        ? mergeArchitectAiSeedPack(levelUpSkills, baseLevelUpConfig)
+        : null;
       const levelUpCompass = parsed.levelUpCompass
         ? normalizeLevelUpCompass(parsed.levelUpCompass)
         : createDefaultCompass();
-      return { levelUpResources, levelUpSkills, levelUpConfig, levelUpCompass };
+      return {
+        levelUpResources,
+        levelUpSkills: mergedPack ? mergedPack.skills : levelUpSkills,
+        levelUpConfig: mergedPack ? mergedPack.config : baseLevelUpConfig,
+        levelUpCompass,
+      };
     })(),
     settings: {
       ...empty.settings,
@@ -2545,6 +2561,7 @@ interface WorkspaceContextValue {
     updater: LevelUpCompass | ((prev: LevelUpCompass) => LevelUpCompass),
   ) => void;
   loadLevelUpStarterData: () => void;
+  loadArchitectAiSkillPack: () => Omit<ApplySeedPackResult, "skills" | "config">;
   mirrorProofOfWorkToAchievement: (
     skillId: string,
     proofId: string,
@@ -14863,13 +14880,40 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
 
   const loadLevelUpStarterData = useCallback(() => {
     const seed = createSeedLevelUpData();
+    const merged = mergeArchitectAiSeedPack(seed.skills, seed.config);
     mutateWorkspace((prev) => ({
       ...prev,
       levelUpResources: seed.resources,
-      levelUpSkills: seed.skills,
-      levelUpConfig: seed.config,
+      levelUpSkills: merged.skills,
+      levelUpConfig: merged.config,
     }));
   }, [mutateWorkspace]);
+
+  const loadArchitectAiSkillPack = useCallback((): Omit<
+    ApplySeedPackResult,
+    "skills" | "config"
+  > => {
+    const preview = mergeArchitectAiSeedPack(
+      workspace.levelUpSkills ?? [],
+      normalizeLevelUpConfig(workspace.levelUpConfig),
+    );
+    mutateWorkspace((prev) => {
+      const merged = mergeArchitectAiSeedPack(
+        prev.levelUpSkills ?? [],
+        normalizeLevelUpConfig(prev.levelUpConfig),
+      );
+      return {
+        ...prev,
+        levelUpSkills: merged.skills,
+        levelUpConfig: merged.config,
+      };
+    });
+    return {
+      addedSkillsCount: preview.addedSkillsCount,
+      addedDomainsCount: preview.addedDomainsCount,
+      skippedSkillsCount: preview.skippedSkillsCount,
+    };
+  }, [mutateWorkspace, workspace.levelUpSkills, workspace.levelUpConfig]);
 
   const mirrorProofOfWorkToAchievement = useCallback(
     (skillId: string, proofId: string): { mirrored: boolean; entryId?: string } => {
@@ -16812,6 +16856,7 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
       updateLevelUpConfig,
       updateLevelUpCompass,
       loadLevelUpStarterData,
+      loadArchitectAiSkillPack,
       mirrorProofOfWorkToAchievement,
       sendLevelUpNextStepToFocus,
       updateSettings,
@@ -17102,6 +17147,7 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
       updateLevelUpConfig,
       updateLevelUpCompass,
       loadLevelUpStarterData,
+      loadArchitectAiSkillPack,
       mirrorProofOfWorkToAchievement,
       sendLevelUpNextStepToFocus,
       updateSettings,

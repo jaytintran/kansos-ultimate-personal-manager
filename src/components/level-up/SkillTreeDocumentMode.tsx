@@ -844,7 +844,17 @@ export const SkillTreeDocumentMode: React.FC<SkillTreeDocumentModeProps> = ({
               : "px-4 py-3 flex flex-col justify-center"
           }`}
           style={{
-            borderColor: isInvalidCycle
+            borderTopColor: isInvalidCycle
+              ? "var(--danger)"
+              : dropState === "nest" || isSelected
+                ? "var(--accent)"
+                : "var(--border-subtle)",
+            borderRightColor: isInvalidCycle
+              ? "var(--danger)"
+              : dropState === "nest" || isSelected
+                ? "var(--accent)"
+                : "var(--border-subtle)",
+            borderBottomColor: isInvalidCycle
               ? "var(--danger)"
               : dropState === "nest" || isSelected
                 ? "var(--accent)"
