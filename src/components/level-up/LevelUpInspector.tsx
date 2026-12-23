@@ -51,12 +51,15 @@ import type {
   ListItem,
 } from "../../types";
 import {
+  ensureRichHtml,
   formatResourceKindLabel,
   getAllLevelUpFamilies,
   getAllResourceFormats,
   getSkillLevelIndex,
+  isRichHtmlEmpty,
   levelUpUid,
 } from "../../lib/levelUpUtils";
+import { TiptapEditor } from "../TiptapEditor";
 import { LinkedRefIcon, ResourceFormatIcon } from "./LevelUpResourceCard";
 
 // Shared subtle underline tab button
@@ -731,7 +734,7 @@ export const LevelUpResourceInspector: React.FC<ResourceInspectorProps> = ({
                 <input
                   type="url"
                   value={resource.url ?? ""}
-                  onChange={(e) => onUpdate({ url: e.target.value.trim() || null })}
+                  onChange={(e) => onUpdate({ url: e.target.value || null })}
                   placeholder="https://... (optional)"
                   className="flex-1 h-9 px-3 rounded-lg border text-xs bg-transparent focus:outline-none focus:border-[var(--accent)]"
                   style={{
@@ -827,23 +830,31 @@ export const LevelUpResourceInspector: React.FC<ResourceInspectorProps> = ({
             </div>
 
             {/* Notes */}
-            <label className="block space-y-1.5">
-              <span className="text-[11px] font-medium" style={{ color: "var(--text-muted)" }}>
+            <div className="space-y-1.5">
+              <div className="text-[11px] font-medium" style={{ color: "var(--text-muted)" }}>
                 Notes
-              </span>
-              <textarea
-                rows={4}
-                value={resource.description ?? ""}
-                onChange={(e) => onUpdate({ description: e.target.value || null })}
-                placeholder="Scope, goals, takeaways..."
-                className="w-full px-3 py-2.5 rounded-lg border text-xs bg-transparent focus:outline-none focus:border-[var(--accent)] resize-y leading-relaxed"
+              </div>
+              <div
+                className="rounded-lg border px-3 py-2"
                 style={{
                   borderColor: "var(--border-subtle)",
                   backgroundColor: "var(--bg-canvas)",
-                  color: "var(--text-primary)",
                 }}
-              />
-            </label>
+              >
+                <TiptapEditor
+                  key={`lur-notes-${resource.id}`}
+                  docId={`levelup-resource-${resource.id}`}
+                  content={ensureRichHtml(resource.description)}
+                  variant="borderless"
+                  minHeight={130}
+                  allNotes={notes}
+                  placeholder="Scope, goals, takeaways — supports Markdown shortcuts, lists, links, and [[wikilinks]]…"
+                  onChange={(html) =>
+                    onUpdate({ description: isRichHtmlEmpty(html) ? null : html })
+                  }
+                />
+              </div>
+            </div>
           </>
         )}
 
@@ -1772,23 +1783,30 @@ export const LevelUpSkillInspector: React.FC<SkillInspectorProps> = ({
             </div>
 
             {/* Notes */}
-            <label className="block space-y-1.5">
-              <span className="text-[11px] font-medium" style={{ color: "var(--text-muted)" }}>
+            <div className="space-y-1.5">
+              <div className="text-[11px] font-medium" style={{ color: "var(--text-muted)" }}>
                 Notes
-              </span>
-              <textarea
-                rows={6}
-                value={skill.notes ?? ""}
-                onChange={(e) => onUpdate({ notes: e.target.value || null })}
-                placeholder="Mental models, blind spots, next milestone..."
-                className="w-full px-3 py-2.5 rounded-lg border text-xs bg-transparent focus:outline-none focus:border-[var(--accent)] resize-y leading-relaxed"
+              </div>
+              <div
+                className="rounded-lg border px-3 py-2"
                 style={{
                   borderColor: "var(--border-subtle)",
                   backgroundColor: "var(--bg-canvas)",
-                  color: "var(--text-primary)",
                 }}
-              />
-            </label>
+              >
+                <TiptapEditor
+                  key={`skn-notes-${skill.id}`}
+                  docId={`levelup-skill-${skill.id}`}
+                  content={ensureRichHtml(skill.notes)}
+                  variant="borderless"
+                  minHeight={160}
+                  placeholder="Mental models, blind spots, next milestone — supports Markdown shortcuts, lists, and quotes…"
+                  onChange={(html) =>
+                    onUpdate({ notes: isRichHtmlEmpty(html) ? null : html })
+                  }
+                />
+              </div>
+            </div>
           </>
         )}
 

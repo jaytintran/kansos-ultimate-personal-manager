@@ -1,3 +1,35 @@
+export function ensureRichHtml(raw: string | null | undefined): string {
+  if (!raw) return "";
+  const hasHtml = /<(?:p|div|h[1-6]|ul|ol|li|blockquote|pre|code|table|br|strong|em|a|span)\b/i.test(raw);
+  if (hasHtml) return raw;
+  const escaped = raw
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;");
+  return escaped
+    .split(/\n{2,}/)
+    .map((block) => `<p>${block.replace(/\n/g, "<br/>")}</p>`)
+    .join("");
+}
+
+export function stripHtmlPlain(raw: string | null | undefined): string {
+  if (!raw) return "";
+  return raw
+    .replace(/<br\s*\/?>/gi, " ")
+    .replace(/<\/(?:p|div|li|h[1-6]|blockquote)>/gi, " ")
+    .replace(/<[^>]+>/g, "")
+    .replace(/&nbsp;/gi, " ")
+    .replace(/&amp;/gi, "&")
+    .replace(/&lt;/gi, "<")
+    .replace(/&gt;/gi, ">")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+export function isRichHtmlEmpty(raw: string | null | undefined): boolean {
+  return stripHtmlPlain(raw).length === 0 && !/<img\b/i.test(raw ?? "");
+}
+
 import {
   BUILTIN_RESOURCE_FORMATS,
   LEVEL_UP_FAMILIES,
@@ -370,7 +402,9 @@ export function getResourceStaleness(
 
 export function normalizeLevelUpResource(
   raw: Partial<LevelUpResource>,
+  opts?: { preserveWhitespace?: boolean },
 ): LevelUpResource {
+  const preserve = Boolean(opts?.preserveWhitespace);
   const now = new Date().toISOString();
   const status: LevelUpResourceStatus =
     raw.status === "active" ||
@@ -390,10 +424,10 @@ export function normalizeLevelUpResource(
         .filter((c) => c && typeof c === "object" && typeof c.label === "string")
         .map((c) => ({
           id: typeof c.id === "string" && c.id ? c.id : levelUpUid("chk"),
-          label: c.label.trim(),
+          label: preserve ? c.label : c.label.trim(),
           completed: Boolean(c.completed),
         }))
-        .filter((c) => c.label.length > 0)
+        .filter((c) => preserve || c.label.length > 0)
     : [];
 
   const manualProgressPercent = clampProgress(
@@ -437,12 +471,32 @@ export function normalizeLevelUpResource(
         }
       : null;
 
+  const keepStr = (v: unknown): string | null =>
+    typeof v === "string"
+      ? preserve
+        ? v.length > 0
+          ? v
+          : null
+        : v.trim()
+          ? v.trim()
+          : null
+      : null;
+
   const normalized: LevelUpResource = {
     id: typeof raw.id === "string" && raw.id ? raw.id : levelUpUid("lur"),
-    title: typeof raw.title === "string" ? raw.title.trim() || "Untitled" : "Untitled",
+    title:
+      typeof raw.title === "string"
+        ? preserve
+          ? raw.title
+          : raw.title.trim() || "Untitled"
+        : "Untitled",
     platformOrAuthor:
-      typeof raw.platformOrAuthor === "string" ? raw.platformOrAuthor.trim() : "",
-    url: typeof raw.url === "string" && raw.url.trim() ? raw.url.trim() : null,
+      typeof raw.platformOrAuthor === "string"
+        ? preserve
+          ? raw.platformOrAuthor
+          : raw.platformOrAuthor.trim()
+        : "",
+    url: keepStr(raw.url),
     status,
     type,
     mode,
@@ -457,10 +511,7 @@ export function normalizeLevelUpResource(
       typeof raw.lastSessionAt === "string" && raw.lastSessionAt
         ? raw.lastSessionAt
         : null,
-    description:
-      typeof raw.description === "string" && raw.description.trim()
-        ? raw.description.trim()
-        : null,
+    description: keepStr(raw.description),
     family,
     slotIndex,
     skillIds: Array.isArray(raw.skillIds)
@@ -468,18 +519,9 @@ export function normalizeLevelUpResource(
           new Set(raw.skillIds.filter((s): s is string => typeof s === "string" && s.length > 0)),
         )
       : [],
-    nextStep:
-      typeof raw.nextStep === "string" && raw.nextStep.trim()
-        ? raw.nextStep.trim()
-        : null,
-    reason:
-      typeof raw.reason === "string" && raw.reason.trim()
-        ? raw.reason.trim()
-        : null,
-    dropReason:
-      typeof raw.dropReason === "string" && raw.dropReason.trim()
-        ? raw.dropReason.trim()
-        : null,
+    nextStep: keepStr(raw.nextStep),
+    reason: keepStr(raw.reason),
+    dropReason: keepStr(raw.dropReason),
     linkedRef,
     startedAt: raw.startedAt ?? null,
     completedAt: raw.completedAt ?? null,
@@ -493,7 +535,9 @@ export function normalizeLevelUpResource(
 
 export function normalizeLevelUpSkill(
   raw: Partial<LevelUpSkillNode>,
+  opts?: { preserveWhitespace?: boolean },
 ): LevelUpSkillNode {
+  const preserve = Boolean(opts?.preserveWhitespace);
   const now = new Date().toISOString();
   const family: LevelUpFamily =
     typeof raw.family === "string" && raw.family.trim().length > 0
@@ -520,8 +564,8 @@ export function normalizeLevelUpSkill(
         .filter((p) => p && typeof p === "object" && typeof p.title === "string")
         .map((p) => ({
           id: typeof p.id === "string" && p.id ? p.id : levelUpUid("pow"),
-          title: p.title.trim(),
-          url: typeof p.url === "string" && p.url.trim() ? p.url.trim() : undefined,
+          title: preserve ? p.title : p.title.trim(),
+          url: typeof p.url === "string" && (preserve ? p.url : p.url.trim()) ? (preserve ? p.url : p.url.trim()) : undefined,
           completedAt:
             typeof p.completedAt === "string" && p.completedAt
               ? p.completedAt
@@ -531,12 +575,17 @@ export function normalizeLevelUpSkill(
               ? p.achievementEntryId
               : undefined,
         }))
-        .filter((p) => p.title.length > 0)
+        .filter((p) => preserve || p.title.length > 0)
     : [];
 
   return {
     id: typeof raw.id === "string" && raw.id ? raw.id : levelUpUid("skn"),
-    name: typeof raw.name === "string" ? raw.name.trim() || "Untitled Skill" : "Untitled Skill",
+    name:
+      typeof raw.name === "string"
+        ? preserve
+          ? raw.name
+          : raw.name.trim() || "Untitled Skill"
+        : "Untitled Skill",
     domain:
       typeof raw.domain === "string" && raw.domain.trim()
         ? raw.domain.trim()
@@ -556,7 +605,15 @@ export function normalizeLevelUpSkill(
       : [],
     proofOfWork,
     notes:
-      typeof raw.notes === "string" && raw.notes.trim() ? raw.notes.trim() : null,
+      typeof raw.notes === "string"
+        ? preserve
+          ? raw.notes.length > 0
+            ? raw.notes
+            : null
+          : raw.notes.trim()
+            ? raw.notes.trim()
+            : null
+        : null,
     linkedHabitIds: Array.isArray(raw.linkedHabitIds)
       ? Array.from(
           new Set(

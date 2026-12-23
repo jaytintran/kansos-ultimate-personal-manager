@@ -6,9 +6,50 @@ import type {
   StreamViewMode,
 } from "../types";
 
+export type StreamSortMode = "custom" | "lastPlayed";
+
 export const STREAMER_TAB_LAYOUTS_KEY = "kanso_streamer_tab_layouts_v1";
+export const STREAMER_MAX_MOUNTED_MOBILE_KEY =
+  "kanso_streamer_max_mounted_mobile_v1";
 export const STREAMER_LOCAL_LAYOUTS_EVENT =
   "kanso:streamer-local-layouts-changed";
+
+export const DEFAULT_MAX_MOUNTED_TABS_MOBILE = 3;
+export const MIN_MAX_MOUNTED_TABS_MOBILE = 1;
+export const MAX_MAX_MOUNTED_TABS_MOBILE = 6;
+
+export function loadStreamerMaxMountedTabsMobile(): number {
+  if (typeof localStorage === "undefined") {
+    return DEFAULT_MAX_MOUNTED_TABS_MOBILE;
+  }
+  try {
+    const raw = localStorage.getItem(STREAMER_MAX_MOUNTED_MOBILE_KEY);
+    if (!raw) return DEFAULT_MAX_MOUNTED_TABS_MOBILE;
+    const parsed = Number(raw);
+    if (!Number.isFinite(parsed)) return DEFAULT_MAX_MOUNTED_TABS_MOBILE;
+    return Math.max(
+      MIN_MAX_MOUNTED_TABS_MOBILE,
+      Math.min(MAX_MAX_MOUNTED_TABS_MOBILE, Math.round(parsed)),
+    );
+  } catch {
+    return DEFAULT_MAX_MOUNTED_TABS_MOBILE;
+  }
+}
+
+export function setStreamerMaxMountedTabsMobile(limit: number): number {
+  const clamped = Math.max(
+    MIN_MAX_MOUNTED_TABS_MOBILE,
+    Math.min(MAX_MAX_MOUNTED_TABS_MOBILE, Math.round(limit)),
+  );
+  if (typeof localStorage !== "undefined") {
+    try {
+      localStorage.setItem(STREAMER_MAX_MOUNTED_MOBILE_KEY, String(clamped));
+    } catch {
+      // Ignore storage errors
+    }
+  }
+  return clamped;
+}
 
 export interface StreamerLocalTabLayout {
   viewMode: StreamViewMode;
@@ -17,6 +58,7 @@ export interface StreamerLocalTabLayout {
   customCols: number;
   sizingMode: StreamSizingMode;
   playerMode: "clean" | "native";
+  sortMode: StreamSortMode;
 }
 
 export const DEFAULT_STREAMER_TAB_LAYOUT: StreamerLocalTabLayout = {
@@ -26,6 +68,7 @@ export const DEFAULT_STREAMER_TAB_LAYOUT: StreamerLocalTabLayout = {
   customCols: 2,
   sizingMode: "fit",
   playerMode: "clean",
+  sortMode: "custom",
 };
 
 const VALID_VIEW_MODES = new Set<StreamViewMode>([
@@ -83,6 +126,9 @@ function sanitizeLayoutPatch(
   }
   if (raw.playerMode === "clean" || raw.playerMode === "native") {
     clean.playerMode = raw.playerMode;
+  }
+  if (raw.sortMode === "custom" || raw.sortMode === "lastPlayed") {
+    clean.sortMode = raw.sortMode;
   }
   return clean;
 }

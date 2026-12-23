@@ -1,4 +1,4 @@
-import React from "react";
+import React, { useRef, useState } from "react";
 import {
   ArrowRight,
   BookOpen,
@@ -10,7 +10,6 @@ import {
   FolderKanban,
   GraduationCap,
   Link2,
-  Minus,
   MonitorPlay,
   Plus,
   Target,
@@ -73,6 +72,173 @@ export function LinkedRefIcon({
   }
 }
 
+// ============================================================================
+// Slim Interactive Progress Bar (Shared between Cockpit Modal & Slot Cards)
+// ============================================================================
+
+export interface SlimProgressBarProps {
+  percent: number;
+  label?: string;
+  manualMode: boolean;
+  completed?: boolean;
+  onChange?: (nextPercent: number) => void;
+}
+
+export const SlimProgressBar: React.FC<SlimProgressBarProps> = ({
+  percent,
+  label = "Progress",
+  manualMode,
+  completed = false,
+  onChange,
+}) => {
+  const trackRef = useRef<HTMLDivElement | null>(null);
+  const draggingRef = useRef(false);
+  const [isDragging, setIsDragging] = useState(false);
+
+  const clamped = Math.max(0, Math.min(100, Math.round(percent)));
+  const isComplete = completed || clamped >= 100;
+  const fillColor = isComplete ? "var(--evergreen)" : "var(--accent)";
+
+  const computeFromClientX = (clientX: number): number => {
+    const el = trackRef.current;
+    if (!el) return clamped;
+    const rect = el.getBoundingClientRect();
+    if (rect.width <= 0) return clamped;
+    const raw = ((clientX - rect.left) / rect.width) * 100;
+    return Math.max(0, Math.min(100, Math.round(raw)));
+  };
+
+  const handlePointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (!manualMode || !onChange) return;
+    if (e.button !== 0 && e.pointerType === "mouse") return;
+    e.preventDefault();
+    e.stopPropagation();
+    draggingRef.current = true;
+    setIsDragging(true);
+    try {
+      e.currentTarget.setPointerCapture(e.pointerId);
+    } catch {
+      // Ignore synthetic capture failures
+    }
+    onChange(computeFromClientX(e.clientX));
+  };
+
+  const handlePointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (!draggingRef.current || !manualMode || !onChange) return;
+    e.stopPropagation();
+    onChange(computeFromClientX(e.clientX));
+  };
+
+  const finishDrag = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (!draggingRef.current) return;
+    e.stopPropagation();
+    draggingRef.current = false;
+    setIsDragging(false);
+    try {
+      if (e.currentTarget.hasPointerCapture(e.pointerId)) {
+        e.currentTarget.releasePointerCapture(e.pointerId);
+      }
+    } catch {
+      // Ignore
+    }
+  };
+
+  const handleKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
+    if (!manualMode || !onChange) return;
+    const step = e.shiftKey ? 10 : 5;
+    if (e.key === "ArrowRight" || e.key === "ArrowUp") {
+      e.preventDefault();
+      onChange(Math.min(100, clamped + step));
+    } else if (e.key === "ArrowLeft" || e.key === "ArrowDown") {
+      e.preventDefault();
+      onChange(Math.max(0, clamped - step));
+    } else if (e.key === "Home") {
+      e.preventDefault();
+      onChange(0);
+    } else if (e.key === "End") {
+      e.preventDefault();
+      onChange(100);
+    }
+  };
+
+  return (
+    <div className="space-y-1.5">
+      <div className="flex items-center justify-between gap-2">
+        <span
+          className="text-[11px] font-semibold tracking-wide"
+          style={{ color: "var(--text-muted)" }}
+        >
+          {label}
+        </span>
+        <span
+          className="inline-flex items-center h-5 px-1.5 rounded-md border text-[10.5px] font-semibold tabular-nums leading-none"
+          style={{
+            borderColor: isComplete
+              ? "color-mix(in srgb, var(--evergreen) 35%, var(--border-subtle))"
+              : "var(--border-subtle)",
+            backgroundColor: isComplete
+              ? "color-mix(in srgb, var(--evergreen) 12%, transparent)"
+              : "var(--bg-canvas)",
+            color: isComplete ? "var(--evergreen)" : "var(--text-primary)",
+          }}
+        >
+          {clamped}%
+        </span>
+      </div>
+
+      <div
+        ref={trackRef}
+        role={manualMode ? "slider" : "progressbar"}
+        tabIndex={manualMode ? 0 : undefined}
+        aria-label={label}
+        aria-valuemin={0}
+        aria-valuemax={100}
+        aria-valuenow={clamped}
+        onPointerDown={handlePointerDown}
+        onPointerMove={handlePointerMove}
+        onPointerUp={finishDrag}
+        onPointerCancel={finishDrag}
+        onLostPointerCapture={finishDrag}
+        onKeyDown={handleKeyDown}
+        className={`group/bar relative h-5 -my-1.5 flex items-center select-none focus:outline-none ${
+          manualMode ? "cursor-ew-resize touch-none" : "cursor-default"
+        }`}
+      >
+        <div
+          className="relative w-full h-1.5 rounded-full overflow-hidden"
+          style={{ backgroundColor: "var(--bg-surface-subtle)" }}
+        >
+          <div
+            className="h-full rounded-full"
+            style={{
+              width: `${clamped}%`,
+              backgroundColor: fillColor,
+              transition: isDragging ? "none" : "width 140ms ease-out",
+            }}
+          />
+        </div>
+
+        {manualMode && onChange && (
+          <span
+            aria-hidden="true"
+            className={`absolute top-1/2 -translate-y-1/2 -translate-x-1/2 w-3.5 h-3.5 rounded-full border-2 pointer-events-none transition-transform duration-100 ${
+              isDragging
+                ? "scale-115"
+                : "scale-95 group-hover/bar:scale-110 group-focus-visible/bar:scale-115"
+            }`}
+            style={{
+              left: `${clamped}%`,
+              backgroundColor: "var(--bg-elevated)",
+              borderColor: fillColor,
+              boxShadow: "0 1px 3px rgba(0, 0, 0, 0.18)",
+            }}
+          />
+        )}
+      </div>
+    </div>
+  );
+};
+
 interface ActiveSlotCardProps {
   slotIndex: number;
   resource: LevelUpResource | null;
@@ -117,21 +283,31 @@ export const ActiveSlotCard: React.FC<ActiveSlotCardProps> = ({
   if (!resource) {
     return (
       <div
-        className="rounded-xl border border-dashed p-5 flex flex-col items-center justify-center text-center min-h-[250px] transition-colors"
+        className="rounded-2xl border border-dashed p-5 flex flex-col items-center justify-center text-center min-h-[256px] transition-colors"
         style={{
           borderColor: "var(--border-strong)",
-          backgroundColor: "var(--bg-surface)",
+          backgroundColor: "color-mix(in srgb, var(--bg-surface) 72%, transparent)",
         }}
       >
-        <div
-          className="text-xs font-medium tracking-wide uppercase mb-2 tabular-nums"
-          style={{ color: "var(--text-muted)" }}
+        <span
+          className="inline-flex items-center justify-center w-8 h-8 rounded-lg border text-[11px] font-semibold tabular-nums mb-3"
+          style={{
+            borderColor: "var(--border-subtle)",
+            backgroundColor: "var(--bg-canvas)",
+            color: "var(--text-muted)",
+          }}
         >
-          Slot {slotIndex} · Open
+          {String(slotIndex).padStart(2, "0")}
+        </span>
+        <div
+          className="text-xs font-semibold mb-1"
+          style={{ color: "var(--text-secondary)" }}
+        >
+          Open Slot
         </div>
         <p
-          className="text-xs max-w-[200px] leading-relaxed mb-4"
-          style={{ color: "var(--text-secondary)" }}
+          className="text-[11.5px] max-w-[210px] leading-relaxed mb-4"
+          style={{ color: "var(--text-muted)" }}
         >
           Intentional breathing room. Pull one resource from the backlog when ready.
         </p>
@@ -172,28 +348,36 @@ export const ActiveSlotCard: React.FC<ActiveSlotCardProps> = ({
   return (
     <article
       onClick={() => onSelect(resource.id)}
-      className="rounded-xl border p-4 flex flex-col min-h-[250px] transition-all cursor-pointer"
+      className="group/card rounded-2xl border p-4 sm:p-[18px] flex flex-col min-h-[256px] transition-all cursor-pointer hover:border-[var(--border-strong)]"
       style={{
         backgroundColor: "var(--bg-surface)",
         borderColor: selected ? "var(--accent)" : "var(--border-subtle)",
         boxShadow: selected ? "var(--shadow-popover)" : "var(--shadow-card)",
       }}
     >
-      {/* Quiet Top Kicker */}
-      <div className="flex items-center justify-between gap-2 mb-2.5">
+      {/* Top Meta Row */}
+      <div className="flex items-center justify-between gap-2 mb-3">
         <div
-          className="flex items-center gap-1.5 text-[11px] min-w-0 truncate"
+          className="flex items-center gap-2 text-[11px] min-w-0"
           style={{ color: "var(--text-muted)" }}
         >
-          <span className="font-semibold tabular-nums" style={{ color: "var(--text-secondary)" }}>
-            Slot {slotIndex}
+          <span
+            className="inline-flex items-center justify-center h-5 px-1.5 rounded-md border text-[10.5px] font-semibold tabular-nums shrink-0"
+            style={{
+              borderColor: "var(--border-subtle)",
+              backgroundColor: "var(--bg-canvas)",
+              color: "var(--text-secondary)",
+            }}
+          >
+            {String(slotIndex).padStart(2, "0")}
           </span>
-          <span aria-hidden="true">·</span>
-          <span className="inline-flex items-center gap-1">
-            <ResourceFormatIcon format={resource.format} className="w-3 h-3" />
-            <span>{formatResourceKindLabel(resource.format)}</span>
+          <span className="inline-flex items-center gap-1 min-w-0 truncate">
+            <ResourceFormatIcon format={resource.format} className="w-3 h-3 shrink-0" />
+            <span className="truncate">{formatResourceKindLabel(resource.format)}</span>
           </span>
-          <span aria-hidden="true">·</span>
+          <span aria-hidden="true" style={{ color: "var(--border-strong)" }}>
+            ·
+          </span>
           <span
             className="inline-flex items-center gap-1 shrink-0"
             style={{ color: stalenessColor }}
@@ -210,24 +394,27 @@ export const ActiveSlotCard: React.FC<ActiveSlotCardProps> = ({
           </span>
         </div>
 
-        {/* Learn / Build segmented toggle */}
+        {/* Learn / Build toggle */}
         <button
           type="button"
           onClick={(e) => {
             e.stopPropagation();
             onToggleMode(resource);
           }}
-          className="h-6 px-2 rounded-md border text-[11px] font-medium shrink-0 cursor-pointer transition-colors hover:bg-[var(--bg-surface-hover)]"
+          className="h-6 px-2 rounded-md border text-[10.5px] font-semibold tracking-wide shrink-0 cursor-pointer transition-colors hover:bg-[var(--bg-surface-hover)]"
           style={{
             borderColor:
               resource.mode === "build"
-                ? "var(--evergreen)"
+                ? "color-mix(in srgb, var(--evergreen) 40%, var(--border-subtle))"
                 : "var(--border-subtle)",
             color:
               resource.mode === "build"
                 ? "var(--evergreen)"
                 : "var(--text-secondary)",
-            backgroundColor: "var(--bg-canvas)",
+            backgroundColor:
+              resource.mode === "build"
+                ? "color-mix(in srgb, var(--evergreen) 10%, transparent)"
+                : "var(--bg-canvas)",
           }}
           title="Toggle Learn / Build mode"
         >
@@ -236,106 +423,30 @@ export const ActiveSlotCard: React.FC<ActiveSlotCardProps> = ({
       </div>
 
       {/* Title & Source */}
-      <h3
-        className="text-[15px] font-semibold leading-snug line-clamp-2 mb-0.5"
-        style={{ color: "var(--text-primary)" }}
-      >
-        {resource.title}
-      </h3>
-      {resource.platformOrAuthor && (
-        <p
-          className="text-xs truncate mb-3"
-          style={{ color: "var(--text-muted)" }}
+      <div className="mb-3">
+        <h3
+          className="text-[15.5px] font-semibold leading-snug tracking-[-0.01em] line-clamp-2"
+          style={{ color: "var(--text-primary)" }}
         >
-          {resource.platformOrAuthor}
-        </p>
-      )}
-
-      {/* Progress Bar + Manual Slider/Stepper if checklist empty */}
-      <div className="mb-3" onClick={(e) => e.stopPropagation()}>
-        <div className="flex items-center justify-between text-[11px] mb-1.5">
-          <span style={{ color: "var(--text-secondary)" }}>
-            {hasChecklist
-              ? `${doneCount}/${resource.checklist.length} steps`
-              : "Progress"}
-          </span>
-          <span
-            className="font-semibold tabular-nums"
-            style={{ color: "var(--text-primary)" }}
+          {resource.title}
+        </h3>
+        {resource.platformOrAuthor && (
+          <p
+            className="text-xs truncate mt-0.5"
+            style={{ color: "var(--text-muted)" }}
           >
-            {resource.progressPercent}%
-          </span>
-        </div>
-        <div
-          className="h-1.5 w-full rounded-full overflow-hidden"
-          style={{ backgroundColor: "var(--bg-surface-subtle)" }}
-        >
-          <div
-            className="h-full rounded-full transition-all duration-200"
-            style={{
-              width: `${resource.progressPercent}%`,
-              backgroundColor:
-                resource.progressPercent >= 100
-                  ? "var(--success)"
-                  : "var(--accent)",
-            }}
-          />
-        </div>
-        {!hasChecklist && (
-          <div className="flex items-center gap-2 mt-2">
-            <button
-              type="button"
-              onClick={() =>
-                onChangeManualProgress(
-                  resource.id,
-                  Math.max(0, resource.manualProgressPercent - 5),
-                )
-              }
-              className="w-6 h-6 rounded border flex items-center justify-center cursor-pointer hover:bg-[var(--bg-surface-hover)] shrink-0"
-              style={{
-                borderColor: "var(--border-subtle)",
-                color: "var(--text-secondary)",
-              }}
-              aria-label="Decrease progress by 5%"
-            >
-              <Minus className="w-3 h-3" />
-            </button>
-            <input
-              type="range"
-              min={0}
-              max={100}
-              step={5}
-              value={resource.manualProgressPercent}
-              onChange={(e) =>
-                onChangeManualProgress(resource.id, Number(e.target.value))
-              }
-              className="flex-1 h-1.5 accent-[var(--accent)] cursor-pointer"
-              aria-label="Manual progress percent"
-            />
-            <button
-              type="button"
-              onClick={() =>
-                onChangeManualProgress(
-                  resource.id,
-                  Math.min(100, resource.manualProgressPercent + 5),
-                )
-              }
-              className="w-6 h-6 rounded border flex items-center justify-center cursor-pointer hover:bg-[var(--bg-surface-hover)] shrink-0"
-              style={{
-                borderColor: "var(--border-subtle)",
-                color: "var(--text-secondary)",
-              }}
-              aria-label="Increase progress by 5%"
-            >
-              <Plus className="w-3 h-3" />
-            </button>
-          </div>
+            {resource.platformOrAuthor}
+          </p>
         )}
       </div>
 
       {/* Next Step or Checklist Preview */}
       {hasChecklist && nextChecklistItems.length > 0 ? (
-        <div className="space-y-1.5 mb-3" onClick={(e) => e.stopPropagation()}>
+        <div
+          className="space-y-1.5 mb-3 pt-2.5 border-t"
+          style={{ borderColor: "color-mix(in srgb, var(--border-subtle) 70%, transparent)" }}
+          onClick={(e) => e.stopPropagation()}
+        >
           {nextChecklistItems.map((item) => (
             <button
               key={item.id}
@@ -345,7 +456,7 @@ export const ActiveSlotCard: React.FC<ActiveSlotCardProps> = ({
               style={{ color: "var(--text-secondary)" }}
             >
               <span
-                className="w-3.5 h-3.5 mt-0.5 rounded-[4px] border shrink-0 flex items-center justify-center group-hover:border-[var(--accent)]"
+                className="w-3.5 h-3.5 mt-0.5 rounded-[4px] border shrink-0 flex items-center justify-center transition-colors group-hover:border-[var(--accent)]"
                 style={{ borderColor: "var(--border-strong)" }}
               >
                 {item.completed && <Check className="w-2.5 h-2.5" />}
@@ -358,8 +469,11 @@ export const ActiveSlotCard: React.FC<ActiveSlotCardProps> = ({
         </div>
       ) : resource.nextStep ? (
         <div
-          className="text-xs mb-3 flex items-start gap-1.5 line-clamp-2"
-          style={{ color: "var(--text-secondary)" }}
+          className="text-xs mb-3 flex items-start gap-1.5 line-clamp-2 leading-relaxed rounded-lg px-2.5 py-2"
+          style={{
+            backgroundColor: "color-mix(in srgb, var(--bg-canvas) 65%, transparent)",
+            color: "var(--text-secondary)",
+          }}
         >
           <ArrowRight
             className="w-3.5 h-3.5 mt-0.5 shrink-0"
@@ -369,7 +483,7 @@ export const ActiveSlotCard: React.FC<ActiveSlotCardProps> = ({
         </div>
       ) : null}
 
-      {/* Linked Skills (clean unboxed text links) */}
+      {/* Linked Skills (quiet inline links) */}
       {linkedSkills.length > 0 && (
         <div
           className="flex flex-wrap items-center gap-x-2 gap-y-1 text-[11px] mb-3"
@@ -382,7 +496,7 @@ export const ActiveSlotCard: React.FC<ActiveSlotCardProps> = ({
               <button
                 type="button"
                 onClick={() => onJumpToSkill(sk.id)}
-                className="hover:underline cursor-pointer truncate max-w-[140px]"
+                className="hover:underline cursor-pointer truncate max-w-[145px] font-medium"
                 style={{ color: "var(--accent)" }}
                 title={`Jump to ${sk.name} in Skill Tree`}
               >
@@ -393,12 +507,27 @@ export const ActiveSlotCard: React.FC<ActiveSlotCardProps> = ({
         </div>
       )}
 
-      {/* Spacer */}
+      {/* Spacer keeps progress bar + action row aligned across cards */}
       <div className="mt-auto" />
+
+      {/* Simplified one-row slim progress bar right above the actions row */}
+      <div className="mb-3.5 pt-1" onClick={(e) => e.stopPropagation()}>
+        <SlimProgressBar
+          percent={resource.progressPercent}
+          label={hasChecklist ? `Progress · ${doneCount}/${resource.checklist.length}` : "Progress"}
+          manualMode={!hasChecklist}
+          completed={resource.status === "completed"}
+          onChange={
+            !hasChecklist
+              ? (nextVal) => onChangeManualProgress(resource.id, nextVal)
+              : undefined
+          }
+        />
+      </div>
 
       {/* Action Footer */}
       <div
-        className="pt-3 border-t flex items-center justify-between gap-1.5"
+        className="pt-3 border-t flex items-center justify-between gap-2"
         style={{ borderColor: "var(--border-subtle)" }}
         onClick={(e) => e.stopPropagation()}
       >
@@ -406,7 +535,7 @@ export const ActiveSlotCard: React.FC<ActiveSlotCardProps> = ({
           <button
             type="button"
             onClick={() => onOpenLogSession(resource)}
-            className="h-7 px-2.5 rounded-md text-xs font-medium cursor-pointer transition-opacity hover:opacity-90"
+            className="h-8 px-3 rounded-lg text-xs font-medium cursor-pointer transition-opacity hover:opacity-90 shrink-0"
             style={{
               backgroundColor: "var(--accent)",
               color: "var(--accent-fg)",
@@ -417,9 +546,10 @@ export const ActiveSlotCard: React.FC<ActiveSlotCardProps> = ({
           <button
             type="button"
             onClick={() => onSendToFocus(resource)}
-            className="h-7 w-7 rounded-md border flex items-center justify-center cursor-pointer hover:bg-[var(--bg-surface-hover)]"
+            className="h-8 w-8 rounded-lg border flex items-center justify-center cursor-pointer transition-colors hover:bg-[var(--bg-surface-hover)]"
             style={{
               borderColor: "var(--border-subtle)",
+              backgroundColor: "var(--bg-canvas)",
               color: "var(--text-secondary)",
             }}
             title="Send next step to Focus"
@@ -431,9 +561,10 @@ export const ActiveSlotCard: React.FC<ActiveSlotCardProps> = ({
             <button
               type="button"
               onClick={() => onOpenLinkedRef(resource.linkedRef!)}
-              className="h-7 w-7 rounded-md border flex items-center justify-center cursor-pointer hover:bg-[var(--bg-surface-hover)]"
+              className="h-8 w-8 rounded-lg border flex items-center justify-center cursor-pointer transition-colors hover:bg-[var(--bg-surface-hover)]"
               style={{
                 borderColor: "var(--border-subtle)",
+                backgroundColor: "var(--bg-canvas)",
                 color: "var(--text-secondary)",
               }}
               title={`Open linked ${resource.linkedRef.kind}`}
@@ -447,9 +578,10 @@ export const ActiveSlotCard: React.FC<ActiveSlotCardProps> = ({
               href={resource.url}
               target="_blank"
               rel="noopener noreferrer"
-              className="h-7 w-7 rounded-md border flex items-center justify-center hover:bg-[var(--bg-surface-hover)]"
+              className="h-8 w-8 rounded-lg border flex items-center justify-center transition-colors hover:bg-[var(--bg-surface-hover)]"
               style={{
                 borderColor: "var(--border-subtle)",
+                backgroundColor: "var(--bg-canvas)",
                 color: "var(--text-secondary)",
               }}
               title="Open URL"
@@ -460,12 +592,12 @@ export const ActiveSlotCard: React.FC<ActiveSlotCardProps> = ({
           )}
         </div>
 
-        <div className="flex items-center gap-1">
+        <div className="flex items-center gap-0.5">
           <button
             type="button"
             onClick={() => onComplete(resource.id)}
-            className="h-7 w-7 rounded-md flex items-center justify-center cursor-pointer hover:bg-[var(--bg-surface-hover)]"
-            style={{ color: "var(--success)" }}
+            className="h-7 w-7 rounded-md flex items-center justify-center cursor-pointer transition-colors hover:bg-[var(--bg-surface-hover)]"
+            style={{ color: "var(--evergreen)" }}
             title="Mark completed"
             aria-label="Mark completed"
           >
@@ -474,7 +606,7 @@ export const ActiveSlotCard: React.FC<ActiveSlotCardProps> = ({
           <button
             type="button"
             onClick={() => onMoveToBacklog(resource.id)}
-            className="h-7 w-7 rounded-md flex items-center justify-center cursor-pointer hover:bg-[var(--bg-surface-hover)]"
+            className="h-7 w-7 rounded-md flex items-center justify-center cursor-pointer transition-colors hover:bg-[var(--bg-surface-hover)]"
             style={{ color: "var(--text-muted)" }}
             title="Move back to Backlog"
             aria-label="Move back to Backlog"
@@ -484,7 +616,7 @@ export const ActiveSlotCard: React.FC<ActiveSlotCardProps> = ({
           <button
             type="button"
             onClick={() => onRequestDrop(resource)}
-            className="h-7 w-7 rounded-md flex items-center justify-center cursor-pointer hover:bg-[var(--bg-surface-hover)]"
+            className="h-7 w-7 rounded-md flex items-center justify-center cursor-pointer transition-colors hover:bg-[var(--bg-surface-hover)] hover:text-[var(--danger)]"
             style={{ color: "var(--text-muted)" }}
             title="Drop resource"
             aria-label="Drop resource"

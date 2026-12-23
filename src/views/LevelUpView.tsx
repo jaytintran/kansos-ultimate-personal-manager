@@ -44,13 +44,12 @@ import {
   ResourceFormatIcon,
 } from "../components/level-up/LevelUpResourceCard";
 import {
-  LevelUpResourceInspector,
   LevelUpSkillInspector,
 } from "../components/level-up/LevelUpInspector";
+import { LevelUpResourceModal } from "../components/level-up/LevelUpResourceModal";
+import { CreateSkillFullModal } from "../components/level-up/LevelUpSkillCreateModal";
 import {
   CreateFamilyModal,
-  CreateResourceModal,
-  CreateSkillModal,
   DropResourceModal,
   LevelUpOptionsModal,
   LogSessionModal,
@@ -123,7 +122,6 @@ type CellRef = {
   level: LevelUpSkillLevel;
 };
 type InspectorSelection =
-  | { kind: "resource"; id: string }
   | { kind: "skill"; id: string }
   | ({ kind: "cell" } & CellRef)
   | { kind: "compass"; selection: CompassSelection }
@@ -218,12 +216,10 @@ export const LevelUpView: React.FC<LevelUpViewProps> = ({
 
   const [optionsOpen, setOptionsOpen] = useState(false);
   const [createFamilyOpen, setCreateFamilyOpen] = useState(false);
-  const [createResourceState, setCreateResourceState] = useState<{
-    open: boolean;
-    targetSlot?: number | null;
-    defaultFamily?: LevelUpFamily | null;
-    defaultSkillId?: string | null;
-  }>({ open: false });
+  const [resourceModal, setResourceModal] = useState<{
+    id: string;
+    autoFocusTitle: boolean;
+  } | null>(null);
   const [createSkillState, setCreateSkillState] = useState<{
     open: boolean;
     defaultFamily?: LevelUpFamily;
@@ -233,6 +229,42 @@ export const LevelUpView: React.FC<LevelUpViewProps> = ({
   const [swapIncoming, setSwapIncoming] = useState<LevelUpResource | null>(null);
   const [logSessionTarget, setLogSessionTarget] = useState<LevelUpResource | null>(null);
   const [dropTarget, setDropTarget] = useState<LevelUpResource | null>(null);
+
+  const openCreateResourceModal = useCallback(
+    (opts?: {
+      targetSlot?: number | null;
+      defaultFamily?: LevelUpFamily | null;
+      defaultSkillId?: string | null;
+    }) => {
+      const initialSkill = opts?.defaultSkillId
+        ? skills.find((s) => s.id === opts.defaultSkillId)
+        : undefined;
+      const resolvedFamily: LevelUpFamily | null =
+        opts?.defaultFamily !== undefined
+          ? opts.defaultFamily
+          : initialSkill
+            ? initialSkill.family
+            : families[0] ?? null;
+      const created = upsertLevelUpResource({
+        title: "Untitled",
+        platformOrAuthor: "",
+        url: null,
+        family: resolvedFamily,
+        format: getAllResourceFormats(config)[0] ?? "course",
+        type: "just-in-time",
+        mode: "learn",
+        status: opts?.targetSlot ? "active" : "backlog",
+        slotIndex: opts?.targetSlot ?? null,
+        skillIds: opts?.defaultSkillId ? [opts.defaultSkillId] : [],
+      });
+      setResourceModal({ id: created.id, autoFocusTitle: true });
+    },
+    [skills, families, config, upsertLevelUpResource],
+  );
+
+  const openResourceModal = useCallback((id: string) => {
+    setResourceModal({ id, autoFocusTitle: false });
+  }, []);
 
   const skillsById = useMemo(
     () => new Map(skills.map((s) => [s.id, s])),
@@ -347,7 +379,7 @@ export const LevelUpView: React.FC<LevelUpViewProps> = ({
           } else {
             setSubView("cockpit");
           }
-          setSelection({ kind: "resource", id: hit.id });
+          openResourceModal(hit.id);
         }
       }
     };
@@ -529,12 +561,12 @@ export const LevelUpView: React.FC<LevelUpViewProps> = ({
     [resources, familyTab, searchQuery, skillsById],
   );
 
-  const selectedResource = useMemo(
+  const selectedModalResource = useMemo(
     () =>
-      selection?.kind === "resource"
-        ? resources.find((r) => r.id === selection.id) ?? null
+      resourceModal
+        ? resources.find((r) => r.id === resourceModal.id) ?? null
         : null,
-    [selection, resources],
+    [resourceModal, resources],
   );
 
   const selectedSkill = useMemo(
@@ -959,7 +991,7 @@ export const LevelUpView: React.FC<LevelUpViewProps> = ({
                         onClick={(e) => {
                           e.stopPropagation();
                           setFamilyTab(fam);
-                          setSelection({ kind: "resource", id: res.id });
+                          openResourceModal(res.id);
                         }}
                         className="flex items-center justify-between gap-2 text-xs px-2 py-1.5 rounded-lg border hover:border-[var(--border-strong)] transition-colors"
                         style={{
@@ -1003,8 +1035,7 @@ export const LevelUpView: React.FC<LevelUpViewProps> = ({
                 <button
                   type="button"
                   onClick={() =>
-                    setCreateResourceState({
-                      open: true,
+                    openCreateResourceModal({
                       defaultFamily: fam,
                     })
                   }
@@ -1099,8 +1130,7 @@ export const LevelUpView: React.FC<LevelUpViewProps> = ({
                 <button
                   type="button"
                   onClick={() =>
-                    setCreateResourceState({
-                      open: true,
+                    openCreateResourceModal({
                       targetSlot: 1,
                       defaultFamily: families[0] ?? null,
                     })
@@ -1179,14 +1209,10 @@ export const LevelUpView: React.FC<LevelUpViewProps> = ({
                         skillsById={skillsById}
                         quietDays={config.quietDays}
                         staleDays={config.staleDays}
-                        selected={
-                          selection?.kind === "resource" &&
-                          selection.id === slotResources[idx]?.id
-                        }
-                        onSelect={(id) => setSelection({ kind: "resource", id })}
+                        selected={resourceModal?.id === slotResources[idx]?.id}
+                        onSelect={(id) => openResourceModal(id)}
                         onAddIntoSlot={(slot) =>
-                          setCreateResourceState({
-                            open: true,
+                          openCreateResourceModal({
                             targetSlot: slot,
                             defaultFamily: currentScopeFamily,
                           })
@@ -1350,10 +1376,8 @@ export const LevelUpView: React.FC<LevelUpViewProps> = ({
                             key={res.id}
                             resource={res}
                             skillsById={skillsById}
-                            selected={
-                              selection?.kind === "resource" && selection.id === res.id
-                            }
-                            onSelect={(id) => setSelection({ kind: "resource", id })}
+                            selected={resourceModal?.id === res.id}
+                            onSelect={(id) => openResourceModal(id)}
                             onActivate={handleActivate}
                             onRequestDrop={(r) => setDropTarget(r)}
                             onJumpToSkill={handleJumpToSkill}
@@ -1402,10 +1426,8 @@ export const LevelUpView: React.FC<LevelUpViewProps> = ({
                             resource={res}
                             skillsById={skillsById}
                             muted
-                            selected={
-                              selection?.kind === "resource" && selection.id === res.id
-                            }
-                            onSelect={(id) => setSelection({ kind: "resource", id })}
+                            selected={resourceModal?.id === res.id}
+                            onSelect={(id) => openResourceModal(id)}
                             onActivate={handleActivate}
                             onRequestDrop={(r) => setDropTarget(r)}
                             onJumpToSkill={handleJumpToSkill}
@@ -1499,7 +1521,7 @@ export const LevelUpView: React.FC<LevelUpViewProps> = ({
               return (
                 <div
                   key={res.id}
-                  onClick={() => setSelection({ kind: "resource", id: res.id })}
+                  onClick={() => openResourceModal(res.id)}
                   className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 px-4 py-3 border-b last:border-b-0 cursor-pointer hover:bg-[var(--bg-surface-hover)]"
                   style={{ borderColor: "var(--border-subtle)" }}
                 >
@@ -1701,8 +1723,7 @@ export const LevelUpView: React.FC<LevelUpViewProps> = ({
             <button
               type="button"
               onClick={() =>
-                setCreateResourceState({
-                  open: true,
+                openCreateResourceModal({
                   defaultFamily:
                     familyTab === "unassigned"
                       ? null
@@ -1871,7 +1892,6 @@ export const LevelUpView: React.FC<LevelUpViewProps> = ({
         {/* Mobile Floating + Circle Button (replaces header + button on small screens) */}
         {subView !== "compass" &&
           !(
-            selectedResource ||
             selectedSkill ||
             selection?.kind === "cell" ||
             selection?.kind === "compass"
@@ -1888,8 +1908,7 @@ export const LevelUpView: React.FC<LevelUpViewProps> = ({
                         : skillTreeFamilyFilter,
                   });
                 } else {
-                  setCreateResourceState({
-                    open: true,
+                  openCreateResourceModal({
                     defaultFamily:
                       familyTab === "unassigned"
                         ? null
@@ -1912,9 +1931,8 @@ export const LevelUpView: React.FC<LevelUpViewProps> = ({
             </button>
           )}
 
-        {/* Right Overlay Drawer (Desktop resizable floating drawer, no backdrop; Mobile full-screen modal) */}
-        {(selectedResource ||
-          selectedSkill ||
+        {/* Right Overlay Drawer (Skills, Cell Drawer, Compass; Resources use the wide modal) */}
+        {(selectedSkill ||
           selection?.kind === "cell" ||
           selection?.kind === "compass") && (
           <aside
@@ -1996,60 +2014,6 @@ export const LevelUpView: React.FC<LevelUpViewProps> = ({
                 }
                 onClose={closeDrawer}
               />
-            ) : selectedResource ? (
-              <LevelUpResourceInspector
-                key={selectedResource.id}
-                resource={selectedResource}
-                config={config}
-                allSkills={skills}
-                books={workspace.books}
-                notes={allNotes}
-                aiChats={workspace.aiChats ?? []}
-                lists={workspace.lists}
-                listItems={workspace.listItems}
-                onClose={closeDrawer}
-                onUpdate={(patch) => {
-                  if (
-                    "family" in patch &&
-                    (patch.family ?? null) !== (selectedResource.family ?? null)
-                  ) {
-                    handleAssignResourceFamily(
-                      selectedResource.id,
-                      patch.family ?? null,
-                    );
-                    const rest = { ...patch };
-                    delete rest.family;
-                    if (Object.keys(rest).length > 0) {
-                      upsertLevelUpResource({
-                        ...selectedResource,
-                        ...rest,
-                        family: patch.family ?? null,
-                      });
-                    }
-                    return;
-                  }
-                  upsertLevelUpResource({ ...selectedResource, ...patch });
-                }}
-                onDelete={(id) => {
-                  deleteLevelUpResource(id);
-                  closeDrawer();
-                  pushToast("Resource deleted");
-                }}
-                onActivate={handleActivate}
-                onOpenLogSession={(res) => setLogSessionTarget(res)}
-                onSendToFocus={handleSendToFocus}
-                onComplete={(id) => {
-                  completeLevelUpResource(id);
-                  pushToast("Marked completed — moved to Archive", "success");
-                }}
-                onMoveToBacklog={(id) => {
-                  moveLevelUpResourceToBacklog(id);
-                  pushToast("Returned to Backlog");
-                }}
-                onRequestDrop={(res) => setDropTarget(res)}
-                onJumpToSkill={handleJumpToSkill}
-                onOpenLinkedRef={handleOpenLinkedRef}
-              />
             ) : selectedSkill ? (
               <LevelUpSkillInspector
                 key={selectedSkill.id}
@@ -2095,11 +2059,10 @@ export const LevelUpView: React.FC<LevelUpViewProps> = ({
                     );
                   }
                   setReturnCell(null);
-                  setSelection({ kind: "resource", id: resourceId });
+                  openResourceModal(resourceId);
                 }}
                 onAddResourceForSkill={(skillId) =>
-                  setCreateResourceState({
-                    open: true,
+                  openCreateResourceModal({
                     defaultSkillId: skillId,
                   })
                 }
@@ -2164,44 +2127,88 @@ export const LevelUpView: React.FC<LevelUpViewProps> = ({
         />
       )}
 
-      {createResourceState.open && (
-        <CreateResourceModal
+      {selectedModalResource && (
+        <LevelUpResourceModal
+          key={selectedModalResource.id}
+          resource={selectedModalResource}
           config={config}
-          families={families}
-          skills={skills}
-          targetSlot={createResourceState.targetSlot}
-          defaultFamily={createResourceState.defaultFamily}
-          defaultSkillId={createResourceState.defaultSkillId}
-          onClose={() => setCreateResourceState({ open: false })}
-          onCreate={(draft) => {
-            const created = upsertLevelUpResource(draft);
-            if (createResourceState.targetSlot) {
-              setCreateResourceState((prev) => ({
-                ...prev,
-                targetSlot: null,
-              }));
+          allSkills={skills}
+          books={workspace.books}
+          notes={allNotes}
+          aiChats={workspace.aiChats ?? []}
+          lists={workspace.lists}
+          listItems={workspace.listItems}
+          autoFocusTitle={resourceModal?.autoFocusTitle}
+          onClose={() => setResourceModal(null)}
+          onUpdate={(patch) => {
+            if (
+              "family" in patch &&
+              (patch.family ?? null) !== (selectedModalResource.family ?? null)
+            ) {
+              handleAssignResourceFamily(
+                selectedModalResource.id,
+                patch.family ?? null,
+              );
+              const rest = { ...patch };
+              delete rest.family;
+              if (Object.keys(rest).length > 0) {
+                upsertLevelUpResource({
+                  ...selectedModalResource,
+                  ...rest,
+                  family: patch.family ?? null,
+                });
+              }
+              return;
             }
-            pushToast(
-              created.status === "active"
-                ? `Added "${created.title}" to Slot ${created.slotIndex}`
-                : `Saved "${created.title}" to Backlog`,
-              "success",
-            );
+            upsertLevelUpResource({ ...selectedModalResource, ...patch });
           }}
+          onDelete={(id) => {
+            deleteLevelUpResource(id);
+            setResourceModal(null);
+            pushToast("Resource deleted");
+          }}
+          onActivate={handleActivate}
+          onOpenLogSession={(res) => setLogSessionTarget(res)}
+          onSendToFocus={handleSendToFocus}
+          onComplete={(id) => {
+            completeLevelUpResource(id);
+            pushToast("Marked completed — moved to Archive", "success");
+          }}
+          onMoveToBacklog={(id) => {
+            moveLevelUpResourceToBacklog(id);
+            pushToast("Returned to Backlog");
+          }}
+          onRequestDrop={(res) => setDropTarget(res)}
+          onJumpToSkill={handleJumpToSkill}
+          onOpenLinkedRef={handleOpenLinkedRef}
+          onJumpToNote={onJumpToNote}
         />
       )}
 
       {createSkillState.open && (
-        <CreateSkillModal
+        <CreateSkillFullModal
           config={config}
           families={families}
+          allSkills={skills}
+          allResources={resources}
+          habits={workspace.habits}
           defaultFamily={createSkillState.defaultFamily}
           defaultDomain={createSkillState.defaultDomain}
           defaultLevel={createSkillState.defaultLevel}
           onClose={() => setCreateSkillState({ open: false })}
-          onCreate={(draft) => {
+          onCreate={(draft, linkedResourceIds) => {
             const created = upsertLevelUpSkill(draft);
-            pushToast(`Created skill "${created.name}"`, "success");
+            if (linkedResourceIds.length > 0) {
+              for (const rid of linkedResourceIds) {
+                const res = resources.find((r) => r.id === rid);
+                if (!res || res.skillIds.includes(created.id)) continue;
+                upsertLevelUpResource({
+                  ...res,
+                  skillIds: [...res.skillIds, created.id],
+                });
+              }
+            }
+            pushToast(`Created skill "${created.name || "Untitled Skill"}"`, "success");
           }}
         />
       )}

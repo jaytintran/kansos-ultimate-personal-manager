@@ -87,10 +87,14 @@ import {
 } from "../utils/streamerAudio";
 import {
   loadStreamerLocalTabLayouts,
+  loadStreamerMaxMountedTabsMobile,
   resolveStreamerTabLocalLayout,
   seedStreamerLocalTabLayouts,
+  setStreamerMaxMountedTabsMobile,
+  setStreamerTabLocalLayout,
   STREAMER_LOCAL_LAYOUTS_EVENT,
   type StreamerLocalTabLayout,
+  type StreamSortMode,
 } from "../utils/streamerLocalLayout";
 import {
   loadStreamerLocalAudioPrefs,
@@ -135,7 +139,6 @@ export interface StreamerViewProps {
 
 const STREAMER_SIDEBAR_WIDTH_KEY = "kanso_streamer_left_sidebar_width_v1";
 const MAX_MOUNTED_STREAMER_TABS = 6;
-const MAX_MOUNTED_STREAMER_TABS_MOBILE = 3;
 
 interface TabCanvasDescriptor {
   tabKey: string;
@@ -146,6 +149,7 @@ interface TabCanvasDescriptor {
   customCols: number;
   sizingMode: StreamSizingMode;
   playerMode: "clean" | "native";
+  sortMode: StreamSortMode;
 }
 
 export const StreamerView = forwardRef<
@@ -271,6 +275,15 @@ export const StreamerView = forwardRef<
   const [localTabLayouts, setLocalTabLayouts] = useState<
     Record<string, Partial<StreamerLocalTabLayout>>
   >(() => seedStreamerLocalTabLayouts(streamerState, streamPresets));
+
+  const [maxMountedTabsMobile, setMaxMountedTabsMobile] = useState<number>(() =>
+    loadStreamerMaxMountedTabsMobile(),
+  );
+
+  const handleChangeMaxMountedTabsMobile = useCallback((limit: number) => {
+    const saved = setStreamerMaxMountedTabsMobile(limit);
+    setMaxMountedTabsMobile(saved);
+  }, []);
 
   useEffect(() => {
     if (typeof window === "undefined") return;
@@ -870,6 +883,7 @@ export const StreamerView = forwardRef<
           customCols: local.customCols,
           sizingMode: local.sizingMode,
           playerMode: local.playerMode,
+          sortMode: local.sortMode,
         };
       }
       const preset = presetById.get(tabKey);
@@ -903,6 +917,7 @@ export const StreamerView = forwardRef<
         customCols: local.customCols,
         sizingMode: local.sizingMode,
         playerMode: local.playerMode,
+        sortMode: local.sortMode,
       };
     },
     [
@@ -980,7 +995,7 @@ export const StreamerView = forwardRef<
   );
 
   // Mounted tab keys:
-  // - Mobile: strict LRU up to MAX_MOUNTED_STREAMER_TABS_MOBILE (3) recently visited open tabs so up to 3 tabs can play simultaneously; switching to a 4th evicts the least recently used, and closing unmounts immediately.
+  // - Mobile: Active tab + any open tab currently playing audio/video (kept alive even past the user's limit) + up to maxMountedTabsMobile (1-6, default 3) recently visited open tabs.
   // - Desktop: Active tab + any inactive open tab with active playback + up to MAX_MOUNTED_STREAMER_TABS (6) recently visited open tabs.
   const openTabKeySet = useMemo(() => {
     const set = new Set<string>(
@@ -1005,21 +1020,19 @@ export const StreamerView = forwardRef<
       };
 
       const maxMounted = isMobileDevice
-        ? MAX_MOUNTED_STREAMER_TABS_MOBILE
+        ? maxMountedTabsMobile
         : MAX_MOUNTED_STREAMER_TABS;
 
       if (activeTabKey) pushUnique(activeTabKey);
 
-      if (!isMobileDevice) {
-        for (const k of prev) {
-          if ((tabRuntimeMap[k]?.playingCount ?? 0) > 0) {
-            pushUnique(k);
-          }
+      for (const k of prev) {
+        if ((tabRuntimeMap[k]?.playingCount ?? 0) > 0) {
+          pushUnique(k);
         }
-        for (const k of openTabKeySet) {
-          if ((tabRuntimeMap[k]?.playingCount ?? 0) > 0) {
-            pushUnique(k);
-          }
+      }
+      for (const k of openTabKeySet) {
+        if ((tabRuntimeMap[k]?.playingCount ?? 0) > 0) {
+          pushUnique(k);
         }
       }
 
@@ -1036,7 +1049,13 @@ export const StreamerView = forwardRef<
       }
       return next;
     });
-  }, [isMobileDevice, activeTabKey, openTabKeySet, tabRuntimeMap]);
+  }, [
+    isMobileDevice,
+    maxMountedTabsMobile,
+    activeTabKey,
+    openTabKeySet,
+    tabRuntimeMap,
+  ]);
 
   const mountedTabDescriptors = useMemo(() => {
     const keys: string[] = [];
@@ -1048,15 +1067,13 @@ export const StreamerView = forwardRef<
     };
 
     const maxMounted = isMobileDevice
-      ? MAX_MOUNTED_STREAMER_TABS_MOBILE
+      ? maxMountedTabsMobile
       : MAX_MOUNTED_STREAMER_TABS;
 
     if (activeTabKey) addKey(activeTabKey);
-    if (!isMobileDevice) {
-      for (const k of openTabKeySet) {
-        if (k !== activeTabKey && (tabRuntimeMap[k]?.playingCount ?? 0) > 0) {
-          addKey(k);
-        }
+    for (const k of openTabKeySet) {
+      if (k !== activeTabKey && (tabRuntimeMap[k]?.playingCount ?? 0) > 0) {
+        addKey(k);
       }
     }
     for (const k of lruTabKeys) {
@@ -1073,6 +1090,7 @@ export const StreamerView = forwardRef<
       .filter((d): d is TabCanvasDescriptor => Boolean(d));
   }, [
     isMobileDevice,
+    maxMountedTabsMobile,
     activeTabKey,
     openTabKeySet,
     tabRuntimeMap,
@@ -1732,6 +1750,21 @@ export const StreamerView = forwardRef<
             promoteIfPreview(activeTabKey);
             updateActiveTabSettings({ sizingMode: mode }, activeTabKey);
           }}
+          sortMode={activeTabDescriptor?.sortMode || "custom"}
+          onChangeSortMode={(mode) => {
+            if (!activeTabKey) return;
+            const fallback =
+              activeTabKey === "scratch" ? streamerState : activePreset;
+            const nextMap = setStreamerTabLocalLayout(
+              activeTabKey,
+              { sortMode: mode },
+              fallback,
+            );
+            setLocalTabLayouts(nextMap);
+          }}
+          maxMountedTabsMobile={maxMountedTabsMobile}
+          onChangeMaxMountedTabsMobile={handleChangeMaxMountedTabsMobile}
+          mountedTabCount={mountedTabDescriptors.length}
           sidebarOpen={isLargeViewport ? desktopSidebarOpen : mobileSidebarOpen}
           onToggleSidebar={handleToggleSidebar}
           onTogglePlayPauseAll={() => {
@@ -1928,6 +1961,7 @@ export const StreamerView = forwardRef<
                 customCols={tab.customCols}
                 sizingMode={tab.sizingMode}
                 playerMode={tab.playerMode}
+                sortMode={tab.sortMode}
                 lowPowerMode={effectiveLowPower}
                 isAndroidBackgrounded={isAndroidBackgrounded}
                 throttleBackgroundUi={powerPrefs.throttleBackgroundUi}

@@ -1,9 +1,15 @@
-import React, { useMemo, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import {
   ArrowLeft,
   BookOpen,
+  FileText,
+  GitBranch,
+  LayoutGrid,
+  Network,
   Plus,
   Search,
+  SlidersHorizontal,
+  Table2,
   Trophy,
   X,
 } from "lucide-react";
@@ -26,6 +32,62 @@ import {
   SkillRankEmblem,
 } from "./SkillRankEmblem";
 import { sortSkillsByPriority } from "./LevelUpCellDrawer";
+import {
+  SkillTreeConstellationMap,
+  type SkillDensity,
+  type SkillGroupBy,
+} from "./SkillTreeConstellationMap";
+import { SkillTreeDocumentMode } from "./SkillTreeDocumentMode";
+
+type SkillViewMode = "matrix" | "cards" | "constellation" | "document";
+
+interface SkillDisplayPrefs {
+  viewMode: SkillViewMode;
+  density: SkillDensity;
+  showBadges: boolean;
+  groupBy: SkillGroupBy;
+}
+
+const DISPLAY_PREFS_KEY = "kanso_skilltree_display_v1";
+const DEFAULT_DISPLAY_PREFS: SkillDisplayPrefs = {
+  viewMode: "matrix",
+  density: "compact",
+  showBadges: true,
+  groupBy: "domain",
+};
+
+function loadDisplayPrefs(): SkillDisplayPrefs {
+  try {
+    const raw = window.localStorage.getItem(DISPLAY_PREFS_KEY);
+    if (!raw) return DEFAULT_DISPLAY_PREFS;
+    const parsed = JSON.parse(raw) as Partial<SkillDisplayPrefs>;
+    const viewMode: SkillViewMode =
+      parsed.viewMode === "matrix" ||
+      parsed.viewMode === "cards" ||
+      parsed.viewMode === "constellation" ||
+      parsed.viewMode === "document"
+        ? parsed.viewMode
+        : "matrix";
+    const density: SkillDensity =
+      parsed.density === "compact" || parsed.density === "comfortable"
+        ? parsed.density
+        : "compact";
+    const groupBy: SkillGroupBy =
+      parsed.groupBy === "domain" ||
+      parsed.groupBy === "family" ||
+      parsed.groupBy === "status"
+        ? parsed.groupBy
+        : "domain";
+    return {
+      viewMode,
+      density,
+      showBadges: typeof parsed.showBadges === "boolean" ? parsed.showBadges : true,
+      groupBy,
+    };
+  } catch {
+    return DEFAULT_DISPLAY_PREFS;
+  }
+}
 
 const CELL_VISIBLE_CAP = 6;
 
@@ -85,6 +147,39 @@ export const SkillTreeView: React.FC<SkillTreeViewProps> = ({
     family: LevelUpFamily;
     domain: string;
   } | null>(null);
+  const [displayPrefs, setDisplayPrefs] = useState<SkillDisplayPrefs>(loadDisplayPrefs);
+  const [displayOpen, setDisplayOpen] = useState(false);
+  const displayRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    try {
+      window.localStorage.setItem(DISPLAY_PREFS_KEY, JSON.stringify(displayPrefs));
+    } catch {
+      // Ignore quota errors
+    }
+  }, [displayPrefs]);
+
+  useEffect(() => {
+    if (!displayOpen) return;
+    const onDown = (e: MouseEvent) => {
+      if (displayRef.current && !displayRef.current.contains(e.target as Node)) {
+        setDisplayOpen(false);
+      }
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setDisplayOpen(false);
+    };
+    window.addEventListener("mousedown", onDown);
+    window.addEventListener("keydown", onKey);
+    return () => {
+      window.removeEventListener("mousedown", onDown);
+      window.removeEventListener("keydown", onKey);
+    };
+  }, [displayOpen]);
+
+  const updateDisplay = (patch: Partial<SkillDisplayPrefs>) => {
+    setDisplayPrefs((prev) => ({ ...prev, ...patch }));
+  };
 
   const families = useMemo(
     () => familiesProp ?? getAllLevelUpFamilies(config, skills, resources),
@@ -121,6 +216,14 @@ export const SkillTreeView: React.FC<SkillTreeViewProps> = ({
     }
     return map;
   }, [resources]);
+
+  const proofCountBySkill = useMemo(() => {
+    const map = new Map<string, number>();
+    for (const sk of skills) {
+      map.set(sk.id, sk.proofOfWork.length);
+    }
+    return map;
+  }, [skills]);
 
   const scopeSkills = useMemo(() => {
     if (focusedDomain) {
@@ -282,6 +385,9 @@ export const SkillTreeView: React.FC<SkillTreeViewProps> = ({
     const isDragging = dragSkillId === sk.id;
     const isLocked = sk.status === "locked";
     const edgeColor = getSkillAccentColor(sk.status);
+    const proofCount = sk.proofOfWork.length;
+    const resCount = allLinkedResourceCountBySkill.get(sk.id) ?? 0;
+    const isComfortable = displayPrefs.density === "comfortable";
 
     return (
       <button
@@ -291,7 +397,9 @@ export const SkillTreeView: React.FC<SkillTreeViewProps> = ({
         onDragStart={(e) => handleDragStart(e, sk.id)}
         onDragEnd={handleDragEnd}
         onClick={() => onSelectSkill(sk.id)}
-        className="w-full text-left rounded-md border px-2 py-1.5 cursor-pointer transition-all flex items-center gap-1.5 overflow-hidden hover:bg-[var(--bg-surface-hover)]"
+        className={`w-full text-left rounded-md border cursor-pointer transition-all flex items-center gap-1.5 overflow-hidden hover:bg-[var(--bg-surface-hover)] ${
+          isComfortable ? "px-2.5 py-2" : "px-2 py-1.5"
+        }`}
         style={{
           borderStyle: isLocked ? "dashed" : "solid",
           borderTopColor: selected
@@ -317,18 +425,68 @@ export const SkillTreeView: React.FC<SkillTreeViewProps> = ({
         }}
         title={`${sk.name} · ${SKILL_STATUS_LABELS[sk.status]} · ${SKILL_LEVEL_LABELS[sk.level]}`}
       >
-        <SkillRankEmblem level={sk.level} status={sk.status} size={14} />
+        <SkillRankEmblem
+          level={sk.level}
+          status={sk.status}
+          size={isComfortable ? 16 : 14}
+        />
         <span
-          className="text-[11px] font-medium leading-tight truncate flex-1"
+          className={`${isComfortable ? "text-xs" : "text-[11px]"} font-medium leading-tight truncate flex-1`}
           style={{
             color: isLocked ? "var(--text-secondary)" : "var(--text-primary)",
           }}
         >
           {sk.name}
         </span>
+        {displayPrefs.showBadges && (proofCount > 0 || resCount > 0 || sk.prerequisiteIds.length > 0) && (
+          <span
+            className="text-[9.5px] tabular-nums shrink-0 flex items-center gap-1"
+            style={{ color: "var(--text-muted)" }}
+          >
+            {proofCount > 0 && (
+              <span className="inline-flex items-center gap-0.5" title="Proof of Work">
+                <Trophy className="w-2.5 h-2.5" />
+                {proofCount}
+              </span>
+            )}
+            {resCount > 0 && (
+              <span className="inline-flex items-center gap-0.5" title="Linked resources">
+                <BookOpen className="w-2.5 h-2.5" />
+                {resCount}
+              </span>
+            )}
+            {sk.prerequisiteIds.length > 0 && (
+              <span className="inline-flex items-center gap-0.5" title="Prerequisites">
+                <GitBranch className="w-2.5 h-2.5" />
+                {sk.prerequisiteIds.length}
+              </span>
+            )}
+          </span>
+        )}
       </button>
     );
   };
+
+  const cardGroups = useMemo(() => {
+    const map = new Map<string, LevelUpSkillNode[]>();
+    for (const sk of filteredSkills) {
+      const k =
+        displayPrefs.groupBy === "family"
+          ? sk.family
+          : displayPrefs.groupBy === "status"
+            ? SKILL_STATUS_LABELS[sk.status]
+            : sk.domain;
+      const list = map.get(k);
+      if (list) list.push(sk);
+      else map.set(k, [sk]);
+    }
+    return Array.from(map.entries())
+      .map(([key, items]) => ({
+        key,
+        items: sortSkillsByPriority(items, activeResourceCountBySkill),
+      }))
+      .sort((a, b) => a.key.localeCompare(b.key));
+  }, [filteredSkills, displayPrefs.groupBy, activeResourceCountBySkill]);
 
   const activeScopeTotalSafe = overview.total || 1;
   const lockedPct = (overview.locked / activeScopeTotalSafe) * 100;
@@ -674,6 +832,177 @@ export const SkillTreeView: React.FC<SkillTreeViewProps> = ({
               {SKILL_STATUS_LABELS["self-identity"]}
             </option>
           </select>
+
+          {/* Display Popover */}
+          <div className="relative" ref={displayRef}>
+            <button
+              type="button"
+              onClick={() => setDisplayOpen((o) => !o)}
+              className="h-6.5 px-2.5 rounded-md border text-[11px] font-medium inline-flex items-center gap-1.5 cursor-pointer transition-colors hover:bg-[var(--bg-surface-hover)]"
+              style={{
+                borderColor: displayOpen ? "var(--accent)" : "var(--border-subtle)",
+                backgroundColor: displayOpen ? "var(--accent-soft)" : "var(--bg-canvas)",
+                color: displayOpen ? "var(--accent)" : "var(--text-primary)",
+              }}
+              aria-expanded={displayOpen}
+              title="Skill Tree display modes & layout options"
+            >
+              <SlidersHorizontal className="w-3 h-3" />
+              <span>Display</span>
+            </button>
+
+            {displayOpen && (
+              <div
+                className="absolute right-0 mt-1.5 w-72 rounded-xl border p-3.5 space-y-3.5 z-40"
+                style={{
+                  backgroundColor: "var(--bg-elevated)",
+                  borderColor: "var(--border-strong)",
+                  boxShadow: "var(--shadow-popover)",
+                }}
+              >
+                {/* View Mode */}
+                <div className="space-y-1.5">
+                  <div
+                    className="text-[10.5px] font-semibold uppercase tracking-wider"
+                    style={{ color: "var(--text-muted)" }}
+                  >
+                    View Mode
+                  </div>
+                  <div className="grid grid-cols-2 gap-1.5">
+                    {(
+                      [
+                        { id: "matrix", label: "Matrix Table", icon: Table2 },
+                        { id: "cards", label: "Domain Cards", icon: LayoutGrid },
+                        { id: "constellation", label: "Constellation", icon: Network },
+                        { id: "document", label: "Two-Pane Doc", icon: FileText },
+                      ] as const
+                    ).map((opt) => {
+                      const Icon = opt.icon;
+                      const active = displayPrefs.viewMode === opt.id;
+                      return (
+                        <button
+                          key={opt.id}
+                          type="button"
+                          onClick={() => {
+                            setFocusedDomain(null);
+                            updateDisplay({ viewMode: opt.id });
+                          }}
+                          className="h-8 px-2.5 rounded-lg border text-[11px] font-medium inline-flex items-center gap-1.5 cursor-pointer transition-colors"
+                          style={{
+                            borderColor: active ? "var(--accent)" : "var(--border-subtle)",
+                            backgroundColor: active ? "var(--accent-soft)" : "var(--bg-surface)",
+                            color: active ? "var(--accent)" : "var(--text-primary)",
+                          }}
+                        >
+                          <Icon className="w-3.5 h-3.5 shrink-0" />
+                          <span className="truncate">{opt.label}</span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                {/* Group By */}
+                <div
+                  className="pt-2.5 border-t space-y-1.5"
+                  style={{ borderColor: "var(--border-subtle)" }}
+                >
+                  <div
+                    className="text-[10.5px] font-semibold uppercase tracking-wider"
+                    style={{ color: "var(--text-muted)" }}
+                  >
+                    Group By
+                  </div>
+                  <div className="grid grid-cols-3 gap-1">
+                    {(
+                      [
+                        { id: "domain", label: "Domain" },
+                        { id: "family", label: "Family" },
+                        { id: "status", label: "Status" },
+                      ] as const
+                    ).map((opt) => {
+                      const active = displayPrefs.groupBy === opt.id;
+                      return (
+                        <button
+                          key={opt.id}
+                          type="button"
+                          onClick={() => updateDisplay({ groupBy: opt.id })}
+                          className="h-7 rounded-md border text-[11px] font-medium cursor-pointer transition-colors"
+                          style={{
+                            borderColor: active ? "var(--accent)" : "var(--border-subtle)",
+                            backgroundColor: active ? "var(--accent-soft)" : "var(--bg-surface)",
+                            color: active ? "var(--accent)" : "var(--text-secondary)",
+                          }}
+                        >
+                          {opt.label}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                {/* Density */}
+                <div
+                  className="pt-2.5 border-t space-y-1.5"
+                  style={{ borderColor: "var(--border-subtle)" }}
+                >
+                  <div
+                    className="text-[10.5px] font-semibold uppercase tracking-wider"
+                    style={{ color: "var(--text-muted)" }}
+                  >
+                    Density
+                  </div>
+                  <div className="grid grid-cols-2 gap-1">
+                    {(
+                      [
+                        { id: "compact", label: "Compact" },
+                        { id: "comfortable", label: "Comfortable" },
+                      ] as const
+                    ).map((opt) => {
+                      const active = displayPrefs.density === opt.id;
+                      return (
+                        <button
+                          key={opt.id}
+                          type="button"
+                          onClick={() => updateDisplay({ density: opt.id })}
+                          className="h-7 rounded-md border text-[11px] font-medium cursor-pointer transition-colors"
+                          style={{
+                            borderColor: active ? "var(--accent)" : "var(--border-subtle)",
+                            backgroundColor: active ? "var(--accent-soft)" : "var(--bg-surface)",
+                            color: active ? "var(--accent)" : "var(--text-secondary)",
+                          }}
+                        >
+                          {opt.label}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                {/* Counts & Metadata Badges Toggle */}
+                <div
+                  className="pt-2.5 border-t flex items-center justify-between gap-2"
+                  style={{ borderColor: "var(--border-subtle)" }}
+                >
+                  <span className="text-xs font-medium" style={{ color: "var(--text-primary)" }}>
+                    Counts &amp; metadata badges
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => updateDisplay({ showBadges: !displayPrefs.showBadges })}
+                    className="h-6.5 px-2.5 rounded-md border text-[11px] font-medium cursor-pointer transition-colors"
+                    style={{
+                      borderColor: displayPrefs.showBadges ? "var(--accent)" : "var(--border-subtle)",
+                      backgroundColor: displayPrefs.showBadges ? "var(--accent)" : "var(--bg-surface)",
+                      color: displayPrefs.showBadges ? "var(--accent-fg)" : "var(--text-secondary)",
+                    }}
+                  >
+                    {displayPrefs.showBadges ? "Shown" : "Hidden"}
+                  </button>
+                </div>
+              </div>
+            )}
+          </div>
         </div>
       </div>
 
@@ -790,6 +1119,125 @@ export const SkillTreeView: React.FC<SkillTreeViewProps> = ({
           >
             Add First Skill
           </button>
+        </div>
+      ) : displayPrefs.viewMode === "constellation" ? (
+        <SkillTreeConstellationMap
+          skills={filteredSkills}
+          groupBy={displayPrefs.groupBy}
+          density={displayPrefs.density}
+          showBadges={displayPrefs.showBadges}
+          selectedSkillId={selectedSkillId}
+          proofCountBySkill={proofCountBySkill}
+          resourceCountBySkill={allLinkedResourceCountBySkill}
+          onSelectSkill={onSelectSkill}
+        />
+      ) : displayPrefs.viewMode === "document" ? (
+        <SkillTreeDocumentMode
+          skills={filteredSkills}
+          groupBy={displayPrefs.groupBy}
+          density={displayPrefs.density}
+          showBadges={displayPrefs.showBadges}
+          selectedSkillId={selectedSkillId}
+          proofCountBySkill={proofCountBySkill}
+          resourceCountBySkill={allLinkedResourceCountBySkill}
+          onSelectSkill={onSelectSkill}
+          onAddSkill={(fam, dom) => onAddSkill(fam, dom)}
+        />
+      ) : displayPrefs.viewMode === "cards" ? (
+        <div className="flex-1 min-h-0 overflow-y-auto p-4 sm:p-5 pb-24">
+          {cardGroups.length === 0 ? (
+            <div className="py-16 text-center text-xs" style={{ color: "var(--text-muted)" }}>
+              No skills match your current filter.
+            </div>
+          ) : (
+            <div
+              className={`grid gap-4 ${
+                displayPrefs.density === "compact"
+                  ? "grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4"
+                  : "grid-cols-1 md:grid-cols-2 xl:grid-cols-3"
+              }`}
+            >
+              {cardGroups.map((grp) => {
+                const avg =
+                  grp.items.length > 0
+                    ? (
+                        grp.items.reduce(
+                          (acc, s) => acc + getSkillLevelIndex(s.level) + 1,
+                          0,
+                        ) / grp.items.length
+                      ).toFixed(1)
+                    : "0.0";
+                const avgPct = Math.round((Number(avg) / 5) * 100);
+                const first = grp.items[0];
+                return (
+                  <section
+                    key={grp.key}
+                    className={`rounded-xl border flex flex-col gap-3 ${
+                      displayPrefs.density === "compact" ? "p-3" : "p-4"
+                    }`}
+                    style={{
+                      borderColor: "var(--border-subtle)",
+                      backgroundColor: "var(--bg-surface)",
+                    }}
+                  >
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="min-w-0">
+                        <h3
+                          className="text-sm font-semibold truncate"
+                          style={{ color: "var(--text-primary)" }}
+                        >
+                          {grp.key}
+                        </h3>
+                        <div
+                          className="text-[10.5px] tabular-nums mt-0.5 flex items-center gap-1.5"
+                          style={{ color: "var(--text-muted)" }}
+                        >
+                          <span>{grp.items.length} skills</span>
+                          <span aria-hidden="true">·</span>
+                          <span>Avg {avg}/5</span>
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          onAddSkill(
+                            displayPrefs.groupBy === "family" ? grp.key : first?.family,
+                            displayPrefs.groupBy === "domain" ? grp.key : first?.domain,
+                          )
+                        }
+                        className="h-6.5 px-2 rounded-md border text-[10.5px] font-medium inline-flex items-center gap-1 cursor-pointer hover:bg-[var(--bg-surface-hover)] shrink-0"
+                        style={{
+                          borderColor: "var(--border-subtle)",
+                          color: "var(--text-secondary)",
+                          backgroundColor: "var(--bg-canvas)",
+                        }}
+                      >
+                        <Plus className="w-3 h-3" />
+                        <span>Add</span>
+                      </button>
+                    </div>
+
+                    <div
+                      className="h-1.5 w-full rounded-full overflow-hidden"
+                      style={{ backgroundColor: "var(--bg-canvas)" }}
+                    >
+                      <div
+                        className="h-full rounded-full transition-all"
+                        style={{
+                          width: `${avgPct}%`,
+                          backgroundColor: "var(--accent)",
+                        }}
+                      />
+                    </div>
+
+                    <div className={displayPrefs.density === "compact" ? "space-y-1" : "space-y-1.5"}>
+                      {grp.items.map((sk) => renderSkillChip(sk))}
+                    </div>
+                  </section>
+                );
+              })}
+            </div>
+          )}
         </div>
       ) : (
         <div className="flex-1 min-h-0 overflow-x-auto overflow-y-auto overscroll-contain pb-20 sm:pb-0">

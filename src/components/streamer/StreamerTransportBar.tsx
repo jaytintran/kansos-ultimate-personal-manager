@@ -34,6 +34,11 @@ import {
   StreamSizingMode,
   StreamViewMode,
 } from "../../types";
+import type { StreamSortMode } from "../../utils/streamerLocalLayout";
+import {
+  MAX_MAX_MOUNTED_TABS_MOBILE,
+  MIN_MAX_MOUNTED_TABS_MOBILE,
+} from "../../utils/streamerLocalLayout";
 import { BottomSheet } from "../ui/BottomSheet";
 
 interface StreamerTransportBarProps {
@@ -71,6 +76,11 @@ interface StreamerTransportBarProps {
   autoLowPowerActive?: boolean;
   onToggleLowPower?: () => void;
   onAddStream?: () => void;
+  sortMode?: StreamSortMode;
+  onChangeSortMode?: (mode: StreamSortMode) => void;
+  maxMountedTabsMobile?: number;
+  onChangeMaxMountedTabsMobile?: (limit: number) => void;
+  mountedTabCount?: number;
 }
 
 const LAYOUT_PRESETS: { id: StreamLayoutMode; label: string }[] = [
@@ -159,9 +169,14 @@ export const StreamerTransportBar: React.FC<StreamerTransportBarProps> = ({
   autoLowPowerActive = false,
   onToggleLowPower,
   onAddStream,
+  sortMode = "custom",
+  onChangeSortMode,
+  maxMountedTabsMobile = 3,
+  onChangeMaxMountedTabsMobile,
+  mountedTabCount,
 }) => {
   const [openPopover, setOpenPopover] = useState<
-    "layout" | "audio" | "view" | "sleep" | "save" | "clear" | "volume" | null
+    "display" | "layout" | "audio" | "view" | "sleep" | "save" | "clear" | "volume" | null
   >(null);
   const [controlsSheetOpen, setControlsSheetOpen] = useState(false);
   const [confirmClearMobile, setConfirmClearMobile] = useState(false);
@@ -799,6 +814,132 @@ export const StreamerTransportBar: React.FC<StreamerTransportBarProps> = ({
                 })}
               </div>
             </div>
+
+            {/* Sort Order (Per-tab) */}
+            {onChangeSortMode && (
+              <div className="space-y-1.5">
+                <div
+                  className="text-[11px] font-semibold uppercase tracking-wider"
+                  style={{ color: "var(--text-muted)" }}
+                >
+                  Sort Order (This Tab)
+                </div>
+                <div
+                  className="grid grid-cols-2 gap-1 p-1 rounded-xl border"
+                  style={{
+                    backgroundColor: "var(--bg-surface-subtle)",
+                    borderColor: "var(--border-subtle)",
+                  }}
+                  role="group"
+                  aria-label="Sort streams"
+                >
+                  {(
+                    [
+                      { id: "custom", label: "Custom Order" },
+                      { id: "lastPlayed", label: "Last Played" },
+                    ] as const
+                  ).map((opt) => {
+                    const active = sortMode === opt.id;
+                    return (
+                      <button
+                        key={opt.id}
+                        type="button"
+                        onClick={() => onChangeSortMode(opt.id)}
+                        aria-pressed={active}
+                        className="h-9 rounded-lg text-xs font-semibold inline-flex items-center justify-center transition-colors cursor-pointer"
+                        style={{
+                          backgroundColor: active
+                            ? "var(--bg-surface)"
+                            : "transparent",
+                          color: active
+                            ? "var(--accent)"
+                            : "var(--text-secondary)",
+                          boxShadow: active
+                            ? "0 1px 2px rgba(0,0,0,0.08)"
+                            : "none",
+                        }}
+                      >
+                        {opt.label}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
+
+            {/* Max Mounted Tabs Stepper (Mobile) */}
+            {onChangeMaxMountedTabsMobile && (
+              <div
+                className="rounded-xl border p-3 space-y-2"
+                style={{
+                  backgroundColor: "var(--bg-surface-subtle)",
+                  borderColor: "var(--border-subtle)",
+                }}
+              >
+                <div className="flex items-center justify-between gap-3">
+                  <div className="min-w-0">
+                    <div
+                      className="text-xs font-semibold"
+                      style={{ color: "var(--text-primary)" }}
+                    >
+                      Max Mounted Tabs
+                    </div>
+                    <div
+                      className="text-[11px] leading-snug mt-0.5"
+                      style={{ color: "var(--text-muted)" }}
+                    >
+                      {mountedTabCount !== undefined
+                        ? `${mountedTabCount} mounted · Playing tabs stay alive past limit`
+                        : "Playing tabs stay mounted past limit"}
+                    </div>
+                  </div>
+                  <div className="flex items-center gap-1.5 shrink-0">
+                    <button
+                      type="button"
+                      disabled={maxMountedTabsMobile <= MIN_MAX_MOUNTED_TABS_MOBILE}
+                      onClick={() =>
+                        onChangeMaxMountedTabsMobile(
+                          Math.max(MIN_MAX_MOUNTED_TABS_MOBILE, maxMountedTabsMobile - 1),
+                        )
+                      }
+                      className="w-8 h-8 rounded-lg border text-sm font-semibold flex items-center justify-center disabled:opacity-40 cursor-pointer"
+                      style={{
+                        backgroundColor: "var(--bg-surface)",
+                        borderColor: "var(--border-subtle)",
+                        color: "var(--text-primary)",
+                      }}
+                      aria-label="Decrease max mounted tabs"
+                    >
+                      −
+                    </button>
+                    <span
+                      className="w-6 text-center text-sm font-semibold font-mono tabular-nums"
+                      style={{ color: "var(--accent)" }}
+                    >
+                      {maxMountedTabsMobile}
+                    </span>
+                    <button
+                      type="button"
+                      disabled={maxMountedTabsMobile >= MAX_MAX_MOUNTED_TABS_MOBILE}
+                      onClick={() =>
+                        onChangeMaxMountedTabsMobile(
+                          Math.min(MAX_MAX_MOUNTED_TABS_MOBILE, maxMountedTabsMobile + 1),
+                        )
+                      }
+                      className="w-8 h-8 rounded-lg border text-sm font-semibold flex items-center justify-center disabled:opacity-40 cursor-pointer"
+                      style={{
+                        backgroundColor: "var(--bg-surface)",
+                        borderColor: "var(--border-subtle)",
+                        color: "var(--text-primary)",
+                      }}
+                      aria-label="Increase max mounted tabs"
+                    >
+                      +
+                    </button>
+                  </div>
+                </div>
+              </div>
+            )}
 
             {onToggleLowPower && (
               <button
@@ -1581,265 +1722,119 @@ export const StreamerTransportBar: React.FC<StreamerTransportBarProps> = ({
           </div>
         </div>
 
-        {/* Right: View Dropdown + Clean|Native + Low-Power + Layout Popover + Timer + Save + Clear (2-step) */}
+        {/* Right: Unified Display Popover + Timer + Save + Clear (2-step) */}
         <div className="flex flex-nowrap items-center gap-1.5 shrink-0">
-          {/* View Mode Dropdown */}
+          {/* Desktop Unified Display & Layout Popover */}
           <div className="relative shrink-0">
-            {(() => {
-              const viewOptions: {
-                id: StreamViewMode;
-                icon: React.ComponentType<{
-                  className?: string;
-                  style?: React.CSSProperties;
-                }>;
-                label: string;
-                hint: string;
-              }[] = [
-                { id: "grid", icon: LayoutGrid, label: "Grid", hint: "Video cards in adjustable columns" },
-                { id: "mixer", icon: SlidersHorizontal, label: "Mixer", hint: "Wide faders & ambient strips" },
-                { id: "audio", icon: Headphones, label: "Audio", hint: "Horizontal audio rows (no video)" },
-                { id: "tiles", icon: Rows3, label: "Tiles", hint: "Compact stacked tiles" },
-                { id: "table", icon: Table2, label: "Table", hint: "Spreadsheet transport view" },
-              ];
-              const current = viewOptions.find((o) => o.id === viewMode) ?? viewOptions[0];
-              const ActiveIcon = current.icon;
-              return (
-                <>
-                  <button
-                    type="button"
-                    onClick={() =>
-                      setOpenPopover((p) => (p === "view" ? null : "view"))
-                    }
-                    className="h-8 px-2.5 rounded-lg border text-xs font-medium inline-flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0 hover:bg-[var(--bg-surface-hover)] cursor-pointer"
-                    style={{
-                      backgroundColor:
-                        openPopover === "view"
-                          ? "var(--accent-soft)"
-                          : "var(--bg-surface)",
-                      borderColor:
-                        openPopover === "view"
-                          ? "var(--accent)"
-                          : "var(--border-subtle)",
-                      color:
-                        openPopover === "view"
-                          ? "var(--accent)"
-                          : "var(--text-secondary)",
-                    }}
-                    title="Live stack view mode"
-                    aria-expanded={openPopover === "view"}
-                  >
-                    <ActiveIcon className="w-3.5 h-3.5 shrink-0" />
-                    <span className="hidden lg:inline">{current.label}</span>
-                    <ChevronDown className="w-3 h-3 opacity-70" />
-                  </button>
-
-                  {openPopover === "view" && (
-                    <div
-                      className="absolute right-0 mt-1.5 w-56 rounded-xl border p-1.5 space-y-0.5 z-40"
-                      style={{
-                        backgroundColor: "var(--bg-elevated)",
-                        borderColor: "var(--border-strong)",
-                        boxShadow: "var(--shadow-popover)",
-                      }}
-                      role="menu"
-                    >
-                      {viewOptions.map((opt) => {
-                        const Icon = opt.icon;
-                        const active = viewMode === opt.id;
-                        return (
-                          <button
-                            key={opt.id}
-                            type="button"
-                            onClick={() => {
-                              onChangeViewMode(opt.id);
-                              setOpenPopover(null);
-                            }}
-                            className="w-full px-2.5 py-2 rounded-lg text-left transition-colors hover:bg-[var(--bg-surface-subtle)] flex items-start gap-2 cursor-pointer"
-                            style={{
-                              backgroundColor: active
-                                ? "var(--accent-soft)"
-                                : "transparent",
-                            }}
-                          >
-                            <Icon
-                              className="w-3.5 h-3.5 mt-0.5 shrink-0"
-                              style={{
-                                color: active
-                                  ? "var(--accent)"
-                                  : "var(--text-secondary)",
-                              }}
-                            />
-                            <div className="min-w-0">
-                              <div
-                                className="text-xs font-medium"
-                                style={{
-                                  color: active
-                                    ? "var(--accent)"
-                                    : "var(--text-primary)",
-                                }}
-                              >
-                                {opt.label}
-                              </div>
-                              <div
-                                className="text-[11px] leading-tight"
-                                style={{ color: "var(--text-muted)" }}
-                              >
-                                {opt.hint}
-                              </div>
-                            </div>
-                          </button>
-                        );
-                      })}
-                    </div>
-                  )}
-                </>
-              );
-            })()}
-          </div>
-
-          {/* Visible Clean vs Native YouTube Player Toggle */}
-          <div
-            className="inline-flex items-center h-8 gap-0.5 p-0.5 rounded-lg border shrink-0"
-            style={{
-              backgroundColor: "var(--bg-surface)",
-              borderColor: "var(--border-subtle)",
-            }}
-            role="group"
-            aria-label="YouTube player mode"
-          >
-            {(
-              [
-                {
-                  id: "clean",
-                  icon: MonitorPlay,
-                  label: "Clean",
-                  title:
-                    "Clean video embed with slim progress bar and no YouTube controller bar",
-                },
-                {
-                  id: "native",
-                  icon: Tv,
-                  label: "Native",
-                  title: "Standard YouTube player with built-in controls",
-                },
-              ] as {
-                id: "clean" | "native";
-                icon: React.ComponentType<{ className?: string }>;
-                label: string;
-                title: string;
-              }[]
-            ).map((opt) => {
-              const Icon = opt.icon;
-              const active = playerMode === opt.id;
-              return (
-                <button
-                  key={opt.id}
-                  type="button"
-                  onClick={() => onChangePlayerMode(opt.id)}
-                  title={opt.title}
-                  aria-pressed={active}
-                  className="h-full px-2 rounded-md text-xs font-medium inline-flex items-center gap-1 transition-colors whitespace-nowrap cursor-pointer"
-                  style={{
-                    backgroundColor: active
-                      ? "var(--accent-soft)"
-                      : "transparent",
-                    color: active ? "var(--accent)" : "var(--text-muted)",
-                  }}
-                >
-                  <Icon className="w-3.5 h-3.5" />
-                  <span className="hidden lg:inline">{opt.label}</span>
-                </button>
-              );
-            })}
-          </div>
-
-          {/* Low-Power Audio Mode (Available on desktop too) */}
-          {onToggleLowPower && (
             <button
               type="button"
-              onClick={onToggleLowPower}
-              aria-pressed={lowPowerActive}
+              onClick={() =>
+                setOpenPopover((p) => (p === "display" ? null : "display"))
+              }
               className="h-8 px-2.5 rounded-lg border text-xs font-medium inline-flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0 hover:bg-[var(--bg-surface-hover)] cursor-pointer"
               style={{
-                backgroundColor: lowPowerActive
-                  ? "var(--accent-soft)"
-                  : "var(--bg-surface)",
-                borderColor: lowPowerActive
-                  ? "var(--accent)"
-                  : "var(--border-subtle)",
-                color: lowPowerActive
-                  ? "var(--accent)"
-                  : "var(--text-secondary)",
+                backgroundColor:
+                  openPopover === "display" || lowPowerActive
+                    ? "var(--accent-soft)"
+                    : "var(--bg-surface)",
+                borderColor:
+                  openPopover === "display" || lowPowerActive
+                    ? "var(--accent)"
+                    : "var(--border-subtle)",
+                color:
+                  openPopover === "display" || lowPowerActive
+                    ? "var(--accent)"
+                    : "var(--text-secondary)",
               }}
-              title="Low-Power Audio Mode (hide YouTube video frames and show static thumbnails)"
+              title="View mode, player mode, layout, sizing, and sort order"
+              aria-expanded={openPopover === "display"}
             >
-              <Zap className="w-3.5 h-3.5" />
-              <span className="hidden xl:inline">Low-Power</span>
+              <SlidersHorizontal className="w-3.5 h-3.5 shrink-0" />
+              <span>Display</span>
+              <ChevronDown className="w-3 h-3 opacity-70" />
             </button>
-          )}
 
-          {/* Compact Layout & Sizing Popover */}
-          {viewMode !== "mixer" && viewMode !== "audio" && viewMode !== "table" && (
-            <div className="relative shrink-0">
-              <button
-                type="button"
-                onClick={() =>
-                  setOpenPopover((p) => (p === "layout" ? null : "layout"))
-                }
-                className="h-8 px-2.5 rounded-lg border text-xs font-medium inline-flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0 hover:bg-[var(--bg-surface-hover)] cursor-pointer"
+            {openPopover === "display" && (
+              <div
+                className="absolute right-0 mt-1.5 w-80 rounded-xl border p-3.5 space-y-3.5 z-40 max-h-[80vh] overflow-y-auto"
                 style={{
-                  backgroundColor:
-                    openPopover === "layout"
-                      ? "var(--accent-soft)"
-                      : "var(--bg-surface)",
-                  borderColor:
-                    openPopover === "layout"
-                      ? "var(--accent)"
-                      : "var(--border-subtle)",
-                  color:
-                    openPopover === "layout"
-                      ? "var(--accent)"
-                      : "var(--text-secondary)",
+                  backgroundColor: "var(--bg-elevated)",
+                  borderColor: "var(--border-strong)",
+                  boxShadow: "var(--shadow-popover)",
                 }}
-                title="Grid columns & canvas sizing"
               >
-                <Grid2x2 className="w-3.5 h-3.5" />
-                <span className="font-mono tabular-nums text-[11px]">
-                  {activeLayoutLabel}
-                </span>
-                <span className="hidden xl:inline text-[11px] opacity-65">
-                  · {sizingMode === "fit" ? "Fit" : "Canvas"}
-                </span>
-                <ChevronDown className="w-3 h-3 opacity-70" />
-              </button>
+                {/* View Mode */}
+                <div className="space-y-1.5">
+                  <div
+                    className="text-[10.5px] font-semibold uppercase tracking-wider"
+                    style={{ color: "var(--text-muted)" }}
+                  >
+                    View Mode
+                  </div>
+                  <div className="grid grid-cols-5 gap-1">
+                    {(
+                      [
+                        { id: "grid", icon: LayoutGrid, label: "Grid" },
+                        { id: "mixer", icon: SlidersHorizontal, label: "Mixer" },
+                        { id: "audio", icon: Headphones, label: "Audio" },
+                        { id: "tiles", icon: Rows3, label: "Tiles" },
+                        { id: "table", icon: Table2, label: "Table" },
+                      ] as const
+                    ).map((opt) => {
+                      const Icon = opt.icon;
+                      const active = viewMode === opt.id;
+                      return (
+                        <button
+                          key={opt.id}
+                          type="button"
+                          onClick={() => onChangeViewMode(opt.id)}
+                          className="h-11 rounded-lg border text-[10px] font-medium flex flex-col items-center justify-center gap-0.5 cursor-pointer transition-colors"
+                          style={{
+                            backgroundColor: active
+                              ? "var(--accent-soft)"
+                              : "var(--bg-surface)",
+                            borderColor: active
+                              ? "var(--accent)"
+                              : "var(--border-subtle)",
+                            color: active
+                              ? "var(--accent)"
+                              : "var(--text-secondary)",
+                          }}
+                        >
+                          <Icon className="w-3.5 h-3.5 shrink-0" />
+                          <span>{opt.label}</span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
 
-              {openPopover === "layout" && (
-                <div
-                  className="absolute right-0 mt-1.5 w-64 rounded-xl border p-3 space-y-3 z-40"
-                  style={{
-                    backgroundColor: "var(--bg-elevated)",
-                    borderColor: "var(--border-strong)",
-                    boxShadow: "var(--shadow-popover)",
-                  }}
-                >
-                  <div className="space-y-1.5">
+                {/* Sort Order (Per-tab) */}
+                {onChangeSortMode && (
+                  <div
+                    className="pt-2.5 border-t space-y-1.5"
+                    style={{ borderColor: "var(--border-subtle)" }}
+                  >
                     <div
-                      className="text-[11px] font-semibold uppercase tracking-wider"
+                      className="text-[10.5px] font-semibold uppercase tracking-wider"
                       style={{ color: "var(--text-muted)" }}
                     >
-                      Grid Columns
+                      Sort Order (This Tab)
                     </div>
-                    <div className="grid grid-cols-4 gap-1">
-                      {LAYOUT_PRESETS.map((opt) => {
-                        const active =
-                          layoutMode === opt.id ||
-                          (opt.id === "1" && layoutMode === "1x1");
+                    <div className="grid grid-cols-2 gap-1">
+                      {(
+                        [
+                          { id: "custom", label: "Custom Order" },
+                          { id: "lastPlayed", label: "Last Played" },
+                        ] as const
+                      ).map((opt) => {
+                        const active = sortMode === opt.id;
                         return (
                           <button
                             key={opt.id}
                             type="button"
-                            onClick={() => onChangeLayoutMode(opt.id)}
-                            className="h-7 rounded-md border text-[11px] font-mono tabular-nums font-medium transition-colors"
+                            onClick={() => onChangeSortMode(opt.id)}
+                            className="h-8 rounded-lg border text-xs font-medium cursor-pointer transition-colors"
                             style={{
                               backgroundColor: active
                                 ? "var(--accent-soft)"
@@ -1858,22 +1853,137 @@ export const StreamerTransportBar: React.FC<StreamerTransportBarProps> = ({
                       })}
                     </div>
                   </div>
+                )}
 
+                {/* Player Mode & Low-Power */}
+                <div
+                  className="pt-2.5 border-t space-y-2"
+                  style={{ borderColor: "var(--border-subtle)" }}
+                >
                   <div
-                    className="space-y-1.5 pt-2 border-t"
+                    className="text-[10.5px] font-semibold uppercase tracking-wider"
+                    style={{ color: "var(--text-muted)" }}
+                  >
+                    Player &amp; Power
+                  </div>
+                  <div className="grid grid-cols-2 gap-1">
+                    {(
+                      [
+                        { id: "clean", icon: MonitorPlay, label: "Clean Player" },
+                        { id: "native", icon: Tv, label: "Native YouTube" },
+                      ] as const
+                    ).map((opt) => {
+                      const Icon = opt.icon;
+                      const active = playerMode === opt.id;
+                      return (
+                        <button
+                          key={opt.id}
+                          type="button"
+                          onClick={() => onChangePlayerMode(opt.id)}
+                          className="h-8 px-2 rounded-lg border text-[11px] font-medium inline-flex items-center justify-center gap-1.5 cursor-pointer transition-colors"
+                          style={{
+                            backgroundColor: active
+                              ? "var(--accent-soft)"
+                              : "var(--bg-surface)",
+                            borderColor: active
+                              ? "var(--accent)"
+                              : "var(--border-subtle)",
+                            color: active
+                              ? "var(--accent)"
+                              : "var(--text-secondary)",
+                          }}
+                        >
+                          <Icon className="w-3.5 h-3.5 shrink-0" />
+                          <span className="truncate">{opt.label}</span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                  {onToggleLowPower && (
+                    <button
+                      type="button"
+                      onClick={onToggleLowPower}
+                      aria-pressed={lowPowerActive}
+                      className="w-full h-8 px-2.5 rounded-lg border text-xs font-medium flex items-center justify-between cursor-pointer transition-colors"
+                      style={{
+                        backgroundColor: lowPowerActive
+                          ? "var(--accent-soft)"
+                          : "var(--bg-surface)",
+                        borderColor: lowPowerActive
+                          ? "var(--accent)"
+                          : "var(--border-subtle)",
+                        color: lowPowerActive
+                          ? "var(--accent)"
+                          : "var(--text-secondary)",
+                      }}
+                    >
+                      <span className="inline-flex items-center gap-1.5">
+                        <Zap className="w-3.5 h-3.5" />
+                        <span>Low-Power Audio Mode</span>
+                      </span>
+                      <span className="text-[10.5px] font-semibold">
+                        {lowPowerActive ? "On" : "Off"}
+                      </span>
+                    </button>
+                  )}
+                </div>
+
+                {/* Grid Columns & Sizing */}
+                {viewMode !== "mixer" && viewMode !== "audio" && viewMode !== "table" && (
+                  <div
+                    className="pt-2.5 border-t space-y-2.5"
                     style={{ borderColor: "var(--border-subtle)" }}
                   >
-                    <div
-                      className="text-[11px] font-semibold uppercase tracking-wider"
-                      style={{ color: "var(--text-muted)" }}
-                    >
-                      Viewport Sizing
+                    <div className="space-y-1.5">
+                      <div className="flex items-center justify-between">
+                        <span
+                          className="text-[10.5px] font-semibold uppercase tracking-wider"
+                          style={{ color: "var(--text-muted)" }}
+                        >
+                          Grid Columns
+                        </span>
+                        <span
+                          className="text-[10.5px] font-mono tabular-nums"
+                          style={{ color: "var(--text-muted)" }}
+                        >
+                          {activeLayoutLabel}
+                        </span>
+                      </div>
+                      <div className="grid grid-cols-4 gap-1">
+                        {LAYOUT_PRESETS.map((opt) => {
+                          const active =
+                            layoutMode === opt.id ||
+                            (opt.id === "1" && layoutMode === "1x1");
+                          return (
+                            <button
+                              key={opt.id}
+                              type="button"
+                              onClick={() => onChangeLayoutMode(opt.id)}
+                              className="h-7 rounded-md border text-[11px] font-mono tabular-nums font-medium cursor-pointer transition-colors"
+                              style={{
+                                backgroundColor: active
+                                  ? "var(--accent-soft)"
+                                  : "var(--bg-surface)",
+                                borderColor: active
+                                  ? "var(--accent)"
+                                  : "var(--border-subtle)",
+                                color: active
+                                  ? "var(--accent)"
+                                  : "var(--text-secondary)",
+                              }}
+                            >
+                              {opt.label}
+                            </button>
+                          );
+                        })}
+                      </div>
                     </div>
+
                     <div className="grid grid-cols-2 gap-1">
                       <button
                         type="button"
                         onClick={() => onChangeSizingMode("fit")}
-                        className="h-7 px-2 rounded-md border text-xs font-medium inline-flex items-center justify-center gap-1.5 transition-colors"
+                        className="h-7.5 px-2 rounded-md border text-xs font-medium inline-flex items-center justify-center gap-1.5 cursor-pointer transition-colors"
                         style={{
                           backgroundColor:
                             sizingMode === "fit"
@@ -1895,7 +2005,7 @@ export const StreamerTransportBar: React.FC<StreamerTransportBarProps> = ({
                       <button
                         type="button"
                         onClick={() => onChangeSizingMode("canvas")}
-                        className="h-7 px-2 rounded-md border text-xs font-medium inline-flex items-center justify-center gap-1.5 transition-colors"
+                        className="h-7.5 px-2 rounded-md border text-xs font-medium inline-flex items-center justify-center gap-1.5 cursor-pointer transition-colors"
                         style={{
                           backgroundColor:
                             sizingMode === "canvas"
@@ -1916,10 +2026,10 @@ export const StreamerTransportBar: React.FC<StreamerTransportBarProps> = ({
                       </button>
                     </div>
                   </div>
-                </div>
-              )}
-            </div>
-          )}
+                )}
+              </div>
+            )}
+          </div>
 
           {/* Sleep Timer Popover */}
           <div className="relative shrink-0">

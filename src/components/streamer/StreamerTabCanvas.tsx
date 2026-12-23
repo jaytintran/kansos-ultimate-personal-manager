@@ -37,6 +37,7 @@ import {
   findMatchedAudioTrack,
   isAudioStreamItem,
 } from "../../utils/streamerAudio";
+import type { StreamSortMode } from "../../utils/streamerLocalLayout";
 import {
   formatMediaTimestamp,
   getYouTubeWatchUrl,
@@ -88,6 +89,7 @@ interface StreamerTabCanvasProps {
   customCols: number;
   sizingMode: StreamSizingMode;
   playerMode: "clean" | "native";
+  sortMode?: StreamSortMode;
   lowPowerMode?: boolean;
   isAndroidBackgrounded?: boolean;
   throttleBackgroundUi?: boolean;
@@ -194,6 +196,7 @@ export const StreamerTabCanvas: React.FC<StreamerTabCanvasProps> = ({
   customCols,
   sizingMode,
   playerMode,
+  sortMode = "custom",
   lowPowerMode = false,
   isAndroidBackgrounded = false,
   throttleBackgroundUi = true,
@@ -256,10 +259,21 @@ export const StreamerTabCanvas: React.FC<StreamerTabCanvasProps> = ({
     return Math.round(frac * 100);
   };
 
-  const activeSlots = useMemo(
-    () => slots.filter((sl) => streamById.has(sl.streamId)),
-    [slots, streamById],
-  );
+  const activeSlots = useMemo(() => {
+    const valid = slots.filter((sl) => streamById.has(sl.streamId));
+    if (sortMode !== "lastPlayed") return valid;
+    return valid
+      .map((sl, originalIdx) => {
+        const raw = streamById.get(sl.streamId)?.lastListenedAt;
+        const ts = raw ? Date.parse(raw) : 0;
+        return { sl, originalIdx, ts: Number.isFinite(ts) ? ts : 0 };
+      })
+      .sort((a, b) => {
+        if (b.ts !== a.ts) return b.ts - a.ts;
+        return a.originalIdx - b.originalIdx;
+      })
+      .map((entry) => entry.sl);
+  }, [slots, streamById, sortMode]);
 
   // Render slots in a stable DOM order keyed by slotId and use CSS `order`
   // so reordering cards NEVER moves/reloads live YouTube iframes or drops audio.
@@ -1421,6 +1435,20 @@ export const StreamerTabCanvas: React.FC<StreamerTabCanvasProps> = ({
   const isPlaying = playingCount > 0;
   const isAllPaused = allPaused && activeSlots.length > 0 && !isPlaying;
   const usesWebViewMedia = playingCount > 0;
+
+  // Stamp lastListenedAt whenever a slot starts playing (throttled per stream)
+  const prevPlayingStreamRef = useRef<Set<string>>(new Set());
+  useEffect(() => {
+    const currentPlayingSlotIds = new Set(playingSlots.map((sl) => sl.slotId));
+    const prev = prevPlayingStreamRef.current;
+    const nowIso = new Date().toISOString();
+    for (const sl of playingSlots) {
+      if (playerStates[sl.slotId] !== 1) continue;
+      if (prev.has(sl.slotId)) continue;
+      onUpdateStreamRef.current?.(sl.streamId, { lastListenedAt: nowIso });
+    }
+    prevPlayingStreamRef.current = currentPlayingSlotIds;
+  }, [playingSlots, playerStates]);
 
   const backgroundMediaMeta = useMemo(() => {
     if (playingSlots.length === 0) {

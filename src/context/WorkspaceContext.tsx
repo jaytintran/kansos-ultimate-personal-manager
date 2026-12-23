@@ -1452,15 +1452,15 @@ function normalizeParsedWorkspace(
     ...(() => {
       const levelUpSkills = hasLevelUpField
         ? (Array.isArray(parsed.levelUpSkills) ? parsed.levelUpSkills : []).map(
-            normalizeLevelUpSkill,
+            (s) => normalizeLevelUpSkill(s),
           )
-        : (seed.levelUpSkills ?? []).map(normalizeLevelUpSkill);
+        : (seed.levelUpSkills ?? []).map((s) => normalizeLevelUpSkill(s));
       const rawLevelUpResources = hasLevelUpField
         ? (Array.isArray(parsed.levelUpResources)
             ? parsed.levelUpResources
             : []
-          ).map(normalizeLevelUpResource)
-        : (seed.levelUpResources ?? []).map(normalizeLevelUpResource);
+          ).map((r) => normalizeLevelUpResource(r))
+        : (seed.levelUpResources ?? []).map((r) => normalizeLevelUpResource(r));
       const levelUpResources = migrateLevelUpResourceFamilies(
         rawLevelUpResources,
         levelUpSkills,
@@ -14194,19 +14194,22 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
       const existing = draft.id
         ? (workspace.levelUpResources ?? []).find((r) => r.id === draft.id)
         : undefined;
-      const merged = normalizeLevelUpResource({
-        ...existing,
-        ...draft,
-        family:
-          draft.family !== undefined
-            ? draft.family
-            : existing?.family !== undefined
-              ? existing.family
-              : null,
-        id: existing?.id ?? draft.id ?? levelUpUid("lur"),
-        createdAt: existing?.createdAt ?? draft.createdAt ?? now,
-        updatedAt: now,
-      });
+      const merged = normalizeLevelUpResource(
+        {
+          ...existing,
+          ...draft,
+          family:
+            draft.family !== undefined
+              ? draft.family
+              : existing?.family !== undefined
+                ? existing.family
+                : null,
+          id: existing?.id ?? draft.id ?? levelUpUid("lur"),
+          createdAt: existing?.createdAt ?? draft.createdAt ?? now,
+          updatedAt: now,
+        },
+        { preserveWhitespace: true },
+      );
       mutateWorkspace((prev) => {
         const list = prev.levelUpResources ?? [];
         const cfg = prev.levelUpConfig ?? createDefaultLevelUpConfig();
@@ -14530,13 +14533,16 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
       const existing = draft.id
         ? (workspace.levelUpSkills ?? []).find((s) => s.id === draft.id)
         : undefined;
-      const merged = normalizeLevelUpSkill({
-        ...existing,
-        ...draft,
-        id: existing?.id ?? draft.id ?? levelUpUid("skn"),
-        createdAt: existing?.createdAt ?? draft.createdAt ?? now,
-        updatedAt: now,
-      });
+      const merged = normalizeLevelUpSkill(
+        {
+          ...existing,
+          ...draft,
+          id: existing?.id ?? draft.id ?? levelUpUid("skn"),
+          createdAt: existing?.createdAt ?? draft.createdAt ?? now,
+          updatedAt: now,
+        },
+        { preserveWhitespace: true },
+      );
       mutateWorkspace((prev) => {
         const list = prev.levelUpSkills ?? [];
         const idx = list.findIndex((s) => s.id === merged.id);
@@ -15257,10 +15263,10 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
             ? cleanNext.dossierResumes.map(normalizeDossierResume)
             : [],
           levelUpResources: Array.isArray(cleanNext.levelUpResources)
-            ? cleanNext.levelUpResources.map(normalizeLevelUpResource)
+            ? cleanNext.levelUpResources.map((r) => normalizeLevelUpResource(r))
             : [],
           levelUpSkills: Array.isArray(cleanNext.levelUpSkills)
-            ? cleanNext.levelUpSkills.map(normalizeLevelUpSkill)
+            ? cleanNext.levelUpSkills.map((s) => normalizeLevelUpSkill(s))
             : [],
           levelUpConfig: normalizeLevelUpConfig(cleanNext.levelUpConfig),
           levelUpCompass: cleanNext.levelUpCompass
