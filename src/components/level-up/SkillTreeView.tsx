@@ -37,7 +37,10 @@ import {
   type SkillDensity,
   type SkillGroupBy,
 } from "./SkillTreeConstellationMap";
-import { SkillTreeDocumentMode } from "./SkillTreeDocumentMode";
+import {
+  SkillTreeDocumentMode,
+  type SkillThenBy,
+} from "./SkillTreeDocumentMode";
 
 type SkillViewMode = "matrix" | "cards" | "constellation" | "document";
 
@@ -46,6 +49,7 @@ interface SkillDisplayPrefs {
   density: SkillDensity;
   showBadges: boolean;
   groupBy: SkillGroupBy;
+  thenBy: SkillThenBy;
 }
 
 const DISPLAY_PREFS_KEY = "kanso_skilltree_display_v1";
@@ -54,6 +58,7 @@ const DEFAULT_DISPLAY_PREFS: SkillDisplayPrefs = {
   density: "compact",
   showBadges: true,
   groupBy: "domain",
+  thenBy: "none",
 };
 
 function loadDisplayPrefs(): SkillDisplayPrefs {
@@ -78,11 +83,20 @@ function loadDisplayPrefs(): SkillDisplayPrefs {
       parsed.groupBy === "status"
         ? parsed.groupBy
         : "domain";
+    const thenBy: SkillThenBy =
+      parsed.thenBy === "none" ||
+      parsed.thenBy === "domain" ||
+      parsed.thenBy === "family" ||
+      parsed.thenBy === "status" ||
+      parsed.thenBy === "level"
+        ? parsed.thenBy
+        : "none";
     return {
       viewMode,
       density,
       showBadges: typeof parsed.showBadges === "boolean" ? parsed.showBadges : true,
       groupBy,
+      thenBy: thenBy === groupBy ? "none" : thenBy,
     };
   } catch {
     return DEFAULT_DISPLAY_PREFS;
@@ -112,6 +126,7 @@ interface SkillTreeViewProps {
     family?: LevelUpFamily,
     domain?: string,
     level?: LevelUpSkillLevel,
+    status?: LevelUpSkillStatus,
   ) => void;
   onCreateFamily?: () => void;
   families?: LevelUpFamily[];
@@ -926,7 +941,14 @@ export const SkillTreeView: React.FC<SkillTreeViewProps> = ({
                         <button
                           key={opt.id}
                           type="button"
-                          onClick={() => updateDisplay({ groupBy: opt.id })}
+                          onClick={() =>
+                            updateDisplay({
+                              groupBy: opt.id,
+                              ...(displayPrefs.thenBy === opt.id
+                                ? { thenBy: "none" as const }
+                                : {}),
+                            })
+                          }
                           className="h-7 rounded-md border text-[11px] font-medium cursor-pointer transition-colors"
                           style={{
                             borderColor: active ? "var(--accent)" : "var(--border-subtle)",
@@ -939,6 +961,53 @@ export const SkillTreeView: React.FC<SkillTreeViewProps> = ({
                       );
                     })}
                   </div>
+
+                  {displayPrefs.viewMode === "document" && (
+                    <div className="pt-2 space-y-1.5">
+                      <div
+                        className="text-[10px] font-semibold uppercase tracking-wider"
+                        style={{ color: "var(--text-muted)" }}
+                      >
+                        Then By
+                      </div>
+                      <div className="grid grid-cols-4 gap-1">
+                        {(
+                          [
+                            { id: "none", label: "None" },
+                            { id: "domain", label: "Domain" },
+                            { id: "family", label: "Family" },
+                            { id: "status", label: "Status" },
+                            { id: "level", label: "Level" },
+                          ] as const
+                        )
+                          .filter((opt) => opt.id !== displayPrefs.groupBy)
+                          .map((opt) => {
+                            const active = displayPrefs.thenBy === opt.id;
+                            return (
+                              <button
+                                key={opt.id}
+                                type="button"
+                                onClick={() => updateDisplay({ thenBy: opt.id })}
+                                className="h-7 rounded-md border text-[11px] font-medium cursor-pointer transition-colors"
+                                style={{
+                                  borderColor: active
+                                    ? "var(--accent)"
+                                    : "var(--border-subtle)",
+                                  backgroundColor: active
+                                    ? "var(--accent-soft)"
+                                    : "var(--bg-surface)",
+                                  color: active
+                                    ? "var(--accent)"
+                                    : "var(--text-secondary)",
+                                }}
+                              >
+                                {opt.label}
+                              </button>
+                            );
+                          })}
+                      </div>
+                    </div>
+                  )}
                 </div>
 
                 {/* Density */}
@@ -1135,13 +1204,16 @@ export const SkillTreeView: React.FC<SkillTreeViewProps> = ({
         <SkillTreeDocumentMode
           skills={filteredSkills}
           groupBy={displayPrefs.groupBy}
+          thenBy={displayPrefs.thenBy}
           density={displayPrefs.density}
           showBadges={displayPrefs.showBadges}
           selectedSkillId={selectedSkillId}
           proofCountBySkill={proofCountBySkill}
           resourceCountBySkill={allLinkedResourceCountBySkill}
           onSelectSkill={onSelectSkill}
-          onAddSkill={(fam, dom) => onAddSkill(fam, dom)}
+          onAddSkill={(fam, dom, lvl, status) =>
+            onAddSkill(fam, dom, lvl, status)
+          }
         />
       ) : displayPrefs.viewMode === "cards" ? (
         <div className="flex-1 min-h-0 overflow-y-auto p-4 sm:p-5 pb-24">

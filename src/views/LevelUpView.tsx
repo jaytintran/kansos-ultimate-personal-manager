@@ -37,6 +37,7 @@ import type {
 import {
   SKILL_LEVEL_LABELS,
   type LevelUpSkillLevel,
+  type LevelUpSkillStatus,
 } from "../types/levelUp";
 import {
   ActiveSlotCard,
@@ -225,6 +226,7 @@ export const LevelUpView: React.FC<LevelUpViewProps> = ({
     defaultFamily?: LevelUpFamily;
     defaultDomain?: string;
     defaultLevel?: LevelUpSkillLevel;
+    defaultStatus?: LevelUpSkillStatus;
   }>({ open: false });
   const [swapIncoming, setSwapIncoming] = useState<LevelUpResource | null>(null);
   const [logSessionTarget, setLogSessionTarget] = useState<LevelUpResource | null>(null);
@@ -1830,12 +1832,13 @@ export const LevelUpView: React.FC<LevelUpViewProps> = ({
                       "neutral",
                     );
                   }}
-                  onAddSkill={(fam, dom, lvl) =>
+                  onAddSkill={(fam, dom, lvl, status) =>
                     setCreateSkillState({
                       open: true,
                       defaultFamily: fam,
                       defaultDomain: dom,
                       defaultLevel: lvl,
+                      defaultStatus: status,
                     })
                   }
                   onCreateFamily={() => setCreateFamilyOpen(true)}
@@ -1873,12 +1876,13 @@ export const LevelUpView: React.FC<LevelUpViewProps> = ({
                     "neutral",
                   );
                 }}
-                onAddSkill={(fam, dom, lvl) =>
+                onAddSkill={(fam, dom, lvl, status) =>
                   setCreateSkillState({
                     open: true,
                     defaultFamily: fam,
                     defaultDomain: dom,
                     defaultLevel: lvl,
+                    defaultStatus: status,
                   })
                 }
                 onCreateFamily={() => setCreateFamilyOpen(true)}
@@ -2195,6 +2199,7 @@ export const LevelUpView: React.FC<LevelUpViewProps> = ({
           defaultFamily={createSkillState.defaultFamily}
           defaultDomain={createSkillState.defaultDomain}
           defaultLevel={createSkillState.defaultLevel}
+          defaultStatus={createSkillState.defaultStatus}
           onClose={() => setCreateSkillState({ open: false })}
           onCreate={(draft, linkedResourceIds) => {
             const created = upsertLevelUpSkill(draft);

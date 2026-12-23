@@ -34,6 +34,7 @@ interface CreateSkillFullModalProps {
   defaultFamily?: LevelUpFamily;
   defaultDomain?: string;
   defaultLevel?: LevelUpSkillLevel;
+  defaultStatus?: LevelUpSkillStatus;
   onClose: () => void;
   onCreate: (
     draft: Partial<LevelUpSkillNode> & { name: string },
@@ -50,6 +51,7 @@ export const CreateSkillFullModal: React.FC<CreateSkillFullModalProps> = ({
   defaultFamily,
   defaultDomain,
   defaultLevel,
+  defaultStatus,
   onClose,
   onCreate,
 }) => {
@@ -66,7 +68,7 @@ export const CreateSkillFullModal: React.FC<CreateSkillFullModalProps> = ({
   const [family, setFamily] = useState<LevelUpFamily>(resolvedFamily);
   const [domain, setDomain] = useState<string>(resolvedDomain);
   const [level, setLevel] = useState<LevelUpSkillLevel>(resolvedLevel);
-  const [status, setStatus] = useState<LevelUpSkillStatus>("leveling-up");
+  const [status, setStatus] = useState<LevelUpSkillStatus>(defaultStatus ?? "leveling-up");
   const [notesHtml, setNotesHtml] = useState("");
   const [prerequisiteIds, setPrerequisiteIds] = useState<string[]>([]);
   const [linkedHabitIds, setLinkedHabitIds] = useState<string[]>([]);
