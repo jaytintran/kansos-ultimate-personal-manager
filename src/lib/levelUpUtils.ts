@@ -49,15 +49,19 @@ import {
 
 export const DEFAULT_DOMAINS_BY_FAMILY: Record<LevelUpFamily, string[]> = {
   "AI & Technology": [
-    "Coding Basics",
-    "Frontend Web",
-    "Backend APIs",
-    "Databases",
-    "AI & LLMs",
-    "AI Agents & Safety",
-    "Cloud & DevOps",
-    "Security",
-    "System Design & Leadership",
+    "Computer Science & Fundamentals",
+    "Programming Languages & Paradigms",
+    "Software Engineering & Architecture",
+    "Front-End Engineering",
+    "Back-End Engineering",
+    "Databases & Data Engineering",
+    "DevOps, Cloud & Infrastructure",
+    "Software Quality, Testing & Security",
+    "AI & Machine Learning",
+    "LLM & Generative AI Engineering",
+    "AI Agents & Automation",
+    "AI Integration & Product Engineering",
+    "Software Product & Systems Design",
   ],
   Supermale: [
     "Presence & Charisma",

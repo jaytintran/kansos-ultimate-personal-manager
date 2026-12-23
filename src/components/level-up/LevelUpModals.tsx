@@ -1442,7 +1442,7 @@ export const LevelUpOptionsModal: React.FC<{
                   style={{ color: "var(--accent)" }}
                 />
                 <span className="truncate">
-                  Full Stack AI Back-End &amp; Architect Pack
+                  Lean AI Back-End, Architect &amp; Leader Pack
                 </span>
               </div>
               <div
@@ -1450,11 +1450,11 @@ export const LevelUpOptionsModal: React.FC<{
                 style={{ color: "var(--text-muted)" }}
               >
                 Replaces AI &amp; Technology with{" "}
-                {ARCHITECT_AI_SEED_SKILL_COUNT} plain-English skills &amp; tech
-                sub-skills across {ARCHITECT_AI_SEED_DOMAINS.length} domains (
-                {ARCHITECT_AI_SEED_JUNIOR_COUNT} Junior Leveling Up,{" "}
+                {ARCHITECT_AI_SEED_SKILL_COUNT} handbook-documented skills &amp;
+                tech sub-skills across {ARCHITECT_AI_SEED_DOMAINS.length}{" "}
+                domains ({ARCHITECT_AI_SEED_JUNIOR_COUNT} Junior Leveling Up,{" "}
                 {ARCHITECT_AI_SEED_SENIOR_LEADER_COUNT} Senior/Leader Locked).
-                Other families are kept untouched.
+                Other families stay untouched.
               </div>
             </div>
             <button
