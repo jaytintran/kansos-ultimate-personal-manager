@@ -166,6 +166,7 @@ export const LevelUpView: React.FC<LevelUpViewProps> = ({
     updateLevelUpCompass,
     loadLevelUpStarterData,
     loadArchitectAiSkillPack,
+    loadFamilySkillPack,
     mirrorProofOfWorkToAchievement,
     sendLevelUpNextStepToFocus,
   } = useWorkspace();
@@ -2381,6 +2382,15 @@ export const LevelUpView: React.FC<LevelUpViewProps> = ({
               `Loaded ${res.addedSkillsCount} skills across ${res.addedDomainsCount} domains into AI & Technology`,
               "success",
             );
+          }}
+          onLoadFamilyPack={(packId) => {
+            const res = loadFamilySkillPack(packId);
+            if (res.addedSkillsCount > 0) {
+              pushToast(
+                `Loaded ${res.addedSkillsCount} skills across ${res.addedDomainsCount} domains into ${res.family}`,
+                "success",
+              );
+            }
           }}
           onLoadStarters={() => {
             loadLevelUpStarterData();

@@ -33,6 +33,7 @@ import {
   ARCHITECT_AI_SEED_SENIOR_LEADER_COUNT,
   ARCHITECT_AI_SEED_SKILL_COUNT,
 } from "../../lib/architectSkillSeed";
+import { EXTRA_FAMILY_SEED_PACKS, getPackStats } from "../../lib/familySeeds";
 
 // ============================================================================
 // Swap-One-Out Modal (Hard Cap of 3 Active Slots)
@@ -1039,6 +1040,7 @@ export const LevelUpOptionsModal: React.FC<{
   families: LevelUpFamily[];
   onUpdateConfig: (patch: Partial<LevelUpConfig>) => void;
   onLoadArchitectPack?: () => void;
+  onLoadFamilyPack?: (packId: string) => void;
   onLoadStarters: () => void;
   onClose: () => void;
 }> = ({
@@ -1046,6 +1048,7 @@ export const LevelUpOptionsModal: React.FC<{
   families,
   onUpdateConfig,
   onLoadArchitectPack,
+  onLoadFamilyPack,
   onLoadStarters,
   onClose,
 }) => {
@@ -1470,6 +1473,54 @@ export const LevelUpOptionsModal: React.FC<{
             </button>
           </div>
         )}
+
+        {onLoadFamilyPack &&
+          EXTRA_FAMILY_SEED_PACKS.map((pack) => {
+            const stats = getPackStats(pack);
+            return (
+              <div
+                key={pack.id}
+                className="rounded-lg border px-3 py-2.5 flex items-center justify-between gap-3"
+                style={{
+                  borderColor: "var(--border-subtle)",
+                  backgroundColor: "var(--bg-surface)",
+                }}
+              >
+                <div className="min-w-0 space-y-0.5">
+                  <div
+                    className="text-xs font-medium flex items-center gap-1.5"
+                    style={{ color: "var(--text-primary)" }}
+                  >
+                    <Layers
+                      className="w-3.5 h-3.5 shrink-0"
+                      style={{ color: "var(--accent)" }}
+                    />
+                    <span className="truncate">{pack.title}</span>
+                  </div>
+                  <div
+                    className="text-[11px] leading-snug"
+                    style={{ color: "var(--text-muted)" }}
+                  >
+                    Replaces {pack.family} with {stats.total} handbook skills
+                    across {stats.domains} domains ({stats.foundation}{" "}
+                    Foundation Leveling Up, {stats.higher} Intermediate/Mastery
+                    Locked). Other families stay untouched.
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => onLoadFamilyPack(pack.id)}
+                  className="h-8 px-3 rounded-lg border text-xs font-medium shrink-0 cursor-pointer transition-colors hover:bg-[var(--accent-soft)]"
+                  style={{
+                    borderColor: "var(--accent)",
+                    color: "var(--accent)",
+                  }}
+                >
+                  Load pack
+                </button>
+              </div>
+            );
+          })}
 
         <div
           className="flex items-center justify-between pt-3 border-t"
