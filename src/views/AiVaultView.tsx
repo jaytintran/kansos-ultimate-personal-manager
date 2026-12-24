@@ -1,10 +1,12 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   ArrowDown,
+  ArrowLeft,
   ArrowUp,
   Brain,
   Check,
   CheckSquare,
+  ChevronDown,
   ChevronRight,
   Code2,
   Columns2,
@@ -96,6 +98,12 @@ import {
 } from "../components/workspace/singleTabTypes";
 import { AiVaultQuickSwitcherModal } from "../components/ai-vault/AiVaultQuickSwitcherModal";
 import { AiVaultReader } from "../components/ai-vault/AiVaultReader";
+import type { VaultTagOption } from "../components/ai-vault/AiVaultPropertiesCard";
+import {
+  AiVaultSmartHubPane,
+  type AiVaultHubEntry,
+  type AiVaultHubKind,
+} from "../components/ai-vault/AiVaultSmartHubPane";
 import { AiVaultMoveDestinationModal } from "../components/ai-vault/AiVaultMoveDestinationModal";
 import { AiVaultMobileActionSheet } from "../components/ai-vault/AiVaultMobileActionSheet";
 import { AiVaultGlobalDisplayModal } from "../components/ai-vault/AiVaultGlobalDisplayModal";
@@ -135,7 +143,40 @@ type AiVaultDisplayMode = "grid" | "table" | "split";
 type AiVaultSortKey = "updated" | "chatDate" | "turns" | "title" | "custom";
 type AiVaultSortDir = "asc" | "desc";
 type AiVaultSearchScope = "all" | "prompts" | "replies";
-type AiVaultGroupBy = "none" | "date" | "folder" | "platform" | "topic" | "tag";
+type AiVaultGroupBy =
+  | "none"
+  | "date"
+  | "folder"
+  | "platform"
+  | "model"
+  | "topic"
+  | "tag"
+  | "favorites";
+
+const AI_VAULT_GROUP_OPTIONS: Array<{ value: AiVaultGroupBy; label: string }> = [
+  { value: "none", label: "None" },
+  { value: "folder", label: "Folder" },
+  { value: "platform", label: "Platform" },
+  { value: "model", label: "Model" },
+  { value: "topic", label: "Topic" },
+  { value: "tag", label: "Tag" },
+  { value: "date", label: "Date" },
+  { value: "favorites", label: "Favorites" },
+];
+
+const VALID_GROUP_BY = new Set<AiVaultGroupBy>(
+  AI_VAULT_GROUP_OPTIONS.map((o) => o.value),
+);
+
+function sanitizeGroupBy(raw: unknown): AiVaultGroupBy {
+  return typeof raw === "string" && VALID_GROUP_BY.has(raw as AiVaultGroupBy)
+    ? (raw as AiVaultGroupBy)
+    : "none";
+}
+
+function getGroupByLabel(field: AiVaultGroupBy): string {
+  return AI_VAULT_GROUP_OPTIONS.find((o) => o.value === field)?.label || field;
+}
 
 export type AiVaultVisiblePropKey =
   | "model"
@@ -167,6 +208,8 @@ interface AiVaultPrefs {
   sortKey: AiVaultSortKey;
   sortDir: AiVaultSortDir;
   groupBy: AiVaultGroupBy;
+  thenBy: AiVaultGroupBy;
+  collapsedGroupKeys: Record<string, boolean>;
   folderIncludeNested: boolean;
   visibleProps: AiVaultVisibleProps;
   displayPrefs: ReaderDisplayPrefs;
@@ -184,6 +227,8 @@ const DEFAULT_PREFS: AiVaultPrefs = {
   sortKey: "updated",
   sortDir: "desc",
   groupBy: "none",
+  thenBy: "none",
+  collapsedGroupKeys: {},
   folderIncludeNested: true,
   visibleProps: { ...DEFAULT_AI_VISIBLE_PROPS },
   displayPrefs: loadAiVaultDisplayPrefs(),
@@ -227,7 +272,12 @@ function loadPrefs(): AiVaultPrefs {
           : {}),
       },
       displayPrefs: migratedDisplay,
-      groupBy: parsed.groupBy ?? "none",
+      groupBy: sanitizeGroupBy(parsed.groupBy),
+      thenBy: sanitizeGroupBy(parsed.thenBy),
+      collapsedGroupKeys:
+        parsed.collapsedGroupKeys && typeof parsed.collapsedGroupKeys === "object"
+          ? parsed.collapsedGroupKeys
+          : {},
       expandedFolders:
         parsed.expandedFolders && typeof parsed.expandedFolders === "object"
           ? parsed.expandedFolders
@@ -257,7 +307,14 @@ interface PersistedAiSingleTabState {
 function isValidAiVaultScope(raw: unknown): raw is AiVaultScope {
   if (!raw || typeof raw !== "object") return false;
   const c = raw as Record<string, unknown>;
-  if (c.kind === "all" || c.kind === "favorites" || c.kind === "unfiled") {
+  if (
+    c.kind === "all" ||
+    c.kind === "favorites" ||
+    c.kind === "unfiled" ||
+    c.kind === "topics_hub" ||
+    c.kind === "tags_hub" ||
+    c.kind === "models_hub"
+  ) {
     return true;
   }
   if (c.kind === "folder" && typeof c.folderId === "string" && c.folderId) {
@@ -462,6 +519,12 @@ function getScopeLabel(scope: AiVaultScope, folders: AiChatFolder[]): string {
       return `# ${scope.topic}`;
     case "tag":
       return `#${scope.tag}`;
+    case "topics_hub":
+      return "Topics";
+    case "tags_hub":
+      return "Tags";
+    case "models_hub":
+      return "Models";
   }
 }
 
@@ -598,10 +661,17 @@ export const AiVaultView: React.FC<AiVaultViewProps> = ({
   const [platformFilter, setPlatformFilter] = useState<AiPlatform | "all">("all");
   const [onlyWithCode, setOnlyWithCode] = useState(false);
   const [onlyAnnotated, setOnlyAnnotated] = useState(false);
-  const [filterPopoverOpen, setFilterPopoverOpen] = useState(false);
-  const [displayPopoverOpen, setDisplayPopoverOpen] = useState(false);
-  const filterPopoverRef = useRef<HTMLDivElement | null>(null);
-  const displayPopoverRef = useRef<HTMLDivElement | null>(null);
+  const [viewPopoverOpen, setViewPopoverOpen] = useState(false);
+  const viewPopoverRef = useRef<HTMLDivElement | null>(null);
+
+  // Smart Hub (Topics / Tags / Models) split-pane navigation state
+  const [hubSearch, setHubSearch] = useState("");
+  const [selectedHubTopic, setSelectedHubTopic] = useState<string | null>(null);
+  const [selectedHubTag, setSelectedHubTag] = useState<string | null>(null);
+  const [selectedHubModelKey, setSelectedHubModelKey] = useState<string | null>(
+    null,
+  );
+  const [hubMobileShowList, setHubMobileShowList] = useState(false);
 
   const [quickSwitcherOpen, setQuickSwitcherOpen] = useState(false);
   const [focusedRowIndex, setFocusedRowIndex] = useState(-1);
@@ -770,30 +840,21 @@ export const AiVaultView: React.FC<AiVaultViewProps> = ({
       );
   }, [updatePrefs]);
 
-  // Dismiss filter & display popovers on outside click / Escape
+  // Dismiss unified view popover on outside click / Escape
   useEffect(() => {
-    if (!filterPopoverOpen && !displayPopoverOpen) return;
+    if (!viewPopoverOpen) return;
     const onDown = (e: MouseEvent | TouchEvent) => {
       const target = e.target as Node;
       if (
-        filterPopoverOpen &&
-        filterPopoverRef.current &&
-        !filterPopoverRef.current.contains(target)
+        viewPopoverRef.current &&
+        !viewPopoverRef.current.contains(target)
       ) {
-        setFilterPopoverOpen(false);
-      }
-      if (
-        displayPopoverOpen &&
-        displayPopoverRef.current &&
-        !displayPopoverRef.current.contains(target)
-      ) {
-        setDisplayPopoverOpen(false);
+        setViewPopoverOpen(false);
       }
     };
     const onKey = (e: KeyboardEvent) => {
       if (e.key === "Escape") {
-        setFilterPopoverOpen(false);
-        setDisplayPopoverOpen(false);
+        setViewPopoverOpen(false);
       }
     };
     document.addEventListener("mousedown", onDown);
@@ -804,7 +865,7 @@ export const AiVaultView: React.FC<AiVaultViewProps> = ({
       document.removeEventListener("touchstart", onDown);
       window.removeEventListener("keydown", onKey);
     };
-  }, [filterPopoverOpen, displayPopoverOpen]);
+  }, [viewPopoverOpen]);
 
   const chatById = useMemo(() => new Map(chats.map((c) => [c.id, c])), [chats]);
   const folderById = useMemo(
@@ -1079,11 +1140,8 @@ export const AiVaultView: React.FC<AiVaultViewProps> = ({
     [navigateAiTab],
   );
 
-  useBackHandler(filterPopoverOpen, BACK_PRIORITY.POPOVER, () => {
-    setFilterPopoverOpen(false);
-  });
-  useBackHandler(displayPopoverOpen, BACK_PRIORITY.POPOVER, () => {
-    setDisplayPopoverOpen(false);
+  useBackHandler(viewPopoverOpen, BACK_PRIORITY.POPOVER, () => {
+    setViewPopoverOpen(false);
   });
   useBackHandler(Boolean(mobileActionChat), BACK_PRIORITY.POPOVER, () => {
     setMobileActionChat(null);
@@ -1344,13 +1402,34 @@ export const AiVaultView: React.FC<AiVaultViewProps> = ({
           : displayScope.kind === "folder"
             ? displayScope.folderId
             : null;
+      let prefillPlatform: AiPlatform = "chatgpt";
+      let prefillModel = "";
+      let prefillTopic = displayScope.kind === "topic" ? displayScope.topic : "";
+      let prefillTags: string[] =
+        displayScope.kind === "tag" ? [displayScope.tag] : [];
+
+      if (displayScope.kind === "topics_hub" && selectedHubTopic) {
+        prefillTopic = selectedHubTopic;
+      } else if (displayScope.kind === "tags_hub" && selectedHubTag) {
+        prefillTags = [selectedHubTag];
+      } else if (displayScope.kind === "models_hub" && selectedHubModelKey) {
+        const sep = selectedHubModelKey.indexOf("::");
+        if (sep > 0) {
+          prefillPlatform = selectedHubModelKey.slice(0, sep) as AiPlatform;
+          prefillModel = selectedHubModelKey.slice(sep + 2);
+        }
+      } else if (displayScope.kind === "model") {
+        prefillPlatform = displayScope.platform;
+        prefillModel = displayScope.modelName;
+      }
+
       const created = addAiChat({
         title: "Untitled AI Chat",
-        platform: "chatgpt",
-        model: "",
-        topic: displayScope.kind === "topic" ? displayScope.topic : "",
+        platform: prefillPlatform,
+        model: prefillModel,
+        topic: prefillTopic,
         folderId: targetFolderId,
-        tags: displayScope.kind === "tag" ? [displayScope.tag] : [],
+        tags: prefillTags,
         favorite: displayScope.kind === "favorites",
         sourceUrl: "",
         chatDate: today,
@@ -1373,7 +1452,14 @@ export const AiVaultView: React.FC<AiVaultViewProps> = ({
       emitSyncBodyDirty("ai", created.id);
       openChatTab(created.id, { activate: true });
     },
-    [addAiChat, displayScope, openChatTab],
+    [
+      addAiChat,
+      displayScope,
+      openChatTab,
+      selectedHubTopic,
+      selectedHubTag,
+      selectedHubModelKey,
+    ],
   );
 
   const handleCreateBlankChat = useCallback(
@@ -1478,6 +1564,189 @@ export const AiVaultView: React.FC<AiVaultViewProps> = ({
     return [];
   }, [folders, displayScope, searchQuery]);
 
+  const allVaultTags = useMemo<VaultTagOption[]>(() => {
+    const map = new Map<string, number>();
+    for (const c of chats) {
+      for (const raw of c.tags || []) {
+        const tag = raw.trim();
+        if (!tag) continue;
+        map.set(tag, (map.get(tag) || 0) + 1);
+      }
+    }
+    return Array.from(map.entries())
+      .map(([tag, count]) => ({ tag, count }))
+      .sort((a, b) => b.count - a.count || a.tag.localeCompare(b.tag));
+  }, [chats]);
+
+  const hubTopics = useMemo<AiVaultHubEntry[]>(() => {
+    const map = new Map<string, { count: number; turnCount: number }>();
+    for (const c of chats) {
+      const topic = (c.topic || "").trim();
+      if (!topic) continue;
+      const cur = map.get(topic);
+      if (cur) {
+        cur.count += 1;
+        cur.turnCount += c.turnCount || 0;
+      } else {
+        map.set(topic, { count: 1, turnCount: c.turnCount || 0 });
+      }
+    }
+    return Array.from(map.entries())
+      .map(([topic, stats]) => ({
+        key: topic,
+        label: topic,
+        count: stats.count,
+        turnCount: stats.turnCount,
+      }))
+      .sort((a, b) => b.count - a.count || a.label.localeCompare(b.label));
+  }, [chats]);
+
+  const hubTags = useMemo<AiVaultHubEntry[]>(() => {
+    const map = new Map<string, { count: number; turnCount: number }>();
+    for (const c of chats) {
+      for (const raw of c.tags || []) {
+        const tag = raw.trim();
+        if (!tag) continue;
+        const cur = map.get(tag);
+        if (cur) {
+          cur.count += 1;
+          cur.turnCount += c.turnCount || 0;
+        } else {
+          map.set(tag, { count: 1, turnCount: c.turnCount || 0 });
+        }
+      }
+    }
+    return Array.from(map.entries())
+      .map(([tag, stats]) => ({
+        key: tag,
+        label: tag,
+        count: stats.count,
+        turnCount: stats.turnCount,
+      }))
+      .sort((a, b) => b.count - a.count || a.label.localeCompare(b.label));
+  }, [chats]);
+
+  const hubModels = useMemo<AiVaultHubEntry[]>(() => {
+    const map = new Map<
+      string,
+      {
+        platform: AiPlatform;
+        modelName: string;
+        count: number;
+        turnCount: number;
+      }
+    >();
+    for (const c of chats) {
+      const modelName =
+        (c.model || "").trim() || AI_PLATFORM_META[c.platform].label;
+      const key = `${c.platform}::${modelName}`;
+      const cur = map.get(key);
+      if (cur) {
+        cur.count += 1;
+        cur.turnCount += c.turnCount || 0;
+      } else {
+        map.set(key, {
+          platform: c.platform,
+          modelName,
+          count: 1,
+          turnCount: c.turnCount || 0,
+        });
+      }
+    }
+    return Array.from(map.entries())
+      .map(([key, info]) => ({
+        key,
+        label: info.modelName,
+        count: info.count,
+        turnCount: info.turnCount,
+        platform: info.platform,
+        platformLabel: AI_PLATFORM_META[info.platform].label,
+      }))
+      .sort((a, b) => b.count - a.count || a.label.localeCompare(b.label));
+  }, [chats]);
+
+  const activeHubKind: AiVaultHubKind | null =
+    displayScope.kind === "topics_hub"
+      ? "topics"
+      : displayScope.kind === "tags_hub"
+        ? "tags"
+        : displayScope.kind === "models_hub"
+          ? "models"
+          : null;
+  const isHubScope = activeHubKind !== null;
+
+  const activeHubEntries = useMemo(() => {
+    if (activeHubKind === "topics") return hubTopics;
+    if (activeHubKind === "tags") return hubTags;
+    if (activeHubKind === "models") return hubModels;
+    return [];
+  }, [activeHubKind, hubTopics, hubTags, hubModels]);
+
+  const activeHubSelectedKey =
+    activeHubKind === "topics"
+      ? selectedHubTopic
+      : activeHubKind === "tags"
+        ? selectedHubTag
+        : activeHubKind === "models"
+          ? selectedHubModelKey
+          : null;
+
+  const activeHubSelectedEntry = useMemo(
+    () =>
+      activeHubSelectedKey
+        ? activeHubEntries.find((e) => e.key === activeHubSelectedKey) ?? null
+        : null,
+    [activeHubEntries, activeHubSelectedKey],
+  );
+
+  const hubTotalChatsCount = useMemo(() => {
+    if (activeHubKind === "topics") {
+      return chats.filter((c) => Boolean((c.topic || "").trim())).length;
+    }
+    if (activeHubKind === "tags") {
+      return chats.filter((c) => (c.tags || []).some((t) => Boolean(t.trim()))).length;
+    }
+    return chats.length;
+  }, [activeHubKind, chats]);
+
+  // Reset hub mobile drill-down and search when switching smart hub kind
+  useEffect(() => {
+    setHubSearch("");
+    setHubMobileShowList(false);
+  }, [activeHubKind]);
+
+  // Auto-clear selected hub entry if it no longer exists
+  useEffect(() => {
+    if (selectedHubTopic && !hubTopics.some((e) => e.key === selectedHubTopic)) {
+      setSelectedHubTopic(null);
+    }
+  }, [selectedHubTopic, hubTopics]);
+
+  useEffect(() => {
+    if (selectedHubTag && !hubTags.some((e) => e.key === selectedHubTag)) {
+      setSelectedHubTag(null);
+    }
+  }, [selectedHubTag, hubTags]);
+
+  useEffect(() => {
+    if (
+      selectedHubModelKey &&
+      !hubModels.some((e) => e.key === selectedHubModelKey)
+    ) {
+      setSelectedHubModelKey(null);
+    }
+  }, [selectedHubModelKey, hubModels]);
+
+  const handleSelectHubEntry = useCallback(
+    (key: string | null) => {
+      if (activeHubKind === "topics") setSelectedHubTopic(key);
+      else if (activeHubKind === "tags") setSelectedHubTag(key);
+      else if (activeHubKind === "models") setSelectedHubModelKey(key);
+      setHubMobileShowList(true);
+    },
+    [activeHubKind],
+  );
+
   const filteredChats = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
     const folderIdsInScope =
@@ -1518,6 +1787,28 @@ export const AiVaultView: React.FC<AiVaultViewProps> = ({
         !(chat.tags || []).includes(displayScope.tag)
       ) {
         return false;
+      }
+      if (displayScope.kind === "topics_hub") {
+        const topic = (chat.topic || "").trim();
+        if (selectedHubTopic) {
+          if (topic !== selectedHubTopic) return false;
+        } else if (!topic) {
+          return false;
+        }
+      }
+      if (displayScope.kind === "tags_hub") {
+        const cleanTags = (chat.tags || []).map((t) => t.trim()).filter(Boolean);
+        if (selectedHubTag) {
+          if (!cleanTags.includes(selectedHubTag)) return false;
+        } else if (cleanTags.length === 0) {
+          return false;
+        }
+      }
+      if (displayScope.kind === "models_hub" && selectedHubModelKey) {
+        const chatModel =
+          (chat.model || "").trim() || AI_PLATFORM_META[chat.platform].label;
+        const chatModelKey = `${chat.platform}::${chatModel}`;
+        if (chatModelKey !== selectedHubModelKey) return false;
       }
 
       if (platformFilter !== "all" && chat.platform !== platformFilter) {
@@ -1588,6 +1879,9 @@ export const AiVaultView: React.FC<AiVaultViewProps> = ({
     chats,
     folders,
     displayScope,
+    selectedHubTopic,
+    selectedHubTag,
+    selectedHubModelKey,
     prefs.folderIncludeNested,
     platformFilter,
     onlyWithCode,
@@ -1599,57 +1893,205 @@ export const AiVaultView: React.FC<AiVaultViewProps> = ({
     prefs.sortDir,
   ]);
 
-  // Grouping for Grid & Quiet Ledger views
-  const groupedChats = useMemo(() => {
+  // Double Grouping (1st-tier -> 2nd-tier nested elevated cards) for Grid & Quiet Ledger views
+  const nestedGroupedChats = useMemo(() => {
     if (prefs.groupBy === "none") return null;
     const todayKey = getTodayKey();
     const yesterdayKey = addDaysToKey(todayKey, -1);
     const weekAgoKey = addDaysToKey(todayKey, -7);
 
-    const groups = new Map<string, AiChatRecord[]>();
-    const add = (label: string, chat: AiChatRecord) => {
-      const arr = groups.get(label) || [];
-      arr.push(chat);
-      groups.set(label, arr);
+    const resolveBucket = (
+      field: AiVaultGroupBy,
+      c: AiChatRecord,
+    ): { key: string; label: string; isMissing: boolean } => {
+      switch (field) {
+        case "date": {
+          const dk = toLocalDateKey(c.chatDate || c.createdAt);
+          if (dk >= todayKey) return { key: "date:today", label: "Today", isMissing: false };
+          if (dk >= yesterdayKey) return { key: "date:yesterday", label: "Yesterday", isMissing: false };
+          if (dk >= weekAgoKey) return { key: "date:week", label: "Last 7 Days", isMissing: false };
+          return { key: "date:earlier", label: "Earlier", isMissing: false };
+        }
+        case "folder": {
+          if (!c.folderId) {
+            return { key: "folder:__unfiled__", label: "Unfiled", isMissing: true };
+          }
+          const fname =
+            getAiFolderBreadcrumb(folders, c.folderId)
+              .map((f) => f.name)
+              .join(" / ") || "Unfiled";
+          return {
+            key: `folder:${c.folderId}`,
+            label: fname,
+            isMissing: fname === "Unfiled",
+          };
+        }
+        case "platform": {
+          const pLabel = AI_PLATFORM_META[c.platform]?.label || "Other";
+          return { key: `platform:${c.platform}`, label: pLabel, isMissing: false };
+        }
+        case "model": {
+          const rawModel = (c.model || "").trim();
+          if (!rawModel) {
+            const pLabel = AI_PLATFORM_META[c.platform]?.label || "Other";
+            return { key: `model:__unspecified__`, label: pLabel, isMissing: true };
+          }
+          return { key: `model:${rawModel.toLowerCase()}`, label: rawModel, isMissing: false };
+        }
+        case "topic": {
+          const topic = (c.topic || "").trim();
+          if (!topic) return { key: "topic:__none__", label: "No Topic", isMissing: true };
+          return { key: `topic:${topic.toLowerCase()}`, label: topic, isMissing: false };
+        }
+        case "tag": {
+          const primary = c.tags?.[0]?.trim();
+          if (!primary) return { key: "tag:__none__", label: "Untagged", isMissing: true };
+          return { key: `tag:${primary.toLowerCase()}`, label: `#${primary}`, isMissing: false };
+        }
+        case "favorites": {
+          return c.favorite
+            ? { key: "fav:yes", label: "Favorites", isMissing: false }
+            : { key: "fav:no", label: "Regular", isMissing: false };
+        }
+        default:
+          return { key: "none", label: "All", isMissing: true };
+      }
     };
 
+    const effectiveThenBy =
+      prefs.thenBy !== "none" && prefs.thenBy !== prefs.groupBy
+        ? prefs.thenBy
+        : "none";
+
+    const outerMap = new Map<
+      string,
+      { key: string; label: string; items: AiChatRecord[] }
+    >();
+
     for (const c of filteredChats) {
-      if (prefs.groupBy === "date") {
-        const dk = toLocalDateKey(c.chatDate || c.createdAt);
-        if (dk >= todayKey) add("Today", c);
-        else if (dk >= yesterdayKey) add("Yesterday", c);
-        else if (dk >= weekAgoKey) add("Last 7 Days", c);
-        else add("Earlier", c);
-      } else if (prefs.groupBy === "folder") {
-        const fname = c.folderId
-          ? getAiFolderBreadcrumb(folders, c.folderId)
-              .map((f) => f.name)
-              .join(" / ") || "Unfiled"
-          : "Unfiled";
-        add(fname, c);
-      } else if (prefs.groupBy === "platform") {
-        const pLabel = AI_PLATFORM_META[c.platform]?.label || "Other";
-        add(pLabel, c);
-      } else if (prefs.groupBy === "topic") {
-        add((c.topic || "").trim() || "No Topic", c);
-      } else if (prefs.groupBy === "tag") {
-        const primary = c.tags?.[0]?.trim();
-        add(primary ? `#${primary}` : "Untagged", c);
+      const outer = resolveBucket(prefs.groupBy, c);
+      const existing = outerMap.get(outer.key);
+      if (existing) {
+        existing.items.push(c);
+      } else {
+        outerMap.set(outer.key, {
+          key: outer.key,
+          label: outer.label,
+          items: [c],
+        });
       }
     }
 
-    return Array.from(groups.entries()).map(([label, items]) => ({
-      label,
-      items,
-    }));
-  }, [filteredChats, prefs.groupBy, folders]);
+    return Array.from(outerMap.values()).map((outer) => {
+      if (effectiveThenBy === "none") {
+        return {
+          key: outer.key,
+          label: outer.label,
+          items: outer.items,
+          directItems: outer.items,
+          subGroups: [] as Array<{
+            fullKey: string;
+            key: string;
+            label: string;
+            items: AiChatRecord[];
+          }>,
+        };
+      }
+
+      const directItems: AiChatRecord[] = [];
+      const subMap = new Map<
+        string,
+        { key: string; label: string; items: AiChatRecord[] }
+      >();
+
+      for (const c of outer.items) {
+        const inner = resolveBucket(effectiveThenBy, c);
+        if (inner.isMissing) {
+          // User preference: render chats missing 2nd-tier value directly inside the 1st-tier card
+          directItems.push(c);
+          continue;
+        }
+        const cur = subMap.get(inner.key);
+        if (cur) {
+          cur.items.push(c);
+        } else {
+          subMap.set(inner.key, {
+            key: inner.key,
+            label: inner.label,
+            items: [c],
+          });
+        }
+      }
+
+      const subGroups = Array.from(subMap.values()).map((sub) => ({
+        fullKey: `${outer.key}>>${sub.key}`,
+        key: sub.key,
+        label: sub.label,
+        items: sub.items,
+      }));
+
+      return {
+        key: outer.key,
+        label: outer.label,
+        items: outer.items,
+        directItems,
+        subGroups,
+      };
+    });
+  }, [filteredChats, prefs.groupBy, prefs.thenBy, folders]);
+
+  const allGroupKeys = useMemo(() => {
+    if (!nestedGroupedChats) return [];
+    const keys: string[] = [];
+    for (const g of nestedGroupedChats) {
+      keys.push(g.key);
+      for (const sg of g.subGroups) {
+        keys.push(sg.fullKey);
+      }
+    }
+    return keys;
+  }, [nestedGroupedChats]);
+
+  const allGroupsCollapsed =
+    allGroupKeys.length > 0 &&
+    allGroupKeys.every((k) => Boolean(prefs.collapsedGroupKeys[k]));
+
+  const toggleGroupCollapsed = useCallback(
+    (groupKey: string) => {
+      updatePrefs((prev) => ({
+        ...prev,
+        collapsedGroupKeys: {
+          ...prev.collapsedGroupKeys,
+          [groupKey]: !prev.collapsedGroupKeys[groupKey],
+        },
+      }));
+    },
+    [updatePrefs],
+  );
+
+  const toggleAllGroupsCollapsed = useCallback(() => {
+    if (allGroupKeys.length === 0) return;
+    if (allGroupsCollapsed) {
+      updatePrefs((prev) => {
+        const next = { ...prev.collapsedGroupKeys };
+        for (const k of allGroupKeys) delete next[k];
+        return { ...prev, collapsedGroupKeys: next };
+      });
+    } else {
+      updatePrefs((prev) => {
+        const next = { ...prev.collapsedGroupKeys };
+        for (const k of allGroupKeys) next[k] = true;
+        return { ...prev, collapsedGroupKeys: next };
+      });
+    }
+  }, [allGroupKeys, allGroupsCollapsed, updatePrefs]);
 
   // Flat row order matching rendered Quiet Ledger list for Arrow/Enter navigation
   const ledgerRenderSections = useMemo(() => {
-    if (groupedChats) {
-      return groupedChats.map((g) => ({
+    if (nestedGroupedChats) {
+      return nestedGroupedChats.map((g) => ({
         header: g.label,
-        items: g.items,
+        items: [...g.directItems, ...g.subGroups.flatMap((sg) => sg.items)],
         isStarredHeader: false,
       }));
     }
@@ -1662,7 +2104,7 @@ export const AiVaultView: React.FC<AiVaultViewProps> = ({
       ];
     }
     return [{ header: null as string | null, items: filteredChats, isStarredHeader: false }];
-  }, [groupedChats, filteredChats]);
+  }, [nestedGroupedChats, filteredChats]);
 
   const orderedVisibleChats = useMemo(
     () => ledgerRenderSections.flatMap((s) => s.items),
@@ -2051,9 +2493,12 @@ export const AiVaultView: React.FC<AiVaultViewProps> = ({
       if (overviewScope.kind === "topic" && overviewScope.topic === oldTopic) {
         setOverviewScope({ kind: "topic", topic: clean });
       }
+      if (selectedHubTopic === oldTopic) {
+        setSelectedHubTopic(clean);
+      }
       pushToast(`Renamed topic to "${clean}"`, "success");
     },
-    [chats, updateAiChat, overviewScope, pushToast],
+    [chats, updateAiChat, overviewScope, selectedHubTopic, pushToast],
   );
 
   const handleRemoveTopic = useCallback(
@@ -2078,9 +2523,12 @@ export const AiVaultView: React.FC<AiVaultViewProps> = ({
       if (overviewScope.kind === "topic" && overviewScope.topic === topic) {
         setOverviewScope({ kind: "all" });
       }
+      if (selectedHubTopic === topic) {
+        setSelectedHubTopic(null);
+      }
       pushToast(`Removed topic "${topic}"`, "neutral");
     },
-    [chats, updateAiChat, overviewScope, pushToast],
+    [chats, updateAiChat, overviewScope, selectedHubTopic, pushToast],
   );
 
   const handleRenameTag = useCallback(
@@ -2110,9 +2558,12 @@ export const AiVaultView: React.FC<AiVaultViewProps> = ({
       if (overviewScope.kind === "tag" && overviewScope.tag === oldTag) {
         setOverviewScope({ kind: "tag", tag: clean });
       }
+      if (selectedHubTag === oldTag) {
+        setSelectedHubTag(clean);
+      }
       pushToast(`Renamed #${oldTag} to #${clean}`, "success");
     },
-    [chats, updateAiChat, overviewScope, pushToast],
+    [chats, updateAiChat, overviewScope, selectedHubTag, pushToast],
   );
 
   const handleRemoveTagGlobally = useCallback(
@@ -2139,9 +2590,12 @@ export const AiVaultView: React.FC<AiVaultViewProps> = ({
       if (overviewScope.kind === "tag" && overviewScope.tag === tag) {
         setOverviewScope({ kind: "all" });
       }
+      if (selectedHubTag === tag) {
+        setSelectedHubTag(null);
+      }
       pushToast(`Removed #${tag} from all chats`, "neutral");
     },
-    [chats, updateAiChat, overviewScope, pushToast],
+    [chats, updateAiChat, overviewScope, selectedHubTag, pushToast],
   );
 
   useEffect(() => {
@@ -2307,7 +2761,12 @@ export const AiVaultView: React.FC<AiVaultViewProps> = ({
     (platformFilter !== "all" ? 1 : 0) +
     (onlyWithCode ? 1 : 0) +
     (onlyAnnotated ? 1 : 0) +
-    (prefs.groupBy !== "none" ? 1 : 0);
+    (prefs.groupBy !== "none" ? 1 : 0) +
+    (prefs.groupBy !== "none" && prefs.thenBy !== "none" && prefs.thenBy !== prefs.groupBy
+      ? 1
+      : 0);
+
+  const viewBadgeCount = activeFilterCount + hiddenPropsCount;
 
   const isMultiSelectActive = selectionMode || selectedIds.size > 0;
   const allSelectedStarred =
@@ -4078,6 +4537,7 @@ export const AiVaultView: React.FC<AiVaultViewProps> = ({
                 key={activeChat.id}
                 chat={activeChat}
                 folders={folders}
+                allVaultTags={allVaultTags}
                 allNotes={allNotes}
                 allBooks={allBooks}
                 inspectorOpenDesktop={prefs.inspectorOpenDesktop}
@@ -4146,6 +4606,7 @@ export const AiVaultView: React.FC<AiVaultViewProps> = ({
                   key={`split-${splitChat.id}`}
                   chat={splitChat}
                   folders={folders}
+                  allVaultTags={allVaultTags}
                   allNotes={allNotes}
                   allBooks={allBooks}
                   inspectorOpenDesktop={false}
@@ -4433,8 +4894,28 @@ export const AiVaultView: React.FC<AiVaultViewProps> = ({
             recentsEmptyMessage="No AI conversations saved yet."
           />
         ) : (
-          <div
-            className="relative flex-1 min-h-0 flex flex-col overflow-hidden"
+          <div className="relative flex-1 min-h-0 flex overflow-hidden">
+            {isHubScope && activeHubKind && (
+              <AiVaultSmartHubPane
+                hubKind={activeHubKind}
+                entries={activeHubEntries}
+                totalChatsCount={hubTotalChatsCount}
+                selectedKey={activeHubSelectedKey}
+                searchQuery={hubSearch}
+                onSearchChange={setHubSearch}
+                onSelectEntry={handleSelectHubEntry}
+                onOpenContextMenu={onOpenContextMenu}
+                className={
+                  hubMobileShowList
+                    ? "hidden md:flex md:w-[250px] lg:w-[276px] shrink-0"
+                    : "flex w-full md:w-[250px] lg:w-[276px] shrink-0"
+                }
+              />
+            )}
+            <div
+              className={`relative flex-1 min-w-0 min-h-0 flex-col overflow-hidden ${
+                isHubScope && !hubMobileShowList ? "hidden md:flex" : "flex"
+              }`}
             onDragOver={(e) => {
               if (e.dataTransfer.types.includes("Files")) {
                 e.preventDefault();
@@ -4531,8 +5012,41 @@ export const AiVaultView: React.FC<AiVaultViewProps> = ({
                     )}
 
                     <div className="flex items-center gap-2 min-w-0">
+                      {isHubScope && (
+                        <button
+                          type="button"
+                          onClick={() => setHubMobileShowList(false)}
+                          aria-label={`Back to ${scopeTitle}`}
+                          className="md:hidden h-7 px-2 rounded-lg border text-xs font-medium inline-flex items-center gap-1 hover:bg-[var(--bg-surface-hover)] cursor-pointer shrink-0"
+                          style={{
+                            backgroundColor: "var(--bg-surface)",
+                            borderColor: "var(--border-subtle)",
+                            color: "var(--text-secondary)",
+                          }}
+                        >
+                          <ArrowLeft className="w-3.5 h-3.5" />
+                          <span>{scopeTitle}</span>
+                        </button>
+                      )}
+                      {isHubScope && activeHubSelectedEntry?.platform && (
+                        <span
+                          className="w-2.5 h-2.5 rounded-full shrink-0"
+                          style={{
+                            backgroundColor: (
+                              AI_PLATFORM_META[activeHubSelectedEntry.platform] ||
+                              AI_PLATFORM_META.other
+                            ).dotColor,
+                          }}
+                        />
+                      )}
                       <h1 className="font-display text-lg sm:text-[20px] font-semibold tracking-tight truncate">
-                        {scopeTitle}
+                        {isHubScope
+                          ? activeHubSelectedEntry
+                            ? activeHubKind === "tags"
+                              ? `#${activeHubSelectedEntry.label}`
+                              : activeHubSelectedEntry.label
+                            : `All ${scopeTitle}`
+                          : scopeTitle}
                       </h1>
                       <span
                         className="text-xs font-mono tabular-nums shrink-0"
@@ -4690,267 +5204,237 @@ export const AiVaultView: React.FC<AiVaultViewProps> = ({
                   <kbd className="text-[10px] font-mono">⌘K</kbd>
                 </button>
 
-                {/* Display / Card Properties Popover */}
-                <div className="relative" ref={displayPopoverRef}>
+                {/* Multi-select Toggle Button */}
+                {prefs.displayMode !== "split" && filteredChats.length > 0 && (
                   <button
                     type="button"
                     data-no-preview-promote="true"
                     onClick={() => {
-                      setFilterPopoverOpen(false);
-                      setDisplayPopoverOpen((v) => !v);
+                      if (isMultiSelectActive) {
+                        setSelectionMode(false);
+                        setSelectedIds(new Set());
+                        lastSelectedIdRef.current = null;
+                      } else {
+                        setSelectionMode(true);
+                      }
                     }}
+                    title={
+                      isMultiSelectActive
+                        ? "Exit multi-select"
+                        : "Select multiple threads"
+                    }
                     className="h-8 px-2.5 rounded-lg border text-xs font-medium inline-flex items-center gap-1.5 hover:bg-[var(--bg-surface-hover)] cursor-pointer whitespace-nowrap shrink-0"
                     style={{
-                      backgroundColor:
-                        hiddenPropsCount > 0 || displayPopoverOpen
-                          ? "var(--accent-soft)"
-                          : "var(--bg-surface)",
-                      borderColor:
-                        hiddenPropsCount > 0
-                          ? "var(--accent)"
-                          : "var(--border-subtle)",
-                      color:
-                        hiddenPropsCount > 0
-                          ? "var(--accent)"
-                          : "var(--text-secondary)",
+                      backgroundColor: isMultiSelectActive
+                        ? "var(--accent-soft)"
+                        : "var(--bg-surface)",
+                      borderColor: isMultiSelectActive
+                        ? "var(--accent)"
+                        : "var(--border-subtle)",
+                      color: isMultiSelectActive
+                        ? "var(--accent)"
+                        : "var(--text-secondary)",
                     }}
                   >
-                    <Eye className="w-3.5 h-3.5" />
-                    <span className="hidden sm:inline">Display</span>
-                    {hiddenPropsCount > 0 && (
-                      <span className="text-[10.5px] font-mono tabular-nums">
-                        ({hiddenPropsCount})
-                      </span>
-                    )}
+                    <CheckSquare className="w-3.5 h-3.5" />
+                    <span className="hidden sm:inline">Select</span>
                   </button>
+                )}
 
-                  {displayPopoverOpen && (
-                    <div
-                      data-no-preview-promote="true"
-                      className="absolute right-0 top-full mt-1.5 z-40 w-60 rounded-xl border p-3 space-y-2.5"
-                      style={{
-                        backgroundColor: "var(--bg-elevated)",
-                        borderColor: "var(--border-strong)",
-                        boxShadow: "var(--shadow-popover)",
-                      }}
-                    >
-                      <div className="flex items-center justify-between">
-                        <span
-                          className="text-[11px] font-semibold uppercase tracking-wider"
-                          style={{ color: "var(--text-muted)" }}
-                        >
-                          Card &amp; Row Properties
-                        </span>
-                        {hiddenPropsCount > 0 && (
-                          <button
-                            type="button"
-                            onClick={resetVisibleProps}
-                            className="text-[11px] hover:underline cursor-pointer"
-                            style={{ color: "var(--accent)" }}
-                          >
-                            Reset
-                          </button>
-                        )}
-                      </div>
-
-                      <div className="space-y-1">
-                        {(
-                          [
-                            { key: "model", label: "Model badge" },
-                            { key: "turns", label: "Turn count" },
-                            { key: "folder", label: "Folder" },
-                            { key: "tags", label: "Tags" },
-                            { key: "chatDate", label: "Chat date" },
-                            { key: "updatedAt", label: "Show Updated time" },
-                            { key: "snippet", label: "Snippet preview (Cards)" },
-                            { key: "wrapTitle", label: "Wrap long titles" },
-                          ] as Array<{ key: AiVaultVisiblePropKey; label: string }>
-                        ).map((prop) => {
-                          const on = prefs.visibleProps[prop.key];
-                          return (
-                            <button
-                              key={prop.key}
-                              type="button"
-                              onClick={() => toggleVisibleProp(prop.key)}
-                              className="w-full h-7 px-2 rounded-lg flex items-center justify-between text-xs hover:bg-[var(--bg-surface-hover)] cursor-pointer"
-                              style={{
-                                color: on
-                                  ? "var(--text-primary)"
-                                  : "var(--text-muted)",
-                              }}
-                            >
-                              <span>{prop.label}</span>
-                              {on && (
-                                <Check
-                                  className="w-3.5 h-3.5"
-                                  style={{ color: "var(--accent)" }}
-                                />
-                              )}
-                            </button>
-                          );
-                        })}
-                      </div>
-                    </div>
-                  )}
-                </div>
-
-                {/* Filter, Group & Sort Popover */}
-                <div className="relative" ref={filterPopoverRef}>
+                {/* Unified View Popover (Layout | Filters | Double Grouping | Sort | Properties) */}
+                <div className="relative" ref={viewPopoverRef}>
                   <button
                     type="button"
                     data-no-preview-promote="true"
-                    onClick={() => {
-                      setDisplayPopoverOpen(false);
-                      setFilterPopoverOpen((v) => !v);
-                    }}
+                    onClick={() => setViewPopoverOpen((v) => !v)}
+                    aria-expanded={viewPopoverOpen}
+                    title="Layout, filters, grouping, sort, and display properties"
                     className="h-8 px-2.5 rounded-lg border text-xs font-medium inline-flex items-center gap-1.5 hover:bg-[var(--bg-surface-hover)] cursor-pointer whitespace-nowrap shrink-0"
                     style={{
                       backgroundColor:
-                        activeFilterCount > 0 || filterPopoverOpen
+                        viewBadgeCount > 0 || viewPopoverOpen
                           ? "var(--accent-soft)"
                           : "var(--bg-surface)",
                       borderColor:
-                        activeFilterCount > 0
+                        viewBadgeCount > 0 || viewPopoverOpen
                           ? "var(--accent)"
                           : "var(--border-subtle)",
                       color:
-                        activeFilterCount > 0
+                        viewBadgeCount > 0 || viewPopoverOpen
                           ? "var(--accent)"
                           : "var(--text-secondary)",
                     }}
                   >
                     <SlidersHorizontal className="w-3.5 h-3.5" />
-                    <span className="hidden sm:inline">View &amp; Filter</span>
-                    {activeFilterCount > 0 && (
-                      <span className="text-[10.5px] font-mono tabular-nums">
-                        ({activeFilterCount})
+                    <span>View</span>
+                    {viewBadgeCount > 0 && (
+                      <span
+                        className="inline-flex items-center justify-center min-w-[16px] h-4 px-1 rounded-full text-[10px] font-mono font-semibold tabular-nums"
+                        style={{
+                          backgroundColor: "var(--accent)",
+                          color: "var(--accent-fg)",
+                        }}
+                      >
+                        {viewBadgeCount}
                       </span>
                     )}
                   </button>
 
-                  {filterPopoverOpen && (
+                  {viewPopoverOpen && (
                     <div
                       data-no-preview-promote="true"
-                      className="absolute right-0 top-full mt-1.5 z-40 w-64 rounded-xl border p-3 space-y-3"
+                      className="absolute right-0 top-full mt-1.5 z-40 w-[292px] max-h-[75vh] overflow-y-auto rounded-xl border p-3.5 space-y-3.5"
                       style={{
                         backgroundColor: "var(--bg-elevated)",
                         borderColor: "var(--border-strong)",
                         boxShadow: "var(--shadow-popover)",
                       }}
                     >
-                      <div className="space-y-1">
-                        <label
-                          className="block text-[11px] font-semibold uppercase tracking-wider"
-                          style={{ color: "var(--text-muted)" }}
-                        >
-                          Platform
-                        </label>
-                        <select
-                          value={platformFilter}
-                          onChange={(e) =>
-                            setPlatformFilter(e.target.value as AiPlatform | "all")
-                          }
-                          className="w-full h-8 px-2 rounded-lg border text-xs outline-none cursor-pointer"
-                          style={{
-                            backgroundColor: "var(--bg-canvas)",
-                            borderColor: "var(--border-subtle)",
-                          }}
-                        >
-                          <option value="all">All Platforms</option>
-                          {AI_PLATFORM_LIST.map((p) => (
-                            <option key={p.id} value={p.id}>
-                              {p.label}
-                            </option>
-                          ))}
-                        </select>
-                      </div>
-
+                      {/* Layout Mode Switcher */}
                       <div className="space-y-1.5">
                         <span
-                          className="block text-[11px] font-semibold uppercase tracking-wider"
+                          className="block text-[10.5px] font-semibold uppercase tracking-wider"
                           style={{ color: "var(--text-muted)" }}
                         >
-                          Content Filters
+                          Layout
                         </span>
-                        <button
-                          type="button"
-                          onClick={() => setOnlyWithCode((v) => !v)}
-                          className="w-full h-8 px-2.5 rounded-lg border text-xs font-medium flex items-center justify-between cursor-pointer"
+                        <div
+                          className="grid grid-cols-3 p-0.5 rounded-lg border"
                           style={{
-                            backgroundColor: onlyWithCode
-                              ? "var(--accent-soft)"
-                              : "var(--bg-canvas)",
-                            borderColor: onlyWithCode
-                              ? "var(--accent)"
-                              : "var(--border-subtle)",
-                            color: onlyWithCode
-                              ? "var(--accent)"
-                              : "var(--text-secondary)",
-                          }}
-                        >
-                          <span className="inline-flex items-center gap-1.5">
-                            <Code2 className="w-3.5 h-3.5" />
-                            <span>Contains code blocks</span>
-                          </span>
-                          {onlyWithCode && <Check className="w-3.5 h-3.5" />}
-                        </button>
-
-                        <button
-                          type="button"
-                          onClick={() => setOnlyAnnotated((v) => !v)}
-                          className="w-full h-8 px-2.5 rounded-lg border text-xs font-medium flex items-center justify-between cursor-pointer"
-                          style={{
-                            backgroundColor: onlyAnnotated
-                              ? "var(--accent-soft)"
-                              : "var(--bg-canvas)",
-                            borderColor: onlyAnnotated
-                              ? "var(--accent)"
-                              : "var(--border-subtle)",
-                            color: onlyAnnotated
-                              ? "var(--accent)"
-                              : "var(--text-secondary)",
-                          }}
-                        >
-                          <span className="inline-flex items-center gap-1.5">
-                            <MessageSquareText className="w-3.5 h-3.5" />
-                            <span>Has highlights or notes</span>
-                          </span>
-                          {onlyAnnotated && <Check className="w-3.5 h-3.5" />}
-                        </button>
-                      </div>
-
-                      <div className="space-y-1">
-                        <label
-                          className="block text-[11px] font-semibold uppercase tracking-wider"
-                          style={{ color: "var(--text-muted)" }}
-                        >
-                          Group By
-                        </label>
-                        <select
-                          value={prefs.groupBy}
-                          onChange={(e) =>
-                            updatePrefs({
-                              groupBy: e.target.value as AiVaultGroupBy,
-                            })
-                          }
-                          className="w-full h-8 px-2 rounded-lg border text-xs outline-none cursor-pointer"
-                          style={{
-                            backgroundColor: "var(--bg-canvas)",
+                            backgroundColor: "var(--bg-surface-subtle)",
                             borderColor: "var(--border-subtle)",
                           }}
                         >
-                          <option value="none">No Grouping</option>
-                          <option value="date">Date</option>
-                          <option value="folder">Folder</option>
-                          <option value="platform">Platform</option>
-                          <option value="topic">Topic</option>
-                          <option value="tag">Tag</option>
-                        </select>
+                          {(
+                            [
+                              { id: "grid", label: "Cards", Icon: LayoutGrid },
+                              { id: "table", label: "Quiet", Icon: List },
+                              { id: "split", label: "Split", Icon: Columns2 },
+                            ] as const
+                          ).map(({ id, label, Icon }) => {
+                            const active = prefs.displayMode === id;
+                            return (
+                              <button
+                                key={id}
+                                type="button"
+                                onClick={() => updatePrefs({ displayMode: id })}
+                                className="h-7 px-2 flex items-center justify-center gap-1.5 rounded-md text-[11.5px] font-medium cursor-pointer transition-colors"
+                                style={{
+                                  backgroundColor: active
+                                    ? "var(--bg-surface)"
+                                    : "transparent",
+                                  color: active
+                                    ? "var(--accent)"
+                                    : "var(--text-muted)",
+                                }}
+                              >
+                                <Icon className="w-3.5 h-3.5" />
+                                <span>{label}</span>
+                              </button>
+                            );
+                          })}
+                        </div>
                       </div>
 
+                      {/* Double Grouping */}
+                      <div
+                        className="pt-2.5 border-t space-y-2"
+                        style={{ borderColor: "var(--border-subtle)" }}
+                      >
+                        <div className="flex items-center justify-between gap-2">
+                          <span
+                            className="text-[10.5px] font-semibold uppercase tracking-wider"
+                            style={{ color: "var(--text-muted)" }}
+                          >
+                            Grouping
+                          </span>
+                          {nestedGroupedChats && allGroupKeys.length > 0 && (
+                            <button
+                              type="button"
+                              onClick={toggleAllGroupsCollapsed}
+                              className="text-[11px] font-medium hover:underline cursor-pointer"
+                              style={{ color: "var(--accent)" }}
+                            >
+                              {allGroupsCollapsed ? "Expand all" : "Collapse all"}
+                            </button>
+                          )}
+                        </div>
+                        <div className="grid grid-cols-2 gap-2">
+                          <label className="space-y-1">
+                            <span
+                              className="block text-[10.5px]"
+                              style={{ color: "var(--text-muted)" }}
+                            >
+                              Group by
+                            </span>
+                            <select
+                              value={prefs.groupBy}
+                              onChange={(e) => {
+                                const nextGroup = e.target.value as AiVaultGroupBy;
+                                updatePrefs((prev) => ({
+                                  ...prev,
+                                  groupBy: nextGroup,
+                                  thenBy:
+                                    nextGroup === "none" ||
+                                    prev.thenBy === nextGroup
+                                      ? "none"
+                                      : prev.thenBy,
+                                }));
+                              }}
+                              className="w-full h-8 px-2 rounded-lg border text-xs outline-none cursor-pointer"
+                              style={{
+                                backgroundColor: "var(--bg-canvas)",
+                                borderColor: "var(--border-subtle)",
+                              }}
+                            >
+                              {AI_VAULT_GROUP_OPTIONS.map((opt) => (
+                                <option key={opt.value} value={opt.value}>
+                                  {opt.label}
+                                </option>
+                              ))}
+                            </select>
+                          </label>
+                          <label className="space-y-1">
+                            <span
+                              className="block text-[10.5px]"
+                              style={{ color: "var(--text-muted)" }}
+                            >
+                              Then by
+                            </span>
+                            <select
+                              value={
+                                prefs.groupBy === "none" ? "none" : prefs.thenBy
+                              }
+                              disabled={prefs.groupBy === "none"}
+                              onChange={(e) =>
+                                updatePrefs({
+                                  thenBy: e.target.value as AiVaultGroupBy,
+                                })
+                              }
+                              className="w-full h-8 px-2 rounded-lg border text-xs outline-none cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed"
+                              style={{
+                                backgroundColor: "var(--bg-canvas)",
+                                borderColor: "var(--border-subtle)",
+                              }}
+                            >
+                              {AI_VAULT_GROUP_OPTIONS.filter(
+                                (opt) =>
+                                  opt.value === "none" ||
+                                  opt.value !== prefs.groupBy,
+                              ).map((opt) => (
+                                <option key={opt.value} value={opt.value}>
+                                  {opt.label}
+                                </option>
+                              ))}
+                            </select>
+                          </label>
+                        </div>
+                      </div>
+
+                      {/* Sort By */}
                       <div className="space-y-1">
                         <label
-                          className="block text-[11px] font-semibold uppercase tracking-wider"
+                          className="block text-[10.5px] font-semibold uppercase tracking-wider"
                           style={{ color: "var(--text-muted)" }}
                         >
                           Sort By
@@ -5009,130 +5493,171 @@ export const AiVaultView: React.FC<AiVaultViewProps> = ({
                         </div>
                       </div>
 
-                      {activeFilterCount > 0 && (
+                      {/* Filters */}
+                      <div
+                        className="pt-2.5 border-t space-y-2"
+                        style={{ borderColor: "var(--border-subtle)" }}
+                      >
+                        <span
+                          className="block text-[10.5px] font-semibold uppercase tracking-wider"
+                          style={{ color: "var(--text-muted)" }}
+                        >
+                          Filters
+                        </span>
+                        <select
+                          value={platformFilter}
+                          onChange={(e) =>
+                            setPlatformFilter(e.target.value as AiPlatform | "all")
+                          }
+                          aria-label="Filter by platform"
+                          className="w-full h-8 px-2 rounded-lg border text-xs outline-none cursor-pointer"
+                          style={{
+                            backgroundColor: "var(--bg-canvas)",
+                            borderColor: "var(--border-subtle)",
+                          }}
+                        >
+                          <option value="all">All Platforms</option>
+                          {AI_PLATFORM_LIST.map((p) => (
+                            <option key={p.id} value={p.id}>
+                              {p.label}
+                            </option>
+                          ))}
+                        </select>
+                        <div className="space-y-1">
+                          <button
+                            type="button"
+                            onClick={() => setOnlyWithCode((v) => !v)}
+                            className="w-full h-8 px-2.5 rounded-lg border text-xs font-medium flex items-center justify-between cursor-pointer"
+                            style={{
+                              backgroundColor: onlyWithCode
+                                ? "var(--accent-soft)"
+                                : "var(--bg-canvas)",
+                              borderColor: onlyWithCode
+                                ? "var(--accent)"
+                                : "var(--border-subtle)",
+                              color: onlyWithCode
+                                ? "var(--accent)"
+                                : "var(--text-secondary)",
+                            }}
+                          >
+                            <span className="inline-flex items-center gap-1.5">
+                              <Code2 className="w-3.5 h-3.5" />
+                              <span>Contains code blocks</span>
+                            </span>
+                            {onlyWithCode && <Check className="w-3.5 h-3.5" />}
+                          </button>
+
+                          <button
+                            type="button"
+                            onClick={() => setOnlyAnnotated((v) => !v)}
+                            className="w-full h-8 px-2.5 rounded-lg border text-xs font-medium flex items-center justify-between cursor-pointer"
+                            style={{
+                              backgroundColor: onlyAnnotated
+                                ? "var(--accent-soft)"
+                                : "var(--bg-canvas)",
+                              borderColor: onlyAnnotated
+                                ? "var(--accent)"
+                                : "var(--border-subtle)",
+                              color: onlyAnnotated
+                                ? "var(--accent)"
+                                : "var(--text-secondary)",
+                            }}
+                          >
+                            <span className="inline-flex items-center gap-1.5">
+                              <MessageSquareText className="w-3.5 h-3.5" />
+                              <span>Has highlights or notes</span>
+                            </span>
+                            {onlyAnnotated && <Check className="w-3.5 h-3.5" />}
+                          </button>
+                        </div>
+                      </div>
+
+                      {/* Card & Row Properties */}
+                      <div
+                        className="pt-2.5 border-t space-y-1.5"
+                        style={{ borderColor: "var(--border-subtle)" }}
+                      >
+                        <div className="flex items-center justify-between">
+                          <span
+                            className="text-[10.5px] font-semibold uppercase tracking-wider"
+                            style={{ color: "var(--text-muted)" }}
+                          >
+                            Show on Items
+                          </span>
+                          {hiddenPropsCount > 0 && (
+                            <button
+                              type="button"
+                              onClick={resetVisibleProps}
+                              className="text-[11px] hover:underline cursor-pointer"
+                              style={{ color: "var(--accent)" }}
+                            >
+                              Reset
+                            </button>
+                          )}
+                        </div>
+                        <div className="space-y-0.5">
+                          {(
+                            [
+                              { key: "model", label: "Model badge" },
+                              { key: "turns", label: "Turn count" },
+                              { key: "folder", label: "Folder" },
+                              { key: "tags", label: "Tags" },
+                              { key: "chatDate", label: "Chat date" },
+                              { key: "updatedAt", label: "Show Updated time" },
+                              { key: "snippet", label: "Snippet preview (Cards)" },
+                              { key: "wrapTitle", label: "Wrap long titles" },
+                            ] as Array<{ key: AiVaultVisiblePropKey; label: string }>
+                          ).map((prop) => {
+                            const on = prefs.visibleProps[prop.key];
+                            return (
+                              <button
+                                key={prop.key}
+                                type="button"
+                                onClick={() => toggleVisibleProp(prop.key)}
+                                className="w-full h-7 px-2 rounded-lg flex items-center justify-between text-xs hover:bg-[var(--bg-surface-hover)] cursor-pointer"
+                                style={{
+                                  color: on
+                                    ? "var(--text-primary)"
+                                    : "var(--text-muted)",
+                                }}
+                              >
+                                <span>{prop.label}</span>
+                                {on && (
+                                  <Check
+                                    className="w-3.5 h-3.5"
+                                    style={{ color: "var(--accent)" }}
+                                  />
+                                )}
+                              </button>
+                            );
+                          })}
+                        </div>
+                      </div>
+
+                      {viewBadgeCount > 0 && (
                         <button
                           type="button"
                           onClick={() => {
                             setPlatformFilter("all");
                             setOnlyWithCode(false);
                             setOnlyAnnotated(false);
-                            updatePrefs({ groupBy: "none" });
+                            updatePrefs({
+                              groupBy: "none",
+                              thenBy: "none",
+                              visibleProps: { ...DEFAULT_AI_VISIBLE_PROPS },
+                            });
                           }}
-                          className="w-full h-7 rounded-lg text-[11px] font-medium hover:bg-[var(--bg-surface-hover)] cursor-pointer"
-                          style={{ color: "var(--text-muted)" }}
+                          className="w-full h-7 rounded-lg border text-[11px] font-medium hover:bg-[var(--bg-surface-hover)] cursor-pointer"
+                          style={{
+                            borderColor: "var(--border-subtle)",
+                            color: "var(--text-secondary)",
+                          }}
                         >
-                          Reset filters &amp; grouping
+                          Reset all filters, grouping &amp; display
                         </button>
                       )}
                     </div>
                   )}
-                </div>
-
-                {/* Multi-select Toggle Button */}
-                {prefs.displayMode !== "split" && filteredChats.length > 0 && (
-                  <button
-                    type="button"
-                    data-no-preview-promote="true"
-                    onClick={() => {
-                      if (isMultiSelectActive) {
-                        setSelectionMode(false);
-                        setSelectedIds(new Set());
-                        lastSelectedIdRef.current = null;
-                      } else {
-                        setSelectionMode(true);
-                      }
-                    }}
-                    title={
-                      isMultiSelectActive
-                        ? "Exit multi-select"
-                        : "Select multiple threads"
-                    }
-                    className="h-8 px-2.5 rounded-lg border text-xs font-medium inline-flex items-center gap-1.5 hover:bg-[var(--bg-surface-hover)] cursor-pointer whitespace-nowrap shrink-0"
-                    style={{
-                      backgroundColor: isMultiSelectActive
-                        ? "var(--accent-soft)"
-                        : "var(--bg-surface)",
-                      borderColor: isMultiSelectActive
-                        ? "var(--accent)"
-                        : "var(--border-subtle)",
-                      color: isMultiSelectActive
-                        ? "var(--accent)"
-                        : "var(--text-secondary)",
-                    }}
-                  >
-                    <CheckSquare className="w-3.5 h-3.5" />
-                    <span className="hidden sm:inline">Select</span>
-                  </button>
-                )}
-
-                {/* Display Mode Toggle: Cards | Quiet | Split Preview */}
-                <div
-                  className="inline-flex items-center p-0.5 rounded-lg border shrink-0"
-                  style={{
-                    backgroundColor: "var(--bg-surface-subtle)",
-                    borderColor: "var(--border-subtle)",
-                  }}
-                >
-                  <button
-                    type="button"
-                    onClick={() => updatePrefs({ displayMode: "grid" })}
-                    aria-label="Cards view"
-                    title="Cards"
-                    className="h-6 px-2 flex items-center gap-1 rounded-md text-[11px] font-medium cursor-pointer whitespace-nowrap"
-                    style={{
-                      backgroundColor:
-                        prefs.displayMode === "grid"
-                          ? "var(--bg-surface)"
-                          : "transparent",
-                      color:
-                        prefs.displayMode === "grid"
-                          ? "var(--accent)"
-                          : "var(--text-muted)",
-                    }}
-                  >
-                    <LayoutGrid className="w-3.5 h-3.5" />
-                    <span className="hidden md:inline">Cards</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => updatePrefs({ displayMode: "table" })}
-                    aria-label="Quiet list view"
-                    title="Quiet List"
-                    className="h-6 px-2 flex items-center gap-1 rounded-md text-[11px] font-medium cursor-pointer whitespace-nowrap"
-                    style={{
-                      backgroundColor:
-                        prefs.displayMode === "table"
-                          ? "var(--bg-surface)"
-                          : "transparent",
-                      color:
-                        prefs.displayMode === "table"
-                          ? "var(--accent)"
-                          : "var(--text-muted)",
-                    }}
-                  >
-                    <List className="w-3.5 h-3.5" />
-                    <span className="hidden md:inline">Quiet</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => updatePrefs({ displayMode: "split" })}
-                    aria-label="Split preview view"
-                    title="Split Preview"
-                    className="h-6 px-2 flex items-center gap-1 rounded-md text-[11px] font-medium cursor-pointer whitespace-nowrap"
-                    style={{
-                      backgroundColor:
-                        prefs.displayMode === "split"
-                          ? "var(--bg-surface)"
-                          : "transparent",
-                      color:
-                        prefs.displayMode === "split"
-                          ? "var(--accent)"
-                          : "var(--text-muted)",
-                    }}
-                  >
-                    <Columns2 className="w-3.5 h-3.5" />
-                    <span className="hidden md:inline">Split</span>
-                  </button>
                 </div>
               </div>
 
@@ -5185,14 +5710,19 @@ export const AiVaultView: React.FC<AiVaultViewProps> = ({
                   {prefs.groupBy !== "none" && (
                     <button
                       type="button"
-                      onClick={() => updatePrefs({ groupBy: "none" })}
-                      className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md border hover:bg-[var(--bg-surface-hover)] cursor-pointer capitalize"
+                      onClick={() => updatePrefs({ groupBy: "none", thenBy: "none" })}
+                      className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md border hover:bg-[var(--bg-surface-hover)] cursor-pointer"
                       style={{
                         borderColor: "var(--border-subtle)",
                         color: "var(--text-secondary)",
                       }}
                     >
-                      <span>Group: {prefs.groupBy}</span>
+                      <span>
+                        Group: {getGroupByLabel(prefs.groupBy)}
+                        {prefs.thenBy !== "none" && prefs.thenBy !== prefs.groupBy
+                          ? ` → ${getGroupByLabel(prefs.thenBy)}`
+                          : ""}
+                      </span>
                       <X className="w-3 h-3" />
                     </button>
                   )}
@@ -5202,7 +5732,7 @@ export const AiVaultView: React.FC<AiVaultViewProps> = ({
                       setPlatformFilter("all");
                       setOnlyWithCode(false);
                       setOnlyAnnotated(false);
-                      updatePrefs({ groupBy: "none" });
+                      updatePrefs({ groupBy: "none", thenBy: "none" });
                     }}
                     className="text-[11px] hover:underline cursor-pointer"
                     style={{ color: "var(--text-muted)" }}
@@ -5665,37 +6195,273 @@ export const AiVaultView: React.FC<AiVaultViewProps> = ({
                     No conversations match this view yet.
                   </div>
                 ) : prefs.displayMode === "grid" ? (
-                  groupedChats ? (
-                    <div className="space-y-6 pb-12">
-                      {groupedChats.map((group) => (
-                        <section key={group.label} className="space-y-2.5">
-                          <div className="flex items-center gap-2">
-                            <h3
-                              className="text-[11px] font-semibold uppercase tracking-wider"
-                              style={{ color: "var(--text-muted)" }}
+                  nestedGroupedChats ? (
+                    <div className="space-y-3.5 pb-12">
+                      {nestedGroupedChats.map((group) => {
+                        const isOuterCollapsed = Boolean(
+                          prefs.collapsedGroupKeys[group.key],
+                        );
+                        return (
+                          <section
+                            key={group.key}
+                            className="rounded-lg border overflow-hidden shadow-sm"
+                            style={{
+                              backgroundColor: "var(--bg-elevated)",
+                              borderColor: "var(--border-strong)",
+                            }}
+                          >
+                            <button
+                              type="button"
+                              onClick={() => toggleGroupCollapsed(group.key)}
+                              className={`w-full flex items-center gap-2 px-3 py-2 text-left hover:bg-[var(--bg-surface-hover)] cursor-pointer transition-colors ${
+                                !isOuterCollapsed ? "border-b" : ""
+                              }`}
+                              style={{ borderColor: "var(--border-subtle)" }}
                             >
-                              {group.label}
-                            </h3>
-                            <span
-                              className="text-[11px] font-mono tabular-nums"
-                              style={{ color: "var(--text-muted)" }}
-                            >
-                              {group.items.length}
-                            </span>
-                          </div>
-                          <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-3.5">
-                            {group.items.map(renderGridCard)}
-                          </div>
-                        </section>
-                      ))}
+                              {isOuterCollapsed ? (
+                                <ChevronRight
+                                  className="w-3.5 h-3.5 shrink-0"
+                                  style={{ color: "var(--text-muted)" }}
+                                />
+                              ) : (
+                                <ChevronDown
+                                  className="w-3.5 h-3.5 shrink-0"
+                                  style={{ color: "var(--text-muted)" }}
+                                />
+                              )}
+                              <h3
+                                className="text-[13px] font-semibold tracking-tight truncate"
+                                style={{ color: "var(--text-primary)" }}
+                              >
+                                {group.label}
+                              </h3>
+                              <span
+                                className="ml-auto text-[11px] font-mono tabular-nums shrink-0"
+                                style={{ color: "var(--text-muted)" }}
+                              >
+                                {group.items.length}
+                              </span>
+                            </button>
+
+                            {!isOuterCollapsed && (
+                              <div className="p-2.5 space-y-2.5">
+                                {group.directItems.length > 0 && (
+                                  <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-2.5">
+                                    {group.directItems.map(renderGridCard)}
+                                  </div>
+                                )}
+                                {group.subGroups.map((sub) => {
+                                  const isInnerCollapsed = Boolean(
+                                    prefs.collapsedGroupKeys[sub.fullKey],
+                                  );
+                                  return (
+                                    <div
+                                      key={sub.fullKey}
+                                      className="rounded-lg border overflow-hidden shadow-xs"
+                                      style={{
+                                        backgroundColor: "var(--bg-surface)",
+                                        borderColor: "var(--border-subtle)",
+                                      }}
+                                    >
+                                      <button
+                                        type="button"
+                                        onClick={() =>
+                                          toggleGroupCollapsed(sub.fullKey)
+                                        }
+                                        className={`w-full flex items-center gap-2 px-3 py-2 text-left hover:bg-[var(--bg-surface-hover)] cursor-pointer transition-colors ${
+                                          !isInnerCollapsed ? "border-b" : ""
+                                        }`}
+                                        style={{
+                                          borderColor: "var(--border-subtle)",
+                                        }}
+                                      >
+                                        {isInnerCollapsed ? (
+                                          <ChevronRight
+                                            className="w-3.5 h-3.5 shrink-0"
+                                            style={{ color: "var(--text-muted)" }}
+                                          />
+                                        ) : (
+                                          <ChevronDown
+                                            className="w-3.5 h-3.5 shrink-0"
+                                            style={{ color: "var(--text-muted)" }}
+                                          />
+                                        )}
+                                        <h4
+                                          className="text-[13px] font-semibold tracking-tight truncate"
+                                          style={{ color: "var(--text-primary)" }}
+                                        >
+                                          {sub.label}
+                                        </h4>
+                                        <span
+                                          className="ml-auto text-[11px] font-mono tabular-nums shrink-0"
+                                          style={{ color: "var(--text-muted)" }}
+                                        >
+                                          {sub.items.length}
+                                        </span>
+                                      </button>
+                                      {!isInnerCollapsed && (
+                                        <div className="p-2.5 grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-2.5">
+                                          {sub.items.map(renderGridCard)}
+                                        </div>
+                                      )}
+                                    </div>
+                                  );
+                                })}
+                              </div>
+                            )}
+                          </section>
+                        );
+                      })}
                     </div>
                   ) : (
                     <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-3.5 pb-12">
                       {filteredChats.map(renderGridCard)}
                     </div>
                   )
+                ) : nestedGroupedChats ? (
+                  /* Quiet Ledger Mode — Collapsible Nested Elevated Cards */
+                  <div className="space-y-3.5 pb-12">
+                    {(() => {
+                      let runningFlatIdx = 0;
+                      return nestedGroupedChats.map((group) => {
+                        const isOuterCollapsed = Boolean(
+                          prefs.collapsedGroupKeys[group.key],
+                        );
+                        return (
+                          <section
+                            key={group.key}
+                            className="rounded-lg border overflow-hidden shadow-sm"
+                            style={{
+                              backgroundColor: "var(--bg-elevated)",
+                              borderColor: "var(--border-strong)",
+                            }}
+                          >
+                            <button
+                              type="button"
+                              onClick={() => toggleGroupCollapsed(group.key)}
+                              className={`w-full flex items-center gap-2 px-3 py-2 text-left hover:bg-[var(--bg-surface-hover)] cursor-pointer transition-colors ${
+                                !isOuterCollapsed ? "border-b" : ""
+                              }`}
+                              style={{ borderColor: "var(--border-subtle)" }}
+                            >
+                              {isOuterCollapsed ? (
+                                <ChevronRight
+                                  className="w-3.5 h-3.5 shrink-0"
+                                  style={{ color: "var(--text-muted)" }}
+                                />
+                              ) : (
+                                <ChevronDown
+                                  className="w-3.5 h-3.5 shrink-0"
+                                  style={{ color: "var(--text-muted)" }}
+                                />
+                              )}
+                              <h3
+                                className="text-[13px] font-semibold tracking-tight truncate"
+                                style={{ color: "var(--text-primary)" }}
+                              >
+                                {group.label}
+                              </h3>
+                              <span
+                                className="ml-auto text-[11px] font-mono tabular-nums shrink-0"
+                                style={{ color: "var(--text-muted)" }}
+                              >
+                                {group.items.length}
+                              </span>
+                            </button>
+
+                            {!isOuterCollapsed && (
+                              <div className="p-2.5 space-y-2.5">
+                                {group.directItems.length > 0 && (
+                                  <div
+                                    className="rounded-lg overflow-hidden"
+                                    style={{ backgroundColor: "var(--bg-canvas)" }}
+                                  >
+                                    {renderLedgerTableHeader()}
+                                    <div className="divide-y divide-[var(--border-subtle)]">
+                                      {group.directItems.map((chat) => {
+                                        const idx = runningFlatIdx;
+                                        runningFlatIdx += 1;
+                                        return renderQuietLedgerRow(chat, idx);
+                                      })}
+                                    </div>
+                                  </div>
+                                )}
+                                {group.subGroups.map((sub) => {
+                                  const isInnerCollapsed = Boolean(
+                                    prefs.collapsedGroupKeys[sub.fullKey],
+                                  );
+                                  const startIdx = runningFlatIdx;
+                                  runningFlatIdx += sub.items.length;
+                                  return (
+                                    <div
+                                      key={sub.fullKey}
+                                      className="rounded-lg border overflow-hidden shadow-xs"
+                                      style={{
+                                        backgroundColor: "var(--bg-surface)",
+                                        borderColor: "var(--border-subtle)",
+                                      }}
+                                    >
+                                      <button
+                                        type="button"
+                                        onClick={() =>
+                                          toggleGroupCollapsed(sub.fullKey)
+                                        }
+                                        className={`w-full flex items-center gap-2 px-3 py-2 text-left hover:bg-[var(--bg-surface-hover)] cursor-pointer transition-colors ${
+                                          !isInnerCollapsed ? "border-b" : ""
+                                        }`}
+                                        style={{
+                                          borderColor: "var(--border-subtle)",
+                                        }}
+                                      >
+                                        {isInnerCollapsed ? (
+                                          <ChevronRight
+                                            className="w-3.5 h-3.5 shrink-0"
+                                            style={{ color: "var(--text-muted)" }}
+                                          />
+                                        ) : (
+                                          <ChevronDown
+                                            className="w-3.5 h-3.5 shrink-0"
+                                            style={{ color: "var(--text-muted)" }}
+                                          />
+                                        )}
+                                        <h4
+                                          className="text-[13px] font-semibold tracking-tight truncate"
+                                          style={{ color: "var(--text-primary)" }}
+                                        >
+                                          {sub.label}
+                                        </h4>
+                                        <span
+                                          className="ml-auto text-[11px] font-mono tabular-nums shrink-0"
+                                          style={{ color: "var(--text-muted)" }}
+                                        >
+                                          {sub.items.length}
+                                        </span>
+                                      </button>
+                                      {!isInnerCollapsed && (
+                                        <div>
+                                          {renderLedgerTableHeader()}
+                                          <div className="divide-y divide-[var(--border-subtle)]">
+                                            {sub.items.map((chat, localIdx) =>
+                                              renderQuietLedgerRow(
+                                                chat,
+                                                startIdx + localIdx,
+                                              ),
+                                            )}
+                                          </div>
+                                        </div>
+                                      )}
+                                    </div>
+                                  );
+                                })}
+                              </div>
+                            )}
+                          </section>
+                        );
+                      });
+                    })()}
+                  </div>
                 ) : (
-                  /* Quiet Ledger Mode */
+                  /* Quiet Ledger Mode — Ungrouped */
                   <div className="space-y-5 pb-12">
                     {(() => {
                       let runningFlatIdx = 0;
@@ -5952,6 +6718,7 @@ export const AiVaultView: React.FC<AiVaultViewProps> = ({
                 )}
               </div>
             )}
+            </div>
           </div>
         )}
       </div>

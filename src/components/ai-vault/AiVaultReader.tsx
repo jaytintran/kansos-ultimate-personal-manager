@@ -9,10 +9,8 @@ import {
   ClipboardPaste,
   Copy,
   Download,
-  ExternalLink,
   FileText,
   FolderInput,
-  FolderOpen,
   GripVertical,
   Highlighter,
   Link2,
@@ -48,7 +46,6 @@ import type {
   AiConversationTurn,
   AiMarginAnnotation,
   AiMarginAnnotationColor,
-  AiPlatform,
   AiTurnRole,
   AiVaultContextHandlers,
   AiVaultScope,
@@ -65,9 +62,11 @@ import { DesktopAiVaultOutline, type AiOutlineItem, type AiOutlineMode } from ".
 import { AiVaultInspector, type AiInspectorTab } from "./AiVaultInspector";
 import type { AiConnectionMode } from "./AiVaultConnectionsPanel";
 import {
-  AI_PLATFORM_LIST,
+  AiVaultPropertiesCard,
+  type VaultTagOption,
+} from "./AiVaultPropertiesCard";
+import {
   AI_PLATFORM_META,
-  formatAiChatDate,
   getAiFolderBreadcrumb,
   removeAnnotationMarkFromHtml,
   updateAnnotationColorInHtml,
@@ -80,6 +79,7 @@ import {
   loadAiVaultLayoutPrefs,
   saveAiVaultLayoutPrefs,
   type AiVaultLayoutPrefs,
+  type AiVaultPropertiesMode,
   type ReaderDisplayPrefs,
 } from "../../utils/readerDisplayPrefs";
 import { ReaderDisplayPopover } from "../ReaderDisplayPopover";
@@ -91,6 +91,7 @@ import {
 interface AiVaultReaderProps {
   chat: AiChatRecord;
   folders: AiChatFolder[];
+  allVaultTags?: VaultTagOption[];
   allNotes: Entry[];
   allBooks: BookRecord[];
   inspectorOpenDesktop: boolean;
@@ -204,6 +205,7 @@ const AiVaultReaderViewportWrapper: React.FC<{
 export const AiVaultReader: React.FC<AiVaultReaderProps> = ({
   chat,
   folders,
+  allVaultTags = [],
   allNotes,
   allBooks,
   inspectorOpenDesktop,
@@ -254,13 +256,6 @@ export const AiVaultReader: React.FC<AiVaultReaderProps> = ({
   const [openRoleMenuTurnId, setOpenRoleMenuTurnId] = useState<string | null>(null);
   const [copiedTurnId, setCopiedTurnId] = useState<string | null>(null);
 
-  // Inline property strip editors
-  const [editingProp, setEditingProp] = useState<
-    "platform" | "topic" | "sourceUrl" | null
-  >(null);
-  const [tagDraft, setTagDraft] = useState("");
-  const [addingTag, setAddingTag] = useState(false);
-
   // Quick-Start Paste inside Empty/Draft Thread
   const [quickPasteText, setQuickPasteText] = useState("");
 
@@ -309,6 +304,7 @@ export const AiVaultReader: React.FC<AiVaultReaderProps> = ({
       aria-checked={centerThreadInViewport}
       onClick={() => {
         const saved = saveAiVaultLayoutPrefs({
+          ...layoutPrefs,
           centerThreadInViewport: !centerThreadInViewport,
         });
         setLayoutPrefs(saved);
@@ -347,6 +343,62 @@ export const AiVaultReader: React.FC<AiVaultReaderProps> = ({
         />
       </span>
     </button>
+  );
+
+  const AiVaultPropertiesModeControl = () => (
+    <div className="space-y-1.5 pt-1.5 border-t" style={{ borderColor: "var(--border-subtle)" }}>
+      <div className="flex items-center justify-between px-1">
+        <span
+          className="text-[11px] font-medium"
+          style={{ color: "var(--text-primary)" }}
+        >
+          Chat properties
+        </span>
+        <span
+          className="text-[10px]"
+          style={{ color: "var(--text-muted)" }}
+        >
+          All chats
+        </span>
+      </div>
+      <div
+        className="grid grid-cols-3 p-0.5 rounded-lg border"
+        style={{
+          backgroundColor: "var(--bg-surface-subtle)",
+          borderColor: "var(--border-subtle)",
+        }}
+      >
+        {(
+          [
+            { id: "collapsed", label: "Collapsed" },
+            { id: "expanded", label: "Expanded" },
+            { id: "hidden", label: "Hidden" },
+          ] as Array<{ id: AiVaultPropertiesMode; label: string }>
+        ).map((opt) => {
+          const active = layoutPrefs.propertiesMode === opt.id;
+          return (
+            <button
+              key={opt.id}
+              type="button"
+              onClick={() => {
+                const saved = saveAiVaultLayoutPrefs({
+                  ...layoutPrefs,
+                  propertiesMode: opt.id,
+                });
+                setLayoutPrefs(saved);
+              }}
+              className="h-6 rounded-md text-[10.5px] font-medium cursor-pointer transition-colors"
+              style={{
+                backgroundColor: active ? "var(--bg-surface)" : "transparent",
+                color: active ? "var(--accent)" : "var(--text-muted)",
+              }}
+            >
+              {opt.label}
+            </button>
+          );
+        })}
+      </div>
+    </div>
   );
 
   const loadBody = useCallback(async () => {
@@ -397,7 +449,7 @@ export const AiVaultReader: React.FC<AiVaultReaderProps> = ({
 
   // Dismiss popovers on outside click
   useEffect(() => {
-    if (!moreMenuOpen && !openRoleMenuTurnId && !editingProp) {
+    if (!moreMenuOpen && !openRoleMenuTurnId) {
       return;
     }
     const handleClickOutside = (e: MouseEvent) => {
@@ -405,11 +457,10 @@ export const AiVaultReader: React.FC<AiVaultReaderProps> = ({
       if (target?.closest("[data-ai-popover-root]")) return;
       setMoreMenuOpen(false);
       setOpenRoleMenuTurnId(null);
-      setEditingProp(null);
     };
     document.addEventListener("mousedown", handleClickOutside);
     return () => document.removeEventListener("mousedown", handleClickOutside);
-  }, [moreMenuOpen, openRoleMenuTurnId, editingProp]);
+  }, [moreMenuOpen, openRoleMenuTurnId]);
 
   // Exit active turn editing cleanly when clicking outside the active editor
   useEffect(() => {
@@ -1119,6 +1170,20 @@ export const AiVaultReader: React.FC<AiVaultReaderProps> = ({
     () => buildReaderTypographyStyle(displayPrefs, "ai"),
     [displayPrefs],
   );
+  const liveWordCount = useMemo(() => {
+    let total = 0;
+    for (const turn of turns) {
+      const txt = stripHtmlToPlainText(turn.contentHtml).trim();
+      if (txt) {
+        total += txt.split(/\s+/).length;
+      }
+    }
+    return total;
+  }, [turns]);
+  const liveHasCode = useMemo(() => {
+    if (chat.hasCode) return true;
+    return turns.some((t) => /<pre\b|<code\b/i.test(t.contentHtml || ""));
+  }, [chat.hasCode, turns]);
 
   useEffect(() => {
     if (!turnHandlersRef) return;
@@ -1308,6 +1373,7 @@ export const AiVaultReader: React.FC<AiVaultReaderProps> = ({
               extraFooter={
                 <div className="space-y-2">
                   <AiVaultCenterThreadToggle />
+                  <AiVaultPropertiesModeControl />
                   {turns.length > 0 && (
                     <div className="flex items-center justify-between gap-2 pt-1.5 border-t" style={{ borderColor: "var(--border-subtle)" }}>
                       <button
@@ -1557,8 +1623,8 @@ export const AiVaultReader: React.FC<AiVaultReaderProps> = ({
                 ...readerTypographyStyle,
               }}
             >
-              {/* Title + Quiet Notion-Style Inline Property Strip */}
-              <div className="mb-7 space-y-2.5">
+              {/* Title + Collapsible AI Properties Card */}
+              <div className="mb-7 space-y-3.5">
                 <AutoWrapTitleField
                   entityKey={chat.id}
                   value={chat.title}
@@ -1571,277 +1637,29 @@ export const AiVaultReader: React.FC<AiVaultReaderProps> = ({
                   style={{ color: "var(--text-primary)" }}
                 />
 
-                {/* Quiet Unboxed Clickable Inline Properties */}
-                <div
-                  className="flex flex-wrap items-center gap-x-2.5 gap-y-1.5 text-xs"
-                  style={{ color: "var(--text-muted)" }}
-                >
-                  {/* Platform & Model Popover */}
-                  <div className="relative" data-ai-popover-root>
-                    <button
-                      type="button"
-                      onClick={() =>
-                        setEditingProp((p) =>
-                          p === "platform" ? null : "platform",
-                        )
-                      }
-                      className="inline-flex items-center gap-1.5 font-medium rounded-md px-1.5 py-0.5 -ml-1.5 hover:bg-[var(--bg-surface-hover)] cursor-pointer transition-colors"
-                      style={{ color: "var(--text-secondary)" }}
-                      title="Change platform or model"
-                    >
-                      <span
-                        className="w-2 h-2 rounded-full shrink-0"
-                        style={{ backgroundColor: platformInfo.dotColor }}
-                      />
-                      <span>
-                        {platformInfo.label}
-                        {chat.model ? ` · ${chat.model}` : ""}
-                      </span>
-                    </button>
-
-                    {editingProp === "platform" && (
-                      <div
-                        className="absolute left-0 top-full mt-1 w-64 rounded-xl border p-2.5 space-y-2 z-30"
-                        style={{
-                          backgroundColor: "var(--bg-elevated)",
-                          borderColor: "var(--border-strong)",
-                          boxShadow: "var(--shadow-popover)",
-                        }}
-                      >
-                        <select
-                          value={chat.platform}
-                          onChange={(e) =>
-                            onUpdateChatMeta(chat.id, {
-                              platform: e.target.value as AiPlatform,
-                            })
-                          }
-                          className="w-full h-7 px-2 rounded-md border text-xs outline-none"
-                          style={{
-                            backgroundColor: "var(--bg-canvas)",
-                            borderColor: "var(--border-subtle)",
-                          }}
-                        >
-                          {AI_PLATFORM_LIST.map((p) => (
-                            <option key={p.id} value={p.id}>
-                              {p.label}
-                            </option>
-                          ))}
-                        </select>
-                        <input
-                          type="text"
-                          value={chat.model}
-                          onChange={(e) =>
-                            onUpdateChatMeta(chat.id, { model: e.target.value })
-                          }
-                          placeholder="Model name (e.g. Claude 3.7 Sonnet)"
-                          className="w-full h-7 px-2 rounded-md border text-xs outline-none focus:border-[var(--accent)]"
-                          style={{
-                            backgroundColor: "var(--bg-canvas)",
-                            borderColor: "var(--border-subtle)",
-                          }}
-                        />
-                      </div>
-                    )}
-                  </div>
-
-                  <span aria-hidden="true">·</span>
-
-                  {/* Inline Date Picker */}
-                  <label className="inline-flex items-center gap-1 rounded-md px-1 py-0.5 hover:bg-[var(--bg-surface-hover)] cursor-pointer">
-                    <span className="font-mono tabular-nums">
-                      {chat.chatDate
-                        ? formatAiChatDate(chat.chatDate)
-                        : "Set date"}
-                    </span>
-                    <input
-                      type="date"
-                      value={chat.chatDate || ""}
-                      onChange={(e) =>
-                        onUpdateChatMeta(chat.id, {
-                          chatDate: e.target.value || null,
-                        })
-                      }
-                      className="sr-only"
-                    />
-                  </label>
-
-                  <span aria-hidden="true">·</span>
-
-                  {/* Inline Folder Picker Button -> Move Destination Modal */}
-                  {onRequestMoveChat ? (
-                    <button
-                      type="button"
-                      onClick={() => onRequestMoveChat(chat)}
-                      className="inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 hover:bg-[var(--bg-surface-hover)] cursor-pointer transition-colors"
-                      style={{ color: "var(--text-secondary)" }}
-                      title="Move conversation to folder"
-                    >
-                      <FolderOpen className="w-3 h-3 opacity-75" />
-                      <span>
-                        {folderBreadcrumb.length > 0
-                          ? folderBreadcrumb.map((f) => f.name).join(" / ")
-                          : "Unfiled"}
-                      </span>
-                    </button>
-                  ) : (
-                    <label className="inline-flex items-center gap-1 rounded-md px-1 py-0.5 hover:bg-[var(--bg-surface-hover)] cursor-pointer">
-                      <FolderOpen className="w-3 h-3 opacity-70" />
-                      <select
-                        value={chat.folderId || ""}
-                        onChange={(e) =>
-                          onUpdateChatMeta(chat.id, {
-                            folderId: e.target.value || null,
-                          })
-                        }
-                        className="bg-transparent text-xs outline-none cursor-pointer"
-                        style={{ color: "var(--text-secondary)" }}
-                      >
-                        <option value="">Unfiled</option>
-                        {folders.map((f) => (
-                          <option key={f.id} value={f.id}>
-                            {f.name}
-                          </option>
-                        ))}
-                      </select>
-                    </label>
-                  )}
-
-                  <span aria-hidden="true">·</span>
-
-                  {/* Inline Topic */}
-                  <div className="relative" data-ai-popover-root>
-                    {editingProp === "topic" ? (
-                      <input
-                        type="text"
-                        value={chat.topic || ""}
-                        onChange={(e) =>
-                          onUpdateChatMeta(chat.id, { topic: e.target.value })
-                        }
-                        onBlur={() => setEditingProp(null)}
-                        onKeyDown={(e) => {
-                          if (e.key === "Enter") setEditingProp(null);
-                        }}
-                        autoFocus
-                        placeholder="Topic..."
-                        className="h-6 px-2 rounded border text-xs bg-transparent outline-none focus:border-[var(--accent)]"
-                        style={{ borderColor: "var(--border-subtle)" }}
-                      />
-                    ) : (
-                      <button
-                        type="button"
-                        onClick={() => setEditingProp("topic")}
-                        className="rounded-md px-1 py-0.5 hover:bg-[var(--bg-surface-hover)] cursor-pointer"
-                      >
-                        {chat.topic || "+ Topic"}
-                      </button>
-                    )}
-                  </div>
-
-                  <span aria-hidden="true">·</span>
-
-                  <span className="font-mono tabular-nums">
-                    {turns.length} {turns.length === 1 ? "turn" : "turns"}
-                  </span>
-
-                  {/* Inline Source URL */}
-                  <div className="relative flex items-center gap-1" data-ai-popover-root>
-                    {chat.sourceUrl && (
-                      <a
-                        href={chat.sourceUrl}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        title={chat.sourceUrl}
-                        className="inline-flex items-center gap-1 hover:underline"
-                        style={{ color: "var(--accent)" }}
-                      >
-                        <ExternalLink className="w-3 h-3" />
-                        <span>Source</span>
-                      </a>
-                    )}
-                    {editingProp === "sourceUrl" ? (
-                      <input
-                        type="url"
-                        value={chat.sourceUrl || ""}
-                        onChange={(e) =>
-                          onUpdateChatMeta(chat.id, {
-                            sourceUrl: e.target.value,
-                          })
-                        }
-                        onBlur={() => setEditingProp(null)}
-                        onKeyDown={(e) => {
-                          if (e.key === "Enter") setEditingProp(null);
-                        }}
-                        autoFocus
-                        placeholder="https://..."
-                        className="h-6 w-48 px-2 rounded border text-xs font-mono bg-transparent outline-none focus:border-[var(--accent)]"
-                        style={{ borderColor: "var(--border-subtle)" }}
-                      />
-                    ) : (
-                      <button
-                        type="button"
-                        onClick={() => setEditingProp("sourceUrl")}
-                        className="rounded px-1 py-0.5 hover:bg-[var(--bg-surface-hover)] cursor-pointer"
-                        title="Edit source link"
-                      >
-                        {chat.sourceUrl ? "Edit URL" : "+ Source"}
-                      </button>
-                    )}
-                  </div>
-
-                  {/* Inline Unboxed Tags */}
-                  {chat.tags.map((tag) => (
-                    <button
-                      key={tag}
-                      type="button"
-                      onClick={() =>
-                        onUpdateChatMeta(chat.id, {
-                          tags: chat.tags.filter((t) => t !== tag),
-                        })
-                      }
-                      title="Click to remove tag"
-                      className="font-mono hover:line-through cursor-pointer"
-                      style={{ color: "var(--accent)" }}
-                    >
-                      #{tag}
-                    </button>
-                  ))}
-
-                  {addingTag ? (
-                    <input
-                      type="text"
-                      value={tagDraft}
-                      onChange={(e) => setTagDraft(e.target.value)}
-                      onBlur={() => setAddingTag(false)}
-                      onKeyDown={(e) => {
-                        if (e.key === "Enter" || e.key === ",") {
-                          e.preventDefault();
-                          const clean = tagDraft.trim().replace(/^#/, "");
-                          if (clean && !chat.tags.includes(clean)) {
-                            onUpdateChatMeta(chat.id, {
-                              tags: [...chat.tags, clean],
-                            });
-                          }
-                          setTagDraft("");
-                          setAddingTag(false);
-                        } else if (e.key === "Escape") {
-                          setAddingTag(false);
-                        }
-                      }}
-                      autoFocus
-                      placeholder="tag..."
-                      className="h-6 w-24 px-1.5 rounded border text-[11px] bg-transparent outline-none focus:border-[var(--accent)]"
-                      style={{ borderColor: "var(--border-subtle)" }}
-                    />
-                  ) : (
-                    <button
-                      type="button"
-                      onClick={() => setAddingTag(true)}
-                      className="rounded px-1 py-0.5 hover:bg-[var(--bg-surface-hover)] cursor-pointer"
-                    >
-                      + Tag
-                    </button>
-                  )}
-                </div>
+                <AiVaultPropertiesCard
+                  chat={chat}
+                  folders={folders}
+                  allVaultTags={allVaultTags}
+                  propertiesMode={layoutPrefs.propertiesMode}
+                  turnCount={turns.length}
+                  wordCount={liveWordCount}
+                  hasCode={liveHasCode}
+                  highlightCount={annotations.length}
+                  onUpdateChatMeta={onUpdateChatMeta}
+                  onRequestMoveChat={onRequestMoveChat}
+                  onOpenHighlights={() => {
+                    onInspectorTabChange("highlights");
+                    if (
+                      typeof window !== "undefined" &&
+                      window.innerWidth < 1024
+                    ) {
+                      setMobileInspectorOpen(true);
+                    } else if (!inspectorOpenDesktop) {
+                      onToggleInspectorDesktop();
+                    }
+                  }}
+                />
               </div>
 
               {/* Undo Turn Delete Banner */}
@@ -2093,32 +1911,38 @@ export const AiVaultReader: React.FC<AiVaultReaderProps> = ({
                           e,
                         );
                       }}
-                      className={`group rounded-2xl transition-colors ${
-                        isUser || isPersonalNote ? "border px-4 py-3.5" : "py-2 px-1"
+                      className={`group rounded-xl border transition-colors ${
+                        isUser || isPersonalNote
+                          ? "px-4 py-4"
+                          : "px-3 py-3.5"
                       }`}
                       style={{
                         backgroundColor: isUser
                           ? "var(--bg-surface-subtle)"
                           : isPersonalNote
-                            ? "color-mix(in srgb, var(--accent-soft) 38%, var(--bg-surface))"
+                            ? "color-mix(in srgb, var(--accent-soft) 40%, var(--bg-surface))"
                             : "transparent",
                         borderColor: isActive
-                          ? "var(--accent)"
+                          ? isUser || isPersonalNote
+                            ? "var(--accent)"
+                            : "color-mix(in srgb, var(--accent) 45%, transparent)"
                           : isFocused && !isUser && !isPersonalNote
                             ? "var(--border-subtle)"
-                            : isUser || isPersonalNote
-                              ? "var(--border-subtle)"
-                              : "transparent",
+                            : isPersonalNote
+                              ? "color-mix(in srgb, var(--accent) 22%, var(--border-subtle))"
+                              : isUser
+                                ? "var(--border-subtle)"
+                                : "transparent",
                         boxShadow:
                           isFocused && !isActive
-                            ? "0 0 0 1px color-mix(in srgb, var(--accent) 28%, transparent)"
+                            ? "0 0 0 1px color-mix(in srgb, var(--accent) 22%, transparent)"
                             : undefined,
                         opacity: draggingTurnId === turn.id ? 0.55 : 1,
                       }}
                     >
-                      {/* Clean Turn Header + 3-Action Hover Bar */}
-                      <div className="flex flex-wrap items-center justify-between gap-2 mb-2">
-                        <div className="flex items-center gap-2 min-w-0">
+                      {/* Subtle Borderless Turn Header with Role Dot, Badge, Label & Hover Tools */}
+                      <div className="flex flex-wrap items-center justify-between gap-2 mb-2.5">
+                        <div className="flex items-center gap-1.5 min-w-0">
                           <span
                             title="Drag to reorder turn"
                             draggable={!isSplitting}
@@ -2128,7 +1952,7 @@ export const AiVaultReader: React.FC<AiVaultReaderProps> = ({
                               setDraggingTurnId(turn.id);
                             }}
                             onDragEnd={() => setDraggingTurnId(null)}
-                            className="hidden sm:inline-flex items-center opacity-0 group-hover:opacity-65 cursor-grab"
+                            className="hidden sm:inline-flex items-center -ml-1 opacity-0 group-hover:opacity-60 cursor-grab transition-opacity"
                             style={{ color: "var(--text-muted)" }}
                           >
                             <GripVertical className="w-3.5 h-3.5" />
@@ -2140,7 +1964,7 @@ export const AiVaultReader: React.FC<AiVaultReaderProps> = ({
                               updateTurn(turn.id, { collapsed: !turn.collapsed })
                             }
                             title={turn.collapsed ? "Expand turn" : "Collapse turn"}
-                            className="inline-flex items-center gap-1 text-xs cursor-pointer"
+                            className="inline-flex items-center justify-center w-5 h-5 rounded hover:bg-[var(--bg-surface-hover)] cursor-pointer transition-colors"
                             style={{ color: "var(--text-muted)" }}
                           >
                             {turn.collapsed ? (
@@ -2160,19 +1984,35 @@ export const AiVaultReader: React.FC<AiVaultReaderProps> = ({
                                 )
                               }
                               title="Click to change turn role (You / AI / Note)"
-                              className="inline-flex items-center gap-1.5 text-xs font-semibold rounded-md px-1.5 py-0.5 hover:bg-[var(--bg-surface-hover)] cursor-pointer transition-colors"
-                              style={{
-                                color:
-                                  isUser || isPersonalNote
-                                    ? "var(--accent)"
-                                    : "var(--text-primary)",
-                              }}
+                              className="inline-flex items-center gap-2 text-xs font-semibold rounded-md px-1.5 py-0.5 hover:bg-[var(--bg-surface-hover)] cursor-pointer transition-colors"
+                              style={{ color: "var(--text-primary)" }}
                             >
-                              <span className="font-mono text-[11px] opacity-80">
+                              <span
+                                className="w-2 h-2 rounded-full shrink-0"
+                                style={{
+                                  backgroundColor: isUser
+                                    ? "var(--accent)"
+                                    : isPersonalNote
+                                      ? "color-mix(in srgb, var(--accent) 55%, var(--text-muted))"
+                                      : platformInfo.dotColor,
+                                }}
+                              />
+                              <span
+                                className="font-mono text-[10.5px] font-medium tabular-nums"
+                                style={{ color: "var(--text-muted)" }}
+                              >
                                 {roleBadge}
                               </span>
-                              <span aria-hidden="true">·</span>
-                              <span>{roleLabel}</span>
+                              <span
+                                className="truncate"
+                                style={{
+                                  color: isUser || isPersonalNote
+                                    ? "var(--text-primary)"
+                                    : "var(--text-secondary)",
+                                }}
+                              >
+                                {roleLabel}
+                              </span>
                             </button>
 
                             {openRoleMenuTurnId === turn.id && (

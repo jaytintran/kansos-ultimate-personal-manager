@@ -39,6 +39,12 @@ export function serializeAiVaultScope(scope: AiVaultScope): string {
       return "favorites";
     case "unfiled":
       return "unfiled";
+    case "topics_hub":
+      return "topics_hub";
+    case "tags_hub":
+      return "tags_hub";
+    case "models_hub":
+      return "models_hub";
     case "folder":
       return `folder:${scope.folderId}`;
     case "model":
@@ -164,11 +170,7 @@ export const AiVaultWorkspaceTree: React.FC<
   );
 
   const [sidebarSearch, setSidebarSearch] = useState("");
-  const [sectionsCollapsed, setSectionsCollapsed] = useState<{
-    models: boolean;
-    topics: boolean;
-    tags: boolean;
-  }>({ models: false, topics: false, tags: false });
+  const [smartCollapsed, setSmartCollapsed] = useState(false);
   const [draggingFolderId, setDraggingFolderId] = useState<string | null>(null);
   const [dropState, setDropState] = useState<{
     targetId: string;
@@ -282,30 +284,9 @@ export const AiVaultWorkspaceTree: React.FC<
     return visible;
   }, [normalizedSearch, childrenByParent]);
 
-  const filteredModelGroups = useMemo(() => {
-    if (!normalizedSearch) return modelGroups;
-    return modelGroups.filter(
-      (m) =>
-        m.modelName.toLowerCase().includes(normalizedSearch) ||
-        AI_PLATFORM_META[m.platform].label
-          .toLowerCase()
-          .includes(normalizedSearch),
-    );
-  }, [modelGroups, normalizedSearch]);
-
-  const filteredTopicGroups = useMemo(() => {
-    if (!normalizedSearch) return topicGroups;
-    return topicGroups.filter((t) =>
-      t.topic.toLowerCase().includes(normalizedSearch),
-    );
-  }, [topicGroups, normalizedSearch]);
-
-  const filteredTagGroups = useMemo(() => {
-    if (!normalizedSearch) return tagGroups;
-    return tagGroups.filter((t) =>
-      t.tag.toLowerCase().includes(normalizedSearch),
-    );
-  }, [tagGroups, normalizedSearch]);
+  const uniqueTopicsCount = topicGroups.length;
+  const uniqueTagsCount = tagGroups.length;
+  const uniqueModelsCount = modelGroups.length;
 
   const matchingChats = useMemo(() => {
     if (!normalizedSearch || !onOpenChat) return [];
@@ -469,7 +450,11 @@ export const AiVaultWorkspaceTree: React.FC<
             } transition-colors hover:bg-[var(--bg-surface-hover)] cursor-pointer`}
             style={{
               paddingLeft: `${depth * (isMobile ? 16 : 13) + (isMobile ? 10 : 6)}px`,
-              backgroundColor: isDropInside ? "var(--accent-soft)" : undefined,
+              backgroundColor: isDropInside
+                ? "var(--accent-soft)"
+                : active
+                  ? "color-mix(in srgb, var(--accent-soft) 70%, transparent)"
+                  : undefined,
               outline: isDropInside ? "1px solid var(--accent)" : undefined,
               opacity: draggingFolderId === folder.id ? 0.5 : 1,
             }}
@@ -526,7 +511,7 @@ export const AiVaultWorkspaceTree: React.FC<
                 as="span"
                 title={folder.name}
                 className={`${isMobile ? "text-[13px]" : "text-[12.5px]"} ${
-                  active ? "font-normal" : "font-medium"
+                  active ? "font-semibold" : "font-medium"
                 }`}
                 style={{
                   color:
@@ -590,12 +575,14 @@ export const AiVaultWorkspaceTree: React.FC<
       label: "All Chats",
       count: chats.length,
       icon: Layers,
+      activeKinds: ["all"],
     },
     {
       scopeItem: { kind: "favorites" } as AiVaultScope,
       label: "Favorites",
       count: favoritesCount,
       icon: Star,
+      activeKinds: ["favorites"],
     },
     {
       scopeItem: { kind: "unfiled" } as AiVaultScope,
@@ -603,6 +590,28 @@ export const AiVaultWorkspaceTree: React.FC<
       count: unfiledCount,
       icon: Inbox,
       allowChatDrop: true,
+      activeKinds: ["unfiled"],
+    },
+    {
+      scopeItem: { kind: "topics_hub" } as AiVaultScope,
+      label: "Topics",
+      count: uniqueTopicsCount,
+      icon: Hash,
+      activeKinds: ["topics_hub", "topic"],
+    },
+    {
+      scopeItem: { kind: "tags_hub" } as AiVaultScope,
+      label: "Tags",
+      count: uniqueTagsCount,
+      icon: Tag,
+      activeKinds: ["tags_hub", "tag"],
+    },
+    {
+      scopeItem: { kind: "models_hub" } as AiVaultScope,
+      label: "Models",
+      count: uniqueModelsCount,
+      icon: Cpu,
+      activeKinds: ["models_hub", "model"],
     },
   ].filter(
     (item) =>
@@ -616,9 +625,6 @@ export const AiVaultWorkspaceTree: React.FC<
   const hasAnySearchMatches =
     coreCollections.length > 0 ||
     hasVisibleFolders ||
-    filteredModelGroups.length > 0 ||
-    filteredTopicGroups.length > 0 ||
-    filteredTagGroups.length > 0 ||
     matchingChats.length > 0;
 
   return (
@@ -740,102 +746,123 @@ export const AiVaultWorkspaceTree: React.FC<
           </div>
         )}
 
-        {/* Core Collections */}
+        {/* Smart Views (2-per-row grid matching Notes & Lists sidebars) */}
         {coreCollections.length > 0 && (
-        <div className="space-y-0.5">
-          {coreCollections.map(({ scopeItem, label, count, icon: Icon, allowChatDrop }) => {
-            const active =
-              isScopeActiveOnCanvas && isSameAiVaultScope(scope, scopeItem);
-            const isDropUnfiled =
-              Boolean(allowChatDrop) &&
-              dropState?.targetId === "__unfiled__" &&
-              dropState.position === "chat-drop";
-            return (
-              <button
-                key={label}
-                type="button"
-                data-ai-folder-drop-id={allowChatDrop ? "__unfiled__" : undefined}
-                title={`${label} (Click to open · Ctrl+Click for new tab)`}
-                onClick={(e) => handleScopeClick(e, scopeItem)}
-                onAuxClick={(e) => handleScopeAuxClick(e, scopeItem)}
-                onDragOver={
-                  allowChatDrop && !isMobile
-                    ? (e) => {
-                        if (hasDraggedChats(e.dataTransfer)) {
-                          e.preventDefault();
-                          setDropState({
-                            targetId: "__unfiled__",
-                            position: "chat-drop",
-                          });
+        <div className="space-y-1">
+          <button
+            type="button"
+            onClick={() => setSmartCollapsed((v) => !v)}
+            className="w-full px-2 flex items-center justify-between text-left cursor-pointer"
+            style={{ color: "var(--text-muted)" }}
+          >
+            <span className="text-[10.5px] font-semibold uppercase tracking-wider">
+              Smart Views
+            </span>
+            {!normalizedSearch && smartCollapsed ? (
+              <ChevronRight className="w-3.5 h-3.5" />
+            ) : (
+              <ChevronDown className="w-3.5 h-3.5" />
+            )}
+          </button>
+
+          {(!smartCollapsed || Boolean(normalizedSearch)) && (
+          <div className="grid grid-cols-2 gap-1">
+            {coreCollections.map(({ scopeItem, label, count, icon: Icon, allowChatDrop, activeKinds }) => {
+              const active =
+                isScopeActiveOnCanvas && activeKinds.includes(scope.kind);
+              const isDropUnfiled =
+                Boolean(allowChatDrop) &&
+                dropState?.targetId === "__unfiled__" &&
+                dropState.position === "chat-drop";
+              return (
+                <button
+                  key={label}
+                  type="button"
+                  data-ai-folder-drop-id={allowChatDrop ? "__unfiled__" : undefined}
+                  title={`${label} (Click to open · Ctrl+Click for new tab)`}
+                  onClick={(e) => handleScopeClick(e, scopeItem)}
+                  onAuxClick={(e) => handleScopeAuxClick(e, scopeItem)}
+                  onDragOver={
+                    allowChatDrop && !isMobile
+                      ? (e) => {
+                          if (hasDraggedChats(e.dataTransfer)) {
+                            e.preventDefault();
+                            setDropState({
+                              targetId: "__unfiled__",
+                              position: "chat-drop",
+                            });
+                          }
                         }
-                      }
-                    : undefined
-                }
-                onDragLeave={
-                  allowChatDrop && !isMobile
-                    ? (e) => {
-                        if (!e.currentTarget.contains(e.relatedTarget as Node)) {
-                          setDropState((prev) =>
-                            prev?.targetId === "__unfiled__" ? null : prev,
-                          );
+                      : undefined
+                  }
+                  onDragLeave={
+                    allowChatDrop && !isMobile
+                      ? (e) => {
+                          if (!e.currentTarget.contains(e.relatedTarget as Node)) {
+                            setDropState((prev) =>
+                              prev?.targetId === "__unfiled__" ? null : prev,
+                            );
+                          }
                         }
-                      }
-                    : undefined
-                }
-                onDrop={
-                  allowChatDrop && !isMobile
-                    ? (e) => {
-                        const droppedIds = extractDroppedChatIds(e.dataTransfer);
-                        if (droppedIds.length > 0) {
-                          e.preventDefault();
-                          clearDrag();
-                          onMoveChatToFolder(droppedIds, null);
+                      : undefined
+                  }
+                  onDrop={
+                    allowChatDrop && !isMobile
+                      ? (e) => {
+                          const droppedIds = extractDroppedChatIds(e.dataTransfer);
+                          if (droppedIds.length > 0) {
+                            e.preventDefault();
+                            clearDrag();
+                            onMoveChatToFolder(droppedIds, null);
+                          }
                         }
-                      }
-                    : undefined
-                }
-                className={`w-full flex items-center justify-between gap-2 rounded-lg transition-colors hover:bg-[var(--bg-surface-hover)] cursor-pointer ${
-                  isMobile
-                    ? "min-h-[36px] px-2.5 py-2 text-[13px]"
-                    : "min-h-[28px] px-2 py-1 text-[12.5px]"
-                }`}
-                style={{
-                  color:
-                    active || isDropUnfiled
-                      ? "var(--accent)"
-                      : "var(--text-secondary)",
-                  backgroundColor: isDropUnfiled
-                    ? "var(--accent-soft)"
-                    : undefined,
-                  outline: isDropUnfiled ? "1px solid var(--accent)" : undefined,
-                }}
-              >
-                <span className="flex items-center gap-2 min-w-0">
-                  <Icon
-                    className="w-3.5 h-3.5 shrink-0"
-                    style={{
-                      color: active ? "var(--accent)" : "var(--text-muted)",
-                    }}
-                  />
-                  <span
-                    className={`truncate ${
-                      active ? "font-normal" : "font-medium"
-                    }`}
-                  >
-                    {label}
-                  </span>
-                </span>
-                <span
-                  className="text-[11px] font-mono tabular-nums shrink-0"
+                      : undefined
+                  }
+                  className={`flex items-center justify-between gap-1.5 rounded-lg transition-colors hover:bg-[var(--bg-surface-hover)] cursor-pointer min-w-0 ${
+                    isMobile
+                      ? "min-h-[36px] px-2.5 py-2 text-xs"
+                      : "min-h-[30px] px-2 py-1 text-[12px]"
+                  } ${isDropUnfiled ? "ring-1 ring-[var(--accent)]" : ""}`}
                   style={{
-                    color: active ? "var(--accent)" : "var(--text-muted)",
+                    color:
+                      active || isDropUnfiled
+                        ? "var(--accent)"
+                        : "var(--text-secondary)",
+                    backgroundColor: isDropUnfiled
+                      ? "var(--accent-soft)"
+                      : active
+                        ? "color-mix(in srgb, var(--accent-soft) 72%, transparent)"
+                        : undefined,
                   }}
                 >
-                  {count}
-                </span>
-              </button>
-            );
-          })}
+                  <span className="flex items-center gap-1.5 min-w-0">
+                    <Icon
+                      className="w-3.5 h-3.5 shrink-0"
+                      style={{
+                        color: active || isDropUnfiled ? "var(--accent)" : "var(--text-muted)",
+                      }}
+                    />
+                    <span
+                      className={`truncate ${
+                        active ? "font-semibold" : "font-medium"
+                      }`}
+                    >
+                      {label}
+                    </span>
+                  </span>
+                  <span
+                    className="text-[11px] font-mono tabular-nums shrink-0"
+                    style={{
+                      color: active || isDropUnfiled ? "var(--accent)" : "var(--text-muted)",
+                    }}
+                  >
+                    {count}
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+          )}
         </div>
         )}
 
@@ -944,293 +971,6 @@ export const AiVaultWorkspaceTree: React.FC<
             </div>
           )}
         </div>
-        )}
-
-        {/* Models */}
-        {filteredModelGroups.length > 0 && (
-          <div className="space-y-1">
-            <button
-              type="button"
-              onClick={() =>
-                setSectionsCollapsed((prev) => ({
-                  ...prev,
-                  models: !prev.models,
-                }))
-              }
-              className="w-full px-2 flex items-center justify-between text-left cursor-pointer"
-            >
-              <span
-                className="text-[10.5px] font-semibold uppercase tracking-wider inline-flex items-center gap-1"
-                style={{ color: "var(--text-muted)" }}
-              >
-                <Cpu className="w-3 h-3" />
-                <span>Models</span>
-              </span>
-              {!normalizedSearch && sectionsCollapsed.models ? (
-                <ChevronRight
-                  className="w-3 h-3"
-                  style={{ color: "var(--text-muted)" }}
-                />
-              ) : (
-                <ChevronDown
-                  className="w-3 h-3"
-                  style={{ color: "var(--text-muted)" }}
-                />
-              )}
-            </button>
-
-            {(!sectionsCollapsed.models || Boolean(normalizedSearch)) && (
-              <div className="space-y-0.5">
-                {filteredModelGroups.map((m) => {
-                  const s: AiVaultScope = {
-                    kind: "model",
-                    platform: m.platform,
-                    modelName: m.modelName,
-                  };
-                  const active =
-                    isScopeActiveOnCanvas && isSameAiVaultScope(scope, s);
-                  const dot = AI_PLATFORM_META[m.platform].dotColor;
-                  return (
-                    <button
-                      key={`${m.platform}::${m.modelName}`}
-                      type="button"
-                      title={`${m.modelName} (Click to open · Ctrl+Click for new tab)`}
-                      onClick={(e) => handleScopeClick(e, s)}
-                      onAuxClick={(e) => handleScopeAuxClick(e, s)}
-                      className={`w-full flex items-center justify-between gap-2 rounded-lg transition-colors hover:bg-[var(--bg-surface-hover)] cursor-pointer ${
-                        isMobile
-                          ? "min-h-[36px] px-2.5 py-2 text-[13px]"
-                          : "min-h-[28px] px-2 py-1 text-[12px]"
-                      }`}
-                      style={{
-                        color: active
-                          ? "var(--accent)"
-                          : "var(--text-secondary)",
-                      }}
-                    >
-                      <span className="flex items-center gap-2 min-w-0">
-                        <span
-                          className="w-2 h-2 rounded-full shrink-0"
-                          style={{ backgroundColor: dot }}
-                        />
-                        <TruncatedNoteTitle
-                          as="span"
-                          title={m.modelName}
-                          className={active ? "font-normal" : "font-medium"}
-                        />
-                      </span>
-                      <span
-                        className="text-[11px] font-mono tabular-nums shrink-0"
-                        style={{
-                          color: active ? "var(--accent)" : "var(--text-muted)",
-                        }}
-                      >
-                        {m.count}
-                      </span>
-                    </button>
-                  );
-                })}
-              </div>
-            )}
-          </div>
-        )}
-
-        {/* Topics */}
-        {filteredTopicGroups.length > 0 && (
-          <div className="space-y-1">
-            <button
-              type="button"
-              onClick={() =>
-                setSectionsCollapsed((prev) => ({
-                  ...prev,
-                  topics: !prev.topics,
-                }))
-              }
-              className="w-full px-2 flex items-center justify-between text-left cursor-pointer"
-            >
-              <span
-                className="text-[10.5px] font-semibold uppercase tracking-wider inline-flex items-center gap-1"
-                style={{ color: "var(--text-muted)" }}
-              >
-                <Hash className="w-3 h-3" />
-                <span>Topics</span>
-              </span>
-              {!normalizedSearch && sectionsCollapsed.topics ? (
-                <ChevronRight
-                  className="w-3 h-3"
-                  style={{ color: "var(--text-muted)" }}
-                />
-              ) : (
-                <ChevronDown
-                  className="w-3 h-3"
-                  style={{ color: "var(--text-muted)" }}
-                />
-              )}
-            </button>
-
-            {(!sectionsCollapsed.topics || Boolean(normalizedSearch)) && (
-              <div className="space-y-0.5">
-                {filteredTopicGroups.map((t) => {
-                  const s: AiVaultScope = { kind: "topic", topic: t.topic };
-                  const active =
-                    isScopeActiveOnCanvas && isSameAiVaultScope(scope, s);
-                  return (
-                    <button
-                      key={t.topic}
-                      type="button"
-                      title={`${t.topic} (Click to open · Ctrl+Click for new tab)`}
-                      onClick={(e) => handleScopeClick(e, s)}
-                      onAuxClick={(e) => handleScopeAuxClick(e, s)}
-                      onContextMenu={(e) => {
-                        e.preventDefault();
-                        e.stopPropagation();
-                        onOpenContextMenu(
-                          {
-                            kind: "ai_chat_topic",
-                            topic: t.topic,
-                            count: t.count,
-                          },
-                          e,
-                        );
-                      }}
-                      className={`w-full flex items-center justify-between gap-2 rounded-lg transition-colors hover:bg-[var(--bg-surface-hover)] cursor-pointer ${
-                        isMobile
-                          ? "min-h-[36px] px-2.5 py-2 text-[13px]"
-                          : "min-h-[28px] px-2 py-1 text-[12px]"
-                      }`}
-                      style={{
-                        color: active
-                          ? "var(--accent)"
-                          : "var(--text-secondary)",
-                      }}
-                    >
-                      <span className="flex items-center gap-2 min-w-0">
-                        <Hash
-                          className={`w-3 h-3 shrink-0 ${
-                            active ? "" : "opacity-65"
-                          }`}
-                          style={{
-                            color: active ? "var(--accent)" : undefined,
-                          }}
-                        />
-                        <TruncatedNoteTitle
-                          as="span"
-                          title={t.topic}
-                          className={active ? "font-normal" : "font-medium"}
-                        />
-                      </span>
-                      <span
-                        className="text-[11px] font-mono tabular-nums shrink-0"
-                        style={{
-                          color: active ? "var(--accent)" : "var(--text-muted)",
-                        }}
-                      >
-                        {t.count}
-                      </span>
-                    </button>
-                  );
-                })}
-              </div>
-            )}
-          </div>
-        )}
-
-        {/* Tags */}
-        {filteredTagGroups.length > 0 && (
-          <div className="space-y-1">
-            <button
-              type="button"
-              onClick={() =>
-                setSectionsCollapsed((prev) => ({
-                  ...prev,
-                  tags: !prev.tags,
-                }))
-              }
-              className="w-full px-2 flex items-center justify-between text-left cursor-pointer"
-            >
-              <span
-                className="text-[10.5px] font-semibold uppercase tracking-wider inline-flex items-center gap-1"
-                style={{ color: "var(--text-muted)" }}
-              >
-                <Tag className="w-3 h-3" />
-                <span>Tags</span>
-              </span>
-              {!normalizedSearch && sectionsCollapsed.tags ? (
-                <ChevronRight
-                  className="w-3 h-3"
-                  style={{ color: "var(--text-muted)" }}
-                />
-              ) : (
-                <ChevronDown
-                  className="w-3 h-3"
-                  style={{ color: "var(--text-muted)" }}
-                />
-              )}
-            </button>
-
-            {(!sectionsCollapsed.tags || Boolean(normalizedSearch)) && (
-              <div className="space-y-0.5">
-                {filteredTagGroups.map((t) => {
-                  const s: AiVaultScope = { kind: "tag", tag: t.tag };
-                  const active =
-                    isScopeActiveOnCanvas && isSameAiVaultScope(scope, s);
-                  return (
-                    <button
-                      key={t.tag}
-                      type="button"
-                      title={`#${t.tag} (Click to open · Ctrl+Click for new tab)`}
-                      onClick={(e) => handleScopeClick(e, s)}
-                      onAuxClick={(e) => handleScopeAuxClick(e, s)}
-                      onContextMenu={(e) => {
-                        e.preventDefault();
-                        e.stopPropagation();
-                        onOpenContextMenu(
-                          { kind: "ai_chat_tag", tag: t.tag, count: t.count },
-                          e,
-                        );
-                      }}
-                      className={`w-full flex items-center justify-between gap-2 rounded-lg transition-colors hover:bg-[var(--bg-surface-hover)] cursor-pointer ${
-                        isMobile
-                          ? "min-h-[36px] px-2.5 py-2 text-[13px]"
-                          : "min-h-[28px] px-2 py-1 text-[12px]"
-                      }`}
-                      style={{
-                        color: active
-                          ? "var(--accent)"
-                          : "var(--text-secondary)",
-                      }}
-                    >
-                      <span className="flex items-center gap-2 min-w-0">
-                        <Tag
-                          className={`w-3 h-3 shrink-0 ${
-                            active ? "" : "opacity-65"
-                          }`}
-                          style={{
-                            color: active ? "var(--accent)" : undefined,
-                          }}
-                        />
-                        <TruncatedNoteTitle
-                          as="span"
-                          title={`#${t.tag}`}
-                          className={`font-mono ${
-                            active ? "font-normal" : "font-medium"
-                          }`}
-                        />
-                      </span>
-                      <span
-                        className="text-[11px] font-mono tabular-nums shrink-0"
-                        style={{
-                          color: active ? "var(--accent)" : "var(--text-muted)",
-                        }}
-                      >
-                        {t.count}
-                      </span>
-                    </button>
-                  );
-                })}
-              </div>
-            )}
-          </div>
         )}
       </div>
     </div>

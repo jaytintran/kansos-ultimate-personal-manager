@@ -102,6 +102,9 @@ export type AiVaultScope =
   | { kind: "all" }
   | { kind: "favorites" }
   | { kind: "unfiled" }
+  | { kind: "topics_hub" }
+  | { kind: "tags_hub" }
+  | { kind: "models_hub" }
   | { kind: "folder"; folderId: string }
   | { kind: "model"; platform: AiPlatform; modelName: string }
   | { kind: "topic"; topic: string }

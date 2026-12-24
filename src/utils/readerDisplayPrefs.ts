@@ -258,8 +258,11 @@ export function saveAiVaultDisplayPrefs(
   return sanitized;
 }
 
+export type AiVaultPropertiesMode = "collapsed" | "expanded" | "hidden";
+
 export interface AiVaultLayoutPrefs {
   centerThreadInViewport: boolean;
+  propertiesMode: AiVaultPropertiesMode;
 }
 
 export const AI_VAULT_LAYOUT_PREFS_STORAGE_KEY =
@@ -269,7 +272,14 @@ export const AI_VAULT_LAYOUT_PREFS_SYNC_EVENT =
 
 export const DEFAULT_AI_VAULT_LAYOUT_PREFS: AiVaultLayoutPrefs = {
   centerThreadInViewport: false,
+  propertiesMode: "collapsed",
 };
+
+function sanitizeAiVaultPropertiesMode(raw: unknown): AiVaultPropertiesMode {
+  return raw === "expanded" || raw === "hidden" || raw === "collapsed"
+    ? raw
+    : DEFAULT_AI_VAULT_LAYOUT_PREFS.propertiesMode;
+}
 
 export function loadAiVaultLayoutPrefs(): AiVaultLayoutPrefs {
   try {
@@ -278,6 +288,7 @@ export function loadAiVaultLayoutPrefs(): AiVaultLayoutPrefs {
     const parsed = JSON.parse(raw) as Partial<AiVaultLayoutPrefs>;
     return {
       centerThreadInViewport: Boolean(parsed?.centerThreadInViewport),
+      propertiesMode: sanitizeAiVaultPropertiesMode(parsed?.propertiesMode),
     };
   } catch {
     return { ...DEFAULT_AI_VAULT_LAYOUT_PREFS };
@@ -289,6 +300,7 @@ export function saveAiVaultLayoutPrefs(
 ): AiVaultLayoutPrefs {
   const sanitized: AiVaultLayoutPrefs = {
     centerThreadInViewport: Boolean(prefs.centerThreadInViewport),
+    propertiesMode: sanitizeAiVaultPropertiesMode(prefs.propertiesMode),
   };
   try {
     localStorage.setItem(
