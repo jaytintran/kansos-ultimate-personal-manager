@@ -1,16 +1,20 @@
 import React, { useMemo, useRef, useState } from "react";
 import {
+  CheckCircle2,
   ChevronDown,
   ChevronRight,
   ChevronsDownUp,
   ChevronsUpDown,
   ExternalLink,
   FolderPlus,
+  Hash,
+  Layers,
   MoreVertical,
   Pencil,
   Plus,
   Search,
   Trash2,
+  UserRound,
 } from "lucide-react";
 import { DynamicIcon, ListIcon as CollectionIcon } from "../IconLibrary";
 import { IconPickerPopover } from "../IconPicker";
@@ -25,9 +29,12 @@ export const DEFAULT_LISTS_SIDEBAR_WIDTH = 252;
 export const MIN_LISTS_SIDEBAR_WIDTH = 200;
 export const MAX_LISTS_SIDEBAR_WIDTH = 380;
 
+export type ListsSmartHubKind = "status" | "topics" | "tags" | "provider";
+
 export type ListsSidebarScope =
   | { kind: "list"; listId: string }
   | { kind: "smart"; status: ListItemStatus }
+  | { kind: "smart_hub"; hub: ListsSmartHubKind; selected?: string | null }
   | { kind: "space"; spaceId: string };
 
 export interface ListsSelectOptions {
@@ -42,6 +49,12 @@ export interface ListsWorkspaceTreeProps {
   directListItemCounts?: Map<string, number>;
   spaceMatchedCountMap?: Map<string, number>;
   globalStatusCounts: Record<ListItemStatus, number>;
+  smartHubCounts?: {
+    status: number;
+    topics: number;
+    tags: number;
+    provider: number;
+  };
   statusOrder: ListItemStatus[];
   statusMeta: Record<
     ListItemStatus,
@@ -145,6 +158,7 @@ export const ListsWorkspaceTree: React.FC<
   directListItemCounts,
   spaceMatchedCountMap,
   globalStatusCounts,
+  smartHubCounts,
   statusOrder,
   statusMeta,
   scope,
@@ -215,7 +229,7 @@ export const ListsWorkspaceTree: React.FC<
     y: number;
   } | null>(null);
   const [smartRowContextMenu, setSmartRowContextMenu] = useState<{
-    status: ListItemStatus;
+    hub: ListsSmartHubKind;
     label: string;
     x: number;
     y: number;
@@ -727,147 +741,150 @@ export const ListsWorkspaceTree: React.FC<
           isTab ? "px-3.5 py-3.5 pb-6 space-y-4" : "px-2 py-2.5 space-y-3"
         }`}
       >
-        {/* Section 1: Cross-List Smart Views */}
-        {statusOrder.length > 0 && (
-          <div className="space-y-1.5">
-            <button
-              type="button"
-              onClick={() => onToggleSection("smart")}
-              className={`w-full px-1.5 flex items-center justify-between font-semibold uppercase tracking-wider cursor-pointer ${
-                isTab ? "text-[11px]" : "text-[10.5px]"
-              }`}
-              style={{ color: "var(--text-muted)" }}
-            >
-              <span>Smart Views</span>
-              {sectionsCollapsed.smart ? (
-                <ChevronRight className="w-3.5 h-3.5" />
-              ) : (
-                <ChevronDown className="w-3.5 h-3.5" />
-              )}
-            </button>
+        {/* Section 1: Cross-List Smart Views (AI Vault style) */}
+        <div className="space-y-1">
+          <button
+            type="button"
+            onClick={() => onToggleSection("smart")}
+            className={`w-full px-1.5 flex items-center justify-between font-semibold uppercase tracking-wider cursor-pointer ${
+              isTab ? "text-[11px]" : "text-[10.5px]"
+            }`}
+            style={{ color: "var(--text-muted)" }}
+          >
+            <span>Smart Views</span>
+            {sectionsCollapsed.smart ? (
+              <ChevronRight className="w-3.5 h-3.5" />
+            ) : (
+              <ChevronDown className="w-3.5 h-3.5" />
+            )}
+          </button>
 
-            {!sectionsCollapsed.smart && (
-              <div className="grid grid-cols-2 gap-1">
-                {statusOrder.map((st) => {
-                  const sm = statusMeta[st];
-                  const Icon = sm.icon;
-                  const active =
-                    isScopeActiveOnCanvas &&
-                    scope.kind === "smart" &&
-                    scope.status === st;
-                  const dropKey = `smart:${st}`;
-                  const isItemDropHover = itemDropHighlightKey === dropKey;
+          {!sectionsCollapsed.smart && (
+            <div className={isTab ? "space-y-1" : "space-y-0.5"}>
+              {(
+                [
+                  {
+                    hub: "status" as ListsSmartHubKind,
+                    label: "Status",
+                    icon: CheckCircle2,
+                    count:
+                      smartHubCounts?.status ??
+                      statusOrder.reduce(
+                        (sum, st) => sum + (globalStatusCounts[st] || 0),
+                        0,
+                      ),
+                  },
+                  {
+                    hub: "topics" as ListsSmartHubKind,
+                    label: "Topics",
+                    icon: Layers,
+                    count: smartHubCounts?.topics ?? 0,
+                  },
+                  {
+                    hub: "tags" as ListsSmartHubKind,
+                    label: "Tags",
+                    icon: Hash,
+                    count: smartHubCounts?.tags ?? 0,
+                  },
+                  {
+                    hub: "provider" as ListsSmartHubKind,
+                    label: "Provider",
+                    icon: UserRound,
+                    count: smartHubCounts?.provider ?? 0,
+                  },
+                ] as const
+              ).map((entry) => {
+                const Icon = entry.icon;
+                const active =
+                  isScopeActiveOnCanvas &&
+                  ((scope.kind === "smart_hub" && scope.hub === entry.hub) ||
+                    (scope.kind === "smart" && entry.hub === "status"));
+                const nextScope: ListsSidebarScope = {
+                  kind: "smart_hub",
+                  hub: entry.hub,
+                  selected: null,
+                };
 
-                  return (
-                    <button
-                      key={st}
-                      type="button"
-                      onContextMenu={(e) => {
-                        e.preventDefault();
-                        setSmartRowContextMenu({
-                          status: st,
-                          label: sm.label,
-                          x: e.clientX,
-                          y: e.clientY,
+                return (
+                  <button
+                    key={entry.hub}
+                    type="button"
+                    onContextMenu={(e) => {
+                      e.preventDefault();
+                      setSmartRowContextMenu({
+                        hub: entry.hub,
+                        label: entry.label,
+                        x: e.clientX,
+                        y: e.clientY,
+                      });
+                    }}
+                    onClick={(e) => {
+                      if (e.ctrlKey || e.metaKey) {
+                        onSelectScope(nextScope, {
+                          newTab: true,
+                          activate: false,
                         });
-                      }}
-                      onDragOver={(e) => {
-                        if (!hasDraggedListItemType(e.dataTransfer.types)) {
-                          return;
-                        }
+                        return;
+                      }
+                      onSelectScope(nextScope);
+                    }}
+                    onAuxClick={(e) => {
+                      if (e.button === 1) {
                         e.preventDefault();
-                        e.dataTransfer.dropEffect = "move";
-                        setItemDropHighlightKey(dropKey);
-                      }}
-                      onDragLeave={(e) => {
-                        if (!e.currentTarget.contains(e.relatedTarget as Node)) {
-                          setItemDropHighlightKey((prev) =>
-                            prev === dropKey ? null : prev,
-                          );
-                        }
-                      }}
-                      onDrop={(e) => {
-                        if (!hasDraggedListItemType(e.dataTransfer.types)) {
-                          return;
-                        }
-                        const itemIds = extractDraggedListItemIds(
-                          e,
-                          activeDragItemIdRef.current,
-                        );
-                        resetSidebarDrag();
-                        onClearAllDragStates();
-                        if (itemIds.length === 0) return;
-                        e.preventDefault();
-                        itemIds.forEach((id) => onChangeItemStatus(id, st));
-                      }}
-                      onClick={(e) => {
-                        if (e.ctrlKey || e.metaKey) {
-                          onSelectScope(
-                            { kind: "smart", status: st },
-                            { newTab: true, activate: false },
-                          );
-                          return;
-                        }
-                        onSelectScope({ kind: "smart", status: st });
-                      }}
-                      onAuxClick={(e) => {
-                        if (e.button === 1) {
-                          e.preventDefault();
-                          onSelectScope(
-                            { kind: "smart", status: st },
-                            { newTab: true, activate: false },
-                          );
-                        }
-                      }}
-                      className={`flex items-center justify-between gap-1.5 rounded-lg transition-colors cursor-pointer hover:bg-[var(--bg-surface-hover)] ${
-                        isTab
-                          ? "min-h-[36px] px-2.5 py-2 text-xs"
-                          : "min-h-[28px] px-2 py-1 text-[12px]"
-                      } ${isItemDropHover ? "ring-1 ring-[var(--accent)]" : ""}`}
-                      style={{
-                        backgroundColor:
-                          isItemDropHover || active
-                            ? "var(--accent-soft)"
-                            : undefined,
-                        color:
-                          active || isItemDropHover
-                            ? "var(--accent)"
-                            : "var(--text-secondary)",
-                      }}
-                      title={`View all ${sm.label} items · Drop item here to mark ${sm.label}`}
-                    >
-                      <span className="flex items-center gap-1.5 min-w-0">
-                        <Icon
-                          className="w-3.5 h-3.5 shrink-0"
-                          style={{
-                            color:
-                              active || isItemDropHover
-                                ? "var(--accent)"
-                                : sm.color,
-                          }}
-                        />
-                        <span className="truncate font-normal">
-                          {sm.chipLabel}
-                        </span>
-                      </span>
-                      <span
-                        className="font-mono tabular-nums text-[11px] shrink-0"
+                        onSelectScope(nextScope, {
+                          newTab: true,
+                          activate: false,
+                        });
+                      }
+                    }}
+                    className={`w-full flex items-center justify-between gap-2 rounded-lg transition-colors cursor-pointer hover:bg-[var(--bg-surface-hover)] ${
+                      isTab
+                        ? "min-h-[36px] px-2.5 py-2 text-[13px]"
+                        : "min-h-[29px] px-2 py-1 text-[12.5px]"
+                    }`}
+                    style={{
+                      backgroundColor: active
+                        ? "var(--accent-soft)"
+                        : undefined,
+                      color: active
+                        ? "var(--accent)"
+                        : "var(--text-secondary)",
+                    }}
+                  >
+                    <span className="flex items-center gap-2 min-w-0">
+                      <Icon
+                        className="w-3.5 h-3.5 shrink-0"
                         style={{
-                          color:
-                            active || isItemDropHover
-                              ? "var(--accent)"
-                              : "var(--text-muted)",
+                          color: active ? "var(--accent)" : "var(--text-muted)",
+                        }}
+                      />
+                      <span
+                        className={`truncate ${
+                          active ? "font-semibold" : "font-normal"
+                        }`}
+                        style={{
+                          color: active
+                            ? "var(--accent)"
+                            : "var(--text-primary)",
                         }}
                       >
-                        {globalStatusCounts[st]}
+                        {entry.label}
                       </span>
-                    </button>
-                  );
-                })}
-              </div>
-            )}
-          </div>
-        )}
+                    </span>
+                    <span
+                      className="font-mono tabular-nums text-[11px] shrink-0"
+                      style={{
+                        color: active ? "var(--accent)" : "var(--text-muted)",
+                      }}
+                    >
+                      {entry.count}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+          )}
+        </div>
 
         {/* Section 2: Spaces (Dedicated section above Lists & Sublists) */}
         {(spaces.length > 0 || onCreateSpace) && (
@@ -1563,9 +1580,9 @@ export const ListsWorkspaceTree: React.FC<
             <button
               type="button"
               onClick={() => {
-                const st = smartRowContextMenu.status;
+                const hub = smartRowContextMenu.hub;
                 setSmartRowContextMenu(null);
-                onSelectScope({ kind: "smart", status: st });
+                onSelectScope({ kind: "smart_hub", hub, selected: null });
               }}
               className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-lg text-xs font-medium text-left hover:bg-[var(--bg-surface-subtle)] cursor-pointer"
               style={{ color: "var(--text-primary)" }}
@@ -1576,10 +1593,10 @@ export const ListsWorkspaceTree: React.FC<
             <button
               type="button"
               onClick={() => {
-                const st = smartRowContextMenu.status;
+                const hub = smartRowContextMenu.hub;
                 setSmartRowContextMenu(null);
                 onSelectScope(
-                  { kind: "smart", status: st },
+                  { kind: "smart_hub", hub, selected: null },
                   { newTab: true, activate: true },
                 );
               }}

@@ -1210,6 +1210,22 @@ function purgeLegacyDeleted<T>(list: T[] | undefined): T[] {
   });
 }
 
+function migrateListItems(items: ListItem[]): ListItem[] {
+  return items.map((item) => {
+    const legacySubtitle = (item.subtitle ?? "").trim();
+    const existingProvider = (item.provider ?? "").trim();
+    const provider = existingProvider || legacySubtitle || "";
+    const topics = Array.isArray(item.topics) ? item.topics : [];
+    const tags = Array.isArray(item.tags) ? item.tags : [];
+    return {
+      ...item,
+      provider,
+      topics,
+      tags,
+    };
+  });
+}
+
 function purgeWorkspace(ws: KansoWorkspace): KansoWorkspace {
   return {
     ...ws,
@@ -1219,7 +1235,7 @@ function purgeWorkspace(ws: KansoWorkspace): KansoWorkspace {
     habits: purgeLegacyDeleted(ws.habits),
     habitLogs: purgeLegacyDeleted(ws.habitLogs),
     lists: migrateListCollections(purgeLegacyDeleted(ws.lists)),
-    listItems: purgeLegacyDeleted(ws.listItems),
+    listItems: migrateListItems(purgeLegacyDeleted(ws.listItems)),
     listSpaces: Array.isArray(ws.listSpaces) ? ws.listSpaces : [],
   };
 }
@@ -2055,6 +2071,12 @@ interface WorkspaceContextValue {
     status?: ListItemStatus,
   ) => ListItem | null;
   updateListItem: (id: string, patch: Partial<ListItem>) => void;
+  batchMutateListTaxonomy: (
+    kind: "tags" | "topics" | "provider",
+    action: "rename" | "merge" | "remove",
+    sourceValue: string,
+    targetValue?: string,
+  ) => number;
   reorderListItems: (
     sortOrderById: Record<string, number>,
     statusPatch?: { id: string; status: ListItemStatus },
@@ -8549,7 +8571,8 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
         id: uid("li"),
         listId,
         title: finalTitle,
-        subtitle: "",
+        provider: "",
+        topics: [],
         status: effectiveStatus,
         tags: parsed.tags,
         content: "",
@@ -8564,6 +8587,74 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
         listItems: [item, ...prev.listItems],
       }));
       return item;
+    },
+    [mutateWorkspace],
+  );
+
+  const batchMutateListTaxonomy = useCallback(
+    (
+      kind: "tags" | "topics" | "provider",
+      action: "rename" | "merge" | "remove",
+      sourceValue: string,
+      targetValue?: string,
+    ): number => {
+      const sourceLower = sourceValue.trim().toLowerCase();
+      const nextClean = (targetValue ?? "").trim();
+      const isAssignAction = action === "rename" || action === "merge";
+      if (!sourceLower) return 0;
+      if (isAssignAction && !nextClean) return 0;
+
+      let touched = 0;
+      const nowIso = new Date().toISOString();
+      mutateWorkspace((prev) => ({
+        ...prev,
+        listItems: prev.listItems.map((item) => {
+          if (kind === "provider") {
+            const current = (item.provider ?? item.subtitle ?? "").trim();
+            if (current.toLowerCase() !== sourceLower) return item;
+            touched += 1;
+            return {
+              ...item,
+              provider: isAssignAction ? nextClean : "",
+              subtitle: undefined,
+              updatedAt: nowIso,
+            };
+          }
+
+          const arr = Array.isArray(item[kind]) ? (item[kind] as string[]) : [];
+          if (!arr.some((v) => v.trim().toLowerCase() === sourceLower)) {
+            return item;
+          }
+          touched += 1;
+          const seen = new Set<string>();
+          const nextArr: string[] = [];
+          for (const raw of arr) {
+            const trimmed = raw.trim();
+            if (!trimmed) continue;
+            const lower = trimmed.toLowerCase();
+            if (lower === sourceLower) {
+              if (isAssignAction) {
+                const targetLower = nextClean.toLowerCase();
+                if (!seen.has(targetLower)) {
+                  seen.add(targetLower);
+                  nextArr.push(nextClean);
+                }
+              }
+              continue;
+            }
+            if (!seen.has(lower)) {
+              seen.add(lower);
+              nextArr.push(trimmed);
+            }
+          }
+          return {
+            ...item,
+            [kind]: nextArr,
+            updatedAt: nowIso,
+          };
+        }),
+      }));
+      return touched;
     },
     [mutateWorkspace],
   );
@@ -16682,6 +16773,7 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
       reorderLists,
       addListItem,
       updateListItem,
+      batchMutateListTaxonomy,
       reorderListItems,
       deleteListItem,
       deleteListItems,
@@ -16973,6 +17065,7 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
       reorderLists,
       addListItem,
       updateListItem,
+      batchMutateListTaxonomy,
       reorderListItems,
       deleteListItem,
       deleteListItems,

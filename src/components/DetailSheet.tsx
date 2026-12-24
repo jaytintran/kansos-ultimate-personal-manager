@@ -37,17 +37,23 @@ import {
   Maximize2,
   Minimize2,
   Palette,
+  Pause,
   Pencil,
   Pin,
+  Play,
   Plus,
   Repeat,
   RotateCcw,
   Sparkles,
+  Sun,
+  Sunrise,
+  Sunset,
   Tag,
   Timer,
   Trash2,
   Trophy,
   Type,
+  UserRound,
   Users,
   X,
 } from "lucide-react";
@@ -94,6 +100,8 @@ import {
   EventCategory,
   Habit,
   HabitFrequencyType,
+  HabitStatus,
+  HabitTimeOfDay,
   ListCollectionType,
   ListItem,
   ListItemNoteLink,
@@ -115,11 +123,27 @@ import {
 import {
   DynamicIcon,
   EntryTypeIcon,
+  HABIT_COLOR_SWATCHES,
   HabitIcon,
   ListIcon,
   NotePageIcon,
   SHARED_ICON_CATALOG,
 } from "./IconLibrary";
+import { ColorPickerPopover } from "./ColorPicker";
+import { HabitDetailAnalytics } from "./habits/HabitDetailAnalytics";
+import {
+  ListProviderInput,
+  ListTaxonomyMultiPicker,
+} from "./lists/ListTaxonomyPicker";
+import {
+  buildProviderDirectory,
+  buildTagsDirectory,
+  buildTopicsDirectory,
+  getListItemProvider,
+  getListItemTopics,
+} from "../utils/listTaxonomy";
+import { getContrastTextColor } from "../utils/color";
+import { getHabitStatus, getHabitTimeOfDay } from "../utils/date";
 import { IconPickerPopover } from "./IconPicker";
 import { TimestampFieldFocus } from "./TimestampsModal";
 import { TiptapEditor } from "./TiptapEditor";
@@ -142,15 +166,7 @@ import { AchievementEvidenceEditorBlock } from "./achievements/AchievementEviden
 import { ListsPropertyPicker } from "./notes/NoteLocationPickers";
 import { getAchievementIdentities, normalizeIdentityKey } from "../utils/achievementEvidence";
 
-const HABIT_COLOR_PRESETS = [
-  "#b45309",
-  "#4f46e5",
-  "#059669",
-  "#0284c7",
-  "#e11d48",
-  "#9333ea",
-  "#d97706",
-];
+const HABIT_COLOR_PRESETS = HABIT_COLOR_SWATCHES;
 
 const WEEKDAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
 
@@ -271,6 +287,7 @@ const DetailSheetInner: React.FC<DetailSheetInnerProps> = ({
     updateHabit,
     deleteHabit,
     toggleHabitCompletion,
+    setHabitDayStatus,
     cycleHabitDayStatus,
     addListItem,
     updateListItem,
@@ -479,6 +496,7 @@ const DetailSheetInner: React.FC<DetailSheetInnerProps> = ({
     () => initialHabitSrc?.icon ?? "Flame",
   );
   const [habitIconPickerOpen, setHabitIconPickerOpen] = useState(false);
+  const [habitColorPickerOpen, setHabitColorPickerOpen] = useState(false);
   const [habitFreq, setHabitFreq] = useState<HabitFrequencyType>(
     () => initialHabitSrc?.frequencyType ?? "daily",
   );
@@ -488,10 +506,19 @@ const DetailSheetInner: React.FC<DetailSheetInnerProps> = ({
   const [habitWeeklyTarget, setHabitWeeklyTarget] = useState(
     () => initialHabitSrc?.weeklyTarget ?? 4,
   );
+  const [habitTimeOfDay, setHabitTimeOfDay] = useState<HabitTimeOfDay>(
+    () => getHabitTimeOfDay(initialHabitSrc ?? {}),
+  );
+  const [habitStatus, setHabitStatus] = useState<HabitStatus>(
+    () => getHabitStatus(initialHabitSrc ?? {}),
+  );
 
   // List item draft state
-  const [listSubtitle, setListSubtitle] = useState(
-    () => initialListSrc?.subtitle ?? "",
+  const [listSubtitle, setListSubtitle] = useState(() =>
+    getListItemProvider(initialListSrc ?? {}),
+  );
+  const [listTopics, setListTopics] = useState<string[]>(() =>
+    getListItemTopics(initialListSrc ?? {}),
   );
   const [listResourceType, setListResourceType] = useState(
     () => initialListSrc?.resourceType ?? "",
@@ -645,15 +672,20 @@ const DetailSheetInner: React.FC<DetailSheetInnerProps> = ({
       const nextFreq: HabitFrequencyType = src?.frequencyType ?? "daily";
       const nextDays = src?.customDays ?? [1, 3, 5];
       const nextTarget = src?.weeklyTarget ?? 4;
+      const nextTimeOfDay = getHabitTimeOfDay(src ?? {});
+      const nextHabitStatus = getHabitStatus(src ?? {});
 
       setTitle(nextTitle);
       setHabitPurpose(nextPurpose);
       setHabitColor(nextColor);
       setHabitIcon(nextIcon);
       setHabitIconPickerOpen(false);
+      setHabitColorPickerOpen(false);
       setHabitFreq(nextFreq);
       setHabitCustomDays(nextDays);
       setHabitWeeklyTarget(nextTarget);
+      setHabitTimeOfDay(nextTimeOfDay);
+      setHabitStatus(nextHabitStatus);
 
       lastSavedSnapRef.current = JSON.stringify({
         title: nextTitle,
@@ -663,12 +695,15 @@ const DetailSheetInner: React.FC<DetailSheetInnerProps> = ({
         habitFreq: nextFreq,
         habitCustomDays: nextDays,
         habitWeeklyTarget: nextTarget,
+        habitTimeOfDay: nextTimeOfDay,
+        habitStatus: nextHabitStatus,
       });
     } else if (target.mode === "list_item") {
       const src =
         existingListItem || (target.draft as Partial<ListItem> | undefined);
       const nextTitle = src?.title ?? "";
-      const nextSub = src?.subtitle ?? "";
+      const nextSub = getListItemProvider(src ?? {});
+      const nextTopics = getListItemTopics(src ?? {});
       const nextResourceType = src?.resourceType ?? "";
       const nextListId = src?.listId ?? activeLists[0]?.id ?? "";
       const targetList = activeLists.find((l) => l.id === nextListId);
@@ -692,6 +727,7 @@ const DetailSheetInner: React.FC<DetailSheetInnerProps> = ({
 
       setTitle(nextTitle);
       setListSubtitle(nextSub);
+      setListTopics(nextTopics);
       setListResourceType(nextResourceType);
       setListStatus(nextStatus);
       setListId(nextListId);
@@ -710,6 +746,7 @@ const DetailSheetInner: React.FC<DetailSheetInnerProps> = ({
       lastSavedSnapRef.current = JSON.stringify({
         title: nextTitle,
         listSubtitle: nextSub,
+        listTopics: nextTopics,
         listResourceType: nextResourceType,
         listStatus: nextStatus,
         listId: nextListId,
@@ -863,6 +900,8 @@ const DetailSheetInner: React.FC<DetailSheetInnerProps> = ({
         habitFreq,
         habitCustomDays,
         habitWeeklyTarget,
+        habitTimeOfDay,
+        habitStatus,
       };
       const snap = JSON.stringify(snapObj);
       if (snap === lastSavedSnapRef.current) return;
@@ -875,6 +914,8 @@ const DetailSheetInner: React.FC<DetailSheetInnerProps> = ({
         frequencyType: habitFreq,
         customDays: habitFreq === "custom" ? habitCustomDays : undefined,
         weeklyTarget: habitFreq === "weekly" ? habitWeeklyTarget : undefined,
+        timeOfDay: habitTimeOfDay,
+        status: habitStatus,
       };
 
       if (activeId) {
@@ -885,6 +926,7 @@ const DetailSheetInner: React.FC<DetailSheetInnerProps> = ({
       const snapObj = {
         title,
         listSubtitle,
+        listTopics,
         listResourceType,
         listStatus,
         listId,
@@ -913,7 +955,9 @@ const DetailSheetInner: React.FC<DetailSheetInnerProps> = ({
         : undefined;
       const metaPatch: Partial<ListItem> = {
         title: title.trim() || "Untitled Item",
-        subtitle: listSubtitle.trim(),
+        provider: listSubtitle.trim(),
+        topics: listTopics,
+        subtitle: undefined,
         resourceType: listResourceType.trim() || undefined,
         status: listStatus,
         listId,
@@ -978,7 +1022,10 @@ const DetailSheetInner: React.FC<DetailSheetInnerProps> = ({
     habitFreq,
     habitCustomDays,
     habitWeeklyTarget,
+    habitTimeOfDay,
+    habitStatus,
     listSubtitle,
+    listTopics,
     listResourceType,
     listStatus,
     listId,
@@ -2536,6 +2583,90 @@ const DetailSheetInner: React.FC<DetailSheetInnerProps> = ({
     if (target.mode === "habit") {
       return (
         <div className="space-y-1">
+          {/* Status: Active / Paused / Archived */}
+          <PropertyRow
+            icon={
+              habitStatus === "paused" ? (
+                <Pause className="w-3.5 h-3.5" />
+              ) : habitStatus === "archived" ? (
+                <Archive className="w-3.5 h-3.5" />
+              ) : (
+                <Play className="w-3.5 h-3.5" />
+              )
+            }
+            label="Status"
+          >
+            <div className="flex flex-wrap gap-1 -mx-1 px-1">
+              {(
+                [
+                  { id: "active", label: "Active" },
+                  { id: "paused", label: "Paused" },
+                  { id: "archived", label: "Archived" },
+                ] as { id: HabitStatus; label: string }[]
+              ).map((opt) => {
+                const active = habitStatus === opt.id;
+                return (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    onClick={() => setHabitStatus(opt.id)}
+                    className="px-2 py-1 rounded-md text-xs font-medium transition-colors cursor-pointer"
+                    style={{
+                      backgroundColor: active
+                        ? "var(--accent-soft)"
+                        : "transparent",
+                      color: active ? "var(--accent)" : "var(--text-secondary)",
+                    }}
+                  >
+                    {opt.label}
+                  </button>
+                );
+              })}
+            </div>
+          </PropertyRow>
+
+          {/* Time of Day */}
+          <PropertyRow
+            icon={<Clock className="w-3.5 h-3.5" />}
+            label="Routine"
+            alignTop
+          >
+            <div className="flex flex-wrap gap-1 -mx-1 px-1">
+              {(
+                [
+                  { id: "morning", label: "Morning", icon: Sunrise },
+                  { id: "afternoon", label: "Afternoon", icon: Sun },
+                  { id: "evening", label: "Evening", icon: Sunset },
+                  { id: "anytime", label: "Anytime", icon: Clock },
+                ] as {
+                  id: HabitTimeOfDay;
+                  label: string;
+                  icon: React.ComponentType<{ className?: string }>;
+                }[]
+              ).map((opt) => {
+                const Icon = opt.icon;
+                const active = habitTimeOfDay === opt.id;
+                return (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    onClick={() => setHabitTimeOfDay(opt.id)}
+                    className="px-2 py-1 rounded-md text-xs font-medium inline-flex items-center gap-1 transition-colors cursor-pointer"
+                    style={{
+                      backgroundColor: active
+                        ? "var(--accent-soft)"
+                        : "transparent",
+                      color: active ? "var(--accent)" : "var(--text-secondary)",
+                    }}
+                  >
+                    <Icon className="w-3 h-3" />
+                    <span>{opt.label}</span>
+                  </button>
+                );
+              })}
+            </div>
+          </PropertyRow>
+
           {/* Schedule Cadence */}
           <PropertyRow
             icon={<Repeat className="w-3.5 h-3.5" />}
@@ -2547,6 +2678,7 @@ const DetailSheetInner: React.FC<DetailSheetInnerProps> = ({
                 {(
                   [
                     { id: "daily", label: "Daily" },
+                    { id: "weekdays", label: "Weekdays" },
                     { id: "bi-weekly", label: "Bi-weekly" },
                     { id: "weekly", label: "Weekly" },
                     { id: "monthly", label: "Monthly" },
@@ -2559,7 +2691,7 @@ const DetailSheetInner: React.FC<DetailSheetInnerProps> = ({
                       key={opt.id}
                       type="button"
                       onClick={() => setHabitFreq(opt.id)}
-                      className="px-2 py-1 rounded-md text-xs font-medium transition-colors"
+                      className="px-2 py-1 rounded-md text-xs font-medium transition-colors cursor-pointer"
                       style={{
                         backgroundColor: active
                           ? "var(--accent-soft)"
@@ -2576,34 +2708,62 @@ const DetailSheetInner: React.FC<DetailSheetInnerProps> = ({
               </div>
 
               {habitFreq === "custom" && (
-                <div className="flex flex-wrap items-center gap-1">
-                  {WEEKDAYS.map((day, idx) => {
-                    const selected = habitCustomDays.includes(idx);
-                    return (
-                      <button
-                        key={day}
-                        type="button"
-                        onClick={() =>
-                          setHabitCustomDays((prev) =>
-                            selected
-                              ? prev.length > 1
-                                ? prev.filter((d) => d !== idx)
-                                : prev
-                              : [...prev, idx].sort(),
-                          )
-                        }
-                        className="h-7 w-8 rounded-md text-[11px] font-medium transition-colors"
-                        style={{
-                          backgroundColor: selected
-                            ? habitColor
-                            : "var(--bg-surface-hover)",
-                          color: selected ? "#fff" : "var(--text-secondary)",
-                        }}
-                      >
-                        {day.slice(0, 2)}
-                      </button>
-                    );
-                  })}
+                <div className="space-y-1.5">
+                  <div className="flex flex-wrap items-center gap-1">
+                    {WEEKDAYS.map((day, idx) => {
+                      const selected = habitCustomDays.includes(idx);
+                      return (
+                        <button
+                          key={day}
+                          type="button"
+                          onClick={() =>
+                            setHabitCustomDays((prev) =>
+                              selected
+                                ? prev.length > 1
+                                  ? prev.filter((d) => d !== idx)
+                                  : prev
+                                : [...prev, idx].sort(),
+                            )
+                          }
+                          className="h-7 w-8 rounded-md text-[11px] font-medium transition-colors cursor-pointer"
+                          style={{
+                            backgroundColor: selected
+                              ? habitColor
+                              : "var(--bg-surface-hover)",
+                            color: selected
+                              ? getContrastTextColor(habitColor)
+                              : "var(--text-secondary)",
+                          }}
+                        >
+                          {day.slice(0, 2)}
+                        </button>
+                      );
+                    })}
+                  </div>
+                  <div className="flex items-center gap-1">
+                    <button
+                      type="button"
+                      onClick={() => setHabitCustomDays([1, 3, 5])}
+                      className="px-1.5 py-0.5 rounded border text-[10px] font-medium cursor-pointer hover:bg-[var(--bg-surface-hover)]"
+                      style={{
+                        borderColor: "var(--border-subtle)",
+                        color: "var(--text-muted)",
+                      }}
+                    >
+                      M/W/F
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setHabitCustomDays([0, 6])}
+                      className="px-1.5 py-0.5 rounded border text-[10px] font-medium cursor-pointer hover:bg-[var(--bg-surface-hover)]"
+                      style={{
+                        borderColor: "var(--border-subtle)",
+                        color: "var(--text-muted)",
+                      }}
+                    >
+                      Weekends
+                    </button>
+                  </div>
                 </div>
               )}
 
@@ -2634,30 +2794,39 @@ const DetailSheetInner: React.FC<DetailSheetInnerProps> = ({
             </div>
           </PropertyRow>
 
-          {/* Accent Color */}
+          {/* Accent Color (Unified ColorPickerPopover) */}
           <PropertyRow icon={<Palette className="w-3.5 h-3.5" />} label="Color">
-            <div className="flex flex-wrap items-center gap-2 py-0.5">
-              {HABIT_COLOR_PRESETS.map((hex) => (
-                <button
-                  key={hex}
-                  type="button"
-                  onClick={() => setHabitColor(hex)}
-                  className="w-5 h-5 rounded-full flex items-center justify-center transition-transform"
-                  style={{
-                    backgroundColor: hex,
-                    transform: habitColor === hex ? "scale(1.18)" : "scale(1)",
-                    boxShadow:
-                      habitColor === hex
-                        ? `0 0 0 2px var(--bg-canvas), 0 0 0 3.5px ${hex}`
-                        : "none",
-                  }}
-                  aria-label={`Color ${hex}`}
-                >
-                  {habitColor === hex && (
-                    <Check className="w-3 h-3 text-white" />
-                  )}
-                </button>
-              ))}
+            <div className="relative inline-block">
+              <button
+                type="button"
+                onClick={() => setHabitColorPickerOpen((prev) => !prev)}
+                aria-expanded={habitColorPickerOpen}
+                aria-label="Choose habit color"
+                className="h-8 px-2.5 rounded-lg border text-xs font-medium inline-flex items-center gap-2 transition-colors hover:bg-[var(--bg-surface-hover)] cursor-pointer"
+                style={{
+                  backgroundColor: "var(--bg-surface)",
+                  borderColor: habitColorPickerOpen
+                    ? habitColor
+                    : "var(--border-subtle)",
+                  color: "var(--text-primary)",
+                }}
+              >
+                <span
+                  className="w-4 h-4 rounded-full shrink-0 border border-black/10"
+                  style={{ backgroundColor: habitColor }}
+                />
+                <span className="font-mono uppercase text-[11px]">
+                  {habitColor}
+                </span>
+              </button>
+              <ColorPickerPopover
+                open={habitColorPickerOpen}
+                onClose={() => setHabitColorPickerOpen(false)}
+                value={habitColor}
+                onChange={(hex) => setHabitColor(hex)}
+                title="Habit Color"
+                align="left"
+              />
             </div>
           </PropertyRow>
 
@@ -2714,19 +2883,36 @@ const DetailSheetInner: React.FC<DetailSheetInnerProps> = ({
     }
 
     // LIST ITEM MODE
+    const providerSuggestions = buildProviderDirectory(workspace.listItems);
+    const topicSuggestions = buildTopicsDirectory(workspace.listItems);
+    const tagSuggestions = buildTagsDirectory(workspace.listItems);
+
     return (
       <div className="space-y-0.5">
         <PropertyRow
-          icon={<Type className="w-3.5 h-3.5" />}
-          label={itemMeta.subtitleLabel}
+          icon={<UserRound className="w-3.5 h-3.5" />}
+          label="Provider"
         >
-          <input
-            type="text"
+          <ListProviderInput
             value={listSubtitle}
-            onChange={(e) => setListSubtitle(e.target.value)}
-            placeholder={itemMeta.subtitlePlaceholder}
-            className="w-full bg-transparent rounded-md px-2 py-1 -mx-1 text-xs outline-none transition-colors hover:bg-[var(--bg-surface-hover)] focus:bg-[var(--bg-surface-hover)] placeholder:opacity-50"
-            style={{ color: "var(--text-primary)" }}
+            onChange={setListSubtitle}
+            suggestions={providerSuggestions}
+            placeholder="Author, channel, site, docs..."
+          />
+        </PropertyRow>
+
+        <PropertyRow
+          icon={<Tag className="w-3.5 h-3.5" />}
+          label="Topics"
+          alignTop
+        >
+          <ListTaxonomyMultiPicker
+            kind="topics"
+            values={listTopics}
+            onChange={setListTopics}
+            suggestions={topicSuggestions}
+            placeholder="Add topics..."
+            compact
           />
         </PropertyRow>
 
@@ -2951,61 +3137,14 @@ const DetailSheetInner: React.FC<DetailSheetInnerProps> = ({
           label="Tags"
           alignTop
         >
-          <div className="space-y-1 -mx-1 px-1 py-0.5">
-            <div className="flex flex-wrap items-center gap-1">
-              {tags.map((tag) => (
-                <button
-                  key={tag}
-                  type="button"
-                  onClick={() =>
-                    setTags((prev) => prev.filter((t) => t !== tag))
-                  }
-                  className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md text-xs font-mono"
-                  style={{
-                    backgroundColor: "var(--accent-soft)",
-                    color: "var(--accent)",
-                  }}
-                >
-                  <span>#{tag}</span>
-                  <X className="w-3 h-3 opacity-65" />
-                </button>
-              ))}
-              <form
-                onSubmit={(e) => {
-                  e.preventDefault();
-                  handleAddTag(tagInput);
-                }}
-                className="inline-flex items-center"
-              >
-                <input
-                  type="text"
-                  value={tagInput}
-                  onChange={(e) => setTagInput(e.target.value)}
-                  onBlur={() => {
-                    if (tagInput.trim()) handleAddTag(tagInput);
-                  }}
-                  placeholder="+ Add tag"
-                  className="w-24 bg-transparent rounded-md px-1.5 py-0.5 text-xs font-mono outline-none transition-colors hover:bg-[var(--bg-surface-hover)] focus:bg-[var(--bg-surface-hover)] placeholder:opacity-55"
-                  style={{ color: "var(--text-primary)" }}
-                />
-              </form>
-            </div>
-            {sameListTags.length > 0 && (
-              <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
-                {sameListTags.slice(0, 6).map((t) => (
-                  <button
-                    key={t}
-                    type="button"
-                    onClick={() => handleAddTag(t)}
-                    className="text-[11px] font-mono hover:underline"
-                    style={{ color: "var(--text-muted)" }}
-                  >
-                    +#{t}
-                  </button>
-                ))}
-              </div>
-            )}
-          </div>
+          <ListTaxonomyMultiPicker
+            kind="tags"
+            values={tags}
+            onChange={setTags}
+            suggestions={tagSuggestions}
+            placeholder="Add tags..."
+            compact
+          />
         </PropertyRow>
 
         {listStatus === "done" && (
@@ -3421,6 +3560,103 @@ const DetailSheetInner: React.FC<DetailSheetInnerProps> = ({
                     style={{ color: "var(--text-primary)" }}
                   />
                 </div>
+              ) : target.mode === "habit" ? (
+                <div className="flex items-start gap-3">
+                  <div className="relative shrink-0 pt-0.5">
+                    <button
+                      type="button"
+                      onClick={() => setHabitIconPickerOpen((prev) => !prev)}
+                      title="Change habit icon"
+                      aria-label="Change habit icon"
+                      className="h-11 w-11 rounded-xl flex items-center justify-center border transition-transform hover:scale-105 cursor-pointer"
+                      style={{
+                        backgroundColor: `${habitColor}1c`,
+                        borderColor: `${habitColor}55`,
+                        color: habitColor,
+                      }}
+                    >
+                      <HabitIcon name={habitIcon} className="w-5 h-5" />
+                    </button>
+                    <IconPickerPopover
+                      open={habitIconPickerOpen}
+                      onClose={() => setHabitIconPickerOpen(false)}
+                      value={habitIcon}
+                      onChange={(nextIcon) => setHabitIcon(nextIcon)}
+                      accentColor={habitColor}
+                      title="Habit Icon"
+                      align="left"
+                    />
+                  </div>
+                  <div className="flex-1 min-w-0">
+                    <textarea
+                      ref={titleRef}
+                      rows={1}
+                      value={title}
+                      onChange={(e) => setTitle(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (e.key === "Enter") {
+                          e.preventDefault();
+                        }
+                      }}
+                      placeholder="Habit name (e.g. Morning Walk)..."
+                      autoFocus={isCreateMode}
+                      className="w-full bg-transparent font-display text-2xl sm:text-[1.75rem] font-bold tracking-tight leading-snug resize-none outline-none overflow-hidden placeholder:opacity-35"
+                      style={{ color: "var(--text-primary)" }}
+                    />
+                  </div>
+                  {liveHabit && (() => {
+                    const doneToday = Boolean(liveHabit.completions[todayKey]);
+                    const missedToday = !doneToday && Boolean(liveHabit.missedDates?.[todayKey]);
+                    return (
+                      <div className="flex items-center gap-1.5 shrink-0 pt-1">
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setHabitDayStatus(
+                              liveHabit.id,
+                              todayKey,
+                              missedToday ? "empty" : "missed",
+                            )
+                          }
+                          title={missedToday ? "Clear missed today" : "Mark missed today"}
+                          className="h-8 px-2.5 rounded-lg border text-xs font-medium inline-flex items-center gap-1 cursor-pointer transition-colors"
+                          style={{
+                            backgroundColor: missedToday
+                              ? "var(--bg-surface-subtle)"
+                              : "transparent",
+                            borderColor: missedToday
+                              ? "var(--border-strong)"
+                              : "var(--border-subtle)",
+                            color: missedToday
+                              ? "var(--text-primary)"
+                              : "var(--text-muted)",
+                          }}
+                        >
+                          <X className="w-3.5 h-3.5" />
+                          <span className="hidden sm:inline">
+                            {missedToday ? "Missed" : "Skip"}
+                          </span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => toggleHabitCompletion(liveHabit.id, todayKey)}
+                          className="h-8 px-3 rounded-lg text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer transition-opacity"
+                          style={{
+                            backgroundColor: doneToday
+                              ? habitColor
+                              : "var(--bg-surface-subtle)",
+                            color: doneToday
+                              ? getContrastTextColor(habitColor)
+                              : "var(--text-primary)",
+                          }}
+                        >
+                          <Check className="w-3.5 h-3.5" />
+                          <span>{doneToday ? "Done Today" : "Mark Done"}</span>
+                        </button>
+                      </div>
+                    );
+                  })()}
+                </div>
               ) : (
                 <textarea
                   ref={titleRef}
@@ -3433,11 +3669,7 @@ const DetailSheetInner: React.FC<DetailSheetInnerProps> = ({
                       if (editorInstance) editorInstance.commands.focus("start");
                     }
                   }}
-                  placeholder={
-                    target.mode === "habit"
-                      ? "Habit name (e.g. Morning Walk)..."
-                      : "Untitled"
-                  }
+                  placeholder="Untitled"
                   autoFocus={isCreateMode}
                   className="w-full bg-transparent font-display text-2xl sm:text-[1.75rem] font-bold tracking-tight leading-snug resize-none outline-none overflow-hidden placeholder:opacity-35"
                   style={{ color: "var(--text-primary)" }}
@@ -4135,123 +4367,16 @@ const DetailSheetInner: React.FC<DetailSheetInnerProps> = ({
                 </section>
               )}
 
-              {/* Habit Analytics & Interactive 30-Day Matrix Punchstrip */}
+              {/* Habit Analytics & Aligned Calendar Grid */}
               {target.mode === "habit" && (
                 <div className="pt-2 space-y-6">
                   {liveHabit ? (
-                    <>
-                      <div className="grid grid-cols-3 gap-3">
-                        <div
-                          className="p-3.5 rounded-xl border"
-                          style={{
-                            backgroundColor: "var(--bg-surface)",
-                            borderColor: "var(--border-subtle)",
-                          }}
-                        >
-                          <div
-                            className="text-[11px]"
-                            style={{ color: "var(--text-muted)" }}
-                          >
-                            Current Streak
-                          </div>
-                          <div className="mt-1.5 flex items-center gap-1.5 font-mono tabular-nums text-xl font-bold">
-                            <Flame
-                              className="w-4 h-4"
-                              style={{ color: habitColor }}
-                            />
-                            <span>{habitStats.streak}d</span>
-                          </div>
-                        </div>
-                        <div
-                          className="p-3.5 rounded-xl border"
-                          style={{
-                            backgroundColor: "var(--bg-surface)",
-                            borderColor: "var(--border-subtle)",
-                          }}
-                        >
-                          <div
-                            className="text-[11px]"
-                            style={{ color: "var(--text-muted)" }}
-                          >
-                            30d Adherence
-                          </div>
-                          <div className="mt-1.5 font-mono tabular-nums text-xl font-bold">
-                            {habitStats.adherence}%
-                          </div>
-                        </div>
-                        <div
-                          className="p-3.5 rounded-xl border"
-                          style={{
-                            backgroundColor: "var(--bg-surface)",
-                            borderColor: "var(--border-subtle)",
-                          }}
-                        >
-                          <div
-                            className="text-[11px]"
-                            style={{ color: "var(--text-muted)" }}
-                          >
-                            Total Logged
-                          </div>
-                          <div className="mt-1.5 font-mono tabular-nums text-xl font-bold">
-                            {habitStats.total}
-                          </div>
-                        </div>
-                      </div>
-
-                      <div className="space-y-2.5">
-                        <div
-                          className="text-[11px] font-semibold uppercase tracking-wider"
-                          style={{ color: "var(--text-muted)" }}
-                        >
-                          Last 30 Days · Tap to cycle Done / Missed / Clear
-                        </div>
-                        <div className="grid grid-cols-6 sm:grid-cols-10 gap-1.5">
-                          {habitRecent30.map((key) => {
-                            const done = Boolean(liveHabit.completions[key]);
-                            const missed = !done && Boolean(liveHabit.missedDates?.[key]);
-                            const isToday = key === todayKey;
-                            return (
-                              <button
-                                key={key}
-                                type="button"
-                                onClick={() =>
-                                  cycleHabitDayStatus(liveHabit.id, key)
-                                }
-                                title={`${getDayAbbrev(key)} ${key}${
-                                  done ? " · Done" : missed ? " · Missed" : ""
-                                }`}
-                                className="h-10 rounded-lg border flex flex-col items-center justify-center text-[11px] font-mono tabular-nums transition-colors cursor-pointer"
-                                style={{
-                                  backgroundColor: done
-                                    ? habitColor
-                                    : missed
-                                      ? "var(--bg-surface-subtle)"
-                                      : "var(--bg-surface)",
-                                  borderColor: isToday
-                                    ? "var(--accent)"
-                                    : done
-                                      ? habitColor
-                                      : "var(--border-subtle)",
-                                  color: done
-                                    ? "#fff"
-                                    : missed
-                                      ? "var(--text-muted)"
-                                      : "var(--text-muted)",
-                                }}
-                              >
-                                {done ? (
-                                  <Check className="w-3.5 h-3.5" />
-                                ) : missed ? (
-                                  <X className="w-3.5 h-3.5 opacity-80" />
-                                ) : (
-                                  key.slice(-2)
-                                )}
-                              </button>
-                            );
-                          })}
-                        </div>
-                      </div>
-                    </>
+                    <HabitDetailAnalytics
+                      habit={liveHabit}
+                      accentColor={habitColor}
+                      todayKey={todayKey}
+                      onCycleDay={(key) => cycleHabitDayStatus(liveHabit.id, key)}
+                    />
                   ) : (
                     <div
                       className="rounded-xl border border-dashed p-5 text-xs space-y-1.5"
@@ -4267,7 +4392,7 @@ const DetailSheetInner: React.FC<DetailSheetInnerProps> = ({
                         Set your cadence, color, and icon in Properties.
                       </p>
                       <p>
-                        Once created, your 30-day interactive matrix and streak
+                        Once created, your interactive calendar grid and streak
                         metrics will appear right here.
                       </p>
                     </div>

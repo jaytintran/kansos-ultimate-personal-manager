@@ -11,6 +11,7 @@ import React, { useEffect, useMemo, useRef, useState } from "react";
 import { useWorkspace } from "../../context/WorkspaceContext";
 import type { ListItemNoteLink } from "../../types";
 import { buildListItemNoteLink } from "../../utils/listItemLinks";
+import { getListItemProvider } from "../../utils/listTaxonomy";
 
 interface ListItemLinksPickerProps {
   links: ListItemNoteLink[];
@@ -93,7 +94,7 @@ export const ListItemLinksPicker: React.FC<ListItemLinksPickerProps> = ({
         if (!q) return true;
         return (
           (it.title || "").toLowerCase().includes(q) ||
-          (it.subtitle || "").toLowerCase().includes(q) ||
+          getListItemProvider(it).toLowerCase().includes(q) ||
           (list.title || "").toLowerCase().includes(q)
         );
       });

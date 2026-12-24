@@ -30,6 +30,7 @@ import {
   getDescendantListIds,
   getListAncestors,
 } from "../../lib/listTree";
+import { getListItemProvider, getListItemTopics } from "../../utils/listTaxonomy";
 import {
   isReferenceList,
   resolveListSpace,
@@ -234,7 +235,10 @@ export const ListSpaceCanvas: React.FC<ListSpaceCanvasProps> = ({
       if ((item.title || "Untitled Item").toLowerCase().includes(normalizedSearch)) {
         return true;
       }
-      if ((item.subtitle || "").toLowerCase().includes(normalizedSearch)) {
+      if (getListItemProvider(item).toLowerCase().includes(normalizedSearch)) {
+        return true;
+      }
+      if (getListItemTopics(item).some((t) => t.toLowerCase().includes(normalizedSearch))) {
         return true;
       }
       if ((item.url || "").toLowerCase().includes(normalizedSearch)) {
@@ -1839,12 +1843,12 @@ export const ListSpaceCanvas: React.FC<ListSpaceCanvasProps> = ({
                               {item.title || "Untitled Item"}
                             </span>
                           </div>
-                          {item.subtitle && (
+                          {getListItemProvider(item) && (
                             <p
                               className="text-[11px] truncate pl-5"
                               style={{ color: "var(--text-muted)" }}
                             >
-                              {item.subtitle}
+                              {getListItemProvider(item)}
                             </p>
                           )}
                           <div
@@ -2660,12 +2664,12 @@ export const ListSpaceCanvas: React.FC<ListSpaceCanvasProps> = ({
                                   />
                                 )}
                               </div>
-                              {(item.subtitle || item.contentPreview) && (
+                              {(getListItemProvider(item) || item.contentPreview) && (
                                 <p
                                   className="text-[11px] truncate mt-0.5"
                                   style={{ color: "var(--text-muted)" }}
                                 >
-                                  {item.subtitle || item.contentPreview}
+                                  {getListItemProvider(item) || item.contentPreview}
                                 </p>
                               )}
                             </div>

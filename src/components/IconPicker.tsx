@@ -8,6 +8,33 @@ import {
   resolveIconKey,
   SHARED_ICON_CATALOG,
 } from './IconLibrary';
+import { getContrastTextColor } from '../utils/color';
+
+const RECENT_ICONS_STORAGE_KEY = 'kanso_recent_icons_v1';
+const MAX_RECENT_ICONS = 8;
+
+function loadRecentIcons(): string[] {
+  try {
+    const raw = localStorage.getItem(RECENT_ICONS_STORAGE_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    return parsed.filter((k): k is string => typeof k === 'string').slice(0, MAX_RECENT_ICONS);
+  } catch {
+    return [];
+  }
+}
+
+function recordRecentIcon(iconKey: string): string[] {
+  const prev = loadRecentIcons().filter((k) => k.toLowerCase() !== iconKey.toLowerCase());
+  const next = [iconKey, ...prev].slice(0, MAX_RECENT_ICONS);
+  try {
+    localStorage.setItem(RECENT_ICONS_STORAGE_KEY, JSON.stringify(next));
+  } catch {
+    // Ignore storage errors
+  }
+  return next;
+}
 
 interface IconPickerProps {
   value?: string | null;
@@ -40,6 +67,7 @@ export const IconPicker: React.FC<IconPickerProps> = ({
 }) => {
   const [query, setQuery] = useState('');
   const [activeCategory, setActiveCategory] = useState<'all' | IconCategoryId>('all');
+  const [recentIcons, setRecentIcons] = useState<string[]>(() => loadRecentIcons());
   const searchInputRef = useRef<HTMLInputElement | null>(null);
 
   useEffect(() => {
@@ -50,6 +78,18 @@ export const IconPicker: React.FC<IconPickerProps> = ({
   }, [autoFocusSearch]);
 
   const normalizedValue = value ? resolveIconKey(value, '') : '';
+
+  const handleSelectIcon = (iconKey: string) => {
+    setRecentIcons(recordRecentIcon(iconKey));
+    onChange(iconKey);
+  };
+
+  const recentCatalogItems = useMemo(() => {
+    const byKey = new Map(SHARED_ICON_CATALOG.map((item) => [item.key.toLowerCase(), item]));
+    return recentIcons
+      .map((k) => byKey.get(k.toLowerCase()))
+      .filter((x): x is (typeof SHARED_ICON_CATALOG)[number] => Boolean(x));
+  }, [recentIcons]);
 
   const filteredIcons = useMemo(() => {
     const q = query.trim().toLowerCase();
@@ -67,6 +107,7 @@ export const IconPicker: React.FC<IconPickerProps> = ({
 
   const activeAccent = accentColor || 'var(--accent)';
   const activeBg = accentColor ? `${accentColor}20` : 'var(--accent-soft)';
+  const showRecentRow = !query.trim() && activeCategory === 'all' && recentCatalogItems.length > 0;
 
   return (
     <div className="space-y-2.5 min-w-0">
@@ -88,7 +129,7 @@ export const IconPicker: React.FC<IconPickerProps> = ({
             type="text"
             value={query}
             onChange={(e) => setQuery(e.target.value)}
-            placeholder="Search 60 icons..."
+            placeholder={`Search ${SHARED_ICON_CATALOG.length} icons...`}
             className="w-full h-8 px-2 bg-transparent text-xs outline-none placeholder:opacity-60"
             style={{ color: 'var(--text-primary)' }}
           />
@@ -158,6 +199,41 @@ export const IconPicker: React.FC<IconPickerProps> = ({
         })}
       </div>
 
+      {/* Recently Used Row */}
+      {showRecentRow && (
+        <div className="space-y-1">
+          <div
+            className="text-[10px] font-medium uppercase tracking-wider"
+            style={{ color: 'var(--text-muted)' }}
+          >
+            Recently Used
+          </div>
+          <div className={`grid ${compact ? 'grid-cols-6 gap-1.5' : 'grid-cols-8 gap-1.5'}`}>
+            {recentCatalogItems.map((item) => {
+              const selected = normalizedValue === item.key;
+              return (
+                <button
+                  key={`recent-${item.key}`}
+                  type="button"
+                  onClick={() => handleSelectIcon(item.key)}
+                  title={`${item.label} (${item.key})`}
+                  aria-label={item.label}
+                  aria-pressed={selected}
+                  className="h-8 w-full flex items-center justify-center rounded-lg border transition-colors hover:bg-[var(--bg-surface-hover)] cursor-pointer"
+                  style={{
+                    backgroundColor: selected ? activeBg : 'var(--bg-surface)',
+                    borderColor: selected ? activeAccent : 'var(--border-subtle)',
+                    color: selected ? activeAccent : 'var(--text-secondary)',
+                  }}
+                >
+                  <DynamicIcon name={item.key} className="w-4 h-4" />
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      )}
+
       {/* Curated Icon Grid */}
       <div className={`${maxGridHeightClass} overflow-y-auto overscroll-contain pr-0.5`}>
         {filteredIcons.length === 0 ? (
@@ -179,7 +255,7 @@ export const IconPicker: React.FC<IconPickerProps> = ({
                 <button
                   key={item.key}
                   type="button"
-                  onClick={() => onChange(item.key)}
+                  onClick={() => handleSelectIcon(item.key)}
                   title={`${item.label} (${item.key})`}
                   aria-label={item.label}
                   aria-pressed={selected}
@@ -224,7 +300,12 @@ export const IconPicker: React.FC<IconPickerProps> = ({
                   className="w-5 h-5 rounded-full flex items-center justify-center transition-transform hover:scale-110 cursor-pointer shrink-0"
                   style={{ backgroundColor: hex }}
                 >
-                  {isSelectedColor && <Check className="w-3 h-3 text-white" />}
+                  {isSelectedColor && (
+                    <Check
+                      className="w-3 h-3"
+                      style={{ color: getContrastTextColor(hex) }}
+                    />
+                  )}
                 </button>
               );
             })}

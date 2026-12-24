@@ -1,25 +1,51 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
+  Archive,
+  BarChart3,
+  CalendarRange,
   Check,
+  CheckSquare,
   ChevronLeft,
   ChevronRight,
+  Clock,
   Flame,
   GripVertical,
   LayoutGrid,
+  Link2,
   MoreHorizontal,
+  Pause,
   Plus,
   Rows3,
+  Search,
+  Sun,
+  Sunrise,
+  Sunset,
   Table2,
+  Trophy,
+  Unlink2,
   X,
 } from "lucide-react";
 import { HabitIcon } from "../components/IconLibrary";
+import { CreateHabitModal } from "../components/habits/CreateHabitModal";
+import {
+  HabitsHeatmapMode,
+  HabitsStatsMode,
+  HabitsTodayMode,
+} from "../components/habits/HabitsExtraModes";
 import { useWorkspace } from "../context/WorkspaceContext";
-import { DetailSheetTarget, Habit } from "../types";
+import { DetailSheetTarget, Habit, HabitTimeOfDay } from "../types";
+import { getContrastTextColor } from "../utils/color";
 import {
   addDaysToKey,
+  computeHabitAdherence,
+  computeHabitLongestStreak,
   computeHabitStreak,
   formatDaySlashMonth,
   getDayAbbrev,
+  getHabitFrequencyLabel,
+  getHabitStatus,
+  getHabitTimeOfDay,
+  getHabitWeekProgress,
   getTodayKey,
   isHabitScheduledOnDay,
 } from "../utils/date";
@@ -31,16 +57,40 @@ import {
 } from "../lib/crossViewBacklinks";
 import { focusAndPulseSearchTarget } from "../lib/searchDomHighlight";
 
-type HabitsViewMode = "matrix" | "cards";
+type HabitsViewMode = "cards" | "today" | "matrix" | "heatmap" | "stats";
 type HabitsRange = "7d" | "14d" | "1m";
 type MobileMatrixLayout = "stacked" | "compact";
+type HabitFilterChip = "all" | "scheduled" | "incomplete" | "completed" | "archived";
+type HabitSortMode = "manual" | "streak" | "adherence" | "name";
 
 const VIEW_MODE_KEY = "kanso_habits_view_mode_v1";
 const RANGE_KEY = "kanso_habits_range_v1";
 const MOBILE_MATRIX_LAYOUT_KEY = "kanso_habits_mobile_matrix_layout_v1";
+const GROUP_BY_ROUTINE_KEY = "kanso_habits_group_routine_v1";
+const SYNC_CARDS_OFFSET_KEY = "kanso_habits_sync_cards_offset_v1";
+
+const VALID_MODES: HabitsViewMode[] = ["cards", "today", "matrix", "heatmap", "stats"];
+
+const ROUTINE_ORDER: HabitTimeOfDay[] = ["morning", "afternoon", "evening", "anytime"];
+const ROUTINE_META: Record<
+  HabitTimeOfDay,
+  { label: string; icon: React.ComponentType<{ className?: string }> }
+> = {
+  morning: { label: "Morning", icon: Sunrise },
+  afternoon: { label: "Afternoon", icon: Sun },
+  evening: { label: "Evening", icon: Sunset },
+  anytime: { label: "Anytime", icon: Clock },
+};
 
 interface HabitsViewProps {
   onOpenDetail: (target: DetailSheetTarget) => void;
+}
+
+function parseSavedViewMode(raw: string | null): HabitsViewMode {
+  if (raw && VALID_MODES.includes(raw as HabitsViewMode)) {
+    return raw as HabitsViewMode;
+  }
+  return "cards";
 }
 
 function getDateRange(
@@ -69,12 +119,9 @@ export const HabitsView: React.FC<HabitsViewProps> = ({ onOpenDetail }) => {
 
   const [viewMode, setViewMode] = useState<HabitsViewMode>(() => {
     try {
-      const saved = localStorage.getItem(
-        VIEW_MODE_KEY,
-      ) as HabitsViewMode | null;
-      return saved === "cards" ? "cards" : "matrix";
+      return parseSavedViewMode(localStorage.getItem(VIEW_MODE_KEY));
     } catch {
-      return "matrix";
+      return "cards";
     }
   });
 
@@ -99,8 +146,31 @@ export const HabitsView: React.FC<HabitsViewProps> = ({ onOpenDetail }) => {
       }
     });
 
+  const [groupByRoutine, setGroupByRoutine] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem(GROUP_BY_ROUTINE_KEY) === "1";
+    } catch {
+      return false;
+    }
+  });
+
+  const [syncCardOffsets, setSyncCardOffsets] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem(SYNC_CARDS_OFFSET_KEY) === "1";
+    } catch {
+      return false;
+    }
+  });
+
+  const [createOpen, setCreateOpen] = useState(false);
+  const [filterChip, setFilterChip] = useState<HabitFilterChip>("all");
+  const [sortMode, setSortMode] = useState<HabitSortMode>("manual");
+  const [searchQuery, setSearchQuery] = useState("");
   const [matrixOffset, setMatrixOffset] = useState(0);
   const [cardOffsets, setCardOffsets] = useState<Record<string, number>>({});
+  const [sharedCardOffset, setSharedCardOffset] = useState(0);
+  const [hoveredColKey, setHoveredColKey] = useState<string | null>(null);
+  const [hoveredRowId, setHoveredRowId] = useState<string | null>(null);
 
   // Drag & drop state across Matrix rows and Cards
   const activeDragHabitIdRef = useRef<string | null>(null);
@@ -143,6 +213,7 @@ export const HabitsView: React.FC<HabitsViewProps> = ({ onOpenDetail }) => {
     }
     setMatrixOffset(0);
     setCardOffsets({});
+    setSharedCardOffset(0);
   }, [range]);
 
   useEffect(() => {
@@ -154,10 +225,25 @@ export const HabitsView: React.FC<HabitsViewProps> = ({ onOpenDetail }) => {
   }, [mobileMatrixLayout]);
 
   useEffect(() => {
+    try {
+      localStorage.setItem(GROUP_BY_ROUTINE_KEY, groupByRoutine ? "1" : "0");
+    } catch {
+      // Ignore
+    }
+  }, [groupByRoutine]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(SYNC_CARDS_OFFSET_KEY, syncCardOffsets ? "1" : "0");
+    } catch {
+      // Ignore
+    }
+  }, [syncCardOffsets]);
+
+  useEffect(() => {
     const onSynced = () => {
       try {
-        const nextMode = localStorage.getItem(VIEW_MODE_KEY) as HabitsViewMode | null;
-        setViewMode(nextMode === "cards" ? "cards" : "matrix");
+        setViewMode(parseSavedViewMode(localStorage.getItem(VIEW_MODE_KEY)));
         const nextRange = localStorage.getItem(RANGE_KEY) as HabitsRange | null;
         setRange(nextRange === "14d" || nextRange === "1m" ? nextRange : "7d");
       } catch {
@@ -187,7 +273,132 @@ export const HabitsView: React.FC<HabitsViewProps> = ({ onOpenDetail }) => {
     return () => window.removeEventListener(DOMAIN_JUMP_EVENT, onJump);
   }, []);
 
-  const activeHabits = useMemo(() => workspace.habits, [workspace.habits]);
+  const allHabits = workspace.habits;
+
+  const nonArchivedHabits = useMemo(
+    () => allHabits.filter((h) => getHabitStatus(h) !== "archived"),
+    [allHabits],
+  );
+
+  const archivedCount = useMemo(
+    () => allHabits.filter((h) => getHabitStatus(h) === "archived").length,
+    [allHabits],
+  );
+
+  const matrixKeys = useMemo(
+    () => getDateRange(range, matrixOffset, todayKey),
+    [range, matrixOffset, todayKey],
+  );
+
+  const matrixRangeLabel = `${formatDaySlashMonth(matrixKeys[0])} – ${formatDaySlashMonth(
+    matrixKeys[matrixKeys.length - 1],
+  )}`;
+
+  // Top Summary KPI strip metrics (across active/non-archived habits)
+  const summaryStats = useMemo(() => {
+    const activeOnly = nonArchivedHabits.filter((h) => getHabitStatus(h) === "active");
+    const scheduledToday = activeOnly.filter((h) => isHabitScheduledOnDay(h, todayKey));
+    const doneToday = scheduledToday.filter((h) => Boolean(h.completions[todayKey])).length;
+    const todayTotal = scheduledToday.length;
+    const todayPct = todayTotal > 0 ? Math.round((doneToday / todayTotal) * 100) : 0;
+
+    let bestStreak = 0;
+    let totalDonePeriod = 0;
+    let totalTargetPeriod = 0;
+    for (const h of activeOnly) {
+      const s = computeHabitStreak(h, todayKey);
+      if (s > bestStreak) bestStreak = s;
+      const adh = computeHabitAdherence(h, matrixKeys);
+      totalDonePeriod += adh.done;
+      totalTargetPeriod += Math.max(adh.done, adh.target - adh.missed);
+    }
+    const periodAdherence =
+      totalTargetPeriod > 0
+        ? Math.min(100, Math.round((totalDonePeriod / totalTargetPeriod) * 100))
+        : 0;
+
+    return {
+      activeCount: activeOnly.length,
+      doneToday,
+      todayTotal,
+      todayPct,
+      bestStreak,
+      periodAdherence,
+    };
+  }, [nonArchivedHabits, todayKey, matrixKeys]);
+
+  // Filtered + sorted list for display
+  const displayedHabits = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    const filtered = allHabits.filter((h) => {
+      const status = getHabitStatus(h);
+      if (filterChip === "archived") {
+        if (status !== "archived") return false;
+      } else {
+        if (status === "archived") return false;
+        if (filterChip === "scheduled" && !isHabitScheduledOnDay(h, todayKey)) {
+          return false;
+        }
+        if (filterChip === "incomplete" && h.completions[todayKey]) {
+          return false;
+        }
+        if (filterChip === "completed" && !h.completions[todayKey]) {
+          return false;
+        }
+      }
+      if (q) {
+        const hay = `${h.title} ${h.purpose ?? ""}`.toLowerCase();
+        if (!hay.includes(q)) return false;
+      }
+      return true;
+    });
+
+    if (sortMode === "manual") return filtered;
+    const copy = [...filtered];
+    if (sortMode === "streak") {
+      copy.sort((a, b) => computeHabitStreak(b, todayKey) - computeHabitStreak(a, todayKey));
+    } else if (sortMode === "adherence") {
+      copy.sort(
+        (a, b) =>
+          computeHabitAdherence(b, matrixKeys).percent -
+          computeHabitAdherence(a, matrixKeys).percent,
+      );
+    } else if (sortMode === "name") {
+      copy.sort((a, b) => a.title.localeCompare(b.title));
+    }
+    return copy;
+  }, [allHabits, filterChip, searchQuery, sortMode, todayKey, matrixKeys]);
+
+  const canReorder =
+    sortMode === "manual" &&
+    !searchQuery.trim() &&
+    filterChip === "all" &&
+    !groupByRoutine &&
+    displayedHabits.length > 1;
+
+  const groupedHabits = useMemo(() => {
+    if (!groupByRoutine) return null;
+    return ROUTINE_ORDER.map((bucket) => ({
+      bucket,
+      meta: ROUTINE_META[bucket],
+      items: displayedHabits.filter((h) => getHabitTimeOfDay(h) === bucket),
+    })).filter((g) => g.items.length > 0);
+  }, [groupByRoutine, displayedHabits]);
+
+  // Matrix column totals
+  const columnTotals = useMemo(() => {
+    const totals: Record<string, { done: number; scheduled: number }> = {};
+    for (const key of matrixKeys) {
+      let done = 0;
+      let scheduled = 0;
+      for (const h of displayedHabits) {
+        if (h.completions[key]) done++;
+        if (isHabitScheduledOnDay(h, key)) scheduled++;
+      }
+      totals[key] = { done, scheduled };
+    }
+    return totals;
+  }, [displayedHabits, matrixKeys]);
 
   const isSingleColumnCards = useCallback(() => {
     if (viewMode === "matrix") return true;
@@ -208,7 +419,7 @@ export const HabitsView: React.FC<HabitsViewProps> = ({ onOpenDetail }) => {
       activeHabitId: string,
     ): { habitId: string; position: "before" | "after" } | null => {
       const singleCol = viewMode === "matrix" || isSingleColumnCards();
-      for (const habit of activeHabits) {
+      for (const habit of displayedHabits) {
         if (habit.id === activeHabitId) continue;
         const el = habitElRefs.current.get(habit.id);
         if (!el) continue;
@@ -234,1517 +445,1706 @@ export const HabitsView: React.FC<HabitsViewProps> = ({ onOpenDetail }) => {
       }
       return null;
     },
-    [activeHabits, viewMode, isSingleColumnCards],
+    [displayedHabits, viewMode, isSingleColumnCards],
   );
 
-  const matrixKeys = useMemo(
-    () => getDateRange(range, matrixOffset, todayKey),
-    [range, matrixOffset, todayKey],
-  );
+  const renderHabitCard = (habit: Habit) => {
+    const offset = syncCardOffsets ? sharedCardOffset : (cardOffsets[habit.id] ?? 0);
+    const keys = getDateRange(range, offset, todayKey);
+    const periodLabel = `${formatDaySlashMonth(keys[0])} – ${formatDaySlashMonth(
+      keys[keys.length - 1],
+    )}`;
+    const streak = computeHabitStreak(habit, todayKey);
+    const bestStreak = computeHabitLongestStreak(habit, todayKey);
+    const adherence = computeHabitAdherence(habit, keys);
+    const week = getHabitWeekProgress(habit, todayKey);
+    const doneToday = Boolean(habit.completions[todayKey]);
+    const missedToday = !doneToday && Boolean(habit.missedDates?.[todayKey]);
+    const status = getHabitStatus(habit);
+    const contrastFg = getContrastTextColor(habit.color);
+    const isBeingDragged = draggingHabitId === habit.id;
+    const isDropTarget = habitDropTarget?.habitId === habit.id;
+    const cardDropShadow = isDropTarget
+      ? habitDropTarget.position === "before"
+        ? "inset 3px 0 0 var(--accent)"
+        : "inset -3px 0 0 var(--accent)"
+      : undefined;
 
-  const matrixRangeLabel = `${formatDaySlashMonth(matrixKeys[0])} – ${formatDaySlashMonth(
-    matrixKeys[matrixKeys.length - 1],
-  )}`;
+    const shiftOffset = (delta: number) => {
+      if (syncCardOffsets) {
+        setSharedCardOffset((prev) => Math.min(0, prev + delta));
+      } else {
+        setCardOffsets((prev) => ({
+          ...prev,
+          [habit.id]: Math.min(0, (prev[habit.id] ?? 0) + delta),
+        }));
+      }
+    };
+
+    const resetOffset = () => {
+      if (syncCardOffsets) {
+        setSharedCardOffset(0);
+      } else {
+        setCardOffsets((prev) => ({ ...prev, [habit.id]: 0 }));
+      }
+    };
+
+    return (
+      <div
+        key={habit.id}
+        data-search-target-id={habit.id}
+        ref={(el) => {
+          if (el) habitElRefs.current.set(habit.id, el);
+          else habitElRefs.current.delete(habit.id);
+        }}
+        draggable={canReorder}
+        onDragStart={(e) => {
+          if (!canReorder) return;
+          e.dataTransfer.setData("application/x-kanso-habit-id", habit.id);
+          e.dataTransfer.effectAllowed = "move";
+          activeDragHabitIdRef.current = habit.id;
+          setDraggingHabitId(habit.id);
+        }}
+        onDragEnd={clearHabitDragState}
+        onDragOver={(e) => {
+          if (!canReorder) return;
+          if (!e.dataTransfer.types.includes("application/x-kanso-habit-id")) return;
+          if (activeDragHabitIdRef.current === habit.id) return;
+          e.preventDefault();
+          e.dataTransfer.dropEffect = "move";
+          const rect = e.currentTarget.getBoundingClientRect();
+          const singleCol = isSingleColumnCards();
+          const position: "before" | "after" = singleCol
+            ? e.clientY < rect.top + rect.height / 2
+              ? "before"
+              : "after"
+            : e.clientX < rect.left + rect.width / 2
+              ? "before"
+              : "after";
+          setHabitDropTarget({ habitId: habit.id, position });
+        }}
+        onDragLeave={() => {
+          setHabitDropTarget((prev) => (prev?.habitId === habit.id ? null : prev));
+        }}
+        onDrop={(e) => {
+          if (!canReorder) return;
+          const draggedId =
+            e.dataTransfer.getData("application/x-kanso-habit-id") ||
+            activeDragHabitIdRef.current;
+          if (!draggedId || draggedId === habit.id) return;
+          e.preventDefault();
+          e.stopPropagation();
+          const rect = e.currentTarget.getBoundingClientRect();
+          const singleCol = isSingleColumnCards();
+          const position: "before" | "after" = singleCol
+            ? e.clientY < rect.top + rect.height / 2
+              ? "before"
+              : "after"
+            : e.clientX < rect.left + rect.width / 2
+              ? "before"
+              : "after";
+          clearHabitDragState();
+          reorderHabits(draggedId, habit.id, position);
+        }}
+        className={`group rounded-2xl border p-4 space-y-3 transition-all flex flex-col ${
+          isBeingDragged ? "opacity-45 scale-[0.98]" : "hover:border-[var(--border-strong)]"
+        }`}
+        style={{
+          backgroundColor: "var(--bg-surface)",
+          borderColor: "var(--border-subtle)",
+          boxShadow: cardDropShadow,
+        }}
+      >
+        {/* Card Header */}
+        <div className="flex items-start justify-between gap-2.5">
+          <div className="flex items-start gap-2 min-w-0 flex-1">
+            {canReorder && (
+              <div
+                role="button"
+                tabIndex={0}
+                aria-label={`Reorder ${habit.title}`}
+                title="Drag to reorder"
+                onClick={(e) => e.stopPropagation()}
+                onPointerDown={(e) => {
+                  if (e.pointerType === "mouse") return;
+                  e.stopPropagation();
+                  e.currentTarget.setPointerCapture(e.pointerId);
+                  activeDragHabitIdRef.current = habit.id;
+                  setDraggingHabitId(habit.id);
+                  setHabitDropTarget(null);
+                }}
+                onPointerMove={(e) => {
+                  if (e.pointerType === "mouse" || draggingHabitId !== habit.id) return;
+                  setHabitDropTarget(
+                    resolveHabitTouchDrop(e.clientX, e.clientY, habit.id),
+                  );
+                }}
+                onPointerUp={(e) => {
+                  if (e.pointerType === "mouse") return;
+                  e.stopPropagation();
+                  if (draggingHabitId === habit.id) {
+                    const resolved =
+                      resolveHabitTouchDrop(e.clientX, e.clientY, habit.id) ??
+                      habitDropTarget;
+                    clearHabitDragState();
+                    if (resolved && resolved.habitId !== habit.id) {
+                      reorderHabits(habit.id, resolved.habitId, resolved.position);
+                    }
+                  } else {
+                    clearHabitDragState();
+                  }
+                }}
+                onPointerCancel={clearHabitDragState}
+                className="touch-none select-none w-5 h-9 -ml-1 flex items-center justify-center rounded text-[var(--text-muted)] opacity-60 sm:opacity-35 sm:group-hover:opacity-100 cursor-grab active:cursor-grabbing shrink-0 transition-opacity"
+              >
+                <GripVertical className="w-3.5 h-3.5" />
+              </div>
+            )}
+
+            <button
+              type="button"
+              onClick={() => onOpenDetail({ mode: "habit", id: habit.id })}
+              className="flex items-start gap-2.5 min-w-0 flex-1 text-left cursor-pointer rounded-lg px-1 -mx-1 py-0.5 transition-colors hover:bg-[var(--bg-surface-subtle)]"
+            >
+              <span
+                className="h-9 w-9 rounded-xl flex items-center justify-center shrink-0 mt-0.5"
+                style={{
+                  backgroundColor: `${habit.color}1c`,
+                  color: habit.color,
+                }}
+              >
+                <HabitIcon name={habit.icon} className="w-4 h-4" />
+              </span>
+              <div className="min-w-0 flex-1">
+                <div className="flex items-center gap-1.5 min-w-0">
+                  <span className="font-display text-sm font-semibold truncate">
+                    {habit.title}
+                  </span>
+                  {status === "paused" && (
+                    <Pause className="w-3 h-3 shrink-0 opacity-60" />
+                  )}
+                  {status === "archived" && (
+                    <Archive className="w-3 h-3 shrink-0 opacity-60" />
+                  )}
+                </div>
+                {habit.purpose ? (
+                  <p
+                    className="text-xs truncate mt-0.5"
+                    style={{ color: "var(--text-muted)" }}
+                  >
+                    {habit.purpose}
+                  </p>
+                ) : (
+                  <p
+                    className="text-[11px] font-mono mt-0.5"
+                    style={{ color: "var(--text-muted)" }}
+                  >
+                    {getHabitFrequencyLabel(habit)}
+                  </p>
+                )}
+              </div>
+            </button>
+          </div>
+
+          <button
+            type="button"
+            onClick={() => toggleHabitCompletion(habit.id, todayKey)}
+            aria-pressed={doneToday}
+            className="h-8 px-2.5 rounded-lg text-[11px] font-semibold inline-flex items-center gap-1 shrink-0 cursor-pointer transition-all active:scale-95"
+            style={{
+              backgroundColor: doneToday
+                ? habit.color
+                : missedToday
+                  ? "var(--bg-surface-subtle)"
+                  : `${habit.color}16`,
+              color: doneToday
+                ? contrastFg
+                : missedToday
+                  ? "var(--text-muted)"
+                  : habit.color,
+              border: `1px solid ${
+                doneToday ? habit.color : missedToday ? "var(--border-subtle)" : `${habit.color}40`
+              }`,
+            }}
+          >
+            {doneToday ? (
+              <>
+                <Check className="w-3 h-3 stroke-[3]" />
+                <span>Done</span>
+              </>
+            ) : missedToday ? (
+              <>
+                <X className="w-3 h-3" />
+                <span>Skipped</span>
+              </>
+            ) : (
+              <span>Today</span>
+            )}
+          </button>
+        </div>
+
+        {/* Adherence Progress Bar + KPIs */}
+        <div className="space-y-1.5">
+          <div className="flex items-center justify-between gap-2 text-[11px] font-mono tabular-nums">
+            <div className="flex items-center gap-2.5">
+              <span
+                className="inline-flex items-center gap-0.5 font-bold"
+                style={{ color: streak > 0 ? habit.color : "var(--text-muted)" }}
+                title="Current streak"
+              >
+                <Flame className="w-3.5 h-3.5" />
+                {streak}d
+              </span>
+              <span
+                className="inline-flex items-center gap-0.5"
+                style={{ color: "var(--text-muted)" }}
+                title="Best streak"
+              >
+                <Trophy className="w-3 h-3 opacity-75" />
+                {bestStreak}d
+              </span>
+              <span
+                className="px-1.5 py-0.2 rounded text-[10px]"
+                style={{
+                  backgroundColor: week.met
+                    ? `${habit.color}1c`
+                    : "var(--bg-surface-subtle)",
+                  color: week.met ? habit.color : "var(--text-muted)",
+                }}
+                title="This week progress"
+              >
+                {week.done}/{week.target} wk
+              </span>
+            </div>
+            <span className="font-semibold" style={{ color: "var(--text-secondary)" }}>
+              {adherence.percent}%
+            </span>
+          </div>
+          <div
+            className="h-1.5 w-full rounded-full overflow-hidden"
+            style={{ backgroundColor: "var(--bg-surface-subtle)" }}
+          >
+            <div
+              className="h-full rounded-full transition-all duration-300"
+              style={{
+                width: `${adherence.percent}%`,
+                backgroundColor: habit.color,
+              }}
+            />
+          </div>
+        </div>
+
+        {/* Mini Date Grid */}
+        <div className="space-y-1.5 pt-0.5 mt-auto">
+          <div className="flex items-center justify-between gap-2">
+            <span
+              className="text-[10.5px] font-mono tabular-nums"
+              style={{ color: "var(--text-muted)" }}
+            >
+              {getHabitFrequencyLabel(habit)} · {periodLabel}
+            </span>
+            <div className="flex items-center gap-1 shrink-0">
+              <button
+                type="button"
+                onClick={() => shiftOffset(-1)}
+                className="h-6 w-6 rounded-md border flex items-center justify-center hover:bg-[var(--bg-surface-hover)] cursor-pointer"
+                style={{
+                  borderColor: "var(--border-subtle)",
+                  color: "var(--text-muted)",
+                }}
+                aria-label="Previous period"
+              >
+                <ChevronLeft className="w-3.5 h-3.5" />
+              </button>
+              {offset < 0 && (
+                <button
+                  type="button"
+                  onClick={resetOffset}
+                  className="h-6 px-1.5 rounded-md border text-[10px] font-mono font-medium cursor-pointer hover:bg-[var(--bg-surface-hover)]"
+                  style={{
+                    borderColor: "var(--accent)",
+                    color: "var(--accent)",
+                  }}
+                >
+                  Now
+                </button>
+              )}
+              <button
+                type="button"
+                disabled={offset >= 0}
+                onClick={() => shiftOffset(1)}
+                className="h-6 w-6 rounded-md border flex items-center justify-center disabled:opacity-30 hover:bg-[var(--bg-surface-hover)] cursor-pointer"
+                style={{
+                  borderColor: "var(--border-subtle)",
+                  color: "var(--text-muted)",
+                }}
+                aria-label="Next period"
+              >
+                <ChevronRight className="w-3.5 h-3.5" />
+              </button>
+            </div>
+          </div>
+
+          <div
+            className={`grid ${
+              range === "1m" ? "grid-cols-10 gap-1" : "grid-cols-7 gap-1.5"
+            }`}
+          >
+            {keys.map((key) => {
+              const done = Boolean(habit.completions[key]);
+              const missed = !done && Boolean(habit.missedDates?.[key]);
+              const isToday = key === todayKey;
+              const scheduled = isHabitScheduledOnDay(habit, key);
+              const statusLabel = done
+                ? "Done"
+                : missed
+                  ? "Missed"
+                  : scheduled
+                    ? "Unlogged"
+                    : "Rest day";
+
+              return (
+                <div key={key} className="flex flex-col items-center gap-0.5 min-w-0">
+                  {range !== "1m" && (
+                    <span
+                      className="text-[9px] font-mono tabular-nums leading-none"
+                      style={{
+                        color: isToday ? "var(--accent)" : "var(--text-muted)",
+                        fontWeight: isToday ? 700 : 500,
+                      }}
+                    >
+                      {range === "7d" ? getDayAbbrev(key).slice(0, 2) : getDayAbbrev(key).slice(0, 1)}
+                    </span>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => cycleHabitDayStatus(habit.id, key)}
+                    title={`${habit.title} · ${key} · ${statusLabel}`}
+                    aria-label={`${habit.title} ${key}: ${statusLabel}`}
+                    className={`w-full ${
+                      range === "1m" ? "h-6 rounded-md" : "h-8 rounded-lg"
+                    } border flex items-center justify-center transition-transform active:scale-90 cursor-pointer`}
+                    style={{
+                      backgroundColor: done
+                        ? habit.color
+                        : missed
+                          ? "var(--bg-surface-subtle)"
+                          : isToday
+                            ? "var(--accent-soft)"
+                            : scheduled
+                              ? "var(--bg-canvas)"
+                              : "transparent",
+                      borderColor: done
+                        ? habit.color
+                        : isToday
+                          ? "var(--accent)"
+                          : "var(--border-subtle)",
+                      borderStyle: !done && !missed && !scheduled ? "dashed" : "solid",
+                      opacity: done || missed || scheduled ? 1 : 0.45,
+                      color: done ? contrastFg : "var(--text-muted)",
+                    }}
+                  >
+                    {done ? (
+                      <Check
+                        className={`${
+                          range === "1m" ? "w-2.5 h-2.5" : "w-3.5 h-3.5"
+                        } stroke-[2.75]`}
+                      />
+                    ) : missed ? (
+                      <X
+                        className={`${
+                          range === "1m" ? "w-2.5 h-2.5" : "w-3.5 h-3.5"
+                        } stroke-[2.25]`}
+                      />
+                    ) : (
+                      <span
+                        className={`${
+                          range === "1m" ? "text-[9px]" : "text-[10px]"
+                        } font-mono tabular-nums`}
+                        style={{
+                          color: isToday ? "var(--accent)" : "var(--text-muted)",
+                        }}
+                      >
+                        {key.slice(-2)}
+                      </span>
+                    )}
+                  </button>
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      </div>
+    );
+  };
+
+  const renderDesktopMatrixRows = (habitsList: Habit[]) =>
+    habitsList.map((habit) => {
+      const streak = computeHabitStreak(habit, todayKey);
+      const adherence = computeHabitAdherence(habit, matrixKeys);
+      const status = getHabitStatus(habit);
+      const contrastFg = getContrastTextColor(habit.color);
+      const isBeingDragged = draggingHabitId === habit.id;
+      const isDropTarget = habitDropTarget?.habitId === habit.id;
+      const isRowHovered = hoveredRowId === habit.id;
+      const rowShadow = isDropTarget
+        ? habitDropTarget.position === "before"
+          ? "inset 0 2.5px 0 var(--accent)"
+          : "inset 0 -2.5px 0 var(--accent)"
+        : undefined;
+
+      return (
+        <tr
+          key={habit.id}
+          data-search-target-id={habit.id}
+          ref={(el) => {
+            if (el) habitElRefs.current.set(habit.id, el);
+            else habitElRefs.current.delete(habit.id);
+          }}
+          draggable={canReorder}
+          onMouseEnter={() => setHoveredRowId(habit.id)}
+          onMouseLeave={() => setHoveredRowId((prev) => (prev === habit.id ? null : prev))}
+          onDragStart={(e) => {
+            if (!canReorder) return;
+            e.dataTransfer.setData("application/x-kanso-habit-id", habit.id);
+            e.dataTransfer.effectAllowed = "move";
+            activeDragHabitIdRef.current = habit.id;
+            setDraggingHabitId(habit.id);
+          }}
+          onDragEnd={clearHabitDragState}
+          onDragOver={(e) => {
+            if (!canReorder) return;
+            if (!e.dataTransfer.types.includes("application/x-kanso-habit-id")) return;
+            if (activeDragHabitIdRef.current === habit.id) return;
+            e.preventDefault();
+            e.dataTransfer.dropEffect = "move";
+            const rect = e.currentTarget.getBoundingClientRect();
+            const position: "before" | "after" =
+              e.clientY < rect.top + rect.height / 2 ? "before" : "after";
+            setHabitDropTarget({ habitId: habit.id, position });
+          }}
+          onDragLeave={() => {
+            setHabitDropTarget((prev) => (prev?.habitId === habit.id ? null : prev));
+          }}
+          onDrop={(e) => {
+            if (!canReorder) return;
+            const draggedId =
+              e.dataTransfer.getData("application/x-kanso-habit-id") ||
+              activeDragHabitIdRef.current;
+            if (!draggedId || draggedId === habit.id) return;
+            e.preventDefault();
+            e.stopPropagation();
+            const rect = e.currentTarget.getBoundingClientRect();
+            const position: "before" | "after" =
+              e.clientY < rect.top + rect.height / 2 ? "before" : "after";
+            clearHabitDragState();
+            reorderHabits(draggedId, habit.id, position);
+          }}
+          className={`transition-colors ${isBeingDragged ? "opacity-45" : ""}`}
+          style={{
+            backgroundColor: isRowHovered ? "var(--bg-surface-subtle)" : "transparent",
+          }}
+        >
+          <td
+            className="sticky left-0 z-10 px-3 py-2 border-r"
+            style={{
+              backgroundColor: isRowHovered
+                ? "var(--bg-surface-subtle)"
+                : "var(--bg-surface)",
+              borderColor: "var(--border-subtle)",
+              boxShadow: rowShadow,
+            }}
+          >
+            <div className="flex items-center gap-1.5 min-w-0">
+              {canReorder && (
+                <GripVertical
+                  className="w-3.5 h-3.5 shrink-0 opacity-35 hover:opacity-100 cursor-grab"
+                  style={{ color: "var(--text-muted)" }}
+                />
+              )}
+              <button
+                type="button"
+                onClick={() => onOpenDetail({ mode: "habit", id: habit.id })}
+                className="flex items-center gap-2 min-w-0 flex-1 text-left cursor-pointer rounded-md px-1 -mx-1 py-0.5 transition-colors hover:bg-[var(--bg-surface-hover)]"
+              >
+                <span
+                  className="h-7 w-7 rounded-lg flex items-center justify-center shrink-0"
+                  style={{
+                    backgroundColor: `${habit.color}1c`,
+                    color: habit.color,
+                  }}
+                >
+                  <HabitIcon name={habit.icon} className="w-3.5 h-3.5" />
+                </span>
+                <div className="min-w-0 flex-1">
+                  <div className="flex items-center gap-1.5 min-w-0">
+                    <span className="text-[13px] font-semibold truncate">
+                      {habit.title}
+                    </span>
+                    {status === "paused" && (
+                      <Pause className="w-3 h-3 shrink-0 opacity-60" />
+                    )}
+                    {status === "archived" && (
+                      <Archive className="w-3 h-3 shrink-0 opacity-60" />
+                    )}
+                  </div>
+                  <div
+                    className="text-[10px] font-mono truncate"
+                    style={{ color: "var(--text-muted)" }}
+                  >
+                    {getHabitFrequencyLabel(habit)}
+                  </div>
+                </div>
+              </button>
+            </div>
+          </td>
+
+          {matrixKeys.map((key) => {
+            const done = Boolean(habit.completions[key]);
+            const missed = !done && Boolean(habit.missedDates?.[key]);
+            const isToday = key === todayKey;
+            const scheduled = isHabitScheduledOnDay(habit, key);
+            const isColHovered = hoveredColKey === key;
+            const statusLabel = done
+              ? "Done"
+              : missed
+                ? "Missed"
+                : scheduled
+                  ? "Unlogged"
+                  : "Rest day";
+
+            return (
+              <td
+                key={key}
+                onMouseEnter={() => setHoveredColKey(key)}
+                onMouseLeave={() => setHoveredColKey((prev) => (prev === key ? null : prev))}
+                className={range === "1m" ? "px-[2px] py-2 text-center" : "px-1 py-2 text-center"}
+                style={{
+                  backgroundColor: isToday
+                    ? "var(--accent-soft)"
+                    : isColHovered
+                      ? "var(--bg-surface-hover)"
+                      : "transparent",
+                  boxShadow: rowShadow,
+                }}
+              >
+                <button
+                  type="button"
+                  onClick={() => cycleHabitDayStatus(habit.id, key)}
+                  title={`${habit.title} · ${key} · ${statusLabel}`}
+                  aria-label={`${habit.title} ${key}: ${statusLabel}`}
+                  className={`mx-auto ${
+                    range === "1m"
+                      ? "w-5 h-5 rounded-[5px]"
+                      : range === "14d"
+                        ? "w-7 h-7 rounded-lg"
+                        : "w-8 h-8 rounded-lg"
+                  } border flex items-center justify-center transition-transform active:scale-90 cursor-pointer`}
+                  style={{
+                    backgroundColor: done
+                      ? habit.color
+                      : missed
+                        ? "var(--bg-surface-subtle)"
+                        : scheduled
+                          ? "var(--bg-canvas)"
+                          : "transparent",
+                    borderColor: done
+                      ? habit.color
+                      : isToday
+                        ? "var(--accent)"
+                        : "var(--border-subtle)",
+                    borderStyle: !done && !missed && !scheduled ? "dashed" : "solid",
+                    opacity: done || missed || scheduled ? 1 : 0.4,
+                    color: done ? contrastFg : "var(--text-muted)",
+                  }}
+                >
+                  {done ? (
+                    <Check
+                      className={
+                        range === "1m"
+                          ? "w-3 h-3 stroke-[3]"
+                          : "w-3.5 h-3.5 stroke-[2.75]"
+                      }
+                    />
+                  ) : missed ? (
+                    <X
+                      className={
+                        range === "1m"
+                          ? "w-2.5 h-2.5 stroke-[2.5]"
+                          : "w-3.5 h-3.5 stroke-[2.25]"
+                      }
+                    />
+                  ) : null}
+                </button>
+              </td>
+            );
+          })}
+
+          <td
+            className="px-2.5 py-2 text-right font-mono tabular-nums text-xs font-semibold whitespace-nowrap border-l"
+            style={{
+              borderColor: "var(--border-subtle)",
+              color:
+                adherence.percent >= 80
+                  ? habit.color
+                  : adherence.percent >= 50
+                    ? "var(--text-secondary)"
+                    : "var(--text-muted)",
+              boxShadow: rowShadow,
+            }}
+          >
+            {adherence.percent}%
+          </td>
+
+          <td
+            className="px-3 py-2 text-right whitespace-nowrap"
+            style={{ boxShadow: rowShadow }}
+          >
+            <span
+              className="inline-flex items-center gap-0.5 font-mono tabular-nums text-xs font-bold"
+              style={{ color: streak > 0 ? habit.color : "var(--text-muted)" }}
+            >
+              <Flame className="w-3.5 h-3.5" />
+              <span>{streak}d</span>
+            </span>
+          </td>
+        </tr>
+      );
+    });
+
+  const filterChips: { id: HabitFilterChip; label: string }[] = [
+    { id: "all", label: `All (${nonArchivedHabits.length})` },
+    { id: "scheduled", label: "Scheduled Today" },
+    { id: "incomplete", label: "Incomplete" },
+    { id: "completed", label: "Completed" },
+    ...(archivedCount > 0 ? [{ id: "archived" as const, label: `Archived (${archivedCount})` }] : []),
+  ];
+
+  const modeTabs: {
+    id: HabitsViewMode;
+    label: string;
+    icon: React.ComponentType<{ className?: string }>;
+  }[] = [
+    { id: "cards", label: "Cards", icon: LayoutGrid },
+    { id: "today", label: "Today", icon: CheckSquare },
+    { id: "matrix", label: "Matrix", icon: Table2 },
+    { id: "heatmap", label: "Heatmap", icon: CalendarRange },
+    { id: "stats", label: "Stats", icon: BarChart3 },
+  ];
+
+  const showRangeSwitcher = viewMode === "cards" || viewMode === "matrix";
 
   return (
     <div className="h-full flex-1 min-h-0 flex flex-col overflow-hidden overscroll-none lg:block lg:h-auto lg:overflow-visible">
       <div className="flex-1 min-h-0 overflow-y-auto overscroll-none lg:overflow-visible">
-        <div className="max-w-6xl mx-auto px-4 sm:px-6 lg:px-8 pt-0 pb-20 space-y-5">
+        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 pt-0 pb-20 space-y-4">
           {/* Header */}
           <header
-            className="sticky top-0 z-20 -mx-4 px-4 sm:-mx-6 sm:px-6 lg:-mx-8 lg:px-8 pt-4 sm:pt-5 pb-3 border-b bg-[var(--bg-canvas)] flex flex-wrap items-center justify-between gap-3"
+            className="sticky top-0 z-20 -mx-4 px-4 sm:-mx-6 sm:px-6 lg:-mx-8 lg:px-8 pt-4 sm:pt-5 pb-3 border-b bg-[var(--bg-canvas)] flex flex-wrap items-center justify-between gap-2.5"
             style={{ borderColor: "var(--border-subtle)" }}
           >
-        <div className="flex items-baseline gap-2.5 min-w-0">
-          <h1 className="font-display text-lg sm:text-[20px] font-semibold tracking-tight leading-tight">
-            Habits
-          </h1>
-          <span
-            className="text-xs font-mono tabular-nums shrink-0"
-            style={{ color: "var(--text-muted)" }}
-          >
-            {activeHabits.length} active
-          </span>
-        </div>
-
-        <div className="flex flex-wrap items-center gap-2">
-          {/* Time Range Switcher: 7D / 14D / 1M */}
-          <div
-            className="inline-flex items-center h-8 p-0.5 rounded-lg border"
-            style={{
-              backgroundColor: "var(--bg-surface)",
-              borderColor: "var(--border-subtle)",
-            }}
-          >
-            {(
-              [
-                { id: "7d", label: "7D" },
-                { id: "14d", label: "14D" },
-                { id: "1m", label: "1M" },
-              ] as { id: HabitsRange; label: string }[]
-            ).map((opt) => {
-              const active = range === opt.id;
-              return (
-                <button
-                  key={opt.id}
-                  type="button"
-                  onClick={() => setRange(opt.id)}
-                  className="h-full px-2 rounded-md text-xs tabular-nums font-semibold transition-colors"
-                  style={{
-                    backgroundColor: active
-                      ? "var(--accent-soft)"
-                      : "transparent",
-                    color: active ? "var(--accent)" : "var(--text-muted)",
-                  }}
-                >
-                  {opt.label}
-                </button>
-              );
-            })}
-          </div>
-
-          {/* View Mode Toggle: Matrix vs Cards (available on desktop & mobile) */}
-          <div
-            className="inline-flex items-center h-8 p-0.5 rounded-lg border"
-            style={{
-              backgroundColor: "var(--bg-surface)",
-              borderColor: "var(--border-subtle)",
-            }}
-          >
-            <button
-              type="button"
-              onClick={() => setViewMode("matrix")}
-              className="h-full px-2.5 rounded-md text-xs font-medium inline-flex items-center gap-1"
-              style={{
-                backgroundColor:
-                  viewMode === "matrix" ? "var(--accent-soft)" : "transparent",
-                color:
-                  viewMode === "matrix" ? "var(--accent)" : "var(--text-muted)",
-              }}
-            >
-              <Table2 className="w-3.5 h-3.5" />
-              <span>Matrix</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => setViewMode("cards")}
-              className="h-full px-2.5 rounded-md text-xs font-medium inline-flex items-center gap-1"
-              style={{
-                backgroundColor:
-                  viewMode === "cards" ? "var(--accent-soft)" : "transparent",
-                color:
-                  viewMode === "cards" ? "var(--accent)" : "var(--text-muted)",
-              }}
-            >
-              <LayoutGrid className="w-3.5 h-3.5" />
-              <span>Cards</span>
-            </button>
-          </div>
-
-          {/* New Habit */}
-          <button
-            type="button"
-            onClick={() => onOpenDetail({ mode: "habit" })}
-            className="h-8 px-3 rounded-lg text-xs font-semibold inline-flex items-center gap-1.5"
-            style={{
-              backgroundColor: "var(--accent)",
-              color: "var(--accent-fg)",
-            }}
-          >
-            <Plus className="w-3.5 h-3.5" />
-            <span>New Habit</span>
-          </button>
-        </div>
-      </header>
-
-      {activeHabits.length === 0 ? (
-        <div
-          className="rounded-2xl border border-dashed py-14 px-4 text-center space-y-2"
-          style={{
-            borderColor: "var(--border-subtle)",
-            color: "var(--text-muted)",
-          }}
-        >
-          <Flame className="w-7 h-7 mx-auto opacity-50" />
-          <p className="text-sm font-medium">No habits tracked yet</p>
-          <p className="text-xs">
-            Create your first habit to build daily consistency and streaks.
-          </p>
-        </div>
-      ) : viewMode === "matrix" ? (
-        /* ================= MATRIX VIEW ================= */
-        <div
-          className="rounded-2xl border overflow-hidden"
-          style={{
-            backgroundColor: "var(--bg-surface)",
-            borderColor: "var(--border-subtle)",
-          }}
-        >
-          {/* Matrix Week / Range Navigation Bar + Mobile Layout Switcher */}
-          <div
-            className="flex flex-wrap items-center justify-between gap-2 px-3.5 sm:px-4 py-2.5 border-b"
-            style={{
-              backgroundColor: "var(--bg-surface-subtle)",
-              borderColor: "var(--border-subtle)",
-            }}
-          >
-            <div className="flex items-center gap-2 min-w-0">
+            <div className="flex items-baseline gap-2.5 min-w-0">
+              <h1 className="font-display text-lg sm:text-[20px] font-semibold tracking-tight leading-tight">
+                Habits
+              </h1>
               <span
-                className="text-xs font-semibold whitespace-nowrap"
-                style={{ color: "var(--text-secondary)" }}
+                className="text-xs font-mono tabular-nums shrink-0"
+                style={{ color: "var(--text-muted)" }}
               >
-                Consistency Matrix
+                {summaryStats.activeCount} active
               </span>
+            </div>
 
-              {/* Mobile-only layout switcher: Stacked Rows vs Compact Matrix */}
+            <div className="flex flex-wrap items-center gap-2">
+              {showRangeSwitcher && (
+                <div
+                  className="inline-flex items-center h-8 p-0.5 rounded-lg border"
+                  style={{
+                    backgroundColor: "var(--bg-surface)",
+                    borderColor: "var(--border-subtle)",
+                  }}
+                >
+                  {(
+                    [
+                      { id: "7d", label: "7D" },
+                      { id: "14d", label: "14D" },
+                      { id: "1m", label: "1M" },
+                    ] as { id: HabitsRange; label: string }[]
+                  ).map((opt) => {
+                    const active = range === opt.id;
+                    return (
+                      <button
+                        key={opt.id}
+                        type="button"
+                        onClick={() => setRange(opt.id)}
+                        className="h-full px-2 rounded-md text-xs tabular-nums font-semibold transition-colors cursor-pointer"
+                        style={{
+                          backgroundColor: active
+                            ? "var(--accent-soft)"
+                            : "transparent",
+                          color: active ? "var(--accent)" : "var(--text-muted)",
+                        }}
+                      >
+                        {opt.label}
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
+
+              {/* 5 Display Mode Switcher */}
               <div
-                className="sm:hidden inline-flex items-center h-7 p-0.5 rounded-lg border shrink-0"
+                className="inline-flex items-center h-8 p-0.5 rounded-lg border overflow-x-auto max-w-full"
                 style={{
                   backgroundColor: "var(--bg-surface)",
                   borderColor: "var(--border-subtle)",
                 }}
-                role="group"
-                aria-label="Mobile matrix layout"
               >
-                <button
-                  type="button"
-                  onClick={() => setMobileMatrixLayout("stacked")}
-                  aria-pressed={mobileMatrixLayout === "stacked"}
-                  className="h-full px-2 rounded-md text-[11px] font-medium inline-flex items-center gap-1 whitespace-nowrap shrink-0 cursor-pointer transition-colors"
-                  style={{
-                    backgroundColor:
-                      mobileMatrixLayout === "stacked"
-                        ? "var(--accent-soft)"
-                        : "transparent",
-                    color:
-                      mobileMatrixLayout === "stacked"
-                        ? "var(--accent)"
-                        : "var(--text-muted)",
-                  }}
-                >
-                  <Rows3 className="w-3 h-3" />
-                  <span>Stacked</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setMobileMatrixLayout("compact")}
-                  aria-pressed={mobileMatrixLayout === "compact"}
-                  className="h-full px-2 rounded-md text-[11px] font-medium inline-flex items-center gap-1 whitespace-nowrap shrink-0 cursor-pointer transition-colors"
-                  style={{
-                    backgroundColor:
-                      mobileMatrixLayout === "compact"
-                        ? "var(--accent-soft)"
-                        : "transparent",
-                    color:
-                      mobileMatrixLayout === "compact"
-                        ? "var(--accent)"
-                        : "var(--text-muted)",
-                  }}
-                >
-                  <Table2 className="w-3 h-3" />
-                  <span>Compact</span>
-                </button>
+                {modeTabs.map((tab) => {
+                  const Icon = tab.icon;
+                  const active = viewMode === tab.id;
+                  return (
+                    <button
+                      key={tab.id}
+                      type="button"
+                      onClick={() => setViewMode(tab.id)}
+                      title={tab.label}
+                      aria-pressed={active}
+                      className="h-full px-2 sm:px-2.5 rounded-md text-xs font-medium inline-flex items-center gap-1 whitespace-nowrap shrink-0 cursor-pointer transition-colors"
+                      style={{
+                        backgroundColor: active ? "var(--accent-soft)" : "transparent",
+                        color: active ? "var(--accent)" : "var(--text-muted)",
+                      }}
+                    >
+                      <Icon className="w-3.5 h-3.5" />
+                      <span className="hidden md:inline">{tab.label}</span>
+                    </button>
+                  );
+                })}
               </div>
-            </div>
 
-            <div className="flex items-center gap-1 shrink-0">
               <button
                 type="button"
-                onClick={() => setMatrixOffset((o) => o - 1)}
-                className="h-9 w-9 sm:h-7 sm:w-7 flex items-center justify-center rounded-lg border"
+                onClick={() => setCreateOpen(true)}
+                className="h-8 px-3 rounded-lg text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer transition-opacity hover:opacity-90"
                 style={{
-                  backgroundColor: "var(--bg-surface)",
-                  borderColor: "var(--border-subtle)",
-                  color: "var(--text-secondary)",
+                  backgroundColor: "var(--accent)",
+                  color: "var(--accent-fg)",
                 }}
-                aria-label="Previous period"
               >
-                <ChevronLeft className="w-4 h-4 sm:w-3.5 sm:h-3.5" />
-              </button>
-              <button
-                type="button"
-                onClick={() => setMatrixOffset(0)}
-                className="h-9 sm:h-7 px-2.5 rounded-lg border text-xs font-mono tabular-nums font-medium whitespace-nowrap"
-                style={{
-                  backgroundColor:
-                    matrixOffset === 0
-                      ? "var(--accent-soft)"
-                      : "var(--bg-surface)",
-                  borderColor:
-                    matrixOffset === 0
-                      ? "var(--accent)"
-                      : "var(--border-subtle)",
-                  color:
-                    matrixOffset === 0
-                      ? "var(--accent)"
-                      : "var(--text-secondary)",
-                }}
-                title="Jump to current period"
-              >
-                {matrixRangeLabel}
-              </button>
-              <button
-                type="button"
-                disabled={matrixOffset >= 0}
-                onClick={() => setMatrixOffset((o) => Math.min(0, o + 1))}
-                className="h-9 w-9 sm:h-7 sm:w-7 flex items-center justify-center rounded-lg border disabled:opacity-35"
-                style={{
-                  backgroundColor: "var(--bg-surface)",
-                  borderColor: "var(--border-subtle)",
-                  color: "var(--text-secondary)",
-                }}
-                aria-label="Next period"
-              >
-                <ChevronRight className="w-4 h-4 sm:w-3.5 sm:h-3.5" />
+                <Plus className="w-3.5 h-3.5" />
+                <span>New Habit</span>
               </button>
             </div>
-          </div>
+          </header>
 
-          {/* MOBILE OPTION A: STACKED ROWS (Zero horizontal cutoff) */}
-          {mobileMatrixLayout === "stacked" && (
+          {allHabits.length === 0 ? (
             <div
-              className="sm:hidden divide-y"
-              style={{ borderColor: "var(--border-subtle)" }}
+              className="rounded-2xl border border-dashed py-16 px-4 text-center space-y-3"
+              style={{
+                borderColor: "var(--border-subtle)",
+                color: "var(--text-muted)",
+              }}
             >
-              {activeHabits.map((habit) => {
-                const streak = computeHabitStreak(habit, todayKey);
-                const isBeingDragged = draggingHabitId === habit.id;
-                const isDropTarget = habitDropTarget?.habitId === habit.id;
-                const rowShadow = isDropTarget
-                  ? habitDropTarget.position === "before"
-                    ? "inset 0 2.5px 0 var(--accent)"
-                    : "inset 0 -2.5px 0 var(--accent)"
-                  : undefined;
-
-                return (
+              <Flame className="w-8 h-8 mx-auto opacity-50" />
+              <div className="space-y-1">
+                <p className="text-sm font-medium" style={{ color: "var(--text-primary)" }}>
+                  No habits tracked yet
+                </p>
+                <p className="text-xs">
+                  Start with a quick template or create a custom daily routine.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setCreateOpen(true)}
+                className="h-9 px-4 rounded-xl text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer"
+                style={{
+                  backgroundColor: "var(--accent)",
+                  color: "var(--accent-fg)",
+                }}
+              >
+                <Plus className="w-3.5 h-3.5" />
+                <span>Create First Habit</span>
+              </button>
+            </div>
+          ) : (
+            <>
+              {/* Compact Single-Row Summary KPI Strip */}
+              <div
+                className="rounded-xl border px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-3"
+                style={{
+                  backgroundColor: "var(--bg-surface)",
+                  borderColor: "var(--border-subtle)",
+                }}
+              >
+                <div className="flex items-center gap-3 min-w-[200px] flex-1">
+                  <div className="text-xs whitespace-nowrap">
+                    <span style={{ color: "var(--text-muted)" }}>Today: </span>
+                    <span className="font-mono font-bold tabular-nums">
+                      {summaryStats.doneToday}/{summaryStats.todayTotal}
+                    </span>
+                  </div>
                   <div
-                    key={habit.id}
-                    data-search-target-id={habit.id}
-                    ref={(el) => {
-                      if (el) habitElRefs.current.set(habit.id, el);
-                      else habitElRefs.current.delete(habit.id);
-                    }}
-                    className={`px-3.5 py-3 space-y-2.5 transition-colors ${
-                      isBeingDragged
-                        ? "opacity-45 bg-[var(--accent-soft)]"
-                        : ""
-                    }`}
-                    style={{ boxShadow: rowShadow }}
+                    className="h-1.5 flex-1 max-w-[180px] rounded-full overflow-hidden"
+                    style={{ backgroundColor: "var(--bg-surface-subtle)" }}
                   >
-                    {/* Top Line: Drag handle + Icon + Full Title + Streak + Edit */}
-                    <div className="flex items-center justify-between gap-2">
-                      <div className="flex items-center gap-1.5 min-w-0 flex-1">
-                        <div
-                          role="button"
-                          tabIndex={0}
-                          aria-label={`Reorder ${habit.title}`}
-                          title="Drag to reorder"
-                          onClick={(e) => e.stopPropagation()}
-                          onPointerDown={(e) => {
-                            if (e.pointerType === "mouse") return;
-                            if (activeHabits.length <= 1) return;
-                            e.stopPropagation();
-                            e.currentTarget.setPointerCapture(e.pointerId);
-                            activeDragHabitIdRef.current = habit.id;
-                            setDraggingHabitId(habit.id);
-                            setHabitDropTarget(null);
-                          }}
-                          onPointerMove={(e) => {
-                            if (
-                              e.pointerType === "mouse" ||
-                              draggingHabitId !== habit.id
-                            ) {
-                              return;
-                            }
-                            setHabitDropTarget(
-                              resolveHabitTouchDrop(
-                                e.clientX,
-                                e.clientY,
-                                habit.id,
-                              ),
-                            );
-                          }}
-                          onPointerUp={(e) => {
-                            if (e.pointerType === "mouse") return;
-                            e.stopPropagation();
-                            if (draggingHabitId === habit.id) {
-                              const resolved =
-                                resolveHabitTouchDrop(
-                                  e.clientX,
-                                  e.clientY,
-                                  habit.id,
-                                ) ?? habitDropTarget;
-                              clearHabitDragState();
-                              if (resolved && resolved.habitId !== habit.id) {
-                                reorderHabits(
-                                  habit.id,
-                                  resolved.habitId,
-                                  resolved.position,
-                                );
-                              }
-                            } else {
-                              clearHabitDragState();
-                            }
-                          }}
-                          onPointerCancel={clearHabitDragState}
-                          className="touch-none select-none w-6 h-8 -ml-1.5 flex items-center justify-center rounded-md text-[var(--text-muted)] active:text-[var(--accent)] cursor-grab shrink-0"
-                        >
-                          <GripVertical className="w-3.5 h-3.5" />
-                        </div>
+                    <div
+                      className="h-full rounded-full transition-all duration-300"
+                      style={{
+                        width: `${summaryStats.todayPct}%`,
+                        backgroundColor: "var(--accent)",
+                      }}
+                    />
+                  </div>
+                  <span
+                    className="text-[11px] font-mono tabular-nums font-semibold"
+                    style={{ color: "var(--accent)" }}
+                  >
+                    {summaryStats.todayPct}%
+                  </span>
+                </div>
 
-                        <button
-                          type="button"
-                          onClick={() =>
-                            onOpenDetail({ mode: "habit", id: habit.id })
-                          }
-                          className="flex items-center gap-2 min-w-0 flex-1 text-left"
-                        >
-                          <span
-                            className="h-7 w-7 rounded-lg flex items-center justify-center shrink-0"
-                            style={{
-                              backgroundColor: `${habit.color}1c`,
-                              color: habit.color,
-                            }}
+                <div className="flex items-center gap-4 text-xs">
+                  <div className="inline-flex items-center gap-1.5">
+                    <Flame className="w-3.5 h-3.5" style={{ color: "var(--accent)" }} />
+                    <span style={{ color: "var(--text-muted)" }}>Best Active:</span>
+                    <span className="font-mono font-bold tabular-nums">
+                      {summaryStats.bestStreak}d
+                    </span>
+                  </div>
+                  <div className="inline-flex items-center gap-1.5">
+                    <span style={{ color: "var(--text-muted)" }}>
+                      {range.toUpperCase()} Adherence:
+                    </span>
+                    <span className="font-mono font-bold tabular-nums">
+                      {summaryStats.periodAdherence}%
+                    </span>
+                  </div>
+                </div>
+              </div>
+
+              {/* Filters, Search, Sort & Group Toolbar */}
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex flex-wrap items-center gap-1.5">
+                  {filterChips.map((chip) => {
+                    const active = filterChip === chip.id;
+                    return (
+                      <button
+                        key={chip.id}
+                        type="button"
+                        onClick={() => setFilterChip(chip.id)}
+                        className="h-7 px-2.5 rounded-lg border text-[11.5px] font-medium transition-colors cursor-pointer whitespace-nowrap"
+                        style={{
+                          backgroundColor: active
+                            ? "var(--accent-soft)"
+                            : "var(--bg-surface)",
+                          borderColor: active
+                            ? "var(--accent)"
+                            : "var(--border-subtle)",
+                          color: active ? "var(--accent)" : "var(--text-secondary)",
+                        }}
+                      >
+                        {chip.label}
+                      </button>
+                    );
+                  })}
+                </div>
+
+                <div className="flex flex-wrap items-center gap-1.5">
+                  {/* Search */}
+                  <div
+                    className="h-7 px-2 rounded-lg border flex items-center gap-1.5 w-36 sm:w-44"
+                    style={{
+                      backgroundColor: "var(--bg-surface)",
+                      borderColor: "var(--border-subtle)",
+                    }}
+                  >
+                    <Search className="w-3 h-3 shrink-0" style={{ color: "var(--text-muted)" }} />
+                    <input
+                      type="text"
+                      value={searchQuery}
+                      onChange={(e) => setSearchQuery(e.target.value)}
+                      placeholder="Filter habits..."
+                      className="w-full bg-transparent text-[11.5px] outline-none placeholder:opacity-55"
+                      style={{ color: "var(--text-primary)" }}
+                    />
+                    {searchQuery && (
+                      <button
+                        type="button"
+                        onClick={() => setSearchQuery("")}
+                        aria-label="Clear filter"
+                        className="cursor-pointer opacity-60 hover:opacity-100"
+                      >
+                        <X className="w-3 h-3" />
+                      </button>
+                    )}
+                  </div>
+
+                  {/* Sort */}
+                  <select
+                    value={sortMode}
+                    onChange={(e) => setSortMode(e.target.value as HabitSortMode)}
+                    aria-label="Sort habits"
+                    className="h-7 px-2 rounded-lg border text-[11.5px] font-medium outline-none cursor-pointer"
+                    style={{
+                      backgroundColor: "var(--bg-surface)",
+                      borderColor: "var(--border-subtle)",
+                      color: "var(--text-secondary)",
+                    }}
+                  >
+                    <option value="manual">Manual order</option>
+                    <option value="streak">Sort: Streak</option>
+                    <option value="adherence">Sort: Adherence</option>
+                    <option value="name">Sort: Name</option>
+                  </select>
+
+                  {/* Group by Routine toggle (for Cards & Matrix) */}
+                  {(viewMode === "cards" || viewMode === "matrix") && (
+                    <button
+                      type="button"
+                      onClick={() => setGroupByRoutine((v) => !v)}
+                      aria-pressed={groupByRoutine}
+                      className="h-7 px-2.5 rounded-lg border text-[11.5px] font-medium inline-flex items-center gap-1 cursor-pointer transition-colors"
+                      style={{
+                        backgroundColor: groupByRoutine
+                          ? "var(--accent-soft)"
+                          : "var(--bg-surface)",
+                        borderColor: groupByRoutine
+                          ? "var(--accent)"
+                          : "var(--border-subtle)",
+                        color: groupByRoutine ? "var(--accent)" : "var(--text-secondary)",
+                      }}
+                    >
+                      <Clock className="w-3 h-3" />
+                      <span>Group</span>
+                    </button>
+                  )}
+
+                  {/* Sync all cards offset toggle */}
+                  {viewMode === "cards" && (
+                    <button
+                      type="button"
+                      onClick={() => setSyncCardOffsets((v) => !v)}
+                      aria-pressed={syncCardOffsets}
+                      title="Sync date navigation across all habit cards"
+                      className="h-7 px-2.5 rounded-lg border text-[11.5px] font-medium inline-flex items-center gap-1 cursor-pointer transition-colors"
+                      style={{
+                        backgroundColor: syncCardOffsets
+                          ? "var(--accent-soft)"
+                          : "var(--bg-surface)",
+                        borderColor: syncCardOffsets
+                          ? "var(--accent)"
+                          : "var(--border-subtle)",
+                        color: syncCardOffsets ? "var(--accent)" : "var(--text-secondary)",
+                      }}
+                    >
+                      {syncCardOffsets ? (
+                        <Link2 className="w-3 h-3" />
+                      ) : (
+                        <Unlink2 className="w-3 h-3" />
+                      )}
+                      <span className="hidden sm:inline">Sync dates</span>
+                    </button>
+                  )}
+                </div>
+              </div>
+
+              {displayedHabits.length === 0 ? (
+                <div
+                  className="rounded-2xl border border-dashed py-12 px-4 text-center text-xs"
+                  style={{
+                    borderColor: "var(--border-subtle)",
+                    color: "var(--text-muted)",
+                  }}
+                >
+                  No habits match the current filter.
+                </div>
+              ) : viewMode === "today" ? (
+                <HabitsTodayMode
+                  habits={displayedHabits}
+                  todayKey={todayKey}
+                  onToggleDone={(id) => toggleHabitCompletion(id, todayKey)}
+                  onSetDayStatus={(id, status) => setHabitDayStatus(id, todayKey, status)}
+                  onOpenDetail={(id) => onOpenDetail({ mode: "habit", id })}
+                />
+              ) : viewMode === "heatmap" ? (
+                <HabitsHeatmapMode
+                  habits={displayedHabits}
+                  todayKey={todayKey}
+                  onCycleDay={cycleHabitDayStatus}
+                  onOpenDetail={(id) => onOpenDetail({ mode: "habit", id })}
+                />
+              ) : viewMode === "stats" ? (
+                <HabitsStatsMode
+                  habits={displayedHabits}
+                  todayKey={todayKey}
+                  onToggleToday={(id) => toggleHabitCompletion(id, todayKey)}
+                  onOpenDetail={(id) => onOpenDetail({ mode: "habit", id })}
+                />
+              ) : viewMode === "cards" ? (
+                /* ================= CARDS VIEW ================= */
+                groupedHabits ? (
+                  <div className="space-y-5">
+                    {groupedHabits.map(({ bucket, meta, items }) => {
+                      const Icon = meta.icon;
+                      return (
+                        <section key={bucket} className="space-y-2.5">
+                          <div
+                            className="flex items-center gap-2 px-1 text-xs font-semibold uppercase tracking-wider"
+                            style={{ color: "var(--text-muted)" }}
                           >
-                            <HabitIcon
-                              name={habit.icon}
-                              className="w-3.5 h-3.5"
-                            />
-                          </span>
-                          <div className="min-w-0 flex-1">
-                            <div className="text-[13px] font-semibold leading-snug break-words">
-                              {habit.title}
-                            </div>
-                            {habit.purpose && (
-                              <div
-                                className="text-[11px] truncate"
-                                style={{ color: "var(--text-muted)" }}
-                              >
-                                {habit.purpose}
-                              </div>
-                            )}
+                            <Icon className="w-3.5 h-3.5" />
+                            <span>{meta.label}</span>
+                            <span className="font-mono text-[11px] opacity-75">
+                              {items.length}
+                            </span>
                           </div>
-                        </button>
-                      </div>
+                          <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-3.5">
+                            {items.map(renderHabitCard)}
+                          </div>
+                        </section>
+                      );
+                    })}
+                  </div>
+                ) : (
+                  <div
+                    ref={cardsGridRef}
+                    className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-3.5"
+                  >
+                    {displayedHabits.map(renderHabitCard)}
+                  </div>
+                )
+              ) : (
+                /* ================= MATRIX VIEW ================= */
+                <div
+                  className="rounded-2xl border overflow-hidden"
+                  style={{
+                    backgroundColor: "var(--bg-surface)",
+                    borderColor: "var(--border-subtle)",
+                  }}
+                >
+                  {/* Matrix Navigation Bar */}
+                  <div
+                    className="flex flex-wrap items-center justify-between gap-2 px-3.5 sm:px-4 py-2.5 border-b"
+                    style={{
+                      backgroundColor: "var(--bg-surface-subtle)",
+                      borderColor: "var(--border-subtle)",
+                    }}
+                  >
+                    <div className="flex items-center gap-2 min-w-0">
+                      <span
+                        className="text-xs font-semibold whitespace-nowrap"
+                        style={{ color: "var(--text-secondary)" }}
+                      >
+                        Consistency Matrix
+                      </span>
 
-                      <div className="flex items-center gap-1.5 shrink-0">
-                        <span
-                          className="inline-flex items-center gap-0.5 font-mono tabular-nums text-xs font-bold"
-                          style={{
-                            color:
-                              streak > 0 ? habit.color : "var(--text-muted)",
-                          }}
-                        >
-                          <Flame className="w-3.5 h-3.5" />
-                          <span>{streak}d</span>
-                        </span>
+                      <div
+                        className="sm:hidden inline-flex items-center h-7 p-0.5 rounded-lg border shrink-0"
+                        style={{
+                          backgroundColor: "var(--bg-surface)",
+                          borderColor: "var(--border-subtle)",
+                        }}
+                        role="group"
+                        aria-label="Mobile matrix layout"
+                      >
                         <button
                           type="button"
-                          onClick={() =>
-                            onOpenDetail({ mode: "habit", id: habit.id })
-                          }
-                          className="h-9 w-9 flex items-center justify-center rounded-md hover:bg-[var(--bg-surface-hover)]"
-                          style={{ color: "var(--text-muted)" }}
-                          aria-label={`Edit ${habit.title}`}
+                          onClick={() => setMobileMatrixLayout("stacked")}
+                          aria-pressed={mobileMatrixLayout === "stacked"}
+                          className="h-full px-2 rounded-md text-[11px] font-medium inline-flex items-center gap-1 whitespace-nowrap shrink-0 cursor-pointer"
+                          style={{
+                            backgroundColor:
+                              mobileMatrixLayout === "stacked"
+                                ? "var(--accent-soft)"
+                                : "transparent",
+                            color:
+                              mobileMatrixLayout === "stacked"
+                                ? "var(--accent)"
+                                : "var(--text-muted)",
+                          }}
                         >
-                          <MoreHorizontal className="w-4 h-4" />
+                          <Rows3 className="w-3 h-3" />
+                          <span>Stacked</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setMobileMatrixLayout("compact")}
+                          aria-pressed={mobileMatrixLayout === "compact"}
+                          className="h-full px-2 rounded-md text-[11px] font-medium inline-flex items-center gap-1 whitespace-nowrap shrink-0 cursor-pointer"
+                          style={{
+                            backgroundColor:
+                              mobileMatrixLayout === "compact"
+                                ? "var(--accent-soft)"
+                                : "transparent",
+                            color:
+                              mobileMatrixLayout === "compact"
+                                ? "var(--accent)"
+                                : "var(--text-muted)",
+                          }}
+                        >
+                          <Table2 className="w-3 h-3" />
+                          <span>Compact</span>
                         </button>
                       </div>
                     </div>
 
-                    {/* Bottom Line: Full-Width Ergonomic Day Grid */}
+                    <div className="flex items-center gap-1 shrink-0">
+                      <button
+                        type="button"
+                        onClick={() => setMatrixOffset((o) => o - 1)}
+                        className="h-8 w-8 sm:h-7 sm:w-7 flex items-center justify-center rounded-lg border cursor-pointer hover:bg-[var(--bg-surface-hover)]"
+                        style={{
+                          backgroundColor: "var(--bg-surface)",
+                          borderColor: "var(--border-subtle)",
+                          color: "var(--text-secondary)",
+                        }}
+                        aria-label="Previous period"
+                      >
+                        <ChevronLeft className="w-4 h-4 sm:w-3.5 sm:h-3.5" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setMatrixOffset(0)}
+                        className="h-8 sm:h-7 px-2.5 rounded-lg border text-xs font-mono tabular-nums font-medium whitespace-nowrap cursor-pointer"
+                        style={{
+                          backgroundColor:
+                            matrixOffset === 0
+                              ? "var(--accent-soft)"
+                              : "var(--bg-surface)",
+                          borderColor:
+                            matrixOffset === 0
+                              ? "var(--accent)"
+                              : "var(--border-subtle)",
+                          color:
+                            matrixOffset === 0
+                              ? "var(--accent)"
+                              : "var(--text-secondary)",
+                        }}
+                      >
+                        {matrixRangeLabel}
+                      </button>
+                      <button
+                        type="button"
+                        disabled={matrixOffset >= 0}
+                        onClick={() => setMatrixOffset((o) => Math.min(0, o + 1))}
+                        className="h-8 w-8 sm:h-7 sm:w-7 flex items-center justify-center rounded-lg border disabled:opacity-35 cursor-pointer hover:bg-[var(--bg-surface-hover)]"
+                        style={{
+                          backgroundColor: "var(--bg-surface)",
+                          borderColor: "var(--border-subtle)",
+                          color: "var(--text-secondary)",
+                        }}
+                        aria-label="Next period"
+                      >
+                        <ChevronRight className="w-4 h-4 sm:w-3.5 sm:h-3.5" />
+                      </button>
+                    </div>
+                  </div>
+
+                  {/* MOBILE STACKED ROWS */}
+                  {mobileMatrixLayout === "stacked" && (
                     <div
-                      className={`grid ${
-                        range === "1m"
-                          ? "grid-cols-10 gap-1"
-                          : "grid-cols-7 gap-1.5"
-                      }`}
+                      className="sm:hidden divide-y"
+                      style={{ borderColor: "var(--border-subtle)" }}
                     >
-                      {matrixKeys.map((key) => {
-                        const done = Boolean(habit.completions[key]);
-                        const missed = !done && Boolean(habit.missedDates?.[key]);
-                        const isToday = key === todayKey;
-                        const scheduled = isHabitScheduledOnDay(habit, key);
-                        const statusLabel = done
-                          ? "Done"
-                          : missed
-                            ? "Missed"
-                            : "Not logged";
+                      {displayedHabits.map((habit) => {
+                        const streak = computeHabitStreak(habit, todayKey);
+                        const adherence = computeHabitAdherence(habit, matrixKeys);
+                        const contrastFg = getContrastTextColor(habit.color);
 
                         return (
                           <div
-                            key={key}
-                            className="flex flex-col items-center gap-0.5 min-w-0"
+                            key={habit.id}
+                            data-search-target-id={habit.id}
+                            className="px-3.5 py-3 space-y-2.5"
                           >
-                            {range === "7d" && (
-                              <span
-                                className="text-[9.5px] font-mono tabular-nums leading-tight"
-                                style={{
-                                  color: isToday
-                                    ? "var(--accent)"
-                                    : "var(--text-muted)",
-                                  fontWeight: isToday ? 700 : 500,
-                                }}
+                            <div className="flex items-center justify-between gap-2">
+                              <button
+                                type="button"
+                                onClick={() => onOpenDetail({ mode: "habit", id: habit.id })}
+                                className="flex items-center gap-2 min-w-0 flex-1 text-left cursor-pointer rounded-md"
                               >
-                                {getDayAbbrev(key).slice(0, 2)} {key.slice(-2)}
-                              </span>
-                            )}
-                            <button
-                              type="button"
-                              onClick={() => cycleHabitDayStatus(habit.id, key)}
-                              title={`${habit.title} · ${key} · ${statusLabel} (tap to cycle)`}
-                              aria-label={`${habit.title} ${key}: ${statusLabel}`}
-                              className={`w-full ${
-                                range === "1m" ? "h-8 rounded-md" : "h-9 rounded-lg"
-                              } border flex items-center justify-center transition-transform active:scale-90`}
+                                <span
+                                  className="h-7 w-7 rounded-lg flex items-center justify-center shrink-0"
+                                  style={{
+                                    backgroundColor: `${habit.color}1c`,
+                                    color: habit.color,
+                                  }}
+                                >
+                                  <HabitIcon name={habit.icon} className="w-3.5 h-3.5" />
+                                </span>
+                                <div className="min-w-0 flex-1">
+                                  <div className="text-[13px] font-semibold leading-snug truncate">
+                                    {habit.title}
+                                  </div>
+                                  <div
+                                    className="text-[10.5px] font-mono"
+                                    style={{ color: "var(--text-muted)" }}
+                                  >
+                                    {adherence.percent}% · {getHabitFrequencyLabel(habit)}
+                                  </div>
+                                </div>
+                              </button>
+                              <div className="flex items-center gap-1 shrink-0">
+                                <span
+                                  className="inline-flex items-center gap-0.5 font-mono tabular-nums text-xs font-bold"
+                                  style={{
+                                    color: streak > 0 ? habit.color : "var(--text-muted)",
+                                  }}
+                                >
+                                  <Flame className="w-3.5 h-3.5" />
+                                  {streak}d
+                                </span>
+                                <button
+                                  type="button"
+                                  onClick={() => onOpenDetail({ mode: "habit", id: habit.id })}
+                                  className="h-8 w-8 flex items-center justify-center rounded-md hover:bg-[var(--bg-surface-hover)] cursor-pointer"
+                                  style={{ color: "var(--text-muted)" }}
+                                  aria-label={`Edit ${habit.title}`}
+                                >
+                                  <MoreHorizontal className="w-4 h-4" />
+                                </button>
+                              </div>
+                            </div>
+
+                            <div
+                              className={`grid ${
+                                range === "1m" ? "grid-cols-10 gap-1" : "grid-cols-7 gap-1.5"
+                              }`}
+                            >
+                              {matrixKeys.map((key) => {
+                                const done = Boolean(habit.completions[key]);
+                                const missed = !done && Boolean(habit.missedDates?.[key]);
+                                const isToday = key === todayKey;
+                                const scheduled = isHabitScheduledOnDay(habit, key);
+
+                                return (
+                                  <div
+                                    key={key}
+                                    className="flex flex-col items-center gap-0.5 min-w-0"
+                                  >
+                                    {range === "7d" && (
+                                      <span
+                                        className="text-[9.5px] font-mono tabular-nums leading-tight"
+                                        style={{
+                                          color: isToday
+                                            ? "var(--accent)"
+                                            : "var(--text-muted)",
+                                          fontWeight: isToday ? 700 : 500,
+                                        }}
+                                      >
+                                        {getDayAbbrev(key).slice(0, 2)} {key.slice(-2)}
+                                      </span>
+                                    )}
+                                    <button
+                                      type="button"
+                                      onClick={() => cycleHabitDayStatus(habit.id, key)}
+                                      className={`w-full ${
+                                        range === "1m" ? "h-7 rounded-md" : "h-9 rounded-lg"
+                                      } border flex items-center justify-center transition-transform active:scale-90 cursor-pointer`}
+                                      style={{
+                                        backgroundColor: done
+                                          ? habit.color
+                                          : missed
+                                            ? "var(--bg-surface-subtle)"
+                                            : isToday
+                                              ? "var(--accent-soft)"
+                                              : scheduled
+                                                ? "var(--bg-canvas)"
+                                                : "transparent",
+                                        borderColor: done
+                                          ? habit.color
+                                          : isToday
+                                            ? "var(--accent)"
+                                            : "var(--border-subtle)",
+                                        borderStyle:
+                                          !done && !missed && !scheduled ? "dashed" : "solid",
+                                        opacity: done || missed || scheduled ? 1 : 0.45,
+                                        color: done ? contrastFg : "var(--text-muted)",
+                                      }}
+                                    >
+                                      {done ? (
+                                        <Check className="w-3.5 h-3.5 stroke-[2.75]" />
+                                      ) : missed ? (
+                                        <X className="w-3.5 h-3.5 stroke-[2.25]" />
+                                      ) : range !== "7d" ? (
+                                        <span className="text-[9.5px] font-mono tabular-nums">
+                                          {key.slice(-2)}
+                                        </span>
+                                      ) : null}
+                                    </button>
+                                  </div>
+                                );
+                              })}
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
+
+                  {/* MOBILE COMPACT TABLE */}
+                  {mobileMatrixLayout === "compact" && (
+                    <div className="sm:hidden overflow-x-auto">
+                      <table className="w-full border-collapse text-left">
+                        <thead>
+                          <tr
+                            className="border-b"
+                            style={{ borderColor: "var(--border-subtle)" }}
+                          >
+                            <th
+                              className="sticky left-0 z-10 w-[112px] min-w-[112px] px-2 py-2 text-[11px] font-semibold border-r"
                               style={{
-                                backgroundColor: done
-                                  ? habit.color
-                                  : missed
-                                    ? "var(--bg-surface-subtle)"
-                                    : isToday
-                                      ? "var(--accent-soft)"
-                                      : scheduled
-                                        ? "var(--bg-canvas)"
-                                        : "transparent",
-                                borderColor: done
-                                  ? habit.color
-                                  : isToday
-                                    ? "var(--accent)"
-                                    : "var(--border-subtle)",
-                                opacity: done || missed || scheduled ? 1 : 0.45,
+                                backgroundColor: "var(--bg-surface)",
+                                borderColor: "var(--border-subtle)",
+                                color: "var(--text-muted)",
                               }}
                             >
-                              {done ? (
-                                <Check className="w-3.5 h-3.5 text-white stroke-[2.75]" />
-                              ) : missed ? (
-                                <X
-                                  className="w-3.5 h-3.5 stroke-[2.25]"
-                                  style={{ color: "var(--text-muted)" }}
-                                />
-                              ) : range !== "7d" ? (
-                                <span
-                                  className="text-[10px] font-mono tabular-nums"
+                              Habit
+                            </th>
+                            {matrixKeys.map((key) => {
+                              const isToday = key === todayKey;
+                              return (
+                                <th
+                                  key={key}
+                                  className="px-0.5 py-2 text-center font-mono tabular-nums min-w-[32px]"
                                   style={{
+                                    backgroundColor: isToday
+                                      ? "var(--accent-soft)"
+                                      : "transparent",
                                     color: isToday
                                       ? "var(--accent)"
                                       : "var(--text-muted)",
                                   }}
                                 >
-                                  {key.slice(-2)}
-                                </span>
-                              ) : null}
-                            </button>
-                          </div>
-                        );
-                      })}
+                                  <div className="text-[9px] uppercase">
+                                    {getDayAbbrev(key).slice(0, 2)}
+                                  </div>
+                                  <div className="text-[10px] font-bold">
+                                    {key.slice(-2)}
+                                  </div>
+                                </th>
+                              );
+                            })}
+                            <th
+                              className="px-2 py-2 text-right text-[10px] font-semibold"
+                              style={{ color: "var(--text-muted)" }}
+                            >
+                              %
+                            </th>
+                          </tr>
+                        </thead>
+                        <tbody
+                          className="divide-y"
+                          style={{ borderColor: "var(--border-subtle)" }}
+                        >
+                          {displayedHabits.map((habit) => {
+                            const adherence = computeHabitAdherence(habit, matrixKeys);
+                            const contrastFg = getContrastTextColor(habit.color);
+                            return (
+                              <tr key={habit.id}>
+                                <td
+                                  className="sticky left-0 z-10 w-[112px] min-w-[112px] px-2 py-2 border-r"
+                                  style={{
+                                    backgroundColor: "var(--bg-surface)",
+                                    borderColor: "var(--border-subtle)",
+                                  }}
+                                >
+                                  <button
+                                    type="button"
+                                    onClick={() => onOpenDetail({ mode: "habit", id: habit.id })}
+                                    className="flex items-center gap-1.5 min-w-0 text-left cursor-pointer"
+                                  >
+                                    <span
+                                      className="h-5 w-5 rounded flex items-center justify-center shrink-0"
+                                      style={{
+                                        backgroundColor: `${habit.color}1c`,
+                                        color: habit.color,
+                                      }}
+                                    >
+                                      <HabitIcon name={habit.icon} className="w-3 h-3" />
+                                    </span>
+                                    <span className="text-[11px] font-semibold truncate">
+                                      {habit.title}
+                                    </span>
+                                  </button>
+                                </td>
+                                {matrixKeys.map((key) => {
+                                  const done = Boolean(habit.completions[key]);
+                                  const missed = !done && Boolean(habit.missedDates?.[key]);
+                                  const scheduled = isHabitScheduledOnDay(habit, key);
+                                  const isToday = key === todayKey;
+                                  return (
+                                    <td
+                                      key={key}
+                                      className="p-0.5 text-center"
+                                      style={{
+                                        backgroundColor: isToday
+                                          ? "var(--accent-soft)"
+                                          : "transparent",
+                                      }}
+                                    >
+                                      <button
+                                        type="button"
+                                        onClick={() => cycleHabitDayStatus(habit.id, key)}
+                                        className="mx-auto w-7 h-7 rounded-md border flex items-center justify-center cursor-pointer"
+                                        style={{
+                                          backgroundColor: done
+                                            ? habit.color
+                                            : missed
+                                              ? "var(--bg-surface-subtle)"
+                                              : scheduled
+                                                ? "var(--bg-canvas)"
+                                                : "transparent",
+                                          borderColor: done
+                                            ? habit.color
+                                            : isToday
+                                              ? "var(--accent)"
+                                              : "var(--border-subtle)",
+                                          borderStyle:
+                                            !done && !missed && !scheduled ? "dashed" : "solid",
+                                          color: done ? contrastFg : "var(--text-muted)",
+                                        }}
+                                      >
+                                        {done ? (
+                                          <Check className="w-3 h-3 stroke-[2.75]" />
+                                        ) : missed ? (
+                                          <X className="w-3 h-3" />
+                                        ) : null}
+                                      </button>
+                                    </td>
+                                  );
+                                })}
+                                <td className="px-2 py-2 text-right font-mono text-[10.5px] font-semibold">
+                                  {adherence.percent}%
+                                </td>
+                              </tr>
+                            );
+                          })}
+                        </tbody>
+                      </table>
                     </div>
-                  </div>
-                );
-              })}
-            </div>
-          )}
+                  )}
 
-          {/* MOBILE OPTION B: COMPACT STICKY MATRIX (Narrow 112px Habit Column) */}
-          {mobileMatrixLayout === "compact" && (
-            <div className="sm:hidden overflow-x-auto">
-              <table className="w-full border-collapse text-left">
-                <thead>
-                  <tr
-                    className="border-b"
-                    style={{ borderColor: "var(--border-subtle)" }}
-                  >
-                    <th
-                      className="sticky left-0 z-10 w-[112px] min-w-[112px] max-w-[112px] px-2 py-2 text-[11px] font-semibold border-r"
-                      style={{
-                        backgroundColor: "var(--bg-surface)",
-                        borderColor: "var(--border-subtle)",
-                        color: "var(--text-muted)",
-                      }}
-                    >
-                      Habit
-                    </th>
-                    {matrixKeys.map((key) => {
-                      const isToday = key === todayKey;
-                      return (
-                        <th
-                          key={key}
-                          className="px-0.5 py-2 text-center font-mono tabular-nums min-w-[34px]"
-                          style={{
-                            backgroundColor: isToday
-                              ? "var(--accent-soft)"
-                              : "transparent",
-                            color: isToday
-                              ? "var(--accent)"
-                              : "var(--text-muted)",
-                          }}
+                  {/* DESKTOP MATRIX TABLE */}
+                  <div className="hidden sm:block overflow-x-auto">
+                    <table className="w-full border-collapse text-left">
+                      <thead>
+                        <tr
+                          className="border-b"
+                          style={{ borderColor: "var(--border-subtle)" }}
                         >
-                          <div className="text-[9px] uppercase leading-tight">
-                            {getDayAbbrev(key).slice(0, 2)}
-                          </div>
-                          <div className="text-[10px] font-bold leading-tight">
-                            {key.slice(-2)}
-                          </div>
-                        </th>
-                      );
-                    })}
-                    <th
-                      className="px-2 py-2 text-right text-[11px] font-semibold whitespace-nowrap"
-                      style={{ color: "var(--text-muted)" }}
-                    >
-                      Streak
-                    </th>
-                  </tr>
-                </thead>
-                <tbody
-                  className="divide-y"
-                  style={{ borderColor: "var(--border-subtle)" }}
-                >
-                  {activeHabits.map((habit) => {
-                    const streak = computeHabitStreak(habit, todayKey);
-                    const isBeingDragged = draggingHabitId === habit.id;
-                    const isDropTarget = habitDropTarget?.habitId === habit.id;
-                    const rowShadow = isDropTarget
-                      ? habitDropTarget.position === "before"
-                        ? "inset 0 2.5px 0 var(--accent)"
-                        : "inset 0 -2.5px 0 var(--accent)"
-                      : undefined;
-
-                    return (
-                      <tr
-                        key={habit.id}
-                        data-search-target-id={habit.id}
-                        ref={(el) => {
-                          if (el) habitElRefs.current.set(habit.id, el);
-                          else habitElRefs.current.delete(habit.id);
-                        }}
-                        className={
-                          isBeingDragged
-                            ? "opacity-45 bg-[var(--accent-soft)]"
-                            : ""
-                        }
-                        style={{ borderColor: "var(--border-subtle)" }}
-                      >
-                        <td
-                          className="sticky left-0 z-10 w-[112px] min-w-[112px] max-w-[112px] px-1.5 py-2 border-r"
-                          style={{
-                            backgroundColor: "var(--bg-surface)",
-                            borderColor: "var(--border-subtle)",
-                            boxShadow: rowShadow,
-                          }}
-                        >
-                          <div className="flex items-center gap-1 min-w-0">
-                            <div
-                              role="button"
-                              tabIndex={0}
-                              aria-label={`Reorder ${habit.title}`}
-                              onClick={(e) => e.stopPropagation()}
-                              onPointerDown={(e) => {
-                                if (e.pointerType === "mouse") return;
-                                if (activeHabits.length <= 1) return;
-                                e.stopPropagation();
-                                e.currentTarget.setPointerCapture(e.pointerId);
-                                activeDragHabitIdRef.current = habit.id;
-                                setDraggingHabitId(habit.id);
-                                setHabitDropTarget(null);
-                              }}
-                              onPointerMove={(e) => {
-                                if (
-                                  e.pointerType === "mouse" ||
-                                  draggingHabitId !== habit.id
-                                ) {
-                                  return;
-                                }
-                                setHabitDropTarget(
-                                  resolveHabitTouchDrop(
-                                    e.clientX,
-                                    e.clientY,
-                                    habit.id,
-                                  ),
-                                );
-                              }}
-                              onPointerUp={(e) => {
-                                if (e.pointerType === "mouse") return;
-                                e.stopPropagation();
-                                if (draggingHabitId === habit.id) {
-                                  const resolved =
-                                    resolveHabitTouchDrop(
-                                      e.clientX,
-                                      e.clientY,
-                                      habit.id,
-                                    ) ?? habitDropTarget;
-                                  clearHabitDragState();
-                                  if (
-                                    resolved &&
-                                    resolved.habitId !== habit.id
-                                  ) {
-                                    reorderHabits(
-                                      habit.id,
-                                      resolved.habitId,
-                                      resolved.position,
-                                    );
-                                  }
-                                } else {
-                                  clearHabitDragState();
-                                }
-                              }}
-                              onPointerCancel={clearHabitDragState}
-                              className="touch-none select-none w-4 h-7 flex items-center justify-center text-[var(--text-muted)] shrink-0"
-                            >
-                              <GripVertical className="w-3 h-3" />
-                            </div>
-                            <button
-                              type="button"
-                              onClick={() =>
-                                onOpenDetail({ mode: "habit", id: habit.id })
-                              }
-                              className="flex items-center gap-1.5 min-w-0 flex-1 text-left"
-                            >
-                              <span
-                                className="h-6 w-6 rounded-md flex items-center justify-center shrink-0"
-                                style={{
-                                  backgroundColor: `${habit.color}1c`,
-                                  color: habit.color,
-                                }}
-                              >
-                                <HabitIcon
-                                  name={habit.icon}
-                                  className="w-3 h-3"
-                                />
-                              </span>
-                              <span className="text-[11px] font-semibold leading-tight line-clamp-2 break-words">
-                                {habit.title}
-                              </span>
-                            </button>
-                          </div>
-                        </td>
-
-                        {matrixKeys.map((key) => {
-                          const done = Boolean(habit.completions[key]);
-                          const missed =
-                            !done && Boolean(habit.missedDates?.[key]);
-                          const isToday = key === todayKey;
-                          const scheduled = isHabitScheduledOnDay(habit, key);
-                          const statusLabel = done
-                            ? "Done"
-                            : missed
-                              ? "Missed"
-                              : "Not logged";
-                          return (
-                            <td
-                              key={key}
-                              className="p-0.5 text-center"
-                              style={{
-                                backgroundColor: isToday
-                                  ? "var(--accent-soft)"
-                                  : "transparent",
-                                boxShadow: rowShadow,
-                              }}
-                            >
-                              <button
-                                type="button"
-                                onClick={() =>
-                                  cycleHabitDayStatus(habit.id, key)
-                                }
-                                aria-label={`${habit.title} ${key}: ${statusLabel}`}
-                                className="mx-auto w-9 h-9 rounded-lg border flex items-center justify-center transition-transform active:scale-90"
-                                style={{
-                                  backgroundColor: done
-                                    ? habit.color
-                                    : missed
-                                      ? "var(--bg-surface-subtle)"
-                                      : scheduled
-                                        ? "var(--bg-canvas)"
-                                        : "transparent",
-                                  borderColor: done
-                                    ? habit.color
-                                    : isToday
-                                      ? "var(--accent)"
-                                      : "var(--border-subtle)",
-                                  opacity:
-                                    done || missed || scheduled ? 1 : 0.4,
-                                }}
-                              >
-                                {done ? (
-                                  <Check className="w-3.5 h-3.5 text-white stroke-[2.75]" />
-                                ) : missed ? (
-                                  <X
-                                    className="w-3.5 h-3.5 stroke-[2.25]"
-                                    style={{ color: "var(--text-muted)" }}
-                                  />
-                                ) : null}
-                              </button>
-                            </td>
-                          );
-                        })}
-
-                        <td
-                          className="px-2 py-2 text-right whitespace-nowrap"
-                          style={{ boxShadow: rowShadow }}
-                        >
-                          <span
-                            className="inline-flex items-center gap-0.5 font-mono tabular-nums text-[11px] font-bold"
+                          <th
+                            className="sticky left-0 z-10 px-4 py-2.5 text-xs font-semibold min-w-[190px] border-r"
                             style={{
-                              color:
-                                streak > 0 ? habit.color : "var(--text-muted)",
+                              backgroundColor: "var(--bg-surface)",
+                              borderColor: "var(--border-subtle)",
+                              color: "var(--text-muted)",
                             }}
                           >
-                            <Flame className="w-3 h-3" />
-                            <span>{streak}d</span>
-                          </span>
-                        </td>
-                      </tr>
-                    );
-                  })}
-                </tbody>
-              </table>
-            </div>
-          )}
+                            Habit
+                          </th>
+                          {matrixKeys.map((key) => {
+                            const isToday = key === todayKey;
+                            const isColHovered = hoveredColKey === key;
+                            return (
+                              <th
+                                key={key}
+                                onMouseEnter={() => setHoveredColKey(key)}
+                                onMouseLeave={() =>
+                                  setHoveredColKey((prev) => (prev === key ? null : prev))
+                                }
+                                className={
+                                  range === "1m"
+                                    ? "px-[2px] py-2 text-center font-mono tabular-nums min-w-[26px]"
+                                    : "px-1 py-2 text-center font-mono tabular-nums min-w-[38px]"
+                                }
+                                style={{
+                                  backgroundColor: isToday
+                                    ? "var(--accent-soft)"
+                                    : isColHovered
+                                      ? "var(--bg-surface-hover)"
+                                      : "transparent",
+                                  color: isToday ? "var(--accent)" : "var(--text-muted)",
+                                }}
+                              >
+                                <div className={range === "1m" ? "text-[8px] uppercase" : "text-[10px] uppercase"}>
+                                  {range === "1m"
+                                    ? getDayAbbrev(key).slice(0, 1)
+                                    : getDayAbbrev(key).slice(0, 2)}
+                                </div>
+                                <div className={range === "1m" ? "text-[10px] font-bold" : "text-[11px] font-bold"}>
+                                  {key.slice(-2)}
+                                </div>
+                              </th>
+                            );
+                          })}
+                          <th
+                            className="px-2.5 py-2.5 text-right text-xs font-semibold whitespace-nowrap border-l"
+                            style={{
+                              borderColor: "var(--border-subtle)",
+                              color: "var(--text-muted)",
+                            }}
+                          >
+                            Rate
+                          </th>
+                          <th
+                            className="px-3 py-2.5 text-right text-xs font-semibold whitespace-nowrap"
+                            style={{ color: "var(--text-muted)" }}
+                          >
+                            Streak
+                          </th>
+                        </tr>
+                      </thead>
+                      <tbody
+                        className="divide-y"
+                        style={{ borderColor: "var(--border-subtle)" }}
+                      >
+                        {groupedHabits
+                          ? groupedHabits.map(({ bucket, meta, items }) => {
+                              const Icon = meta.icon;
+                              return (
+                                <React.Fragment key={bucket}>
+                                  <tr
+                                    style={{
+                                      backgroundColor: "var(--bg-surface-subtle)",
+                                    }}
+                                  >
+                                    <td
+                                      colSpan={matrixKeys.length + 3}
+                                      className="px-4 py-1.5 text-[10.5px] font-semibold uppercase tracking-wider"
+                                      style={{ color: "var(--text-muted)" }}
+                                    >
+                                      <span className="inline-flex items-center gap-1.5">
+                                        <Icon className="w-3 h-3" />
+                                        {meta.label} · {items.length}
+                                      </span>
+                                    </td>
+                                  </tr>
+                                  {renderDesktopMatrixRows(items)}
+                                </React.Fragment>
+                              );
+                            })
+                          : renderDesktopMatrixRows(displayedHabits)}
+                      </tbody>
+                      {/* Bottom Daily Totals Row */}
+                      <tfoot>
+                        <tr
+                          className="border-t font-mono tabular-nums text-[10px]"
+                          style={{
+                            backgroundColor: "var(--bg-surface-subtle)",
+                            borderColor: "var(--border-subtle)",
+                            color: "var(--text-muted)",
+                          }}
+                        >
+                          <td
+                            className="sticky left-0 z-10 px-4 py-2 font-sans font-semibold text-[11px] border-r"
+                            style={{
+                              backgroundColor: "var(--bg-surface-subtle)",
+                              borderColor: "var(--border-subtle)",
+                              color: "var(--text-secondary)",
+                            }}
+                          >
+                            Daily total
+                          </td>
+                          {matrixKeys.map((key) => {
+                            const t = columnTotals[key] ?? { done: 0, scheduled: 0 };
+                            const isToday = key === todayKey;
+                            const allDone = t.scheduled > 0 && t.done >= t.scheduled;
+                            return (
+                              <td
+                                key={key}
+                                className={range === "1m" ? "px-0 py-2 text-center text-[9px]" : "px-1 py-2 text-center"}
+                                style={{
+                                  backgroundColor: isToday
+                                    ? "var(--accent-soft)"
+                                    : "transparent",
+                                  color: allDone
+                                    ? "var(--accent)"
+                                    : "var(--text-muted)",
+                                  fontWeight: allDone || isToday ? 700 : 500,
+                                }}
+                                title={`${t.done} done of ${t.scheduled} scheduled`}
+                              >
+                                {range === "1m" ? t.done : `${t.done}/${t.scheduled}`}
+                              </td>
+                            );
+                          })}
+                          <td
+                            colSpan={2}
+                            className="px-3 py-2 text-right font-sans text-[11px] border-l"
+                            style={{ borderColor: "var(--border-subtle)" }}
+                          >
+                            Avg {summaryStats.periodAdherence}%
+                          </td>
+                        </tr>
+                      </tfoot>
+                    </table>
+                  </div>
 
-          {/* DESKTOP MATRIX TABLE */}
-          <div className="hidden sm:block overflow-x-auto">
-            <table className="w-full border-collapse text-left">
-              <thead>
-                <tr
-                  className="border-b"
-                  style={{ borderColor: "var(--border-subtle)" }}
-                >
-                  <th
-                    className="sticky left-0 z-10 px-4 py-3 text-xs font-semibold min-w-[180px]"
+                  {/* State Legend */}
+                  <div
+                    className="px-4 py-2 border-t flex flex-wrap items-center gap-4 text-[10.5px]"
                     style={{
-                      backgroundColor: "var(--bg-surface)",
+                      backgroundColor: "var(--bg-surface-subtle)",
+                      borderColor: "var(--border-subtle)",
                       color: "var(--text-muted)",
                     }}
                   >
-                    Habit
-                  </th>
-                  {matrixKeys.map((key) => {
-                    const isToday = key === todayKey;
-                    return (
-                      <th
-                        key={key}
-                        className="px-1 py-2.5 text-center font-mono tabular-nums min-w-[38px]"
+                    <span className="inline-flex items-center gap-1.5">
+                      <span
+                        className="w-3 h-3 rounded-[3px] flex items-center justify-center"
                         style={{
-                          backgroundColor: isToday
-                            ? "var(--accent-soft)"
-                            : "transparent",
-                          color: isToday
-                            ? "var(--accent)"
-                            : "var(--text-muted)",
+                          backgroundColor: "var(--accent)",
+                          color: "var(--accent-fg)",
                         }}
                       >
-                        <div className="text-[10px] uppercase">
-                          {getDayAbbrev(key).slice(0, 2)}
-                        </div>
-                        <div className="text-[11px] font-bold">
-                          {key.slice(-2)}
-                        </div>
-                      </th>
-                    );
-                  })}
-                  <th
-                    className="px-3 py-3 text-right text-xs font-semibold whitespace-nowrap"
-                    style={{ color: "var(--text-muted)" }}
-                  >
-                    Streak
-                  </th>
-                </tr>
-              </thead>
-              <tbody
-                className="divide-y"
-                style={{ borderColor: "var(--border-subtle)" }}
-              >
-                {activeHabits.map((habit) => {
-                  const streak = computeHabitStreak(habit, todayKey);
-                  const isBeingDragged = draggingHabitId === habit.id;
-                  const isDropTarget = habitDropTarget?.habitId === habit.id;
-                  const rowShadow = isDropTarget
-                    ? habitDropTarget.position === "before"
-                      ? "inset 0 2.5px 0 var(--accent)"
-                      : "inset 0 -2.5px 0 var(--accent)"
-                    : undefined;
-
-                  return (
-                    <tr
-                      key={habit.id}
-                      data-search-target-id={habit.id}
-                      ref={(el) => {
-                        if (el) habitElRefs.current.set(habit.id, el);
-                        else habitElRefs.current.delete(habit.id);
-                      }}
-                      draggable={activeHabits.length > 1}
-                      onDragStart={(e) => {
-                        e.dataTransfer.setData(
-                          "application/x-kanso-habit-id",
-                          habit.id,
-                        );
-                        e.dataTransfer.effectAllowed = "move";
-                        activeDragHabitIdRef.current = habit.id;
-                        setDraggingHabitId(habit.id);
-                      }}
-                      onDragEnd={clearHabitDragState}
-                      onDragOver={(e) => {
-                        if (
-                          !e.dataTransfer.types.includes(
-                            "application/x-kanso-habit-id",
-                          )
-                        ) {
-                          return;
-                        }
-                        if (activeDragHabitIdRef.current === habit.id) return;
-                        e.preventDefault();
-                        e.dataTransfer.dropEffect = "move";
-                        const rect = e.currentTarget.getBoundingClientRect();
-                        const position: "before" | "after" =
-                          e.clientY < rect.top + rect.height / 2
-                            ? "before"
-                            : "after";
-                        setHabitDropTarget((prev) =>
-                          prev?.habitId === habit.id &&
-                          prev.position === position
-                            ? prev
-                            : { habitId: habit.id, position },
-                        );
-                      }}
-                      onDragLeave={(e) => {
-                        if (
-                          !e.currentTarget.contains(e.relatedTarget as Node)
-                        ) {
-                          setHabitDropTarget((prev) =>
-                            prev?.habitId === habit.id ? null : prev,
-                          );
-                        }
-                      }}
-                      onDrop={(e) => {
-                        if (
-                          !e.dataTransfer.types.includes(
-                            "application/x-kanso-habit-id",
-                          )
-                        ) {
-                          return;
-                        }
-                        const draggedId =
-                          e.dataTransfer.getData(
-                            "application/x-kanso-habit-id",
-                          ) || activeDragHabitIdRef.current;
-                        const rect = e.currentTarget.getBoundingClientRect();
-                        const position: "before" | "after" =
-                          e.clientY < rect.top + rect.height / 2
-                            ? "before"
-                            : "after";
-                        clearHabitDragState();
-                        if (!draggedId || draggedId === habit.id) return;
-                        e.preventDefault();
-                        reorderHabits(draggedId, habit.id, position);
-                      }}
-                      className={`group hover:bg-[var(--bg-surface-subtle)] transition-colors ${
-                        isBeingDragged
-                          ? "opacity-45 bg-[var(--accent-soft)]"
-                          : ""
-                      }`}
-                      style={{ borderColor: "var(--border-subtle)" }}
-                    >
-                      {/* Sticky Habit Name Column */}
-                      <td
-                        className="sticky left-0 z-10 px-4 py-2.5"
+                        <Check className="w-2 h-2 stroke-[3]" />
+                      </span>
+                      Done
+                    </span>
+                    <span className="inline-flex items-center gap-1.5">
+                      <span
+                        className="w-3 h-3 rounded-[3px] border flex items-center justify-center"
                         style={{
                           backgroundColor: "var(--bg-surface)",
-                          boxShadow: rowShadow,
+                          borderColor: "var(--border-subtle)",
                         }}
                       >
-                        <div className="flex items-center justify-between gap-2">
-                          <div className="flex items-center gap-1.5 min-w-0">
-                            <div
-                              role="button"
-                              tabIndex={0}
-                              aria-label={`Reorder ${habit.title}`}
-                              title="Drag to reorder"
-                              onClick={(e) => e.stopPropagation()}
-                              onPointerDown={(e) => {
-                                if (e.pointerType === "mouse") return;
-                                if (activeHabits.length <= 1) return;
-                                e.stopPropagation();
-                                e.currentTarget.setPointerCapture(e.pointerId);
-                                activeDragHabitIdRef.current = habit.id;
-                                setDraggingHabitId(habit.id);
-                                setHabitDropTarget(null);
-                              }}
-                              onPointerMove={(e) => {
-                                if (
-                                  e.pointerType === "mouse" ||
-                                  draggingHabitId !== habit.id
-                                ) {
-                                  return;
-                                }
-                                setHabitDropTarget(
-                                  resolveHabitTouchDrop(
-                                    e.clientX,
-                                    e.clientY,
-                                    habit.id,
-                                  ),
-                                );
-                              }}
-                              onPointerUp={(e) => {
-                                if (e.pointerType === "mouse") return;
-                                e.stopPropagation();
-                                if (draggingHabitId === habit.id) {
-                                  const resolved =
-                                    resolveHabitTouchDrop(
-                                      e.clientX,
-                                      e.clientY,
-                                      habit.id,
-                                    ) ?? habitDropTarget;
-                                  clearHabitDragState();
-                                  if (
-                                    resolved &&
-                                    resolved.habitId !== habit.id
-                                  ) {
-                                    reorderHabits(
-                                      habit.id,
-                                      resolved.habitId,
-                                      resolved.position,
-                                    );
-                                  }
-                                } else {
-                                  clearHabitDragState();
-                                }
-                              }}
-                              onPointerCancel={clearHabitDragState}
-                              className="touch-none select-none w-6 h-7 -ml-2 flex items-center justify-center rounded-md text-[var(--text-muted)] hover:text-[var(--text-primary)] active:text-[var(--accent)] cursor-grab active:cursor-grabbing shrink-0"
-                            >
-                              <GripVertical className="w-3.5 h-3.5" />
-                            </div>
-
-                            <button
-                              type="button"
-                              onClick={() =>
-                                onOpenDetail({ mode: "habit", id: habit.id })
-                              }
-                              className="flex items-center gap-2.5 min-w-0 text-left hover:underline"
-                            >
-                              <span
-                                className="h-7 w-7 rounded-lg flex items-center justify-center shrink-0"
-                                style={{
-                                  backgroundColor: `${habit.color}1c`,
-                                  color: habit.color,
-                                }}
-                              >
-                                <HabitIcon
-                                  name={habit.icon}
-                                  className="w-3.5 h-3.5"
-                                />
-                              </span>
-                              <div className="min-w-0">
-                                <div className="text-xs sm:text-sm font-semibold truncate">
-                                  {habit.title}
-                                </div>
-                                {habit.purpose && (
-                                  <div
-                                    className="text-[11px] truncate max-w-[160px]"
-                                    style={{ color: "var(--text-muted)" }}
-                                  >
-                                    {habit.purpose}
-                                  </div>
-                                )}
-                              </div>
-                            </button>
-                          </div>
-
-                          <button
-                            type="button"
-                            onClick={() =>
-                              onOpenDetail({ mode: "habit", id: habit.id })
-                            }
-                            className="h-7 w-7 flex items-center justify-center rounded-md sm:opacity-0 sm:group-hover:opacity-100 shrink-0"
-                            style={{ color: "var(--text-muted)" }}
-                            aria-label={`Edit ${habit.title}`}
-                          >
-                            <MoreHorizontal className="w-4 h-4" />
-                          </button>
-                        </div>
-                      </td>
-
-                      {/* Day Cells */}
-                      {matrixKeys.map((key) => {
-                        const done = Boolean(habit.completions[key]);
-                        const missed = !done && Boolean(habit.missedDates?.[key]);
-                        const isToday = key === todayKey;
-                        const scheduled = isHabitScheduledOnDay(habit, key);
-                        const statusLabel = done
-                          ? "Done"
-                          : missed
-                            ? "Missed"
-                            : "Not logged";
-                        return (
-                          <td
-                            key={key}
-                            className="p-1 text-center"
-                            style={{
-                              backgroundColor: isToday
-                                ? "var(--accent-soft)"
-                                : "transparent",
-                              boxShadow: rowShadow,
-                            }}
-                          >
-                            <button
-                              type="button"
-                              onClick={() => cycleHabitDayStatus(habit.id, key)}
-                              title={`${habit.title} · ${key} · ${statusLabel} (click to cycle)`}
-                              aria-label={`${habit.title} ${key}: ${statusLabel}`}
-                              className="mx-auto w-7 h-7 rounded-lg border flex items-center justify-center transition-transform active:scale-90"
-                              style={{
-                                backgroundColor: done
-                                  ? habit.color
-                                  : missed
-                                    ? "var(--bg-surface-subtle)"
-                                    : scheduled
-                                      ? "var(--bg-canvas)"
-                                      : "transparent",
-                                borderColor: done
-                                  ? habit.color
-                                  : isToday
-                                    ? "var(--accent)"
-                                    : "var(--border-subtle)",
-                                opacity: done || missed || scheduled ? 1 : 0.4,
-                              }}
-                            >
-                              {done ? (
-                                <Check className="w-3.5 h-3.5 text-white stroke-[2.75]" />
-                              ) : missed ? (
-                                <X
-                                  className="w-3.5 h-3.5 stroke-[2.25]"
-                                  style={{ color: "var(--text-muted)" }}
-                                />
-                              ) : null}
-                            </button>
-                          </td>
-                        );
-                      })}
-
-                      {/* Flame Streak Column */}
-                      <td
-                        className="px-3 py-2.5 text-right whitespace-nowrap"
-                        style={{ boxShadow: rowShadow }}
-                      >
-                        <span
-                          className="inline-flex items-center gap-1 font-mono tabular-nums text-xs font-bold"
-                          style={{
-                            color:
-                              streak > 0 ? habit.color : "var(--text-muted)",
-                          }}
-                        >
-                          <Flame className="w-3.5 h-3.5" />
-                          <span>{streak}d</span>
-                        </span>
-                      </td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
-          </div>
-        </div>
-      ) : (
-        /* ================= CARDS VIEW ================= */
-        <div
-          ref={cardsGridRef}
-          className="grid grid-cols-1 md:grid-cols-2 gap-4"
-        >
-          {activeHabits.map((habit) => {
-            const offset = cardOffsets[habit.id] ?? 0;
-            const keys = getDateRange(range, offset, todayKey);
-            const streak = computeHabitStreak(habit, todayKey);
-            const doneToday = Boolean(habit.completions[todayKey]);
-            const missedToday = !doneToday && Boolean(habit.missedDates?.[todayKey]);
-            const rangeLabel = `${formatDaySlashMonth(keys[0])} – ${formatDaySlashMonth(
-              keys[keys.length - 1],
-            )}`;
-            const isBeingDragged = draggingHabitId === habit.id;
-            const isDropTarget = habitDropTarget?.habitId === habit.id;
-            const singleCol = isSingleColumnCards();
-
-            return (
-              <article
-                key={habit.id}
-                data-search-target-id={habit.id}
-                ref={(el) => {
-                  if (el) habitElRefs.current.set(habit.id, el);
-                  else habitElRefs.current.delete(habit.id);
-                }}
-                draggable={activeHabits.length > 1}
-                onDragStart={(e) => {
-                  e.dataTransfer.setData(
-                    "application/x-kanso-habit-id",
-                    habit.id,
-                  );
-                  e.dataTransfer.effectAllowed = "move";
-                  activeDragHabitIdRef.current = habit.id;
-                  setDraggingHabitId(habit.id);
-                }}
-                onDragEnd={clearHabitDragState}
-                onDragOver={(e) => {
-                  if (
-                    !e.dataTransfer.types.includes(
-                      "application/x-kanso-habit-id",
-                    )
-                  ) {
-                    return;
-                  }
-                  if (activeDragHabitIdRef.current === habit.id) return;
-                  e.preventDefault();
-                  e.dataTransfer.dropEffect = "move";
-                  const rect = e.currentTarget.getBoundingClientRect();
-                  const position: "before" | "after" = singleCol
-                    ? e.clientY < rect.top + rect.height / 2
-                      ? "before"
-                      : "after"
-                    : e.clientX < rect.left + rect.width / 2
-                      ? "before"
-                      : "after";
-                  setHabitDropTarget((prev) =>
-                    prev?.habitId === habit.id && prev.position === position
-                      ? prev
-                      : { habitId: habit.id, position },
-                  );
-                }}
-                onDragLeave={(e) => {
-                  if (!e.currentTarget.contains(e.relatedTarget as Node)) {
-                    setHabitDropTarget((prev) =>
-                      prev?.habitId === habit.id ? null : prev,
-                    );
-                  }
-                }}
-                onDrop={(e) => {
-                  if (
-                    !e.dataTransfer.types.includes(
-                      "application/x-kanso-habit-id",
-                    )
-                  ) {
-                    return;
-                  }
-                  const draggedId =
-                    e.dataTransfer.getData("application/x-kanso-habit-id") ||
-                    activeDragHabitIdRef.current;
-                  const rect = e.currentTarget.getBoundingClientRect();
-                  const position: "before" | "after" = singleCol
-                    ? e.clientY < rect.top + rect.height / 2
-                      ? "before"
-                      : "after"
-                    : e.clientX < rect.left + rect.width / 2
-                      ? "before"
-                      : "after";
-                  clearHabitDragState();
-                  if (!draggedId || draggedId === habit.id) return;
-                  e.preventDefault();
-                  reorderHabits(draggedId, habit.id, position);
-                }}
-                className={`relative rounded-xl sm:rounded-2xl border p-3 sm:p-4 space-y-3 sm:space-y-4 flex flex-col justify-between transition-all duration-150 ${
-                  activeHabits.length > 1
-                    ? "cursor-grab active:cursor-grabbing"
-                    : ""
-                } ${isBeingDragged ? "opacity-45 scale-[0.98]" : ""} ${
-                  isDropTarget
-                    ? "ring-1 ring-[var(--accent)]/60 ring-offset-1 ring-offset-[var(--bg-canvas)]"
-                    : ""
-                }`}
-                style={{
-                  backgroundColor: "var(--bg-surface)",
-                  borderColor: isDropTarget
-                    ? "var(--accent)"
-                    : "var(--border-subtle)",
-                }}
-              >
-                {/* Insertion line indicator when reordering */}
-                {isDropTarget && (
-                  <div
-                    aria-hidden="true"
-                    className={
-                      singleCol
-                        ? `pointer-events-none absolute inset-x-2 h-[3px] rounded-full bg-[var(--accent)] shadow-[0_0_8px_var(--accent)] z-20 ${
-                            habitDropTarget.position === "before"
-                              ? "-top-1.5"
-                              : "-bottom-1.5"
-                          }`
-                        : `pointer-events-none absolute top-1.5 bottom-1.5 w-[3px] rounded-full bg-[var(--accent)] shadow-[0_0_8px_var(--accent)] z-20 ${
-                            habitDropTarget.position === "before"
-                              ? "-left-1.5"
-                              : "-right-1.5"
-                          }`
-                    }
-                  />
-                )}
-
-                {/* Card Header */}
-                <div className="flex items-start justify-between gap-2 sm:gap-3">
-                  <div className="flex items-start gap-1.5 min-w-0 flex-1">
-                    <div
-                      role="button"
-                      tabIndex={0}
-                      aria-label={`Reorder ${habit.title}`}
-                      title="Drag to reorder"
-                      onClick={(e) => e.stopPropagation()}
-                      onPointerDown={(e) => {
-                        if (e.pointerType === "mouse") return;
-                        if (activeHabits.length <= 1) return;
-                        e.stopPropagation();
-                        e.currentTarget.setPointerCapture(e.pointerId);
-                        activeDragHabitIdRef.current = habit.id;
-                        setDraggingHabitId(habit.id);
-                        setHabitDropTarget(null);
-                      }}
-                      onPointerMove={(e) => {
-                        if (
-                          e.pointerType === "mouse" ||
-                          draggingHabitId !== habit.id
-                        ) {
-                          return;
-                        }
-                        setHabitDropTarget(
-                          resolveHabitTouchDrop(e.clientX, e.clientY, habit.id),
-                        );
-                      }}
-                      onPointerUp={(e) => {
-                        if (e.pointerType === "mouse") return;
-                        e.stopPropagation();
-                        if (draggingHabitId === habit.id) {
-                          const resolved =
-                            resolveHabitTouchDrop(
-                              e.clientX,
-                              e.clientY,
-                              habit.id,
-                            ) ?? habitDropTarget;
-                          clearHabitDragState();
-                          if (resolved && resolved.habitId !== habit.id) {
-                            reorderHabits(
-                              habit.id,
-                              resolved.habitId,
-                              resolved.position,
-                            );
-                          }
-                        } else {
-                          clearHabitDragState();
-                        }
-                      }}
-                      onPointerCancel={clearHabitDragState}
-                      className="touch-none select-none w-6 h-7 sm:h-9 -ml-1.5 flex items-center justify-center rounded-md text-[var(--text-muted)] hover:text-[var(--text-primary)] active:text-[var(--accent)] cursor-grab active:cursor-grabbing shrink-0"
-                    >
-                      <GripVertical className="w-3.5 h-3.5" />
-                    </div>
-
-                    <button
-                      type="button"
-                      onClick={() =>
-                        onOpenDetail({ mode: "habit", id: habit.id })
-                      }
-                      className="flex items-center gap-2 sm:gap-2.5 min-w-0 text-left hover:underline"
-                    >
-                      <span
-                        className="h-7 w-7 sm:h-9 sm:w-9 rounded-lg sm:rounded-xl flex items-center justify-center shrink-0"
-                        style={{
-                          backgroundColor: `${habit.color}1c`,
-                          color: habit.color,
-                        }}
-                      >
-                        <HabitIcon
-                          name={habit.icon}
-                          className="w-3.5 h-3.5 sm:w-4.5 sm:h-4.5"
-                        />
+                        <X className="w-2 h-2" />
                       </span>
-                      <div className="min-w-0">
-                        <h2 className="text-sm font-medium leading-snug sm:font-display sm:text-base sm:font-bold sm:leading-normal truncate">
-                          {habit.title}
-                        </h2>
-                        {habit.purpose && (
-                          <p
-                            className="text-[11px] sm:text-xs truncate"
-                            style={{ color: "var(--text-muted)" }}
-                          >
-                            {habit.purpose}
-                          </p>
-                        )}
-                      </div>
-                    </button>
-                  </div>
-
-                  {/* Top-Right Streak Counter */}
-                  <span
-                    className="inline-flex items-center gap-0.5 sm:gap-1 font-mono tabular-nums text-[11px] sm:text-xs font-semibold sm:font-bold shrink-0 mt-0.5 sm:mt-0"
-                    style={{
-                      color: streak > 0 ? habit.color : "var(--text-muted)",
-                    }}
-                  >
-                    <Flame className="w-3 h-3 sm:w-4 sm:h-4" />
-                    <span>{streak}d</span>
-                  </span>
-                </div>
-
-                {/* Independent Per-Card Range Grid */}
-                <div className="space-y-2">
-                  <div className="flex items-center justify-between gap-2">
-                    <span
-                      className="text-[11px] font-mono tabular-nums"
-                      style={{ color: "var(--text-muted)" }}
-                    >
-                      {rangeLabel}
+                      Missed / Paused
                     </span>
-                    <div className="flex items-center gap-1">
-                      <button
-                        type="button"
-                        onClick={() =>
-                          setCardOffsets((prev) => ({
-                            ...prev,
-                            [habit.id]: offset - 1,
-                          }))
-                        }
-                        className="h-6 w-6 flex items-center justify-center rounded-md border"
+                    <span className="inline-flex items-center gap-1.5">
+                      <span
+                        className="w-3 h-3 rounded-[3px] border border-dashed opacity-60"
+                        style={{ borderColor: "var(--border-strong)" }}
+                      />
+                      Rest Day
+                    </span>
+                    <span className="inline-flex items-center gap-1.5">
+                      <span
+                        className="w-3 h-3 rounded-[3px] border"
                         style={{
+                          backgroundColor: "var(--bg-canvas)",
                           borderColor: "var(--border-subtle)",
-                          color: "var(--text-muted)",
                         }}
-                        aria-label="Previous range"
-                      >
-                        <ChevronLeft className="w-3.5 h-3.5" />
-                      </button>
-                      <button
-                        type="button"
-                        disabled={offset >= 0}
-                        onClick={() =>
-                          setCardOffsets((prev) => ({
-                            ...prev,
-                            [habit.id]: Math.min(0, offset + 1),
-                          }))
-                        }
-                        className="h-6 w-6 flex items-center justify-center rounded-md border disabled:opacity-35"
-                        style={{
-                          borderColor: "var(--border-subtle)",
-                          color: "var(--text-muted)",
-                        }}
-                        aria-label="Next range"
-                      >
-                        <ChevronRight className="w-3.5 h-3.5" />
-                      </button>
-                    </div>
-                  </div>
-
-                  <div
-                    className={`grid gap-1.5 ${
-                      range === "7d"
-                        ? "grid-cols-7"
-                        : range === "14d"
-                          ? "grid-cols-7"
-                          : "grid-cols-10"
-                    }`}
-                  >
-                    {keys.map((key) => {
-                      const done = Boolean(habit.completions[key]);
-                      const missed = !done && Boolean(habit.missedDates?.[key]);
-                      const isToday = key === todayKey;
-                      const statusLabel = done
-                        ? "Done"
-                        : missed
-                          ? "Missed"
-                          : "Not logged";
-                      return (
-                        <button
-                          key={key}
-                          type="button"
-                          onClick={() => cycleHabitDayStatus(habit.id, key)}
-                          title={`${getDayAbbrev(key)} ${key} · ${statusLabel} (click to cycle)`}
-                          aria-label={`${habit.title} ${key}: ${statusLabel}`}
-                          className="h-8 sm:h-9 rounded-lg border flex flex-col items-center justify-center text-[10px] font-mono tabular-nums transition-colors"
-                          style={{
-                            backgroundColor: done
-                              ? habit.color
-                              : missed
-                                ? "var(--bg-surface-subtle)"
-                                : "var(--bg-canvas)",
-                            borderColor: done
-                              ? habit.color
-                              : isToday
-                                ? "var(--accent)"
-                                : "var(--border-subtle)",
-                            color: done ? "#fff" : "var(--text-muted)",
-                          }}
-                        >
-                          {done ? (
-                            <Check className="w-3.5 h-3.5 stroke-[2.5]" />
-                          ) : missed ? (
-                            <X className="w-3.5 h-3.5 stroke-[2.25]" />
-                          ) : (
-                            <span>{key.slice(-2)}</span>
-                          )}
-                        </button>
-                      );
-                    })}
+                      />
+                      Unlogged
+                    </span>
                   </div>
                 </div>
-
-                {/* Bottom-Right Dismiss + Check Today / Done Today Buttons */}
-                <div
-                  className="flex items-center justify-between gap-2 pt-1.5 sm:pt-2 border-t"
-                  style={{ borderColor: "var(--border-subtle)" }}
-                >
-                  <span
-                    className="text-[11px] capitalize truncate"
-                    style={{ color: "var(--text-muted)" }}
-                  >
-                    {habit.frequencyType}
-                  </span>
-                  <div className="flex items-center gap-1.5 shrink-0">
-                    <button
-                      type="button"
-                      onClick={() =>
-                        setHabitDayStatus(
-                          habit.id,
-                          todayKey,
-                          missedToday ? "empty" : "missed",
-                        )
-                      }
-                      aria-pressed={missedToday}
-                      title={
-                        missedToday
-                          ? "Clear missed status for today"
-                          : "Dismiss today as missed (pauses streak)"
-                      }
-                      className="h-7 sm:h-8 px-2.5 rounded-lg sm:rounded-xl border text-[11px] sm:text-xs font-medium inline-flex items-center gap-1 transition-colors whitespace-nowrap shrink-0"
-                      style={{
-                        backgroundColor: missedToday
-                          ? "var(--bg-surface-subtle)"
-                          : "transparent",
-                        borderColor: missedToday
-                          ? "var(--border-strong)"
-                          : "var(--border-subtle)",
-                        color: missedToday
-                          ? "var(--text-primary)"
-                          : "var(--text-muted)",
-                      }}
-                    >
-                      <X className="w-3.5 h-3.5" />
-                      <span>{missedToday ? "Dismissed" : "Dismiss"}</span>
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => toggleHabitCompletion(habit.id, todayKey)}
-                      className="h-7 sm:h-8 px-2.5 sm:px-3 rounded-lg sm:rounded-xl text-[11px] sm:text-xs font-semibold inline-flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0"
-                      style={{
-                        backgroundColor: doneToday
-                          ? habit.color
-                          : "var(--bg-surface-subtle)",
-                        color: doneToday ? "#fff" : "var(--text-primary)",
-                      }}
-                    >
-                      <Check className="w-3.5 h-3.5" />
-                      <span>{doneToday ? "Done Today" : "Check Today"}</span>
-                    </button>
-                  </div>
-                </div>
-              </article>
-            );
-          })}
-        </div>
-      )}
+              )}
+            </>
+          )}
         </div>
       </div>
+
+      <CreateHabitModal
+        open={createOpen}
+        onClose={() => setCreateOpen(false)}
+      />
     </div>
   );
 };

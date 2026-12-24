@@ -384,3 +384,133 @@ export function computeHabitStreak(habit: Habit, todayKey: string): number {
   return streak;
 }
 
+export function computeHabitLongestStreak(habit: Habit, todayKey: string): number {
+  const completionKeys = Object.keys(habit.completions).filter((k) => habit.completions[k]);
+  if (completionKeys.length === 0) return 0;
+  completionKeys.sort();
+  const startKey = completionKeys[0];
+  let best = 0;
+  let current = 0;
+  let cursor = startKey;
+  for (let guard = 0; guard < 1500 && cursor <= todayKey; guard++) {
+    if (habit.completions[cursor]) {
+      current++;
+      if (current > best) best = current;
+    } else if (habit.missedDates?.[cursor]) {
+      // Paused day preserves current streak
+    } else if (!isHabitScheduledOnDay(habit, cursor)) {
+      // Rest day preserves current streak
+    } else {
+      current = 0;
+    }
+    cursor = addDaysToKey(cursor, 1);
+  }
+  return Math.max(best, computeHabitStreak(habit, todayKey));
+}
+
+export function computeHabitAdherence(
+  habit: Habit,
+  dateKeys: string[],
+): { done: number; target: number; missed: number; percent: number } {
+  const totalDays = dateKeys.length;
+  if (totalDays === 0) return { done: 0, target: 0, missed: 0, percent: 0 };
+
+  let done = 0;
+  let missed = 0;
+  let scheduledDays = 0;
+
+  for (const key of dateKeys) {
+    const isDone = Boolean(habit.completions[key]);
+    const isMissed = !isDone && Boolean(habit.missedDates?.[key]);
+    if (isDone) done++;
+    if (isMissed) missed++;
+    if (isHabitScheduledOnDay(habit, key)) scheduledDays++;
+  }
+
+  let target = scheduledDays;
+  if (habit.frequencyType === "weekly") {
+    const weeklyGoal = Math.max(1, Math.min(7, habit.weeklyTarget ?? 3));
+    target = Math.max(1, Math.round((totalDays / 7) * weeklyGoal));
+  } else if (habit.frequencyType === "bi-weekly") {
+    target = Math.max(1, Math.round(totalDays / 14));
+  } else if (habit.frequencyType === "monthly") {
+    target = Math.max(1, Math.round(totalDays / 30));
+  }
+
+  // Subtract explicitly missed/paused days from target only when target > done
+  const effectiveTarget = Math.max(done, target > missed ? target - missed : Math.min(target, 1));
+  const percent =
+    effectiveTarget > 0
+      ? Math.min(100, Math.round((done / effectiveTarget) * 100))
+      : done > 0
+        ? 100
+        : 0;
+
+  return { done, target, missed, percent };
+}
+
+export function getHabitWeekProgress(
+  habit: Habit,
+  todayKey: string,
+): { done: number; target: number; met: boolean } {
+  const dow = getDayOfWeek(todayKey); // 0 = Sun
+  const startOfWeek = addDaysToKey(todayKey, -dow);
+  let done = 0;
+  let scheduled = 0;
+  for (let i = 0; i < 7; i++) {
+    const key = addDaysToKey(startOfWeek, i);
+    if (habit.completions[key]) done++;
+    if (isHabitScheduledOnDay(habit, key)) scheduled++;
+  }
+  let target = scheduled;
+  if (habit.frequencyType === "weekly") {
+    target = Math.max(1, Math.min(7, habit.weeklyTarget ?? 3));
+  } else if (habit.frequencyType === "bi-weekly") {
+    target = 1;
+  } else if (habit.frequencyType === "monthly") {
+    target = 1;
+  }
+  return { done, target: Math.max(1, target), met: done >= Math.max(1, target) };
+}
+
+export function getHabitStatus(habit: Pick<Habit, "status">): "active" | "paused" | "archived" {
+  if (habit.status === "paused" || habit.status === "archived") return habit.status;
+  return "active";
+}
+
+export function getHabitTimeOfDay(
+  habit: Pick<Habit, "timeOfDay">,
+): "morning" | "afternoon" | "evening" | "anytime" {
+  if (
+    habit.timeOfDay === "morning" ||
+    habit.timeOfDay === "afternoon" ||
+    habit.timeOfDay === "evening"
+  ) {
+    return habit.timeOfDay;
+  }
+  return "anytime";
+}
+
+export function getHabitFrequencyLabel(
+  habit: Pick<Habit, "frequencyType" | "weeklyTarget" | "customDays">,
+): string {
+  switch (habit.frequencyType) {
+    case "daily":
+      return "Daily";
+    case "weekdays":
+      return "Weekdays";
+    case "weekly":
+      return `${habit.weeklyTarget ?? 3}x / week`;
+    case "bi-weekly":
+      return "Every 2 wks";
+    case "monthly":
+      return "Monthly";
+    case "custom": {
+      const days = ["Su", "Mo", "Tu", "We", "Th", "Fr", "Sa"];
+      const list = (habit.customDays ?? []).slice().sort().map((d) => days[d] ?? "");
+      return list.length > 0 ? list.join(" · ") : "Custom";
+    }
+    default:
+      return habit.frequencyType;
+  }
+}

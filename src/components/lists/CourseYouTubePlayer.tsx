@@ -37,6 +37,7 @@ import {
   saveCoursePlaybackProgress,
 } from "../../utils/coursePlaybackProgress";
 import { openExternalUrlSafely } from "../../utils/listBookLinks";
+import { getListItemProvider } from "../../utils/listTaxonomy";
 
 export interface CourseYouTubePlayerHandle {
   seekTo: (seconds: number, playIfPaused?: boolean) => void;
@@ -550,15 +551,15 @@ export const CourseYouTubePlayer = forwardRef<
                   </span>
                 )}
               </div>
-              {(item.subtitle || currentTime > 0) && (
+              {(getListItemProvider(item) || currentTime > 0) && (
                 <div
                   className="flex items-center gap-1.5 text-[11px] truncate"
                   style={{ color: "var(--text-muted)" }}
                 >
-                  {item.subtitle && (
-                    <span className="truncate">{item.subtitle}</span>
+                  {getListItemProvider(item) && (
+                    <span className="truncate">{getListItemProvider(item)}</span>
                   )}
-                  {item.subtitle && currentTime > 0 && (
+                  {getListItemProvider(item) && currentTime > 0 && (
                     <span aria-hidden="true">·</span>
                   )}
                   {currentTime > 0 && (

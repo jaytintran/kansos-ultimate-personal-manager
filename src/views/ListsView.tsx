@@ -24,6 +24,7 @@ import {
   Hash,
   Inbox,
   LayoutGrid,
+  Layers,
   Leaf,
   Link2,
   List as ListIcon,
@@ -42,6 +43,7 @@ import {
   Table2,
   Tag,
   Trash2,
+  UserRound,
   X,
   XCircle,
 } from "lucide-react";
@@ -136,10 +138,23 @@ import {
   DEFAULT_LISTS_SIDEBAR_WIDTH,
   ListsLeftSidebar,
   type ListsSelectOptions,
+  type ListsSmartHubKind,
   ListsWorkspaceTree,
   MAX_LISTS_SIDEBAR_WIDTH,
   MIN_LISTS_SIDEBAR_WIDTH,
 } from "../components/lists/ListsLeftSidebar";
+import {
+  ListsSmartHubPane,
+  type ListsSmartHubEntry,
+} from "../components/lists/ListsSmartHubPane";
+import {
+  buildProviderDirectory,
+  buildTagsDirectory,
+  buildTopicsDirectory,
+  getListItemProvider,
+  getListItemTags,
+  getListItemTopics,
+} from "../utils/listTaxonomy";
 import {
   AttachLinkedEntriesModal,
   DeleteListConfirmModal,
@@ -192,6 +207,7 @@ type RightPaneMode = "inspector" | "linked";
 type ListsScope =
   | { kind: "list"; listId: string }
   | { kind: "smart"; status: ListItemStatus }
+  | { kind: "smart_hub"; hub: ListsSmartHubKind; selected?: string | null }
   | { kind: "space"; spaceId: string };
 
 type ListsDestination =
@@ -298,6 +314,9 @@ const STATUS_ORDER: ListItemStatus[] = [
 
 function getScopeStorageKey(scope: ListsScope): string {
   if (scope.kind === "smart") return `smart:${scope.status}`;
+  if (scope.kind === "smart_hub") {
+    return `smart_hub:${scope.hub}:${encodeURIComponent(scope.selected ?? "")}`;
+  }
   if (scope.kind === "space") return `space:${scope.spaceId}`;
   return `list:${scope.listId}`;
 }
@@ -458,6 +477,17 @@ function parseLegacyScopeTabKey(key: string): ListsScope | null {
   if (key.startsWith("space:")) {
     const spaceId = key.slice("space:".length);
     return spaceId ? { kind: "space", spaceId } : null;
+  }
+  if (key.startsWith("smart_hub:")) {
+    const rest = key.slice("smart_hub:".length);
+    const sep = rest.indexOf(":");
+    const hub = (sep >= 0 ? rest.slice(0, sep) : rest) as ListsSmartHubKind;
+    if (hub === "status" || hub === "topics" || hub === "tags" || hub === "provider") {
+      const rawSel = sep >= 0 ? rest.slice(sep + 1) : "";
+      const selected = rawSel ? decodeURIComponent(rawSel) : null;
+      return { kind: "smart_hub", hub, selected };
+    }
+    return null;
   }
   if (key.startsWith("smart:")) {
     const st = key.slice("smart:".length) as ListItemStatus;
@@ -750,7 +780,10 @@ export const ListsView: React.FC<ListsViewProps> = ({
     reorderListSpaces,
     addItemToListSpace,
     updateEntry,
+    batchMutateListTaxonomy,
   } = useWorkspace();
+  const [hubSearchQuery, setHubSearchQuery] = useState("");
+  const [mobileHubDrawerOpen, setMobileHubDrawerOpen] = useState(false);
 
   const activeLists = useMemo(() => workspace.lists, [workspace.lists]);
   const listById = useMemo(
@@ -1140,12 +1173,55 @@ export const ListsView: React.FC<ListsViewProps> = ({
     [activeLists, workspace.listItems],
   );
 
-  const isSmartScope = scope.kind === "smart";
+  const isSmartHubScope = scope.kind === "smart_hub";
+  const activeSmartHub: ListsSmartHubKind | null =
+    scope.kind === "smart_hub"
+      ? scope.hub
+      : scope.kind === "smart"
+        ? "status"
+        : null;
+  const activeSmartHubSelected: string | null =
+    scope.kind === "smart_hub"
+      ? scope.selected ?? null
+      : scope.kind === "smart"
+        ? scope.status
+        : null;
+  const isSmartScope = scope.kind === "smart" || scope.kind === "smart_hub";
   const isSpaceScope = scope.kind === "space";
   const currentList =
     scope.kind === "list"
       ? activeLists.find((l) => l.id === scope.listId) || null
       : null;
+
+  const providerDirectory = useMemo(
+    () => buildProviderDirectory(workspace.listItems),
+    [workspace.listItems],
+  );
+  const topicsDirectory = useMemo(
+    () => buildTopicsDirectory(workspace.listItems),
+    [workspace.listItems],
+  );
+  const tagsDirectory = useMemo(
+    () => buildTagsDirectory(workspace.listItems),
+    [workspace.listItems],
+  );
+  const smartHubCounts = useMemo(
+    () => ({
+      status: workspace.listItems.filter(
+        (i) => !isReferenceList(listById.get(i.listId)),
+      ).length,
+      topics: topicsDirectory.length,
+      tags: tagsDirectory.length,
+      provider: providerDirectory.length,
+    }),
+    [
+      workspace.listItems,
+      listById,
+      topicsDirectory.length,
+      tagsDirectory.length,
+      providerDirectory.length,
+    ],
+  );
   const currentSpace =
     scope.kind === "space"
       ? activeSpaces.find((sp) => sp.id === scope.spaceId) || null
@@ -1494,6 +1570,37 @@ export const ListsView: React.FC<ListsViewProps> = ({
         return i.status === scope.status;
       });
     }
+    if (scope.kind === "smart_hub") {
+      const sel = (scope.selected ?? "").trim().toLowerCase();
+      if (scope.hub === "status") {
+        return workspace.listItems.filter((i) => {
+          if (isReferenceList(listById.get(i.listId))) return false;
+          if (!sel || sel === "all") return true;
+          return i.status === sel;
+        });
+      }
+      if (scope.hub === "topics") {
+        return workspace.listItems.filter((i) => {
+          const itemTopics = getListItemTopics(i);
+          if (!sel) return itemTopics.length > 0;
+          return itemTopics.some((t) => t.toLowerCase() === sel);
+        });
+      }
+      if (scope.hub === "tags") {
+        return workspace.listItems.filter((i) => {
+          const itemTags = getListItemTags(i);
+          if (!sel) return itemTags.length > 0;
+          return itemTags.some((t) => t.toLowerCase() === sel);
+        });
+      }
+      if (scope.hub === "provider") {
+        return workspace.listItems.filter((i) => {
+          const prov = getListItemProvider(i);
+          if (!sel) return Boolean(prov);
+          return prov.toLowerCase() === sel;
+        });
+      }
+    }
     if (!scopedListIdSet) return [];
     return workspace.listItems.filter((i) => scopedListIdSet.has(i.listId));
   }, [workspace.listItems, scope, scopedListIdSet, listById]);
@@ -1628,7 +1735,8 @@ export const ListsView: React.FC<ListsViewProps> = ({
           (item.content ? item.content : item.contentPreview || "");
         return (
           item.title.toLowerCase().includes(q) ||
-          (item.subtitle || "").toLowerCase().includes(q) ||
+          getListItemProvider(item).toLowerCase().includes(q) ||
+          getListItemTopics(item).some((t) => t.toLowerCase().includes(q)) ||
           (item.url || "").toLowerCase().includes(q) ||
           bodyHay.toLowerCase().includes(q) ||
           listTitle.includes(q) ||
@@ -1999,8 +2107,9 @@ export const ListsView: React.FC<ListsViewProps> = ({
           if (!hadCustomTitle && meta.title) {
             patch.title = meta.title;
           }
-          if (!created.subtitle?.trim() && meta.channel) {
-            patch.subtitle = meta.channel;
+          if (!getListItemProvider(created) && meta.channel) {
+            patch.provider = meta.channel;
+            patch.subtitle = undefined;
           }
           if (Object.keys(patch).length > 0) {
             updateListItem(created.id, patch);
@@ -2601,7 +2710,12 @@ export const ListsView: React.FC<ListsViewProps> = ({
         ? "evergreen"
         : scope.kind === "smart"
           ? scope.status
-          : "inbox";
+          : scope.kind === "smart_hub" &&
+              scope.hub === "status" &&
+              scope.selected &&
+              STATUS_ORDER.includes(scope.selected as ListItemStatus)
+            ? (scope.selected as ListItemStatus)
+            : "inbox";
       const created = addListItem(
         targetListId,
         rawTitle?.trim() || "Untitled Item",
@@ -2989,9 +3103,15 @@ export const ListsView: React.FC<ListsViewProps> = ({
       ? "evergreen"
       : isSmartScope && scope.kind === "smart"
         ? scope.status
-        : localState.statusFilter !== "all"
-          ? localState.statusFilter
-          : "inbox";
+        : isSmartHubScope &&
+            scope.kind === "smart_hub" &&
+            scope.hub === "status" &&
+            scope.selected &&
+            STATUS_ORDER.includes(scope.selected as ListItemStatus)
+          ? (scope.selected as ListItemStatus)
+          : localState.statusFilter !== "all"
+            ? localState.statusFilter
+            : "inbox";
 
     const created = addListItem(targetListId, "Untitled Item", initialStatus);
     if (!created) return;
@@ -3099,7 +3219,7 @@ export const ListsView: React.FC<ListsViewProps> = ({
 
   // Kanban columns & callbacks
   const kanbanColumns = useMemo<KanbanColumnDef[]>(() => {
-    if (scope.kind === "smart") {
+    if (isSmartScope) {
       return buildKanbanColumnsForSmartTab(
         filteredItems,
         flattenedLists.map((n) => n.list),
@@ -3165,11 +3285,20 @@ export const ListsView: React.FC<ListsViewProps> = ({
 
   const handleInlineAddInKanbanColumn = useCallback(
     (col: KanbanColumnDef, rawText: string) => {
-      if (scope.kind === "smart") {
+      if (isSmartScope) {
         const targetListId =
           col.listId || smartAddTargetListId || activeLists[0]?.id;
         if (!targetListId) return;
-        handleQuickAddListItem(targetListId, rawText, scope.status);
+        const targetStatus: ListItemStatus =
+          scope.kind === "smart"
+            ? scope.status
+            : scope.kind === "smart_hub" &&
+                scope.hub === "status" &&
+                scope.selected &&
+                STATUS_ORDER.includes(scope.selected as ListItemStatus)
+              ? (scope.selected as ListItemStatus)
+              : "inbox";
+        handleQuickAddListItem(targetListId, rawText, targetStatus);
       } else {
         const targetListId = col.listId || (scope.kind === "list" ? scope.listId : "");
         const targetList = listById.get(targetListId);
@@ -3690,9 +3819,14 @@ export const ListsView: React.FC<ListsViewProps> = ({
         ? "evergreen"
         : scope.kind === "smart"
           ? scope.status
-          : localState.statusFilter === "all"
-            ? "inbox"
-            : localState.statusFilter;
+          : scope.kind === "smart_hub" &&
+              scope.hub === "status" &&
+              scope.selected &&
+              STATUS_ORDER.includes(scope.selected as ListItemStatus)
+            ? (scope.selected as ListItemStatus)
+            : localState.statusFilter === "all"
+              ? "inbox"
+              : localState.statusFilter;
 
       if (
         !isReferenceList(targetList) &&
@@ -3927,8 +4061,108 @@ export const ListsView: React.FC<ListsViewProps> = ({
     );
   };
 
-  const activeSmartMeta =
-    scope.kind === "smart" ? STATUS_META[scope.status] : null;
+  const activeSmartHubEntries = useMemo<ListsSmartHubEntry[]>(() => {
+    if (!activeSmartHub) return [];
+    if (activeSmartHub === "status") {
+      return STATUS_ORDER.map((st) => ({
+        key: st,
+        label: STATUS_META[st].label,
+        count: globalStatusCounts[st] || 0,
+        color: STATUS_META[st].color,
+        icon: STATUS_META[st].icon,
+      }));
+    }
+    if (activeSmartHub === "topics") {
+      return topicsDirectory.map((t) => ({
+        key: t.key,
+        label: t.label,
+        count: t.count,
+        icon: Layers,
+      }));
+    }
+    if (activeSmartHub === "tags") {
+      return tagsDirectory.map((t) => ({
+        key: t.key,
+        label: t.label,
+        count: t.count,
+        icon: Hash,
+      }));
+    }
+    return providerDirectory.map((p) => ({
+      key: p.key,
+      label: p.label,
+      count: p.count,
+      icon: UserRound,
+    }));
+  }, [
+    activeSmartHub,
+    globalStatusCounts,
+    topicsDirectory,
+    tagsDirectory,
+    providerDirectory,
+  ]);
+
+  const activeSmartHubTotalCount = useMemo(() => {
+    if (!activeSmartHub) return 0;
+    if (activeSmartHub === "status") return smartHubCounts.status;
+    if (activeSmartHub === "topics") {
+      return workspace.listItems.filter((i) => getListItemTopics(i).length > 0).length;
+    }
+    if (activeSmartHub === "tags") {
+      return workspace.listItems.filter((i) => getListItemTags(i).length > 0).length;
+    }
+    return workspace.listItems.filter((i) => Boolean(getListItemProvider(i))).length;
+  }, [activeSmartHub, smartHubCounts.status, workspace.listItems]);
+
+  const activeSmartMeta = useMemo(() => {
+    if (scope.kind === "smart") {
+      const m = STATUS_META[scope.status];
+      return { label: m.label, color: m.color, icon: m.icon };
+    }
+    if (scope.kind === "smart_hub") {
+      if (scope.hub === "status") {
+        const sel = scope.selected as ListItemStatus | null;
+        if (sel && STATUS_META[sel]) {
+          return {
+            label: STATUS_META[sel].label,
+            color: STATUS_META[sel].color,
+            icon: STATUS_META[sel].icon,
+          };
+        }
+        return { label: "Status · All", color: "var(--accent)", icon: CheckCircle2 };
+      }
+      const selectedLower = scope.selected ? scope.selected.toLowerCase() : null;
+      if (scope.hub === "topics") {
+        const match = selectedLower
+          ? topicsDirectory.find((t) => t.key === selectedLower)
+          : null;
+        return {
+          label: match ? `Topic: ${match.label}` : "Topics · All",
+          color: "var(--accent)",
+          icon: Layers,
+        };
+      }
+      if (scope.hub === "tags") {
+        const match = selectedLower
+          ? tagsDirectory.find((t) => t.key === selectedLower)
+          : null;
+        return {
+          label: match ? `#${match.label}` : "Tags · All",
+          color: "var(--accent)",
+          icon: Hash,
+        };
+      }
+      const match = selectedLower
+        ? providerDirectory.find((p) => p.key === selectedLower)
+        : null;
+      return {
+        label: match ? match.label : "Providers · All",
+        color: "var(--accent)",
+        icon: UserRound,
+      };
+    }
+    return null;
+  }, [scope, topicsDirectory, tagsDirectory, providerDirectory]);
   const SmartHeaderIcon = activeSmartMeta?.icon;
 
   // Global Ctrl+K Quick Switcher, Cmd/Ctrl+T New Tab Hub & Stacked-row Keyboard Navigation
@@ -4136,7 +4370,7 @@ export const ListsView: React.FC<ListsViewProps> = ({
             <FileText className="w-3.5 h-3.5 opacity-80" />
           ),
           previewText:
-            item?.subtitle?.trim() ||
+            (item ? getListItemProvider(item) : "") ||
             item?.contentPreview?.trim() ||
             item?.url ||
             undefined,
@@ -4215,6 +4449,54 @@ export const ListsView: React.FC<ListsViewProps> = ({
                 },
               }
             : undefined,
+        };
+      }
+
+      if (sc.kind === "smart_hub") {
+        if (sc.hub === "status") {
+          const sel = sc.selected as ListItemStatus | null | undefined;
+          if (sel && STATUS_META[sel]) {
+            const sm = STATUS_META[sel];
+            const StIcon = sm.icon;
+            const bucket = statusBuckets.get(sel);
+            return {
+              tabId: tab.id,
+              title: sm.label,
+              subtitle: "Status",
+              icon: <StIcon className="w-3.5 h-3.5" style={{ color: sm.color }} />,
+              previewLines: bucket?.lines,
+              previewBadge: bucket ? formatItemCount(bucket.count) : undefined,
+              dropTarget: {
+                acceptsMimeTypes: ["application/x-kanso-list-item-id"],
+                onDropDataTransfer: (dt) => {
+                  const itemId = parseDroppedItemId(dt);
+                  clearAllDragStates();
+                  if (itemId) handleChangeItemStatus(itemId, sel);
+                },
+              },
+            };
+          }
+          return {
+            tabId: tab.id,
+            title: "Status",
+            subtitle: "Smart view",
+            icon: <CheckCircle2 className="w-3.5 h-3.5" style={{ color: "var(--accent)" }} />,
+          };
+        }
+        const hubLabel =
+          sc.hub === "topics" ? "Topics" : sc.hub === "tags" ? "Tags" : "Providers";
+        const HubIcon =
+          sc.hub === "topics" ? Layers : sc.hub === "tags" ? Hash : UserRound;
+        const selectedLabel = sc.selected
+          ? sc.hub === "tags"
+            ? `#${sc.selected}`
+            : sc.selected
+          : hubLabel;
+        return {
+          tabId: tab.id,
+          title: selectedLabel,
+          subtitle: hubLabel,
+          icon: <HubIcon className="w-3.5 h-3.5" style={{ color: "var(--accent)" }} />,
         };
       }
 
@@ -4384,20 +4666,49 @@ export const ListsView: React.FC<ListsViewProps> = ({
   );
 
   const newTabHubSmartViews = useMemo<NewTabHubItem<ListsDestination>[]>(
-    () =>
-      STATUS_ORDER.map((st) => {
-        const meta = STATUS_META[st];
-        const StIcon = meta.icon;
-        const count = globalStatusCounts[st] || 0;
-        return {
-          key: `smart-${st}`,
-          title: `All ${meta.label}`,
-          subtitle: `${count} ${count === 1 ? "item" : "items"}`,
-          icon: <StIcon className="w-4 h-4" style={{ color: meta.color }} />,
-          destination: { kind: "scope", scope: { kind: "smart", status: st } },
-        };
-      }),
-    [globalStatusCounts],
+    () => [
+      {
+        key: "hub-status",
+        title: "Status",
+        subtitle: `${smartHubCounts.status} items`,
+        icon: <CheckCircle2 className="w-4 h-4" style={{ color: "var(--accent)" }} />,
+        destination: {
+          kind: "scope",
+          scope: { kind: "smart_hub", hub: "status", selected: null },
+        },
+      },
+      {
+        key: "hub-topics",
+        title: "Topics",
+        subtitle: `${smartHubCounts.topics} topics`,
+        icon: <Layers className="w-4 h-4" style={{ color: "var(--accent)" }} />,
+        destination: {
+          kind: "scope",
+          scope: { kind: "smart_hub", hub: "topics", selected: null },
+        },
+      },
+      {
+        key: "hub-tags",
+        title: "Tags",
+        subtitle: `${smartHubCounts.tags} tags`,
+        icon: <Hash className="w-4 h-4" style={{ color: "var(--accent)" }} />,
+        destination: {
+          kind: "scope",
+          scope: { kind: "smart_hub", hub: "tags", selected: null },
+        },
+      },
+      {
+        key: "hub-provider",
+        title: "Provider",
+        subtitle: `${smartHubCounts.provider} providers`,
+        icon: <UserRound className="w-4 h-4" style={{ color: "var(--accent)" }} />,
+        destination: {
+          kind: "scope",
+          scope: { kind: "smart_hub", hub: "provider", selected: null },
+        },
+      },
+    ],
+    [smartHubCounts],
   );
 
   const newTabHubContainers = useMemo<NewTabHubItem<ListsDestination>[]>(() => {
@@ -4635,7 +4946,8 @@ export const ListsView: React.FC<ListsViewProps> = ({
           (item.content ? item.content : item.contentPreview || "");
         return (
           item.title.toLowerCase().includes(q) ||
-          (item.subtitle || "").toLowerCase().includes(q) ||
+          getListItemProvider(item).toLowerCase().includes(q) ||
+          getListItemTopics(item).some((t) => t.toLowerCase().includes(q)) ||
           (item.url || "").toLowerCase().includes(q) ||
           bodyHay.toLowerCase().includes(q) ||
           listTitle.includes(q) ||
@@ -4932,6 +5244,7 @@ export const ListsView: React.FC<ListsViewProps> = ({
         directListItemCounts={directListItemCountsByCollection}
         spaceMatchedCountMap={spaceMatchedCountMap}
         globalStatusCounts={globalStatusCounts}
+        smartHubCounts={smartHubCounts}
         statusOrder={STATUS_ORDER}
         statusMeta={STATUS_META}
         scope={scope}
@@ -5519,8 +5832,28 @@ export const ListsView: React.FC<ListsViewProps> = ({
                   </span>
                   <div className="flex items-baseline gap-2 min-w-0">
                     <h1 className="font-display text-lg sm:text-[20px] font-semibold tracking-tight leading-tight truncate">
-                      All {activeSmartMeta.label}
+                      {activeSmartMeta.label}
                     </h1>
+                    {activeSmartHub && (
+                      <button
+                        type="button"
+                        onClick={() => setMobileHubDrawerOpen((v) => !v)}
+                        className="lg:hidden h-6 px-2 rounded-md border text-[11px] font-medium cursor-pointer shrink-0"
+                        style={{
+                          backgroundColor: mobileHubDrawerOpen
+                            ? "var(--accent-soft)"
+                            : "var(--bg-surface)",
+                          borderColor: mobileHubDrawerOpen
+                            ? "var(--accent)"
+                            : "var(--border-subtle)",
+                          color: mobileHubDrawerOpen
+                            ? "var(--accent)"
+                            : "var(--text-secondary)",
+                        }}
+                      >
+                        Browse
+                      </button>
+                    )}
                   </div>
                 </div>
 
@@ -6965,12 +7298,12 @@ export const ListsView: React.FC<ListsViewProps> = ({
                               >
                                 {item.title?.trim() || "Untitled Item"}
                               </div>
-                              {(item.subtitle || item.url) && (
+                              {(getListItemProvider(item) || item.url) && (
                                 <div
                                   className="text-[11px] truncate"
                                   style={{ color: "var(--text-muted)" }}
                                 >
-                                  {item.subtitle || item.url}
+                                  {getListItemProvider(item) || item.url}
                                 </div>
                               )}
                             </div>
@@ -7034,6 +7367,64 @@ export const ListsView: React.FC<ListsViewProps> = ({
         </div>
       ) : (
         <div className="flex-1 min-h-0 flex overflow-hidden">
+          {activeSmartHub && !currentSpace && (
+            <>
+              <ListsSmartHubPane
+                hubKind={activeSmartHub}
+                entries={activeSmartHubEntries}
+                totalItemsCount={activeSmartHubTotalCount}
+                selectedKey={activeSmartHubSelected}
+                searchQuery={hubSearchQuery}
+                onSearchChange={setHubSearchQuery}
+                onSelectEntry={(nextKey) => {
+                  setMobileHubDrawerOpen(false);
+                  handleSelectScope({
+                    kind: "smart_hub",
+                    hub: activeSmartHub,
+                    selected: nextKey,
+                  });
+                }}
+                onChangeItemStatus={handleChangeItemStatus}
+                onMutateTaxonomy={(kind, action, sourceValue, targetValue) => {
+                  batchMutateListTaxonomy(kind, action, sourceValue, targetValue);
+                }}
+                className="hidden lg:flex w-60 xl:w-64 shrink-0"
+              />
+              {mobileHubDrawerOpen && (
+                <div
+                  className="lg:hidden fixed inset-0 z-[65] bg-black/45 flex"
+                  onClick={() => setMobileHubDrawerOpen(false)}
+                >
+                  <div
+                    className="w-72 max-w-[85vw] h-full flex flex-col"
+                    onClick={(e) => e.stopPropagation()}
+                  >
+                    <ListsSmartHubPane
+                      hubKind={activeSmartHub}
+                      entries={activeSmartHubEntries}
+                      totalItemsCount={activeSmartHubTotalCount}
+                      selectedKey={activeSmartHubSelected}
+                      searchQuery={hubSearchQuery}
+                      onSearchChange={setHubSearchQuery}
+                      onSelectEntry={(nextKey) => {
+                        setMobileHubDrawerOpen(false);
+                        handleSelectScope({
+                          kind: "smart_hub",
+                          hub: activeSmartHub,
+                          selected: nextKey,
+                        });
+                      }}
+                      onChangeItemStatus={handleChangeItemStatus}
+                      onMutateTaxonomy={(kind, action, sourceValue, targetValue) => {
+                        batchMutateListTaxonomy(kind, action, sourceValue, targetValue);
+                      }}
+                      className="flex-1 w-full"
+                    />
+                  </div>
+                </div>
+              )}
+            </>
+          )}
           {currentSpace && currentSpaceResolved ? (
             <div className="flex-1 min-w-0 min-h-0 flex flex-col overflow-hidden relative">
               <section className="flex-1 min-w-0 overflow-y-auto overscroll-none px-4 sm:px-6 py-4">
@@ -9366,6 +9757,7 @@ export const ListsView: React.FC<ListsViewProps> = ({
           directListItemCounts={directListItemCountsByCollection}
           spaceMatchedCountMap={spaceMatchedCountMap}
           globalStatusCounts={globalStatusCounts}
+          smartHubCounts={smartHubCounts}
           statusOrder={STATUS_ORDER}
           statusMeta={STATUS_META}
           scope={scope}

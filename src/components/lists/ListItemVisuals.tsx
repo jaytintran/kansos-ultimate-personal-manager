@@ -23,6 +23,7 @@ import {
   resolveSpaceOrListIcon,
 } from "../../lib/listSpaceUtils";
 import { formatCompactDayHeading } from "../../utils/date";
+import { getListItemProvider } from "../../utils/listTaxonomy";
 import {
   formatUrlDisplayLabel,
   normalizeExternalUrl,
@@ -462,12 +463,12 @@ export const TableListRow: React.FC<CommonItemHandlersProps> = ({
           >
             {item.title}
           </span>
-          {visibility.subtitle && item.subtitle && (
+          {visibility.subtitle && getListItemProvider(item) && (
             <span
               className="hidden xl:inline text-xs truncate max-w-[200px] shrink-0"
               style={{ color: "var(--text-muted)" }}
             >
-              · {item.subtitle}
+              · {getListItemProvider(item)}
             </span>
           )}
         </div>
@@ -660,7 +661,7 @@ export const GridListCard: React.FC<CommonItemHandlersProps> = ({
       showWordCount);
 
   const secondaryBody =
-    (visibility.subtitle && item.subtitle?.trim()) ||
+    (visibility.subtitle && getListItemProvider(item)) ||
     (visibility.content && snippet?.trim() ? snippet.trim() : "");
 
   const statusTint = colorCardsByStatus
@@ -1636,7 +1637,7 @@ export const KanbanListCard: React.FC<CommonItemHandlersProps> = ({
       {((visibility.resourceBadge &&
         isResourceItem &&
         item.resourceType?.trim()) ||
-        (visibility.subtitle && item.subtitle)) && (
+        (visibility.subtitle && getListItemProvider(item))) && (
         <div className="min-w-0 space-y-0.5">
           {visibility.resourceBadge &&
             isResourceItem &&
@@ -1648,12 +1649,12 @@ export const KanbanListCard: React.FC<CommonItemHandlersProps> = ({
                 {item.resourceType.trim()}
               </div>
             )}
-          {visibility.subtitle && item.subtitle && (
+          {visibility.subtitle && getListItemProvider(item) && (
             <div
               className="text-xs line-clamp-1"
               style={{ color: "var(--text-muted)" }}
             >
-              {item.subtitle}
+              {getListItemProvider(item)}
             </div>
           )}
         </div>

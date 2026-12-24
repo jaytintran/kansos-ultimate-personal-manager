@@ -13,6 +13,7 @@ import type { ListCollection, ListItem, ListItemStatus } from "../../types";
 import { isReferenceList } from "../../lib/listSpaceUtils";
 import { formatShortDate } from "../../utils/date";
 import { openExternalUrlSafely } from "../../utils/listBookLinks";
+import { getListItemProvider } from "../../utils/listTaxonomy";
 import { DynamicIcon } from "../IconLibrary";
 import { BottomSheet } from "../ui/BottomSheet";
 
@@ -56,7 +57,8 @@ export const ListsMobileActionSheet: React.FC<ListsMobileActionSheetProps> = ({
 
   const metaParts: string[] = [];
   if (parentList?.title) metaParts.push(parentList.title);
-  if (item.subtitle) metaParts.push(item.subtitle);
+  const provider = getListItemProvider(item);
+  if (provider) metaParts.push(provider);
   if (updatedLabel) metaParts.push(updatedLabel);
 
   const rowCls =

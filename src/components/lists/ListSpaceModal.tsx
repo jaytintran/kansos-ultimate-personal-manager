@@ -20,6 +20,7 @@ import {
   resolveListSpace,
   resolveSpaceOrListIcon,
 } from "../../lib/listSpaceUtils";
+import { getListItemProvider } from "../../utils/listTaxonomy";
 import type {
   ListCollection,
   ListItem,
@@ -238,7 +239,7 @@ export const ListSpaceModal: React.FC<ListSpaceModalProps> = ({
         const listName = listTreeIndex.byId.get(it.listId)?.title || "";
         return (
           (it.title || "Untitled Item").toLowerCase().includes(q) ||
-          (it.subtitle || "").toLowerCase().includes(q) ||
+          getListItemProvider(it).toLowerCase().includes(q) ||
           listName.toLowerCase().includes(q)
         );
       })

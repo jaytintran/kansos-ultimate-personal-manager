@@ -1,0 +1,638 @@
+import React, { useMemo, useState } from "react";
+import {
+  ArrowDownAZ,
+  ArrowDownWideNarrow,
+  CheckCircle2,
+  GitMerge,
+  Hash,
+  Layers,
+  MoreHorizontal,
+  Pencil,
+  Search,
+  Trash2,
+  UserRound,
+  X,
+} from "lucide-react";
+import type { ListItemStatus } from "../../types";
+import type { ListsSmartHubKind } from "./ListsLeftSidebar";
+
+export interface ListsSmartHubEntry {
+  key: string;
+  label: string;
+  count: number;
+  color?: string;
+  icon?: React.ComponentType<{
+    className?: string;
+    style?: React.CSSProperties;
+  }>;
+}
+
+interface ListsSmartHubPaneProps {
+  hubKind: ListsSmartHubKind;
+  entries: ListsSmartHubEntry[];
+  totalItemsCount: number;
+  selectedKey: string | null;
+  searchQuery: string;
+  onSearchChange: (q: string) => void;
+  onSelectEntry: (key: string | null) => void;
+  onChangeItemStatus?: (itemId: string, status: ListItemStatus) => void;
+  onMutateTaxonomy?: (
+    kind: "topics" | "tags" | "provider",
+    action: "rename" | "merge" | "remove",
+    sourceValue: string,
+    targetValue?: string,
+  ) => void;
+  className?: string;
+}
+
+const HUB_META: Record<
+  ListsSmartHubKind,
+  {
+    title: string;
+    singular: string;
+    allLabel: string;
+    placeholder: string;
+    emptyTitle: string;
+    emptyDesc: string;
+    icon: React.ComponentType<{ className?: string; style?: React.CSSProperties }>;
+  }
+> = {
+  status: {
+    title: "Status",
+    singular: "status",
+    allLabel: "All Items",
+    placeholder: "Search statuses...",
+    emptyTitle: "No statuses",
+    emptyDesc: "Items appear here grouped by workflow status.",
+    icon: CheckCircle2,
+  },
+  topics: {
+    title: "Topics",
+    singular: "topic",
+    allLabel: "All Topics",
+    placeholder: "Search topics...",
+    emptyTitle: "No topics yet",
+    emptyDesc: "Assign topics inside any list item's properties to browse them here.",
+    icon: Layers,
+  },
+  tags: {
+    title: "Tags",
+    singular: "tag",
+    allLabel: "All Tags",
+    placeholder: "Search tags...",
+    emptyTitle: "No tags yet",
+    emptyDesc: "Add tags to list items to organize and filter across all lists.",
+    icon: Hash,
+  },
+  provider: {
+    title: "Provider",
+    singular: "provider",
+    allLabel: "All Providers",
+    placeholder: "Search providers...",
+    emptyTitle: "No providers yet",
+    emptyDesc: "Set a provider or author on any list item to group works here.",
+    icon: UserRound,
+  },
+};
+
+export const ListsSmartHubPane: React.FC<ListsSmartHubPaneProps> = ({
+  hubKind,
+  entries,
+  totalItemsCount,
+  selectedKey,
+  searchQuery,
+  onSearchChange,
+  onSelectEntry,
+  onChangeItemStatus,
+  onMutateTaxonomy,
+  className = "",
+}) => {
+  const meta = HUB_META[hubKind];
+  const HubIcon = meta.icon;
+  const isTaxonomy = hubKind !== "status";
+
+  const [sortBy, setSortBy] = useState<"count" | "name">("count");
+  const [dropStatusKey, setDropStatusKey] = useState<string | null>(null);
+  const [contextMenu, setContextMenu] = useState<{
+    entry: ListsSmartHubEntry;
+    x: number;
+    y: number;
+  } | null>(null);
+  const [dialog, setDialog] = useState<{
+    mode: "rename" | "merge" | "remove";
+    entry: ListsSmartHubEntry;
+    value: string;
+  } | null>(null);
+
+  const visibleEntries = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    const filtered = q
+      ? entries.filter((entry) => entry.label.toLowerCase().includes(q))
+      : entries;
+    if (!isTaxonomy) return filtered;
+    const copy = [...filtered];
+    if (sortBy === "name") {
+      copy.sort((a, b) => a.label.localeCompare(b.label));
+    } else {
+      copy.sort((a, b) => b.count - a.count || a.label.localeCompare(b.label));
+    }
+    return copy;
+  }, [entries, searchQuery, isTaxonomy, sortBy]);
+
+  const mergeTargets = useMemo(() => {
+    if (!dialog || dialog.mode !== "merge") return [];
+    return entries.filter((e) => e.key !== dialog.entry.key);
+  }, [dialog, entries]);
+
+  const openMenu = (entry: ListsSmartHubEntry, e: React.MouseEvent) => {
+    if (!isTaxonomy || !onMutateTaxonomy) return;
+    e.preventDefault();
+    e.stopPropagation();
+    setContextMenu({ entry, x: e.clientX, y: e.clientY });
+  };
+
+  const confirmDialog = () => {
+    if (!dialog || !isTaxonomy || !onMutateTaxonomy) return;
+    const sourceLabel = dialog.entry.label;
+    if (dialog.mode === "remove") {
+      onMutateTaxonomy(hubKind, "remove", sourceLabel);
+      if (selectedKey && selectedKey.toLowerCase() === dialog.entry.key) {
+        onSelectEntry(null);
+      }
+    } else {
+      const target = dialog.value.trim();
+      if (!target) return;
+      onMutateTaxonomy(hubKind, dialog.mode, sourceLabel, target);
+      if (selectedKey && selectedKey.toLowerCase() === dialog.entry.key) {
+        onSelectEntry(target.toLowerCase());
+      }
+    }
+    setDialog(null);
+  };
+
+  return (
+    <aside
+      aria-label={`${meta.title} directory`}
+      className={`flex flex-col min-h-0 border-r ${className}`}
+      style={{
+        backgroundColor: "var(--bg-canvas)",
+        borderColor: "var(--border-subtle)",
+      }}
+    >
+      {/* Header + Search */}
+      <div
+        className="shrink-0 px-3.5 pt-3.5 pb-3 border-b space-y-2.5"
+        style={{ borderColor: "var(--border-subtle)" }}
+      >
+        <div className="flex items-center justify-between gap-2">
+          <div className="flex items-center gap-2 min-w-0">
+            <HubIcon
+              className="w-4 h-4 shrink-0"
+              style={{ color: "var(--accent)" }}
+            />
+            <h2
+              className="font-display text-sm font-semibold tracking-tight truncate"
+              style={{ color: "var(--text-primary)" }}
+            >
+              {meta.title}
+            </h2>
+          </div>
+          <div className="flex items-center gap-1 shrink-0">
+            {isTaxonomy && (
+              <button
+                type="button"
+                onClick={() => setSortBy((s) => (s === "count" ? "name" : "count"))}
+                title={sortBy === "count" ? "Sorted by count (click for A–Z)" : "Sorted A–Z (click for count)"}
+                aria-label="Toggle sort order"
+                className="h-6 w-6 rounded-md flex items-center justify-center hover:bg-[var(--bg-surface-hover)] cursor-pointer"
+                style={{ color: "var(--text-muted)" }}
+              >
+                {sortBy === "count" ? (
+                  <ArrowDownWideNarrow className="w-3.5 h-3.5" />
+                ) : (
+                  <ArrowDownAZ className="w-3.5 h-3.5" />
+                )}
+              </button>
+            )}
+            <span
+              className="text-[11px] font-mono tabular-nums shrink-0"
+              style={{ color: "var(--text-muted)" }}
+            >
+              {entries.length}
+            </span>
+          </div>
+        </div>
+
+        <div
+          className="h-8 pl-2.5 pr-1.5 rounded-lg border flex items-center gap-1.5"
+          style={{
+            backgroundColor: "var(--bg-surface)",
+            borderColor: "var(--border-subtle)",
+          }}
+        >
+          <Search
+            className="w-3.5 h-3.5 shrink-0"
+            style={{ color: "var(--text-muted)" }}
+          />
+          <input
+            type="text"
+            value={searchQuery}
+            onChange={(e) => onSearchChange(e.target.value)}
+            placeholder={meta.placeholder}
+            aria-label={meta.placeholder}
+            className="flex-1 min-w-0 bg-transparent text-xs outline-none"
+            style={{ color: "var(--text-primary)" }}
+          />
+          {searchQuery && (
+            <button
+              type="button"
+              onClick={() => onSearchChange("")}
+              aria-label="Clear directory search"
+              className="h-5 w-5 flex items-center justify-center rounded hover:bg-[var(--bg-surface-hover)] cursor-pointer shrink-0"
+              style={{ color: "var(--text-muted)" }}
+            >
+              <X className="w-3 h-3" />
+            </button>
+          )}
+        </div>
+      </div>
+
+      {/* Scrollable Directory List */}
+      <div className="flex-1 min-h-0 overflow-y-auto px-2 py-2 space-y-0.5">
+        <button
+          type="button"
+          onClick={() => onSelectEntry(null)}
+          className={`w-full px-2.5 py-2 rounded-lg flex items-center justify-between gap-2 text-left text-xs transition-colors cursor-pointer ${
+            selectedKey === null
+              ? "font-semibold"
+              : "font-medium hover:bg-[var(--bg-surface-hover)]"
+          }`}
+          style={{
+            backgroundColor:
+              selectedKey === null
+                ? "color-mix(in srgb, var(--accent-soft) 72%, transparent)"
+                : "transparent",
+            color:
+              selectedKey === null ? "var(--accent)" : "var(--text-secondary)",
+          }}
+        >
+          <span className="truncate">{meta.allLabel}</span>
+          <span
+            className="text-[11px] font-mono tabular-nums shrink-0"
+            style={{
+              color: selectedKey === null ? "var(--accent)" : "var(--text-muted)",
+            }}
+          >
+            {totalItemsCount}
+          </span>
+        </button>
+
+        {entries.length === 0 ? (
+          <div className="px-3 py-8 text-center space-y-1.5">
+            <p
+              className="text-xs font-medium"
+              style={{ color: "var(--text-secondary)" }}
+            >
+              {meta.emptyTitle}
+            </p>
+            <p
+              className="text-[11px] leading-relaxed"
+              style={{ color: "var(--text-muted)" }}
+            >
+              {meta.emptyDesc}
+            </p>
+          </div>
+        ) : visibleEntries.length === 0 ? (
+          <div
+            className="px-3 py-6 text-center text-[11.5px]"
+            style={{ color: "var(--text-muted)" }}
+          >
+            No {meta.title.toLowerCase()} match &ldquo;{searchQuery}&rdquo;
+          </div>
+        ) : (
+          <div className="pt-1 space-y-0.5">
+            {visibleEntries.map((entry) => {
+              const isSelected = selectedKey === entry.key;
+              const isDropTarget = hubKind === "status" && dropStatusKey === entry.key;
+              const EntryIcon = entry.icon ?? HubIcon;
+
+              return (
+                <div
+                  key={entry.key}
+                  onClick={() => onSelectEntry(entry.key)}
+                  onContextMenu={isTaxonomy ? (e) => openMenu(entry, e) : undefined}
+                  onDragOver={
+                    hubKind === "status" && onChangeItemStatus
+                      ? (e) => {
+                          const types = Array.from(e.dataTransfer.types);
+                          if (
+                            types.includes("application/x-kanso-list-item-id") ||
+                            types.includes("application/x-kanso-list-item-ids")
+                          ) {
+                            e.preventDefault();
+                            e.dataTransfer.dropEffect = "move";
+                            setDropStatusKey(entry.key);
+                          }
+                        }
+                      : undefined
+                  }
+                  onDragLeave={
+                    hubKind === "status"
+                      ? (e) => {
+                          if (!e.currentTarget.contains(e.relatedTarget as Node)) {
+                            setDropStatusKey((prev) => (prev === entry.key ? null : prev));
+                          }
+                        }
+                      : undefined
+                  }
+                  onDrop={
+                    hubKind === "status" && onChangeItemStatus
+                      ? (e) => {
+                          const multiRaw = e.dataTransfer.getData(
+                            "application/x-kanso-list-item-ids",
+                          );
+                          let ids: string[] = [];
+                          if (multiRaw) {
+                            try {
+                              const parsed = JSON.parse(multiRaw);
+                              if (Array.isArray(parsed)) {
+                                ids = parsed.filter((x): x is string => typeof x === "string");
+                              }
+                            } catch {
+                              // Ignore
+                            }
+                          }
+                          if (ids.length === 0) {
+                            const single = e.dataTransfer.getData(
+                              "application/x-kanso-list-item-id",
+                            );
+                            if (single) ids = [single];
+                          }
+                          setDropStatusKey(null);
+                          if (ids.length === 0) return;
+                          e.preventDefault();
+                          ids.forEach((id) =>
+                            onChangeItemStatus(id, entry.key as ListItemStatus),
+                          );
+                        }
+                      : undefined
+                  }
+                  role="button"
+                  tabIndex={0}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter" || e.key === " ") {
+                      e.preventDefault();
+                      onSelectEntry(entry.key);
+                    }
+                  }}
+                  className={`group w-full px-2.5 py-2 rounded-lg flex items-center justify-between gap-2 text-left text-xs transition-colors cursor-pointer select-none ${
+                    isSelected
+                      ? "font-semibold"
+                      : "font-medium hover:bg-[var(--bg-surface-hover)]"
+                  } ${isDropTarget ? "ring-1 ring-[var(--accent)]" : ""}`}
+                  style={{
+                    backgroundColor:
+                      isSelected || isDropTarget
+                        ? "color-mix(in srgb, var(--accent-soft) 72%, transparent)"
+                        : "transparent",
+                    color:
+                      isSelected || isDropTarget
+                        ? "var(--accent)"
+                        : "var(--text-primary)",
+                  }}
+                >
+                  <div className="flex items-center gap-2 min-w-0 flex-1">
+                    <EntryIcon
+                      className="w-3.5 h-3.5 shrink-0"
+                      style={{
+                        color:
+                          isSelected || isDropTarget
+                            ? "var(--accent)"
+                            : entry.color ?? "var(--text-muted)",
+                      }}
+                    />
+                    <span
+                      className={`truncate ${
+                        hubKind === "tags" ? "font-mono text-[11.5px]" : ""
+                      }`}
+                    >
+                      {entry.label}
+                    </span>
+                  </div>
+
+                  <div className="flex items-center gap-1 shrink-0">
+                    {isTaxonomy && onMutateTaxonomy && (
+                      <button
+                        type="button"
+                        onClick={(e) => openMenu(entry, e)}
+                        aria-label={`Actions for ${entry.label}`}
+                        title="Rename, merge, or remove"
+                        className="h-5 w-5 rounded flex items-center justify-center opacity-0 group-hover:opacity-100 focus:opacity-100 hover:bg-[var(--bg-surface)] cursor-pointer transition-opacity"
+                        style={{ color: "var(--text-muted)" }}
+                      >
+                        <MoreHorizontal className="w-3.5 h-3.5" />
+                      </button>
+                    )}
+                    <span
+                      className="text-[11px] font-mono tabular-nums min-w-[16px] text-right"
+                      style={{
+                        color: isSelected ? "var(--accent)" : "var(--text-muted)",
+                      }}
+                    >
+                      {entry.count}
+                    </span>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        )}
+      </div>
+
+      {/* Context Menu for Rename / Merge / Remove */}
+      {contextMenu && (
+        <div
+          className="fixed inset-0 z-[90]"
+          onClick={() => setContextMenu(null)}
+          onContextMenu={(e) => {
+            e.preventDefault();
+            setContextMenu(null);
+          }}
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="fixed w-48 rounded-xl border p-1 space-y-0.5"
+            style={{
+              left: Math.min(Math.max(12, contextMenu.x), window.innerWidth - 208),
+              top: Math.min(Math.max(12, contextMenu.y), window.innerHeight - 160),
+              backgroundColor: "var(--bg-elevated)",
+              borderColor: "var(--border-strong)",
+              boxShadow: "var(--shadow-popover)",
+            }}
+          >
+            <div
+              className="px-2.5 py-1 text-[11px] font-semibold truncate border-b mb-0.5"
+              style={{
+                color: "var(--text-muted)",
+                borderColor: "var(--border-subtle)",
+              }}
+            >
+              {contextMenu.entry.label}
+            </div>
+            <button
+              type="button"
+              onClick={() => {
+                const entry = contextMenu.entry;
+                setContextMenu(null);
+                setDialog({ mode: "rename", entry, value: entry.label });
+              }}
+              className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-lg text-xs font-medium text-left hover:bg-[var(--bg-surface-subtle)] cursor-pointer"
+              style={{ color: "var(--text-primary)" }}
+            >
+              <Pencil className="w-3.5 h-3.5 opacity-75" />
+              <span>Rename {meta.singular}</span>
+            </button>
+            {entries.length > 1 && (
+              <button
+                type="button"
+                onClick={() => {
+                  const entry = contextMenu.entry;
+                  const firstOther = entries.find((e) => e.key !== entry.key);
+                  setContextMenu(null);
+                  setDialog({
+                    mode: "merge",
+                    entry,
+                    value: firstOther?.label ?? "",
+                  });
+                }}
+                className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-lg text-xs font-medium text-left hover:bg-[var(--bg-surface-subtle)] cursor-pointer"
+                style={{ color: "var(--text-primary)" }}
+              >
+                <GitMerge className="w-3.5 h-3.5 opacity-75" />
+                <span>Merge into...</span>
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={() => {
+                const entry = contextMenu.entry;
+                setContextMenu(null);
+                setDialog({ mode: "remove", entry, value: "" });
+              }}
+              className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-lg text-xs font-medium text-left hover:bg-[var(--bg-surface-subtle)] cursor-pointer"
+              style={{ color: "var(--danger)" }}
+            >
+              <Trash2 className="w-3.5 h-3.5" />
+              <span>Remove from all items</span>
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* Inline Rename / Merge / Remove Dialog */}
+      {dialog && (
+        <div
+          className="fixed inset-0 z-[100] flex items-center justify-center p-4 bg-black/50 backdrop-blur-[2px]"
+          onClick={() => setDialog(null)}
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="w-full max-w-sm rounded-2xl border p-5 space-y-4"
+            style={{
+              backgroundColor: "var(--bg-elevated)",
+              borderColor: "var(--border-strong)",
+              boxShadow: "var(--shadow-popover)",
+            }}
+          >
+            <div className="space-y-1">
+              <h3 className="font-display text-sm font-semibold">
+                {dialog.mode === "rename"
+                  ? `Rename ${meta.singular}`
+                  : dialog.mode === "merge"
+                    ? `Merge "${dialog.entry.label}" into...`
+                    : `Remove "${dialog.entry.label}"?`}
+              </h3>
+              <p className="text-xs" style={{ color: "var(--text-muted)" }}>
+                {dialog.mode === "rename"
+                  ? `Updates ${dialog.entry.count} item(s) across all lists.`
+                  : dialog.mode === "merge"
+                    ? `Moves ${dialog.entry.count} item(s) to the target ${meta.singular}.`
+                    : `Removes this ${meta.singular} from ${dialog.entry.count} item(s). Items themselves are kept.`}
+              </p>
+            </div>
+
+            {dialog.mode === "rename" && (
+              <input
+                type="text"
+                autoFocus
+                value={dialog.value}
+                onChange={(e) => setDialog({ ...dialog, value: e.target.value })}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter") confirmDialog();
+                  if (e.key === "Escape") setDialog(null);
+                }}
+                className="w-full h-9 px-3 rounded-lg border text-xs outline-none focus:border-[var(--accent)]"
+                style={{
+                  backgroundColor: "var(--bg-surface)",
+                  borderColor: "var(--border-subtle)",
+                  color: "var(--text-primary)",
+                }}
+              />
+            )}
+
+            {dialog.mode === "merge" && (
+              <select
+                value={dialog.value}
+                onChange={(e) => setDialog({ ...dialog, value: e.target.value })}
+                className="w-full h-9 px-3 rounded-lg border text-xs outline-none"
+                style={{
+                  backgroundColor: "var(--bg-surface)",
+                  borderColor: "var(--border-subtle)",
+                  color: "var(--text-primary)",
+                }}
+              >
+                {mergeTargets.map((t) => (
+                  <option key={t.key} value={t.label}>
+                    {t.label} ({t.count})
+                  </option>
+                ))}
+              </select>
+            )}
+
+            <div className="flex items-center justify-end gap-2 pt-1">
+              <button
+                type="button"
+                onClick={() => setDialog(null)}
+                className="h-8 px-3 rounded-lg border text-xs font-medium cursor-pointer hover:bg-[var(--bg-surface-hover)]"
+                style={{
+                  borderColor: "var(--border-subtle)",
+                  color: "var(--text-secondary)",
+                }}
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                onClick={confirmDialog}
+                disabled={dialog.mode !== "remove" && !dialog.value.trim()}
+                className="h-8 px-3.5 rounded-lg text-xs font-semibold cursor-pointer disabled:opacity-40"
+                style={{
+                  backgroundColor:
+                    dialog.mode === "remove" ? "var(--danger)" : "var(--accent)",
+                  color:
+                    dialog.mode === "remove" ? "#ffffff" : "var(--accent-fg)",
+                }}
+              >
+                {dialog.mode === "rename"
+                  ? "Rename"
+                  : dialog.mode === "merge"
+                    ? "Merge"
+                    : "Remove"}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+    </aside>
+  );
+};

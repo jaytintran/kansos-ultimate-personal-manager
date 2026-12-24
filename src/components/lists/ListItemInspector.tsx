@@ -9,6 +9,7 @@ import {
   FolderKanban,
   Hash,
   Image as ImageIcon,
+  Layers,
   Link2,
   ListChecks,
   Loader2,
@@ -16,7 +17,7 @@ import {
   Play,
   RefreshCw,
   Trash2,
-  Type,
+  UserRound,
   X,
 } from "lucide-react";
 import { useWorkspace } from "../../context/WorkspaceContext";
@@ -52,6 +53,15 @@ import { ListItemLinkedNotesSection } from "./ListItemLinkedNotesSection";
 import { BookLinkPicker, buildBookNoteLink } from "../library/BookLinkPicker";
 import { flattenListTree, formatIndentedListOptionLabel } from "../../lib/listTree";
 import { isReferenceList, normalizeListCollectionType } from "../../lib/listSpaceUtils";
+import {
+  buildProviderDirectory,
+  buildTagsDirectory,
+  buildTopicsDirectory,
+  getListItemProvider,
+  getListItemTags,
+  getListItemTopics,
+} from "../../utils/listTaxonomy";
+import { ListProviderInput, ListTaxonomyMultiPicker } from "./ListTaxonomyPicker";
 
 const STATUS_OPTIONS: { id: ListItemStatus; label: string }[] = [
   { id: "inbox", label: "Inbox" },
@@ -127,10 +137,11 @@ interface ListItemInspectorProps {
 
 function buildMetaSnapshot(src: {
   title: string;
-  subtitle: string;
+  provider: string;
   resourceType: string;
   status: ListItemStatus;
   listId: string;
+  topics: string[];
   tags: string[];
   url: string;
   coverUrl: string;
@@ -156,7 +167,7 @@ export const ListItemInspector: React.FC<ListItemInspectorProps> = ({
   const [deleteConfirmOpen, setDeleteConfirmOpen] = useState(false);
 
   const [title, setTitle] = useState(() => item.title ?? "");
-  const [subtitle, setSubtitle] = useState(() => item.subtitle ?? "");
+  const [provider, setProvider] = useState(() => getListItemProvider(item));
   const [resourceType, setResourceType] = useState(
     () => item.resourceType ?? "",
   );
@@ -164,8 +175,8 @@ export const ListItemInspector: React.FC<ListItemInspectorProps> = ({
     () => item.status ?? "inbox",
   );
   const [listId, setListId] = useState(() => item.listId);
-  const [tags, setTags] = useState<string[]>(() => item.tags ?? []);
-  const [tagInput, setTagInput] = useState("");
+  const [topics, setTopics] = useState<string[]>(() => getListItemTopics(item));
+  const [tags, setTags] = useState<string[]>(() => getListItemTags(item));
   const commitInspectorBody = useCallback(
     (id: string, nextContent: string) => {
       updateListItem(id, { content: nextContent });
@@ -216,11 +227,12 @@ export const ListItemInspector: React.FC<ListItemInspectorProps> = ({
   const lastSavedSnapRef = useRef<string>(
     buildMetaSnapshot({
       title: item.title ?? "",
-      subtitle: item.subtitle ?? "",
+      provider: getListItemProvider(item),
       resourceType: item.resourceType ?? "",
       status: item.status ?? "inbox",
       listId: item.listId,
-      tags: item.tags ?? [],
+      topics: getListItemTopics(item),
+      tags: getListItemTags(item),
       url: item.url ?? "",
       coverUrl: item.coverUrl ?? "",
       dueDate: item.scheduledAt ? item.scheduledAt.slice(0, 10) : "",
@@ -230,10 +242,11 @@ export const ListItemInspector: React.FC<ListItemInspectorProps> = ({
   const latestDraftRef = useRef({
     itemId: item.id,
     title,
-    subtitle,
+    provider,
     resourceType,
     status,
     listId,
+    topics,
     tags,
     url,
     coverUrl,
@@ -243,10 +256,11 @@ export const ListItemInspector: React.FC<ListItemInspectorProps> = ({
   latestDraftRef.current = {
     itemId: item.id,
     title,
-    subtitle,
+    provider,
     resourceType,
     status,
     listId,
+    topics,
     tags,
     url,
     coverUrl,
@@ -269,11 +283,12 @@ export const ListItemInspector: React.FC<ListItemInspectorProps> = ({
   useEffect(() => {
     const incomingSnap = buildMetaSnapshot({
       title: item.title ?? "",
-      subtitle: item.subtitle ?? "",
+      provider: getListItemProvider(item),
       resourceType: item.resourceType ?? "",
       status: item.status ?? "inbox",
       listId: item.listId,
-      tags: item.tags ?? [],
+      topics: getListItemTopics(item),
+      tags: getListItemTags(item),
       url: item.url ?? "",
       coverUrl: item.coverUrl ?? "",
       dueDate: item.scheduledAt ? item.scheduledAt.slice(0, 10) : "",
@@ -283,10 +298,11 @@ export const ListItemInspector: React.FC<ListItemInspectorProps> = ({
 
     const currentLocalSnap = buildMetaSnapshot({
       title: latestDraftRef.current.title,
-      subtitle: latestDraftRef.current.subtitle,
+      provider: latestDraftRef.current.provider,
       resourceType: latestDraftRef.current.resourceType,
       status: latestDraftRef.current.status,
       listId: latestDraftRef.current.listId,
+      topics: latestDraftRef.current.topics,
       tags: latestDraftRef.current.tags,
       url: latestDraftRef.current.url,
       coverUrl: latestDraftRef.current.coverUrl,
@@ -295,11 +311,12 @@ export const ListItemInspector: React.FC<ListItemInspectorProps> = ({
 
     if (currentLocalSnap === lastSavedSnapRef.current) {
       setTitle(item.title ?? "");
-      setSubtitle(item.subtitle ?? "");
+      setProvider(getListItemProvider(item));
       setResourceType(item.resourceType ?? "");
       setStatus(item.status ?? "inbox");
       setListId(item.listId);
-      setTags(item.tags ?? []);
+      setTopics(getListItemTopics(item));
+      setTags(getListItemTags(item));
       setUrl(item.url ?? "");
       setCoverUrl(item.coverUrl ?? "");
       setDueDate(item.scheduledAt ? item.scheduledAt.slice(0, 10) : "");
@@ -308,10 +325,12 @@ export const ListItemInspector: React.FC<ListItemInspectorProps> = ({
   }, [
     item.id,
     item.title,
+    item.provider,
     item.subtitle,
     item.resourceType,
     item.status,
     item.listId,
+    item.topics,
     item.tags,
     item.url,
     item.coverUrl,
@@ -330,10 +349,11 @@ export const ListItemInspector: React.FC<ListItemInspectorProps> = ({
     const draft = latestDraftRef.current;
     const snap = buildMetaSnapshot({
       title: draft.title,
-      subtitle: draft.subtitle,
+      provider: draft.provider,
       resourceType: draft.resourceType,
       status: draft.status,
       listId: draft.listId,
+      topics: draft.topics,
       tags: draft.tags,
       url: draft.url,
       coverUrl: draft.coverUrl,
@@ -358,10 +378,12 @@ export const ListItemInspector: React.FC<ListItemInspectorProps> = ({
 
     updateListItem(draft.itemId, {
       title: draft.title.trim() || "Untitled Item",
-      subtitle: draft.subtitle.trim(),
+      provider: draft.provider.trim(),
+      subtitle: undefined,
       resourceType: draft.resourceType.trim() || undefined,
       status: draft.status,
       listId: draft.listId,
+      topics: draft.topics,
       tags: draft.tags,
       url: normalizedUrl,
       coverUrl: normalizedCoverUrl,
@@ -375,10 +397,11 @@ export const ListItemInspector: React.FC<ListItemInspectorProps> = ({
   useEffect(() => {
     const currentSnap = buildMetaSnapshot({
       title,
-      subtitle,
+      provider,
       resourceType,
       status,
       listId,
+      topics,
       tags,
       url,
       coverUrl,
@@ -399,10 +422,11 @@ export const ListItemInspector: React.FC<ListItemInspectorProps> = ({
     };
   }, [
     title,
-    subtitle,
+    provider,
     resourceType,
     status,
     listId,
+    topics,
     tags,
     url,
     coverUrl,
@@ -437,15 +461,24 @@ export const ListItemInspector: React.FC<ListItemInspectorProps> = ({
     [bookLink?.bookId, workspace.books],
   );
 
-  const handleAddTag = (raw: string) => {
-    const clean = raw.trim().replace(/^#/, "").toLowerCase();
-    if (!clean || tags.includes(clean)) {
-      setTagInput("");
-      return;
-    }
-    setTags((prev) => [...prev, clean]);
-    setTagInput("");
-  };
+  const providerSuggestions = useMemo(
+    () => buildProviderDirectory(workspace.listItems),
+    [workspace.listItems],
+  );
+  const topicSuggestions = useMemo(
+    () => buildTopicsDirectory(workspace.listItems),
+    [workspace.listItems],
+  );
+  const tagSuggestions = useMemo(() => {
+    const base = buildTagsDirectory(workspace.listItems);
+    if (!sameListTags.length) return base;
+    const seen = new Set(base.map((b) => b.key));
+    const extras = sameListTags
+      .map((t) => t.trim())
+      .filter((t) => t && !seen.has(t.toLowerCase()))
+      .map((label) => ({ key: label.toLowerCase(), label, count: 0 }));
+    return [...base, ...extras];
+  }, [workspace.listItems, sameListTags]);
 
   const validOpenUrl = normalizeExternalUrl(url);
   const validCoverUrl = normalizeExternalUrl(coverUrl);
@@ -477,13 +510,13 @@ export const ListItemInspector: React.FC<ListItemInspectorProps> = ({
           !latestDraftRef.current.title.trim() ||
           latestDraftRef.current.title.trim() === "Untitled Item" ||
           latestDraftRef.current.title.trim() === url.trim();
-        const isBlankSubtitle = !latestDraftRef.current.subtitle.trim();
+        const isBlankProvider = !latestDraftRef.current.provider.trim();
 
         if ((forceOverwrite || isBlankTitle) && meta.title) {
           setTitle(meta.title);
         }
-        if ((forceOverwrite || isBlankSubtitle) && meta.channel) {
-          setSubtitle(meta.channel);
+        if ((forceOverwrite || isBlankProvider) && meta.channel) {
+          setProvider(meta.channel);
         }
         if (forceOverwrite) {
           pushToast("Fetched YouTube course details", "success");
@@ -504,11 +537,11 @@ export const ListItemInspector: React.FC<ListItemInspectorProps> = ({
       !title.trim() ||
       title.trim() === "Untitled Item" ||
       title.trim() === url.trim();
-    const needsSubtitle = !subtitle.trim();
-    if (needsTitle || needsSubtitle) {
+    const needsProvider = !provider.trim();
+    if (needsTitle || needsProvider) {
       void handleFetchYouTubeInfo(false);
     }
-  }, [ytCourseInfo?.normalizedUrl, title, subtitle, url, handleFetchYouTubeInfo]);
+  }, [ytCourseInfo?.normalizedUrl, title, provider, url, handleFetchYouTubeInfo]);
 
   const linkedNotesCounts = useMemo(
     () => countLinkedNotesForListItems(workspace.entries, [item.id]),
@@ -649,16 +682,14 @@ export const ListItemInspector: React.FC<ListItemInspectorProps> = ({
           style={{ borderColor: "var(--border-subtle)" }}
         >
           <InspectorRow
-            icon={<Type className="w-3.5 h-3.5" />}
-            label={itemMeta.subtitleLabel}
+            icon={<UserRound className="w-3.5 h-3.5" />}
+            label="Provider"
           >
-            <input
-              type="text"
-              value={subtitle}
-              onChange={(e) => setSubtitle(e.target.value)}
-              placeholder={itemMeta.subtitlePlaceholder}
-              className="w-full bg-transparent rounded-md px-2 py-1 -mx-1 text-xs outline-none transition-colors hover:bg-[var(--bg-surface-hover)] focus:bg-[var(--bg-surface-hover)] placeholder:opacity-50"
-              style={{ color: "var(--text-primary)" }}
+            <ListProviderInput
+              value={provider}
+              onChange={setProvider}
+              suggestions={providerSuggestions}
+              placeholder="e.g. MDN, Martin Kleppmann, MIT..."
             />
           </InspectorRow>
 
@@ -910,68 +941,33 @@ export const ListItemInspector: React.FC<ListItemInspectorProps> = ({
           )}
 
           <InspectorRow
+            icon={<Layers className="w-3.5 h-3.5" />}
+            label="Topics"
+            alignTop
+          >
+            <ListTaxonomyMultiPicker
+              kind="topics"
+              values={topics}
+              onChange={setTopics}
+              suggestions={topicSuggestions}
+              placeholder="Add topics..."
+              compact
+            />
+          </InspectorRow>
+
+          <InspectorRow
             icon={<Hash className="w-3.5 h-3.5" />}
             label="Tags"
             alignTop
           >
-            <div className="space-y-1 -mx-1 px-1 py-0.5">
-              <div className="flex flex-wrap items-center gap-1">
-                {tags.map((tag) => (
-                  <button
-                    key={tag}
-                    type="button"
-                    onClick={() =>
-                      setTags((prev) => prev.filter((t) => t !== tag))
-                    }
-                    className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md text-[11px] font-mono cursor-pointer"
-                    style={{
-                      backgroundColor: "var(--accent-soft)",
-                      color: "var(--accent)",
-                    }}
-                  >
-                    <span>#{tag}</span>
-                    <X className="w-2.5 h-2.5 opacity-65" />
-                  </button>
-                ))}
-                <form
-                  onSubmit={(e) => {
-                    e.preventDefault();
-                    handleAddTag(tagInput);
-                  }}
-                  className="inline-flex items-center"
-                >
-                  <input
-                    type="text"
-                    value={tagInput}
-                    onChange={(e) => setTagInput(e.target.value)}
-                    onBlur={() => {
-                      if (tagInput.trim()) handleAddTag(tagInput);
-                    }}
-                    placeholder="+ Add tag"
-                    className="w-20 bg-transparent rounded-md px-1.5 py-0.5 text-[11px] font-mono outline-none transition-colors hover:bg-[var(--bg-surface-hover)] focus:bg-[var(--bg-surface-hover)] placeholder:opacity-55"
-                    style={{ color: "var(--text-primary)" }}
-                  />
-                </form>
-              </div>
-              {sameListTags.length > 0 && (
-                <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
-                  {sameListTags
-                    .filter((t) => !tags.includes(t))
-                    .slice(0, 5)
-                    .map((t) => (
-                      <button
-                        key={t}
-                        type="button"
-                        onClick={() => handleAddTag(t)}
-                        className="text-[11px] font-mono hover:underline cursor-pointer"
-                        style={{ color: "var(--text-muted)" }}
-                      >
-                        +#{t}
-                      </button>
-                    ))}
-                </div>
-              )}
-            </div>
+            <ListTaxonomyMultiPicker
+              kind="tags"
+              values={tags}
+              onChange={setTags}
+              suggestions={tagSuggestions}
+              placeholder="Add tags..."
+              compact
+            />
           </InspectorRow>
         </div>
 

@@ -20,6 +20,7 @@ import type {
 import { DynamicIcon, ListIcon as CollectionIcon } from "../IconLibrary";
 import { HighlightedText } from "../ui/HighlightedText";
 import type { ListsSidebarScope } from "./ListsLeftSidebar";
+import { getListItemProvider, getListItemTopics } from "../../utils/listTaxonomy";
 
 export interface StatusMetaEntry {
   label: string;
@@ -206,9 +207,11 @@ export const ListsQuickSwitcherModal: React.FC<ListsQuickSwitcherModalProps> = (
       const titleMatch = (it.title || "")
         .toLowerCase()
         .includes(normalizedQuery);
-      const subMatch = (it.subtitle || "")
-        .toLowerCase()
-        .includes(normalizedQuery);
+      const itemProvider = getListItemProvider(it);
+      const subMatch = itemProvider.toLowerCase().includes(normalizedQuery);
+      const topicMatch = getListItemTopics(it).some((t) =>
+        t.toLowerCase().includes(normalizedQuery),
+      );
       const urlMatch = (it.url || "").toLowerCase().includes(normalizedQuery);
       const parentMatch = pathLabel.toLowerCase().includes(normalizedQuery);
       const tagMatch = (it.tags || []).some((t) =>
@@ -225,6 +228,7 @@ export const ListsQuickSwitcherModal: React.FC<ListsQuickSwitcherModalProps> = (
       if (
         titleMatch ||
         subMatch ||
+        topicMatch ||
         urlMatch ||
         parentMatch ||
         tagMatch ||
@@ -234,6 +238,7 @@ export const ListsQuickSwitcherModal: React.FC<ListsQuickSwitcherModalProps> = (
           (titleMatch ? 120 : 0) +
           (subMatch ? 75 : 0) +
           (matchedSnippet ? 55 : 0) +
+          (topicMatch ? 45 : 0) +
           (tagMatch ? 40 : 0) +
           (urlMatch ? 35 : 0) +
           (parentMatch ? 20 : 0);
@@ -245,7 +250,7 @@ export const ListsQuickSwitcherModal: React.FC<ListsQuickSwitcherModalProps> = (
           item: it,
           status: it.status,
           isReference: isRef,
-          snippet: matchedSnippet || (subMatch ? it.subtitle : undefined),
+          snippet: matchedSnippet || (subMatch ? itemProvider : undefined),
           score,
         });
       }

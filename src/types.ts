@@ -281,6 +281,9 @@ export type HabitFrequencyType =
   | "monthly"
   | "custom";
 
+export type HabitTimeOfDay = "morning" | "afternoon" | "evening" | "anytime";
+export type HabitStatus = "active" | "paused" | "archived";
+
 export interface Habit {
   id: string;
   title: string;
@@ -290,6 +293,8 @@ export interface Habit {
   frequencyType: HabitFrequencyType;
   customDays?: number[]; // 0 = Sun .. 6 = Sat
   weeklyTarget?: number; // 1..7
+  timeOfDay?: HabitTimeOfDay;
+  status?: HabitStatus; // Defaults to 'active'
   createdAt: string;
   updatedAt?: string;
   completions: Record<string, boolean>; // YYYY-MM-DD -> true
@@ -348,6 +353,9 @@ export interface ListItem {
   id: string;
   listId: string;
   title: string;
+  provider?: string;
+  topics?: string[];
+  /** @deprecated Migrated automatically into `provider`. */
   subtitle?: string;
   resourceType?: string;
   status: ListItemStatus;

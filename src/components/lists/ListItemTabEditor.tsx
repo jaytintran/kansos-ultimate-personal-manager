@@ -12,6 +12,7 @@ import {
   FolderKanban,
   Hash,
   Image as ImageIcon,
+  Layers,
   Link2,
   ListChecks,
   Loader2,
@@ -21,7 +22,7 @@ import {
   RefreshCw,
   Search,
   Trash2,
-  Type,
+  UserRound,
   X,
 } from "lucide-react";
 import {
@@ -59,6 +60,15 @@ import { removeCoursePlaybackProgress } from "../../utils/coursePlaybackProgress
 import { ListIcon as CollectionIcon } from "../IconLibrary";
 import { TiptapEditor } from "../TiptapEditor";
 import { KansoDatePopover } from "../ui/KansoDatePicker";
+import {
+  buildProviderDirectory,
+  buildTagsDirectory,
+  buildTopicsDirectory,
+  getListItemProvider,
+  getListItemTags,
+  getListItemTopics,
+} from "../../utils/listTaxonomy";
+import { ListProviderInput, ListTaxonomyMultiPicker } from "./ListTaxonomyPicker";
 import {
   CourseYouTubePlayer,
   type CourseYouTubePlayerHandle,
@@ -150,10 +160,11 @@ function loadStudyLayoutMode(): StudyLayoutMode {
 
 function buildMetaSnapshot(src: {
   title: string;
-  subtitle: string;
+  provider: string;
   resourceType: string;
   status: ListItemStatus;
   listId: string;
+  topics: string[];
   tags: string[];
   url: string;
   coverUrl: string;
@@ -206,7 +217,7 @@ export const ListItemTabEditor: React.FC<ListItemTabEditorProps> = ({
   const [deleteConfirmOpen, setDeleteConfirmOpen] = useState(false);
 
   const [title, setTitle] = useState(() => item.title ?? "");
-  const [subtitle, setSubtitle] = useState(() => item.subtitle ?? "");
+  const [provider, setProvider] = useState(() => getListItemProvider(item));
   const [resourceType, setResourceType] = useState(
     () => item.resourceType ?? "",
   );
@@ -214,8 +225,8 @@ export const ListItemTabEditor: React.FC<ListItemTabEditorProps> = ({
     () => item.status ?? "inbox",
   );
   const [listId, setListId] = useState(() => item.listId);
-  const [tags, setTags] = useState<string[]>(() => item.tags ?? []);
-  const [tagInput, setTagInput] = useState("");
+  const [topics, setTopics] = useState<string[]>(() => getListItemTopics(item));
+  const [tags, setTags] = useState<string[]>(() => getListItemTags(item));
   const commitListItemBody = useCallback(
     (id: string, nextContent: string) => {
       updateListItem(id, { content: nextContent });
@@ -280,11 +291,12 @@ export const ListItemTabEditor: React.FC<ListItemTabEditorProps> = ({
   const lastSavedSnapRef = useRef<string>(
     buildMetaSnapshot({
       title: item.title ?? "",
-      subtitle: item.subtitle ?? "",
+      provider: getListItemProvider(item),
       resourceType: item.resourceType ?? "",
       status: item.status ?? "inbox",
       listId: item.listId,
-      tags: item.tags ?? [],
+      topics: getListItemTopics(item),
+      tags: getListItemTags(item),
       url: item.url ?? "",
       coverUrl: item.coverUrl ?? "",
       dueDate: item.scheduledAt ? item.scheduledAt.slice(0, 10) : "",
@@ -294,10 +306,11 @@ export const ListItemTabEditor: React.FC<ListItemTabEditorProps> = ({
   const latestDraftRef = useRef({
     itemId: item.id,
     title,
-    subtitle,
+    provider,
     resourceType,
     status,
     listId,
+    topics,
     tags,
     url,
     coverUrl,
@@ -307,10 +320,11 @@ export const ListItemTabEditor: React.FC<ListItemTabEditorProps> = ({
   latestDraftRef.current = {
     itemId: item.id,
     title,
-    subtitle,
+    provider,
     resourceType,
     status,
     listId,
+    topics,
     tags,
     url,
     coverUrl,
@@ -350,11 +364,12 @@ export const ListItemTabEditor: React.FC<ListItemTabEditorProps> = ({
   useEffect(() => {
     const incomingSnap = buildMetaSnapshot({
       title: item.title ?? "",
-      subtitle: item.subtitle ?? "",
+      provider: getListItemProvider(item),
       resourceType: item.resourceType ?? "",
       status: item.status ?? "inbox",
       listId: item.listId,
-      tags: item.tags ?? [],
+      topics: getListItemTopics(item),
+      tags: getListItemTags(item),
       url: item.url ?? "",
       coverUrl: item.coverUrl ?? "",
       dueDate: item.scheduledAt ? item.scheduledAt.slice(0, 10) : "",
@@ -364,10 +379,11 @@ export const ListItemTabEditor: React.FC<ListItemTabEditorProps> = ({
 
     const currentLocalSnap = buildMetaSnapshot({
       title: latestDraftRef.current.title,
-      subtitle: latestDraftRef.current.subtitle,
+      provider: latestDraftRef.current.provider,
       resourceType: latestDraftRef.current.resourceType,
       status: latestDraftRef.current.status,
       listId: latestDraftRef.current.listId,
+      topics: latestDraftRef.current.topics,
       tags: latestDraftRef.current.tags,
       url: latestDraftRef.current.url,
       coverUrl: latestDraftRef.current.coverUrl,
@@ -376,11 +392,12 @@ export const ListItemTabEditor: React.FC<ListItemTabEditorProps> = ({
 
     if (currentLocalSnap === lastSavedSnapRef.current) {
       setTitle(item.title ?? "");
-      setSubtitle(item.subtitle ?? "");
+      setProvider(getListItemProvider(item));
       setResourceType(item.resourceType ?? "");
       setStatus(item.status ?? "inbox");
       setListId(item.listId);
-      setTags(item.tags ?? []);
+      setTopics(getListItemTopics(item));
+      setTags(getListItemTags(item));
       setUrl(item.url ?? "");
       setCoverUrl(item.coverUrl ?? "");
       setDueDate(item.scheduledAt ? item.scheduledAt.slice(0, 10) : "");
@@ -389,10 +406,12 @@ export const ListItemTabEditor: React.FC<ListItemTabEditorProps> = ({
   }, [
     item.id,
     item.title,
+    item.provider,
     item.subtitle,
     item.resourceType,
     item.status,
     item.listId,
+    item.topics,
     item.tags,
     item.url,
     item.coverUrl,
@@ -446,10 +465,11 @@ export const ListItemTabEditor: React.FC<ListItemTabEditorProps> = ({
     const draft = latestDraftRef.current;
     const snap = buildMetaSnapshot({
       title: draft.title,
-      subtitle: draft.subtitle,
+      provider: draft.provider,
       resourceType: draft.resourceType,
       status: draft.status,
       listId: draft.listId,
+      topics: draft.topics,
       tags: draft.tags,
       url: draft.url,
       coverUrl: draft.coverUrl,
@@ -474,10 +494,12 @@ export const ListItemTabEditor: React.FC<ListItemTabEditorProps> = ({
 
     updateListItem(draft.itemId, {
       title: draft.title.trim() || "Untitled Item",
-      subtitle: draft.subtitle.trim(),
+      provider: draft.provider.trim(),
+      subtitle: undefined,
       resourceType: draft.resourceType.trim() || undefined,
       status: draft.status,
       listId: draft.listId,
+      topics: draft.topics,
       tags: draft.tags,
       url: normalizedUrl,
       coverUrl: normalizedCoverUrl,
@@ -491,10 +513,11 @@ export const ListItemTabEditor: React.FC<ListItemTabEditorProps> = ({
   useEffect(() => {
     const currentSnap = buildMetaSnapshot({
       title,
-      subtitle,
+      provider,
       resourceType,
       status,
       listId,
+      topics,
       tags,
       url,
       coverUrl,
@@ -515,10 +538,11 @@ export const ListItemTabEditor: React.FC<ListItemTabEditorProps> = ({
     };
   }, [
     title,
-    subtitle,
+    provider,
     resourceType,
     status,
     listId,
+    topics,
     tags,
     url,
     coverUrl,
@@ -561,25 +585,18 @@ export const ListItemTabEditor: React.FC<ListItemTabEditorProps> = ({
     [bookLink?.bookId, workspace.books],
   );
 
-  const sameListTags = useMemo(() => {
-    const set = new Set<string>();
-    workspace.listItems.forEach((it) => {
-      if (it.listId === listId) {
-        (it.tags || []).forEach((t) => set.add(t));
-      }
-    });
-    return Array.from(set).sort();
-  }, [workspace.listItems, listId]);
-
-  const handleAddTag = (raw: string) => {
-    const clean = raw.trim().replace(/^#/, "").toLowerCase();
-    if (!clean || tags.includes(clean)) {
-      setTagInput("");
-      return;
-    }
-    setTags((prev) => [...prev, clean]);
-    setTagInput("");
-  };
+  const providerSuggestions = useMemo(
+    () => buildProviderDirectory(workspace.listItems),
+    [workspace.listItems],
+  );
+  const topicSuggestions = useMemo(
+    () => buildTopicsDirectory(workspace.listItems),
+    [workspace.listItems],
+  );
+  const tagSuggestions = useMemo(
+    () => buildTagsDirectory(workspace.listItems),
+    [workspace.listItems],
+  );
 
   const validOpenUrl = normalizeExternalUrl(url);
   const validCoverUrl = normalizeExternalUrl(coverUrl);
@@ -620,13 +637,13 @@ export const ListItemTabEditor: React.FC<ListItemTabEditorProps> = ({
           !latestDraftRef.current.title.trim() ||
           latestDraftRef.current.title.trim() === "Untitled Item" ||
           latestDraftRef.current.title.trim() === url.trim();
-        const isBlankSubtitle = !latestDraftRef.current.subtitle.trim();
+        const isBlankProvider = !latestDraftRef.current.provider.trim();
 
         if ((forceOverwrite || isBlankTitle) && meta.title) {
           setTitle(meta.title);
         }
-        if ((forceOverwrite || isBlankSubtitle) && meta.channel) {
-          setSubtitle(meta.channel);
+        if ((forceOverwrite || isBlankProvider) && meta.channel) {
+          setProvider(meta.channel);
         }
         if (forceOverwrite) {
           pushToast("Fetched YouTube course details", "success");
@@ -647,11 +664,11 @@ export const ListItemTabEditor: React.FC<ListItemTabEditorProps> = ({
       !title.trim() ||
       title.trim() === "Untitled Item" ||
       title.trim() === url.trim();
-    const needsSubtitle = !subtitle.trim();
-    if (needsTitle || needsSubtitle) {
+    const needsProvider = !provider.trim();
+    if (needsTitle || needsProvider) {
       void handleFetchYouTubeInfo(false);
     }
-  }, [ytCourseInfo?.normalizedUrl, title, subtitle, url, handleFetchYouTubeInfo]);
+  }, [ytCourseInfo?.normalizedUrl, title, provider, url, handleFetchYouTubeInfo]);
 
   const handleInsertTimestamp = useCallback(
     (explicitSeconds?: number) => {
@@ -969,7 +986,8 @@ export const ListItemTabEditor: React.FC<ListItemTabEditorProps> = ({
               item={{
                 ...item,
                 title: title.trim() || item.title,
-                subtitle: subtitle.trim(),
+                provider: provider.trim(),
+                subtitle: undefined,
                 status,
                 url: validOpenUrl || url,
               }}
@@ -1041,19 +1059,19 @@ export const ListItemTabEditor: React.FC<ListItemTabEditorProps> = ({
               style={{ color: "var(--text-primary)" }}
             />
 
-            <div className="flex items-center gap-2">
-              <Type
+            <div className="flex items-center gap-2 max-w-md">
+              <UserRound
                 className="w-3.5 h-3.5 shrink-0 opacity-60"
                 style={{ color: "var(--text-muted)" }}
               />
-              <input
-                type="text"
-                value={subtitle}
-                onChange={(e) => setSubtitle(e.target.value)}
-                placeholder={`${itemMeta.subtitleLabel}: ${itemMeta.subtitlePlaceholder}`}
-                className="w-full bg-transparent text-sm outline-none placeholder:opacity-45"
-                style={{ color: "var(--text-secondary)" }}
-              />
+              <div className="flex-1 min-w-0">
+                <ListProviderInput
+                  value={provider}
+                  onChange={setProvider}
+                  suggestions={providerSuggestions}
+                  placeholder="Provider / Author (e.g. MDN, Martin Kleppmann...)"
+                />
+              </div>
             </div>
           </div>
 
@@ -1309,70 +1327,35 @@ export const ListItemTabEditor: React.FC<ListItemTabEditorProps> = ({
               </PropertyRow>
             )}
 
-            <div className="md:col-span-2">
+            <div className="md:col-span-2 grid grid-cols-1 md:grid-cols-2 gap-x-8 gap-y-1">
+              <PropertyRow
+                icon={<Layers className="w-3.5 h-3.5" />}
+                label="Topics"
+                alignTop
+              >
+                <ListTaxonomyMultiPicker
+                  kind="topics"
+                  values={topics}
+                  onChange={setTopics}
+                  suggestions={topicSuggestions}
+                  placeholder="Add topics..."
+                  compact
+                />
+              </PropertyRow>
+
               <PropertyRow
                 icon={<Hash className="w-3.5 h-3.5" />}
                 label="Tags"
                 alignTop
               >
-                <div className="space-y-1 -mx-1 px-1 py-0.5">
-                  <div className="flex flex-wrap items-center gap-1">
-                    {tags.map((tag) => (
-                      <button
-                        key={tag}
-                        type="button"
-                        onClick={() =>
-                          setTags((prev) => prev.filter((t) => t !== tag))
-                        }
-                        className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md text-[11px] font-mono cursor-pointer"
-                        style={{
-                          backgroundColor: "var(--accent-soft)",
-                          color: "var(--accent)",
-                        }}
-                      >
-                        <span>#{tag}</span>
-                        <X className="w-2.5 h-2.5 opacity-65" />
-                      </button>
-                    ))}
-                    <form
-                      onSubmit={(e) => {
-                        e.preventDefault();
-                        handleAddTag(tagInput);
-                      }}
-                      className="inline-flex items-center"
-                    >
-                      <input
-                        type="text"
-                        value={tagInput}
-                        onChange={(e) => setTagInput(e.target.value)}
-                        onBlur={() => {
-                          if (tagInput.trim()) handleAddTag(tagInput);
-                        }}
-                        placeholder="+ Add tag"
-                        className="w-24 bg-transparent rounded-md px-1.5 py-0.5 text-[11px] font-mono outline-none transition-colors hover:bg-[var(--bg-surface-hover)] focus:bg-[var(--bg-surface-hover)] placeholder:opacity-55"
-                        style={{ color: "var(--text-primary)" }}
-                      />
-                    </form>
-                  </div>
-                  {sameListTags.length > 0 && (
-                    <div className="flex flex-wrap items-center gap-2 pt-0.5">
-                      {sameListTags
-                        .filter((t) => !tags.includes(t))
-                        .slice(0, 6)
-                        .map((t) => (
-                          <button
-                            key={t}
-                            type="button"
-                            onClick={() => handleAddTag(t)}
-                            className="text-[11px] font-mono hover:underline cursor-pointer"
-                            style={{ color: "var(--text-muted)" }}
-                          >
-                            +#{t}
-                          </button>
-                        ))}
-                    </div>
-                  )}
-                </div>
+                <ListTaxonomyMultiPicker
+                  kind="tags"
+                  values={tags}
+                  onChange={setTags}
+                  suggestions={tagSuggestions}
+                  placeholder="Add tags..."
+                  compact
+                />
               </PropertyRow>
             </div>
           </div>
