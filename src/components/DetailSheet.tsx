@@ -341,7 +341,7 @@ const DetailSheetInner: React.FC<DetailSheetInnerProps> = ({
     const mq = window.matchMedia("(min-width: 1024px)");
     const update = () => {
       setIsLgViewport(mq.matches);
-      setHabitIconPickerOpen(false);
+      setHabitIconPickerSource(null);
       setNoteIconPickerOpen(false);
     };
     setIsLgViewport(mq.matches);
@@ -495,7 +495,9 @@ const DetailSheetInner: React.FC<DetailSheetInnerProps> = ({
   const [habitIcon, setHabitIcon] = useState(
     () => initialHabitSrc?.icon ?? "Flame",
   );
-  const [habitIconPickerOpen, setHabitIconPickerOpen] = useState(false);
+  const [habitIconPickerSource, setHabitIconPickerSource] = useState<
+    "header" | "property" | null
+  >(null);
   const [habitColorPickerOpen, setHabitColorPickerOpen] = useState(false);
   const [habitFreq, setHabitFreq] = useState<HabitFrequencyType>(
     () => initialHabitSrc?.frequencyType ?? "daily",
@@ -679,7 +681,7 @@ const DetailSheetInner: React.FC<DetailSheetInnerProps> = ({
       setHabitPurpose(nextPurpose);
       setHabitColor(nextColor);
       setHabitIcon(nextIcon);
-      setHabitIconPickerOpen(false);
+      setHabitIconPickerSource(null);
       setHabitColorPickerOpen(false);
       setHabitFreq(nextFreq);
       setHabitCustomDays(nextDays);
@@ -2838,15 +2840,20 @@ const DetailSheetInner: React.FC<DetailSheetInnerProps> = ({
             <div className="relative inline-block">
               <button
                 type="button"
-                onClick={() => setHabitIconPickerOpen((prev) => !prev)}
-                aria-expanded={habitIconPickerOpen}
+                onClick={() =>
+                  setHabitIconPickerSource((prev) =>
+                    prev === "property" ? null : "property",
+                  )
+                }
+                aria-expanded={habitIconPickerSource === "property"}
                 aria-label="Choose habit icon"
                 className="h-8 px-2.5 rounded-lg border text-xs font-medium inline-flex items-center gap-2 transition-colors hover:bg-[var(--bg-surface-hover)] cursor-pointer"
                 style={{
                   backgroundColor: `${habitColor}16`,
-                  borderColor: habitIconPickerOpen
-                    ? habitColor
-                    : "var(--border-subtle)",
+                  borderColor:
+                    habitIconPickerSource === "property"
+                      ? habitColor
+                      : "var(--border-subtle)",
                   color: "var(--text-primary)",
                 }}
               >
@@ -2868,8 +2875,8 @@ const DetailSheetInner: React.FC<DetailSheetInnerProps> = ({
               </button>
 
               <IconPickerPopover
-                open={habitIconPickerOpen}
-                onClose={() => setHabitIconPickerOpen(false)}
+                open={habitIconPickerSource === "property"}
+                onClose={() => setHabitIconPickerSource(null)}
                 value={habitIcon}
                 onChange={(nextIcon) => setHabitIcon(nextIcon)}
                 accentColor={habitColor}
@@ -3565,21 +3572,29 @@ const DetailSheetInner: React.FC<DetailSheetInnerProps> = ({
                   <div className="relative shrink-0 pt-0.5">
                     <button
                       type="button"
-                      onClick={() => setHabitIconPickerOpen((prev) => !prev)}
+                      onClick={() =>
+                        setHabitIconPickerSource((prev) =>
+                          prev === "header" ? null : "header",
+                        )
+                      }
+                      aria-expanded={habitIconPickerSource === "header"}
                       title="Change habit icon"
                       aria-label="Change habit icon"
                       className="h-11 w-11 rounded-xl flex items-center justify-center border transition-transform hover:scale-105 cursor-pointer"
                       style={{
                         backgroundColor: `${habitColor}1c`,
-                        borderColor: `${habitColor}55`,
+                        borderColor:
+                          habitIconPickerSource === "header"
+                            ? habitColor
+                            : `${habitColor}55`,
                         color: habitColor,
                       }}
                     >
                       <HabitIcon name={habitIcon} className="w-5 h-5" />
                     </button>
                     <IconPickerPopover
-                      open={habitIconPickerOpen}
-                      onClose={() => setHabitIconPickerOpen(false)}
+                      open={habitIconPickerSource === "header"}
+                      onClose={() => setHabitIconPickerSource(null)}
                       value={habitIcon}
                       onChange={(nextIcon) => setHabitIcon(nextIcon)}
                       accentColor={habitColor}

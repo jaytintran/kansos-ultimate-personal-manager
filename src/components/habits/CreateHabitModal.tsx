@@ -143,7 +143,9 @@ export const CreateHabitModal: React.FC<CreateHabitModalProps> = ({
   const [customDays, setCustomDays] = useState<number[]>([1, 3, 5]);
   const [weeklyTarget, setWeeklyTarget] = useState(3);
   const [timeOfDay, setTimeOfDay] = useState<HabitTimeOfDay>("anytime");
-  const [iconPickerOpen, setIconPickerOpen] = useState(false);
+  const [iconPickerSource, setIconPickerSource] = useState<
+    "badge" | "field" | null
+  >(null);
   const [colorPickerOpen, setColorPickerOpen] = useState(false);
 
   useEffect(() => {
@@ -156,20 +158,20 @@ export const CreateHabitModal: React.FC<CreateHabitModalProps> = ({
     setCustomDays([1, 3, 5]);
     setWeeklyTarget(3);
     setTimeOfDay("anytime");
-    setIconPickerOpen(false);
+    setIconPickerSource(null);
     setColorPickerOpen(false);
   }, [open]);
 
   useEffect(() => {
     if (!open) return;
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape" && !iconPickerOpen && !colorPickerOpen) {
+      if (e.key === "Escape" && !iconPickerSource && !colorPickerOpen) {
         onClose();
       }
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [open, onClose, iconPickerOpen, colorPickerOpen]);
+  }, [open, onClose, iconPickerSource, colorPickerOpen]);
 
   if (!open) return null;
 
@@ -299,7 +301,9 @@ export const CreateHabitModal: React.FC<CreateHabitModalProps> = ({
                 type="button"
                 onClick={() => {
                   setColorPickerOpen(false);
-                  setIconPickerOpen((prev) => !prev);
+                  setIconPickerSource((prev) =>
+                    prev === "badge" ? null : "badge",
+                  );
                 }}
                 title={`Change icon (${iconLabel})`}
                 aria-label="Choose habit icon"
@@ -313,8 +317,8 @@ export const CreateHabitModal: React.FC<CreateHabitModalProps> = ({
                 <HabitIcon name={icon} className="w-6 h-6" />
               </button>
               <IconPickerPopover
-                open={iconPickerOpen}
-                onClose={() => setIconPickerOpen(false)}
+                open={iconPickerSource === "badge"}
+                onClose={() => setIconPickerSource(null)}
                 value={icon}
                 onChange={(next) => setIcon(next)}
                 accentColor={color}
@@ -356,7 +360,7 @@ export const CreateHabitModal: React.FC<CreateHabitModalProps> = ({
               <button
                 type="button"
                 onClick={() => {
-                  setIconPickerOpen(false);
+                  setIconPickerSource(null);
                   setColorPickerOpen((prev) => !prev);
                 }}
                 className="w-full h-9 px-3 rounded-lg border flex items-center justify-between gap-2 text-xs font-medium cursor-pointer hover:bg-[var(--bg-surface-hover)] transition-colors"
@@ -399,12 +403,17 @@ export const CreateHabitModal: React.FC<CreateHabitModalProps> = ({
                   type="button"
                   onClick={() => {
                     setColorPickerOpen(false);
-                    setIconPickerOpen((prev) => !prev);
+                    setIconPickerSource((prev) =>
+                      prev === "field" ? null : "field",
+                    );
                   }}
                   className="w-full h-9 px-3 rounded-lg border flex items-center justify-between gap-2 text-xs font-medium cursor-pointer hover:bg-[var(--bg-surface-hover)] transition-colors"
                   style={{
                     backgroundColor: "var(--bg-surface)",
-                    borderColor: iconPickerOpen ? color : "var(--border-subtle)",
+                    borderColor:
+                      iconPickerSource === "field"
+                        ? color
+                        : "var(--border-subtle)",
                     color: "var(--text-primary)",
                   }}
                 >
@@ -413,6 +422,15 @@ export const CreateHabitModal: React.FC<CreateHabitModalProps> = ({
                     <span className="truncate">{iconLabel}</span>
                   </span>
                 </button>
+                <IconPickerPopover
+                  open={iconPickerSource === "field"}
+                  onClose={() => setIconPickerSource(null)}
+                  value={icon}
+                  onChange={(next) => setIcon(next)}
+                  accentColor={color}
+                  title="Habit Icon"
+                  align="left"
+                />
               </div>
             </div>
           </div>
