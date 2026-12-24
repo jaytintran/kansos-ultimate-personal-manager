@@ -2,13 +2,15 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import {
   ArrowLeft,
   Copy,
+  Download,
   Eye,
   FileEdit,
+  FileJson,
   Palette,
   PanelLeftClose,
   PanelLeftOpen,
-  PanelRightClose,
-  PanelRightOpen,
+  Redo2,
+  Undo2,
 } from "lucide-react";
 import type {
   BioCustomSection,
@@ -20,7 +22,6 @@ import type {
   BioTimelineEntry,
   DossierBio,
   DossierResume,
-  ResumeCustomItem,
   ResumeExperienceItem,
   ResumeProjectItem,
   ResumeSection,
@@ -63,15 +64,15 @@ import {
   ResumePanZoomViewport,
   type ResumePanZoomHandle,
 } from "../ResumePanZoomViewport";
-import { DossierToolbarBtn } from "../DossierUi";
-import { ResumeV2LeftSidebar } from "./ResumeV2LeftSidebar";
-import { ResumeV2RightSidebar } from "./ResumeV2RightSidebar";
+import { DraftInput } from "../workspace/bioWorkspaceShared";
+import { ResumeV2ContentEditor } from "./ResumeV2ContentEditor";
+import { ResumeV2DesignPanel } from "./ResumeV2DesignPanel";
+import { ResumeV2BioSkillsDrawer } from "./ResumeV2BioSkillsDrawer";
 import { ResumeV2BottomDock } from "./ResumeV2BottomDock";
 import {
   RESUME_V2_TEMPLATES,
   ResumeV2Artboard,
 } from "./ResumeV2Templates";
-import { ResumeV2TipTapModal } from "./ResumeV2TipTapModal";
 
 interface ResumeV2WorkspaceProps {
   resume: DossierResume;
@@ -99,6 +100,11 @@ interface UndoEntry {
 }
 
 const MAX_UNDO_STEPS = 50;
+const SIDEBAR_WIDTH_KEY = "kanso_resume_v2_width_v1";
+const SIDEBAR_OPEN_KEY = "kanso_resume_v2_sidebar_open_v1";
+const DEFAULT_SIDEBAR_WIDTH = 420;
+const MIN_SIDEBAR_WIDTH = 340;
+const MAX_SIDEBAR_WIDTH = 600;
 
 function isEditableElement(target: EventTarget | null): boolean {
   if (!(target instanceof HTMLElement)) return false;
@@ -106,6 +112,10 @@ function isEditableElement(target: EventTarget | null): boolean {
   if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return true;
   if (target.isContentEditable) return true;
   return Boolean(target.closest('[contenteditable="true"], .ProseMirror'));
+}
+
+function clampWidth(w: number): number {
+  return Math.max(MIN_SIDEBAR_WIDTH, Math.min(MAX_SIDEBAR_WIDTH, Math.round(w)));
 }
 
 export const ResumeV2Workspace: React.FC<ResumeV2WorkspaceProps> = ({
@@ -118,29 +128,31 @@ export const ResumeV2Workspace: React.FC<ResumeV2WorkspaceProps> = ({
   onExportPdf,
   onToast,
 }) => {
+  const [sidebarTab, setSidebarTab] = useState<"content" | "design">("content");
   const [mobileTab, setMobileTab] = useState<"content" | "canvas" | "design">(
     "canvas",
   );
-  const [leftSidebarOpen, setLeftSidebarOpen] = useState<boolean>(() => {
+  const [sidebarOpen, setSidebarOpen] = useState<boolean>(() => {
     try {
-      const raw = localStorage.getItem("kanso_resume_v2_panes_v1");
-      if (!raw) return true;
-      const parsed = JSON.parse(raw) as { left?: boolean };
-      return parsed.left !== false;
+      const raw = localStorage.getItem(SIDEBAR_OPEN_KEY);
+      if (raw === null) return true;
+      return raw !== "false";
     } catch {
       return true;
     }
   });
-  const [rightSidebarOpen, setRightSidebarOpen] = useState<boolean>(() => {
+  const [sidebarWidth, setSidebarWidth] = useState<number>(() => {
     try {
-      const raw = localStorage.getItem("kanso_resume_v2_panes_v1");
-      if (!raw) return true;
-      const parsed = JSON.parse(raw) as { right?: boolean };
-      return parsed.right !== false;
+      const raw = localStorage.getItem(SIDEBAR_WIDTH_KEY);
+      if (!raw) return DEFAULT_SIDEBAR_WIDTH;
+      const num = Number(raw);
+      return Number.isFinite(num) ? clampWidth(num) : DEFAULT_SIDEBAR_WIDTH;
     } catch {
-      return true;
+      return DEFAULT_SIDEBAR_WIDTH;
     }
   });
+  const [isResizing, setIsResizing] = useState(false);
+
   const [spreadMode, setSpreadMode] = useState<"vertical" | "spread">(
     "vertical",
   );
@@ -148,24 +160,12 @@ export const ResumeV2Workspace: React.FC<ResumeV2WorkspaceProps> = ({
   const [canvasScale, setCanvasScale] = useState(1);
   const [focusedSectionId, setFocusedSectionId] = useState<string | null>(null);
 
-  useEffect(() => {
-    try {
-      localStorage.setItem(
-        "kanso_resume_v2_panes_v1",
-        JSON.stringify({ left: leftSidebarOpen, right: rightSidebarOpen }),
-      );
-    } catch {
-      // Ignore storage quota errors
-    }
-  }, [leftSidebarOpen, rightSidebarOpen]);
+  // Full-height Bio Skills Import drawer state
+  const [bioSkillsDrawerSectionId, setBioSkillsDrawerSectionId] = useState<
+    string | null
+  >(null);
 
-  // Item Modal state
-  const [modalTarget, setModalTarget] = useState<{
-    sectionId: string;
-    itemId: string;
-  } | null>(null);
-
-  // Bio Slot Picker state
+  // Bio Slot Picker state (Header / Summary / Experience / Education / Projects / Custom)
   const [slotPickerTarget, setSlotPickerTarget] =
     useState<BioSlotTarget | null>(null);
   const [slotPickerSectionId, setSlotPickerSectionId] = useState<string | null>(
@@ -179,12 +179,91 @@ export const ResumeV2Workspace: React.FC<ResumeV2WorkspaceProps> = ({
   const [addSectionAnchorRect, setAddSectionAnchorRect] =
     useState<BioSlotAnchorRect | null>(null);
 
+  useEffect(() => {
+    try {
+      localStorage.setItem(SIDEBAR_OPEN_KEY, String(sidebarOpen));
+    } catch {
+      // Ignore storage quota errors
+    }
+  }, [sidebarOpen]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(SIDEBAR_WIDTH_KEY, String(sidebarWidth));
+    } catch {
+      // Ignore storage quota errors
+    }
+  }, [sidebarWidth]);
+
   // Per-resume 50-step Undo / Redo stack
   const historyMapRef = useRef<Map<string, UndoEntry>>(new Map());
   const [, setHistoryTick] = useState(0);
 
+  const canvasContainerRef = useRef<HTMLElement | null>(null);
   const desktopPanZoomRef = useRef<ResumePanZoomHandle | null>(null);
   const mobilePanZoomRef = useRef<ResumePanZoomHandle | null>(null);
+
+  const v2 = useMemo(() => ensureResumeV2Metadata(resume), [resume]);
+  const pageCount = Math.max(1, v2.layout.length);
+
+  // Auto-fit paper width whenever the desktop canvas container resizes (sidebar drag or toggle)
+  useEffect(() => {
+    const el = canvasContainerRef.current;
+    if (!el || typeof ResizeObserver === "undefined") return;
+
+    let lastWidth = Math.round(el.getBoundingClientRect().width);
+    let timer: number | null = null;
+
+    const ro = new ResizeObserver((entries) => {
+      const entry = entries[0];
+      if (!entry) return;
+      const nextWidth = Math.round(entry.contentRect.width);
+      if (nextWidth <= 0 || Math.abs(nextWidth - lastWidth) < 4) return;
+      lastWidth = nextWidth;
+      if (timer !== null) window.clearTimeout(timer);
+      timer = window.setTimeout(() => {
+        timer = null;
+        desktopPanZoomRef.current?.fitToScreen();
+      }, 120);
+    });
+
+    ro.observe(el);
+    return () => {
+      ro.disconnect();
+      if (timer !== null) window.clearTimeout(timer);
+    };
+  }, []);
+
+  // Pointer-draggable vertical resize handle for the unified left sidebar
+  const handleResizePointerDown = useCallback(
+    (e: React.PointerEvent<HTMLDivElement>) => {
+      if (e.button !== 0) return;
+      e.preventDefault();
+      const startX = e.clientX;
+      const startWidth = sidebarWidth;
+      setIsResizing(true);
+      document.body.style.userSelect = "none";
+      document.body.style.cursor = "col-resize";
+
+      const onMove = (ev: PointerEvent) => {
+        setSidebarWidth(clampWidth(startWidth + (ev.clientX - startX)));
+      };
+
+      const onUp = () => {
+        window.removeEventListener("pointermove", onMove);
+        window.removeEventListener("pointerup", onUp);
+        window.removeEventListener("pointercancel", onUp);
+        setIsResizing(false);
+        document.body.style.userSelect = "";
+        document.body.style.cursor = "";
+      };
+
+      window.addEventListener("pointermove", onMove);
+      window.addEventListener("pointerup", onUp);
+      window.addEventListener("pointercancel", onUp);
+    },
+    [sidebarWidth],
+  );
 
   const getHistory = (id: string): UndoEntry => {
     let entry = historyMapRef.current.get(id);
@@ -338,6 +417,8 @@ export const ResumeV2Workspace: React.FC<ResumeV2WorkspaceProps> = ({
         v2: { ...currentV2, layout: nextLayout },
       };
     });
+    if (focusedSectionId === sectionId) setFocusedSectionId(null);
+    if (bioSkillsDrawerSectionId === sectionId) setBioSkillsDrawerSectionId(null);
     onToast("Section removed", "neutral");
   };
 
@@ -365,7 +446,7 @@ export const ResumeV2Workspace: React.FC<ResumeV2WorkspaceProps> = ({
     }));
   };
 
-  const handleAddBlankItem = (sec: ResumeSection) => {
+  const handleAddBlankItem = (sec: ResumeSection): string => {
     let blank: ResumeSectionItem;
     if (sec.kind === "summary") {
       blank = {
@@ -418,10 +499,10 @@ export const ResumeV2Workspace: React.FC<ResumeV2WorkspaceProps> = ({
         s.id === sec.id ? { ...s, items: [...s.items, blank] } : s,
       ),
     }));
-    setModalTarget({ sectionId: sec.id, itemId: blank.id });
+    return blank.id;
   };
 
-  const handleSaveModalItem = (
+  const handleSaveItem = (
     sectionId: string,
     updatedItem: ResumeSectionItem,
   ) => {
@@ -473,7 +554,10 @@ export const ResumeV2Workspace: React.FC<ResumeV2WorkspaceProps> = ({
               ...s,
               items: s.items.map((it) =>
                 it.id === itemId
-                  ? ({ ...it, hidden: !("hidden" in it && it.hidden) } as ResumeSectionItem)
+                  ? ({
+                      ...it,
+                      hidden: !("hidden" in it && it.hidden),
+                    } as ResumeSectionItem)
                   : it,
               ),
             }
@@ -510,7 +594,82 @@ export const ResumeV2Workspace: React.FC<ResumeV2WorkspaceProps> = ({
     }));
   };
 
-  // Add Section Handlers (reusing AddSectionPopover)
+  const handleToggleItemBioLink = (sectionId: string, itemId: string) => {
+    commitResumeMutation((prev) => ({
+      ...prev,
+      sections: prev.sections.map((s) =>
+        s.id === sectionId
+          ? {
+              ...s,
+              items: s.items.map((it) =>
+                it.id === itemId && "linkWithBio" in it
+                  ? ({ ...it, linkWithBio: !it.linkWithBio } as ResumeSectionItem)
+                  : it,
+              ),
+            }
+          : s,
+      ),
+    }));
+  };
+
+  const handleSaveItemToBio = (sectionId: string, itemId: string) => {
+    const sec = resume.sections.find((s) => s.id === sectionId);
+    const targetIt = sec?.items.find((i) => i.id === itemId);
+    if (!sec || !targetIt) return;
+
+    onUpdateDossierState(({ bio: prevBio, resumes: prevResumes }) => {
+      const {
+        nextBio,
+        newBioSourceId,
+        extraBioGroupId,
+        extraBioCustomSectionId,
+      } = saveManualResumeItemToBio(
+        prevBio,
+        sec,
+        targetIt as ResumeSummaryItem,
+      );
+      const now = new Date().toISOString();
+      const nextResumes = prevResumes.map((r) =>
+        r.id === resume.id
+          ? {
+              ...r,
+              sections: r.sections.map((s) =>
+                s.id === sec.id
+                  ? {
+                      ...s,
+                      bioCustomSectionId:
+                        extraBioCustomSectionId ?? s.bioCustomSectionId,
+                      items: s.items.map((it) =>
+                        it.id === targetIt.id
+                          ? ({
+                              ...it,
+                              bioSourceId: newBioSourceId,
+                              linkWithBio: true,
+                              ...(extraBioGroupId
+                                ? { bioGroupId: extraBioGroupId }
+                                : {}),
+                              ...(extraBioCustomSectionId
+                                ? {
+                                    bioCustomSectionId:
+                                      extraBioCustomSectionId,
+                                  }
+                                : {}),
+                            } as ResumeSectionItem)
+                          : it,
+                      ),
+                    }
+                  : s,
+              ),
+              updatedAt: now,
+            }
+          : r,
+      );
+      return { bio: nextBio, resumes: nextResumes };
+    });
+    onToast("Saved item into Dossier Bio & linked", "success");
+  };
+
+  // Add Section Handlers
   const appendNewSection = (newSec: ResumeSection) => {
     commitResumeMutation((prev) => {
       const currentV2 = ensureResumeV2Metadata(prev);
@@ -524,6 +683,8 @@ export const ResumeV2Workspace: React.FC<ResumeV2WorkspaceProps> = ({
       };
     });
     setFocusedSectionId(newSec.id);
+    setSidebarTab("content");
+    setMobileTab("content");
   };
 
   const handleSelectPresetSection = (preset: CustomSectionPresetMeta) => {
@@ -564,7 +725,12 @@ export const ResumeV2Workspace: React.FC<ResumeV2WorkspaceProps> = ({
       customStructure: structure,
       customPresetId: "custom",
       customConfig: {
-        layout: structure === "tags" ? "chips" : structure === "prose" ? "prose" : "list",
+        layout:
+          structure === "tags"
+            ? "chips"
+            : structure === "prose"
+              ? "prose"
+              : "list",
         columns: 1,
         showDates: true,
         showSubtitles: true,
@@ -574,7 +740,7 @@ export const ResumeV2Workspace: React.FC<ResumeV2WorkspaceProps> = ({
     });
   };
 
-  // V2 Design & Layout Handlers (synced to display/format)
+  // V2 Design & Layout Handlers
   const handleSelectTemplate = (templateId: ResumeV2TemplateId) => {
     const meta = RESUME_V2_TEMPLATES.find((t) => t.id === templateId);
     commitResumeMutation((prev) => {
@@ -649,7 +815,7 @@ export const ResumeV2Workspace: React.FC<ResumeV2WorkspaceProps> = ({
     onToast("Layout reset to Page 1", "neutral");
   };
 
-  // Bio Slot Picker Handlers
+  // Bio Slot Picker target
   const targetSectionForSlot = slotPickerSectionId
     ? resume.sections.find((s) => s.id === slotPickerSectionId) ?? null
     : null;
@@ -666,13 +832,237 @@ export const ResumeV2Workspace: React.FC<ResumeV2WorkspaceProps> = ({
     }));
   };
 
-  const modalSection = modalTarget
-    ? resume.sections.find((s) => s.id === modalTarget.sectionId) ?? null
-    : null;
-  const modalItem =
-    modalSection && modalTarget
-      ? modalSection.items.find((i) => i.id === modalTarget.itemId) ?? null
+  // Shared Skill Import Helpers (for both BioSkillsDrawer and BioSlotPicker fallback)
+  const makeSkillHandlers = (sectionId: string | null) => {
+    const targetSec = sectionId
+      ? resume.sections.find((s) => s.id === sectionId) ?? null
       : null;
+
+    return {
+      onToggleSkill: (tok: BioSkillToken, grp: BioSkillGroup) => {
+        if (!targetSec) return;
+        const exists = targetSec.items.some(
+          (x) => "bioSourceId" in x && x.bioSourceId === tok.id,
+        );
+        if (exists) {
+          commitResumeMutation((prev) => ({
+            ...prev,
+            sections: prev.sections.map((s) =>
+              s.id === targetSec.id
+                ? {
+                    ...s,
+                    items: s.items.filter(
+                      (x) => !("bioSourceId" in x && x.bioSourceId === tok.id),
+                    ),
+                  }
+                : s,
+            ),
+          }));
+        } else {
+          commitResumeMutation((prev) => ({
+            ...prev,
+            sections: prev.sections.map((s) => {
+              if (s.id !== targetSec.id) return s;
+              const prevOrder = s.skillsConfig?.categoryOrder ?? [];
+              const nextOrder = prevOrder.some(
+                (c) => c.toLowerCase() === grp.category.toLowerCase(),
+              )
+                ? prevOrder
+                : [...prevOrder, grp.category];
+              return {
+                ...s,
+                skillsConfig: {
+                  ...(s.skillsConfig ?? {}),
+                  categoryOrder: nextOrder,
+                },
+                items: [...s.items, slotSkillFromBio(tok, grp, true)],
+              };
+            }),
+          }));
+        }
+      },
+
+      onSlotSkillGroup: (grp: BioSkillGroup) => {
+        if (!targetSec) return;
+        const existingIds = new Set(
+          targetSec.items
+            .map((x) => ("bioSourceId" in x ? x.bioSourceId : undefined))
+            .filter(Boolean),
+        );
+        const additions = grp.skills
+          .filter((t) => !existingIds.has(t.id))
+          .map((t) => slotSkillFromBio(t, grp, true));
+        if (additions.length > 0) {
+          commitResumeMutation((prev) => ({
+            ...prev,
+            sections: prev.sections.map((s) => {
+              if (s.id !== targetSec.id) return s;
+              const prevOrder = s.skillsConfig?.categoryOrder ?? [];
+              const nextOrder = prevOrder.some(
+                (c) => c.toLowerCase() === grp.category.toLowerCase(),
+              )
+                ? prevOrder
+                : [...prevOrder, grp.category];
+              return {
+                ...s,
+                skillsConfig: {
+                  ...(s.skillsConfig ?? {}),
+                  categoryOrder: nextOrder,
+                },
+                items: [...s.items, ...additions],
+              };
+            }),
+          }));
+          onToast(
+            `Added "${grp.category}" (${additions.length} skills)`,
+            "success",
+          );
+        }
+      },
+
+      onUnslotSkillGroup: (grp: BioSkillGroup) => {
+        if (!targetSec) return;
+        const bioIds = new Set(grp.skills.map((t) => t.id));
+        commitResumeMutation((prev) => ({
+          ...prev,
+          sections: prev.sections.map((s) =>
+            s.id === targetSec.id
+              ? {
+                  ...s,
+                  items: s.items.filter((raw) => {
+                    const sk = raw as ResumeSkillItem;
+                    return !(
+                      (sk.bioSourceId && bioIds.has(sk.bioSourceId)) ||
+                      sk.bioGroupId === grp.id
+                    );
+                  }),
+                }
+              : s,
+          ),
+        }));
+        onToast(`Removed "${grp.category}" skills`, "neutral");
+      },
+
+      onSlotSkillGroups: (groups: BioSkillGroup[]) => {
+        if (!targetSec || groups.length === 0) return;
+        const existingIds = new Set(
+          targetSec.items
+            .map((x) => ("bioSourceId" in x ? x.bioSourceId : undefined))
+            .filter(Boolean),
+        );
+        const additions: ResumeSkillItem[] = [];
+        const addedCategories: string[] = [];
+        for (const grp of groups) {
+          const catAdd = grp.skills
+            .filter((t) => !existingIds.has(t.id))
+            .map((t) => {
+              existingIds.add(t.id);
+              return slotSkillFromBio(t, grp, true);
+            });
+          if (catAdd.length > 0) {
+            additions.push(...catAdd);
+            addedCategories.push(grp.category);
+          }
+        }
+        if (additions.length > 0) {
+          commitResumeMutation((prev) => ({
+            ...prev,
+            sections: prev.sections.map((s) => {
+              if (s.id !== targetSec.id) return s;
+              const nextOrder = [...(s.skillsConfig?.categoryOrder ?? [])];
+              for (const grp of groups) {
+                if (
+                  !nextOrder.some(
+                    (c) => c.toLowerCase() === grp.category.toLowerCase(),
+                  )
+                ) {
+                  nextOrder.push(grp.category);
+                }
+              }
+              return {
+                ...s,
+                skillsConfig: {
+                  ...(s.skillsConfig ?? {}),
+                  categoryOrder: nextOrder,
+                },
+                items: [...s.items, ...additions],
+              };
+            }),
+          }));
+          onToast(
+            `Added ${additions.length} skills across ${addedCategories.length} groups`,
+            "success",
+          );
+        }
+      },
+
+      onUnslotSkillGroups: (groups: BioSkillGroup[]) => {
+        if (!targetSec || groups.length === 0) return;
+        const groupIds = new Set(groups.map((g) => g.id));
+        const bioIds = new Set<string>();
+        for (const g of groups) {
+          for (const t of g.skills) bioIds.add(t.id);
+        }
+        commitResumeMutation((prev) => ({
+          ...prev,
+          sections: prev.sections.map((s) =>
+            s.id === targetSec.id
+              ? {
+                  ...s,
+                  items: s.items.filter((raw) => {
+                    const sk = raw as ResumeSkillItem;
+                    return !(
+                      (sk.bioSourceId && bioIds.has(sk.bioSourceId)) ||
+                      (sk.bioGroupId && groupIds.has(sk.bioGroupId))
+                    );
+                  }),
+                }
+              : s,
+          ),
+        }));
+        onToast(`Removed ${groups.length} skill group${groups.length === 1 ? "" : "s"}`, "neutral");
+      },
+
+      onAddCustomSkill: (name: string, category?: string) => {
+        if (!targetSec) return;
+        const cleanCat = category || "General";
+        commitResumeMutation((prev) => ({
+          ...prev,
+          sections: prev.sections.map((s) => {
+            if (s.id !== targetSec.id) return s;
+            const prevOrder = s.skillsConfig?.categoryOrder ?? [];
+            const nextOrder = prevOrder.some(
+              (c) => c.toLowerCase() === cleanCat.toLowerCase(),
+            )
+              ? prevOrder
+              : [...prevOrder, cleanCat];
+            return {
+              ...s,
+              skillsConfig: {
+                ...(s.skillsConfig ?? {}),
+                categoryOrder: nextOrder,
+              },
+              items: [
+                ...s.items,
+                {
+                  id: dossierUid("rit"),
+                  linkWithBio: false,
+                  name,
+                  category: cleanCat,
+                },
+              ],
+            };
+          }),
+        }));
+      },
+    };
+  };
+
+  const drawerSkillHandlers = makeSkillHandlers(bioSkillsDrawerSectionId);
+  const slotPickerSkillHandlers = makeSkillHandlers(slotPickerSectionId);
+  const bioSkillsDrawerSection = bioSkillsDrawerSectionId
+    ? resume.sections.find((s) => s.id === bioSkillsDrawerSectionId) ?? null
+    : null;
 
   const handleExportJson = () => {
     const slug = (resume.title || "resume")
@@ -704,213 +1094,313 @@ export const ResumeV2Workspace: React.FC<ResumeV2WorkspaceProps> = ({
     mobilePanZoomRef.current?.fitToScreen();
   };
 
+  const handleArtboardClickSection = (secId: string) => {
+    setFocusedSectionId(secId);
+    setSidebarTab("content");
+    if (!sidebarOpen) setSidebarOpen(true);
+    setMobileTab("content");
+  };
+
+  const renderSidebarSwitcher = () => (
+    <div
+      className="shrink-0 h-11 px-3 border-b flex items-center gap-1"
+      style={{
+        backgroundColor: "var(--bg-surface-subtle)",
+        borderColor: "var(--border-subtle)",
+      }}
+    >
+      <div
+        className="w-full h-8 p-0.5 rounded-lg grid grid-cols-2 gap-0.5"
+        style={{ backgroundColor: "var(--bg-surface-hover)" }}
+      >
+        {(
+          [
+            { id: "content", label: "Content", icon: FileEdit },
+            { id: "design", label: "Design", icon: Palette },
+          ] as const
+        ).map((tab) => {
+          const Icon = tab.icon;
+          const active = sidebarTab === tab.id;
+          return (
+            <button
+              key={tab.id}
+              type="button"
+              onClick={() => setSidebarTab(tab.id)}
+              className="h-full rounded-md text-xs font-medium inline-flex items-center justify-center gap-1.5 cursor-pointer transition-all"
+              style={{
+                backgroundColor: active ? "var(--bg-canvas)" : "transparent",
+                color: active ? "var(--text-primary)" : "var(--text-muted)",
+                boxShadow: active ? "0 1px 2px rgba(0,0,0,0.06)" : "none",
+              }}
+            >
+              <Icon className="w-3.5 h-3.5" />
+              <span>{tab.label}</span>
+            </button>
+          );
+        })}
+      </div>
+    </div>
+  );
+
+  const renderContentEditor = () => (
+    <ResumeV2ContentEditor
+      resume={resume}
+      focusedSectionId={focusedSectionId}
+      onFocusSectionChange={setFocusedSectionId}
+      onPatchHeader={handlePatchHeader}
+      onUpdateSection={handleUpdateSection}
+      onDeleteSection={handleDeleteSection}
+      onReorderItems={handleReorderItems}
+      onSaveItem={handleSaveItem}
+      onAddBlankItem={handleAddBlankItem}
+      onToggleItemHidden={handleToggleItemHidden}
+      onDuplicateItem={handleDuplicateItem}
+      onDeleteItem={handleDeleteItem}
+      onToggleItemBioLink={handleToggleItemBioLink}
+      onSaveItemToBio={handleSaveItemToBio}
+      onOpenSlotPicker={(target, secId, anchor) => {
+        if (target.kind === "skills" && secId) {
+          setBioSkillsDrawerSectionId(secId);
+          return;
+        }
+        setSlotPickerTarget(target);
+        setSlotPickerSectionId(secId);
+        setSlotPickerAnchorRect(anchor ?? null);
+      }}
+      onOpenBioSkillsDrawer={(secId) => setBioSkillsDrawerSectionId(secId)}
+      onOpenAddSection={(anchor) => {
+        setAddSectionAnchorRect(anchor ?? null);
+        setAddSectionOpen(true);
+      }}
+      onToast={onToast}
+    />
+  );
+
+  const renderDesignPanel = () => (
+    <ResumeV2DesignPanel
+      resume={resume}
+      onSelectTemplate={handleSelectTemplate}
+      onUpdateV2={handleUpdateV2}
+      onUpdateLayout={handleUpdateLayout}
+      onResetLayout={handleResetLayout}
+    />
+  );
+
   return (
     <div className="flex-1 min-h-0 flex flex-col overflow-hidden">
-      {/* Compact Top Workspace Bar */}
+      {/* Clean Slim Top Header */}
       <header
-        className="h-12 px-3 lg:px-4 border-b flex items-center justify-between gap-2.5 shrink-0"
+        className="h-12 px-3 lg:px-4 border-b flex items-center justify-between gap-2 shrink-0"
         style={{
           backgroundColor: "var(--bg-canvas)",
           borderColor: "var(--border-subtle)",
         }}
       >
-        <div className="flex items-center gap-2 min-w-0 flex-1">
+        <div className="flex items-center gap-1.5 min-w-0 flex-1">
           <button
             type="button"
             onClick={onBack}
-            className="h-8 px-2.5 rounded-md border text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer shrink-0 transition-colors hover:bg-[var(--bg-surface-hover)] whitespace-nowrap"
-            style={{
-              backgroundColor: "var(--bg-surface)",
-              borderColor: "var(--border-subtle)",
-              color: "var(--text-secondary)",
-            }}
+            className="h-8 px-2.5 rounded-md text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer shrink-0 transition-colors hover:bg-[var(--bg-surface-hover)] whitespace-nowrap"
+            style={{ color: "var(--text-secondary)" }}
           >
             <ArrowLeft className="w-3.5 h-3.5" />
-            <span className="hidden sm:inline">Resumes V2</span>
+            <span className="hidden sm:inline">Resumes</span>
           </button>
 
           <button
             type="button"
-            onClick={() => setLeftSidebarOpen((v) => !v)}
-            aria-expanded={leftSidebarOpen}
-            title={leftSidebarOpen ? "Collapse content sidebar" : "Expand content sidebar"}
-            className="hidden lg:inline-flex h-8 w-8 items-center justify-center rounded-md border cursor-pointer shrink-0 transition-colors hover:bg-[var(--bg-surface-hover)]"
+            onClick={() => setSidebarOpen((v) => !v)}
+            aria-expanded={sidebarOpen}
+            title={sidebarOpen ? "Hide editor pane" : "Show editor pane"}
+            className="hidden lg:inline-flex h-8 w-8 items-center justify-center rounded-md cursor-pointer shrink-0 transition-colors hover:bg-[var(--bg-surface-hover)]"
             style={{
-              backgroundColor: leftSidebarOpen
-                ? "var(--bg-surface)"
+              color: sidebarOpen ? "var(--text-secondary)" : "var(--accent)",
+              backgroundColor: sidebarOpen
+                ? "transparent"
                 : "var(--accent-soft)",
-              borderColor: leftSidebarOpen
-                ? "var(--border-subtle)"
-                : "var(--accent)",
-              color: leftSidebarOpen
-                ? "var(--text-secondary)"
-                : "var(--accent)",
             }}
           >
-            {leftSidebarOpen ? (
+            {sidebarOpen ? (
               <PanelLeftClose className="w-4 h-4" />
             ) : (
               <PanelLeftOpen className="w-4 h-4" />
             )}
           </button>
 
-          <input
-            type="text"
-            value={resume.title}
-            onChange={(e) =>
-              commitResumeMutation(
-                (prev) => ({ ...prev, title: e.target.value }),
-                false,
-              )
-            }
-            placeholder="Resume Title"
-            className="bg-transparent text-sm font-semibold focus:outline-none truncate min-w-[100px] max-w-[240px]"
-          />
           <span
-            className="hidden sm:inline text-xs shrink-0"
+            className="hidden lg:inline-block h-4 w-px mx-1 shrink-0"
+            style={{ backgroundColor: "var(--border-subtle)" }}
+          />
+
+          <div className="min-w-0 max-w-[240px]">
+            <DraftInput
+              value={resume.title}
+              delayMs={260}
+              ariaLabel="Resume title"
+              placeholder="Untitled Resume"
+              onCommit={(title) =>
+                commitResumeMutation((prev) => ({ ...prev, title }), false)
+              }
+              className="h-8 px-2 border-transparent hover:border-[var(--border-subtle)] focus:border-[var(--accent)] text-sm font-semibold bg-transparent"
+              style={{ backgroundColor: "transparent" }}
+            />
+          </div>
+
+          <span
+            className="hidden md:inline text-xs shrink-0"
             style={{ color: "var(--text-muted)" }}
           >
             ·
           </span>
-          <input
-            type="text"
-            value={resume.targetRole}
-            onChange={(e) =>
-              commitResumeMutation(
-                (prev) => ({ ...prev, targetRole: e.target.value }),
-                false,
-              )
-            }
-            placeholder="Target Role..."
-            className="hidden sm:block bg-transparent text-xs focus:outline-none truncate flex-1 min-w-[100px]"
-            style={{ color: "var(--text-muted)" }}
-          />
+
+          <div className="hidden md:block min-w-[120px] max-w-[240px] flex-1">
+            <DraftInput
+              value={resume.targetRole}
+              delayMs={260}
+              ariaLabel="Target role"
+              placeholder="Target role..."
+              onCommit={(targetRole) =>
+                commitResumeMutation(
+                  (prev) => ({ ...prev, targetRole }),
+                  false,
+                )
+              }
+              className="h-8 px-2 border-transparent hover:border-[var(--border-subtle)] focus:border-[var(--accent)] text-xs bg-transparent"
+              style={{
+                backgroundColor: "transparent",
+                color: "var(--text-secondary)",
+              }}
+            />
+          </div>
         </div>
 
-        <div className="flex items-center gap-1.5 shrink-0">
-          <DossierToolbarBtn onClick={() => onDuplicateResume(resume.id)}>
-            <Copy className="w-3.5 h-3.5" />
-            <span className="hidden sm:inline">Duplicate</span>
-          </DossierToolbarBtn>
+        {/* Right Header Actions */}
+        <div className="flex items-center gap-1 shrink-0">
+          <div className="hidden sm:flex items-center gap-0.5 mr-1">
+            <button
+              type="button"
+              disabled={!canUndo}
+              onClick={handleUndo}
+              title="Undo (Ctrl/Cmd+Z)"
+              className="h-8 w-8 rounded-md inline-flex items-center justify-center cursor-pointer hover:bg-[var(--bg-surface-hover)] disabled:opacity-30 disabled:pointer-events-none transition-colors"
+              style={{ color: "var(--text-secondary)" }}
+            >
+              <Undo2 className="w-3.5 h-3.5" />
+            </button>
+            <button
+              type="button"
+              disabled={!canRedo}
+              onClick={handleRedo}
+              title="Redo (Ctrl/Cmd+Shift+Z)"
+              className="h-8 w-8 rounded-md inline-flex items-center justify-center cursor-pointer hover:bg-[var(--bg-surface-hover)] disabled:opacity-30 disabled:pointer-events-none transition-colors"
+              style={{ color: "var(--text-secondary)" }}
+            >
+              <Redo2 className="w-3.5 h-3.5" />
+            </button>
+          </div>
 
           <button
             type="button"
-            onClick={() => setRightSidebarOpen((v) => !v)}
-            aria-expanded={rightSidebarOpen}
-            title={rightSidebarOpen ? "Collapse design sidebar" : "Expand design sidebar"}
-            className="hidden lg:inline-flex h-8 w-8 items-center justify-center rounded-md border cursor-pointer shrink-0 transition-colors hover:bg-[var(--bg-surface-hover)]"
+            onClick={() => onDuplicateResume(resume.id)}
+            title="Duplicate resume"
+            className="hidden sm:inline-flex h-8 w-8 items-center justify-center rounded-md cursor-pointer hover:bg-[var(--bg-surface-hover)] transition-colors"
+            style={{ color: "var(--text-secondary)" }}
+          >
+            <Copy className="w-3.5 h-3.5" />
+          </button>
+
+          <button
+            type="button"
+            onClick={handleExportJson}
+            title="Export JSON"
+            className="hidden sm:inline-flex h-8 px-2.5 items-center justify-center gap-1.5 rounded-md text-xs font-medium cursor-pointer hover:bg-[var(--bg-surface-hover)] transition-colors whitespace-nowrap"
+            style={{ color: "var(--text-secondary)" }}
+          >
+            <FileJson className="w-3.5 h-3.5" />
+            <span className="hidden xl:inline">JSON</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => onExportPdf(resume)}
+            className="h-8 px-3 rounded-md text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer transition-opacity hover:opacity-90 whitespace-nowrap shrink-0"
             style={{
-              backgroundColor: rightSidebarOpen
-                ? "var(--bg-surface)"
-                : "var(--accent-soft)",
-              borderColor: rightSidebarOpen
-                ? "var(--border-subtle)"
-                : "var(--accent)",
-              color: rightSidebarOpen
-                ? "var(--text-secondary)"
-                : "var(--accent)",
+              backgroundColor: "var(--accent)",
+              color: "var(--accent-fg)",
             }}
           >
-            {rightSidebarOpen ? (
-              <PanelRightClose className="w-4 h-4" />
-            ) : (
-              <PanelRightOpen className="w-4 h-4" />
-            )}
+            <Download className="w-3.5 h-3.5" />
+            <span>PDF</span>
           </button>
         </div>
       </header>
 
-      {/* Desktop 3-Pane Full-Viewport Studio (>= 1024px) */}
+      {/* Desktop 2-Pane Studio (>= 1024px) */}
       <div className="hidden lg:flex flex-1 min-h-0 overflow-hidden">
-        {leftSidebarOpen && (
-          <ResumeV2LeftSidebar
-            resume={resume}
-            focusedSectionId={focusedSectionId}
-            onPatchHeader={handlePatchHeader}
-            onToast={onToast}
-            onOpenSlotPicker={(target, secId, anchor) => {
-              setSlotPickerTarget(target);
-              setSlotPickerSectionId(secId);
-              setSlotPickerAnchorRect(anchor ?? null);
-            }}
-            onOpenAddSection={(anchor) => {
-              setAddSectionAnchorRect(anchor ?? null);
-              setAddSectionOpen(true);
-            }}
-            onUpdateSection={handleUpdateSection}
-            onDeleteSection={handleDeleteSection}
-            onReorderItems={handleReorderItems}
-            onOpenItemModal={(secId, itemId) =>
-              setModalTarget({ sectionId: secId, itemId })
-            }
-            onAddBlankItem={handleAddBlankItem}
-            onToggleItemHidden={handleToggleItemHidden}
-            onDuplicateItem={handleDuplicateItem}
-            onDeleteItem={handleDeleteItem}
-          />
+        {sidebarOpen && (
+          <>
+            <aside
+              style={{
+                width: `${sidebarWidth}px`,
+                backgroundColor: "var(--bg-canvas)",
+                borderColor: "var(--border-subtle)",
+              }}
+              className="shrink-0 min-h-0 flex flex-col border-r overflow-hidden"
+            >
+              {renderSidebarSwitcher()}
+              <div className="flex-1 min-h-0 flex flex-col overflow-hidden">
+                {sidebarTab === "content"
+                  ? renderContentEditor()
+                  : renderDesignPanel()}
+              </div>
+            </aside>
+
+            {/* Draggable Vertical Resize Handle */}
+            <div
+              role="separator"
+              aria-orientation="vertical"
+              aria-label="Resize editor sidebar"
+              onPointerDown={handleResizePointerDown}
+              onDoubleClick={() => setSidebarWidth(DEFAULT_SIDEBAR_WIDTH)}
+              title="Drag to resize (double-click to reset)"
+              className="w-1.5 shrink-0 cursor-col-resize relative group z-20 -ml-[3px] flex items-center justify-center"
+            >
+              <span
+                className={`h-full w-[2px] transition-colors ${
+                  isResizing
+                    ? "bg-[var(--accent)]"
+                    : "bg-transparent group-hover:bg-[var(--accent)]/50"
+                }`}
+              />
+            </div>
+          </>
         )}
 
-        {/* Center Viewport: Interactive Artboard Canvas + Edge Expand Tabs + Floating Bottom Dock */}
+        {/* Wide Live Paper Canvas */}
         <main
-          className="flex-1 min-w-0 relative flex flex-col min-h-0 overflow-hidden"
+          ref={canvasContainerRef}
+          className="flex-1 min-w-0 min-h-0 relative flex flex-col overflow-hidden"
           style={{ backgroundColor: "var(--bg-surface-subtle)" }}
         >
-          {!leftSidebarOpen && (
-            <button
-              type="button"
-              onClick={() => setLeftSidebarOpen(true)}
-              title="Expand content sidebar"
-              className="absolute left-2.5 top-3 z-20 h-8 px-2.5 rounded-lg border shadow-md inline-flex items-center gap-1.5 text-xs font-medium cursor-pointer transition-colors hover:bg-[var(--bg-surface-hover)] whitespace-nowrap"
-              style={{
-                backgroundColor: "var(--bg-surface)",
-                borderColor: "var(--border-subtle)",
-                color: "var(--text-primary)",
-              }}
-            >
-              <PanelLeftOpen className="w-3.5 h-3.5" style={{ color: "var(--accent)" }} />
-              <span>Content</span>
-            </button>
-          )}
-
-          {!rightSidebarOpen && (
-            <button
-              type="button"
-              onClick={() => setRightSidebarOpen(true)}
-              title="Expand design sidebar"
-              className="absolute right-2.5 top-3 z-20 h-8 px-2.5 rounded-lg border shadow-md inline-flex items-center gap-1.5 text-xs font-medium cursor-pointer transition-colors hover:bg-[var(--bg-surface-hover)] whitespace-nowrap"
-              style={{
-                backgroundColor: "var(--bg-surface)",
-                borderColor: "var(--border-subtle)",
-                color: "var(--text-primary)",
-              }}
-            >
-              <PanelRightOpen className="w-3.5 h-3.5" style={{ color: "var(--accent)" }} />
-              <span>Design</span>
-            </button>
-          )}
-
           <ResumePanZoomViewport
             ref={desktopPanZoomRef}
             fitOnInit={true}
-            paddingClassName="p-10 pb-24"
+            paddingClassName="p-8 pb-24"
             onScaleChange={setCanvasScale}
           >
             <ResumeV2Artboard
               resume={resume}
               showGuides={showGuides}
               spreadMode={spreadMode}
-              onClickSection={(secId) => setFocusedSectionId(secId)}
+              onClickSection={handleArtboardClickSection}
             />
           </ResumePanZoomViewport>
 
           <ResumeV2BottomDock
-            canUndo={canUndo}
-            canRedo={canRedo}
+            pageCount={pageCount}
             scale={canvasScale}
             spreadMode={spreadMode}
             showGuides={showGuides}
-            onUndo={handleUndo}
-            onRedo={handleRedo}
             onZoomIn={handleZoomIn}
             onZoomOut={handleZoomOut}
             onResetZoom={handleResetZoom}
@@ -919,20 +1409,8 @@ export const ResumeV2Workspace: React.FC<ResumeV2WorkspaceProps> = ({
               setSpreadMode((m) => (m === "vertical" ? "spread" : "vertical"))
             }
             onToggleGuides={() => setShowGuides((g) => !g)}
-            onExportJson={handleExportJson}
-            onExportPdf={() => onExportPdf(resume)}
           />
         </main>
-
-        {rightSidebarOpen && (
-          <ResumeV2RightSidebar
-            resume={resume}
-            onSelectTemplate={handleSelectTemplate}
-            onUpdateV2={handleUpdateV2}
-            onUpdateLayout={handleUpdateLayout}
-            onResetLayout={handleResetLayout}
-          />
-        )}
       </div>
 
       {/* Mobile 3-Tab Switcher (< 1024px) */}
@@ -947,7 +1425,7 @@ export const ResumeV2Workspace: React.FC<ResumeV2WorkspaceProps> = ({
           {(
             [
               { id: "content", label: "Content", icon: FileEdit },
-              { id: "canvas", label: "Canvas", icon: Eye },
+              { id: "canvas", label: "Preview", icon: Eye },
               { id: "design", label: "Design", icon: Palette },
             ] as const
           ).map((tab) => {
@@ -972,59 +1450,32 @@ export const ResumeV2Workspace: React.FC<ResumeV2WorkspaceProps> = ({
         </div>
 
         <div className="flex-1 min-h-0 flex flex-col overflow-hidden relative">
-          {mobileTab === "content" && (
-            <ResumeV2LeftSidebar
-              resume={resume}
-              focusedSectionId={focusedSectionId}
-              onPatchHeader={handlePatchHeader}
-              onToast={onToast}
-              onOpenSlotPicker={(target, secId, anchor) => {
-                setSlotPickerTarget(target);
-                setSlotPickerSectionId(secId);
-                setSlotPickerAnchorRect(anchor ?? null);
-              }}
-              onOpenAddSection={(anchor) => {
-                setAddSectionAnchorRect(anchor ?? null);
-                setAddSectionOpen(true);
-              }}
-              onUpdateSection={handleUpdateSection}
-              onDeleteSection={handleDeleteSection}
-              onReorderItems={handleReorderItems}
-              onOpenItemModal={(secId, itemId) =>
-                setModalTarget({ sectionId: secId, itemId })
-              }
-              onAddBlankItem={handleAddBlankItem}
-              onToggleItemHidden={handleToggleItemHidden}
-              onDuplicateItem={handleDuplicateItem}
-              onDeleteItem={handleDeleteItem}
-            />
-          )}
-
+          {mobileTab === "content" && renderContentEditor()}
           {mobileTab === "canvas" && (
-            <div
-              className="flex-1 min-h-0 relative flex flex-col overflow-hidden"
-              style={{ backgroundColor: "var(--bg-surface-subtle)" }}
-            >
-              <ResumePanZoomViewport
-                ref={mobilePanZoomRef}
-                fitOnInit={true}
-                paddingClassName="p-4 pb-20"
-                onScaleChange={setCanvasScale}
+            <>
+              <div
+                className="flex-1 min-h-0 relative"
+                style={{ backgroundColor: "var(--bg-surface-subtle)" }}
               >
-                <ResumeV2Artboard
-                  resume={resume}
-                  showGuides={showGuides}
-                  spreadMode="vertical"
-                />
-              </ResumePanZoomViewport>
+                <ResumePanZoomViewport
+                  ref={mobilePanZoomRef}
+                  fitOnInit={true}
+                  paddingClassName="p-4 pb-20"
+                  onScaleChange={setCanvasScale}
+                >
+                  <ResumeV2Artboard
+                    resume={resume}
+                    showGuides={showGuides}
+                    spreadMode="vertical"
+                    onClickSection={handleArtboardClickSection}
+                  />
+                </ResumePanZoomViewport>
+              </div>
               <ResumeV2BottomDock
-                canUndo={canUndo}
-                canRedo={canRedo}
+                pageCount={pageCount}
                 scale={canvasScale}
                 spreadMode={spreadMode}
                 showGuides={showGuides}
-                onUndo={handleUndo}
-                onRedo={handleRedo}
                 onZoomIn={handleZoomIn}
                 onZoomOut={handleZoomOut}
                 onResetZoom={handleResetZoom}
@@ -1035,118 +1486,28 @@ export const ResumeV2Workspace: React.FC<ResumeV2WorkspaceProps> = ({
                   )
                 }
                 onToggleGuides={() => setShowGuides((g) => !g)}
-                onExportJson={handleExportJson}
-                onExportPdf={() => onExportPdf(resume)}
               />
-            </div>
+            </>
           )}
-
-          {mobileTab === "design" && (
-            <ResumeV2RightSidebar
-              resume={resume}
-              onSelectTemplate={handleSelectTemplate}
-              onUpdateV2={handleUpdateV2}
-              onUpdateLayout={handleUpdateLayout}
-              onResetLayout={handleResetLayout}
-            />
-          )}
+          {mobileTab === "design" && renderDesignPanel()}
         </div>
       </div>
 
-      {/* Item Editor Modal with TipTap */}
-      <ResumeV2TipTapModal
-        open={Boolean(modalSection && modalItem)}
-        section={modalSection}
-        item={modalItem}
-        onClose={() => setModalTarget(null)}
-        onSaveItem={(updated) => {
-          if (modalSection) handleSaveModalItem(modalSection.id, updated);
-        }}
-        onToggleLinkWithBio={(itemId) => {
-          if (!modalSection) return;
-          commitResumeMutation((prev) => ({
-            ...prev,
-            sections: prev.sections.map((s) =>
-              s.id === modalSection.id
-                ? {
-                    ...s,
-                    items: s.items.map((it) =>
-                      it.id === itemId && "linkWithBio" in it
-                        ? ({
-                            ...it,
-                            linkWithBio: !it.linkWithBio,
-                          } as ResumeSectionItem)
-                        : it,
-                    ),
-                  }
-                : s,
-            ),
-          }));
-        }}
-        onSaveToBio={(itemId) => {
-          if (!modalSection) return;
-          const targetIt = modalSection.items.find((i) => i.id === itemId);
-          if (!targetIt) return;
-          onUpdateDossierState(({ bio: prevBio, resumes: prevResumes }) => {
-            const {
-              nextBio,
-              newBioSourceId,
-              extraBioGroupId,
-              extraBioCustomSectionId,
-            } = saveManualResumeItemToBio(
-              prevBio,
-              modalSection,
-              targetIt as ResumeSummaryItem,
-            );
-            const now = new Date().toISOString();
-            const nextResumes = prevResumes.map((r) =>
-              r.id === resume.id
-                ? {
-                    ...r,
-                    sections: r.sections.map((s) =>
-                      s.id === modalSection.id
-                        ? {
-                            ...s,
-                            bioCustomSectionId:
-                              extraBioCustomSectionId ?? s.bioCustomSectionId,
-                            items: s.items.map((it) =>
-                              it.id === targetIt.id
-                                ? ({
-                                    ...it,
-                                    bioSourceId: newBioSourceId,
-                                    linkWithBio: true,
-                                    ...(extraBioGroupId
-                                      ? { bioGroupId: extraBioGroupId }
-                                      : {}),
-                                    ...(extraBioCustomSectionId
-                                      ? {
-                                          bioCustomSectionId:
-                                            extraBioCustomSectionId,
-                                        }
-                                      : {}),
-                                  } as ResumeSectionItem)
-                                : it,
-                            ),
-                          }
-                        : s,
-                    ),
-                    updatedAt: now,
-                  }
-                : r,
-            );
-            return { bio: nextBio, resumes: nextResumes };
-          });
-          onToast("Saved item into Bio View & linked", "success");
-        }}
-        onDuplicateItem={(itemId) => {
-          if (modalSection) handleDuplicateItem(modalSection.id, itemId);
-        }}
-        onDeleteItem={(itemId) => {
-          if (modalSection) handleDeleteItem(modalSection.id, itemId);
-        }}
+      {/* Dedicated Full-Height Bio Skills Import Drawer */}
+      <ResumeV2BioSkillsDrawer
+        open={Boolean(bioSkillsDrawerSection)}
+        bio={bio}
+        skillsSection={bioSkillsDrawerSection}
+        onClose={() => setBioSkillsDrawerSectionId(null)}
+        onToggleSkill={drawerSkillHandlers.onToggleSkill}
+        onSlotSkillGroup={drawerSkillHandlers.onSlotSkillGroup}
+        onUnslotSkillGroup={drawerSkillHandlers.onUnslotSkillGroup}
+        onSlotSkillGroups={drawerSkillHandlers.onSlotSkillGroups}
+        onUnslotSkillGroups={drawerSkillHandlers.onUnslotSkillGroups}
+        onAddCustomSkill={drawerSkillHandlers.onAddCustomSkill}
       />
 
-      {/* Reused BioSlotPicker */}
+      {/* BioSlotPicker for Header, Summary, Experience, Education, Projects, Custom */}
       <BioSlotPicker
         open={slotPickerTarget !== null}
         target={slotPickerTarget}
@@ -1163,212 +1524,32 @@ export const ResumeV2Workspace: React.FC<ResumeV2WorkspaceProps> = ({
             ...prev,
             header: slotHeaderFromBio(hdr, true, prev.header),
           }));
-          onToast(`Slotted header "${hdr.label}"`, "success");
+          onToast(`Loaded header "${hdr.label}"`, "success");
         }}
         onSlotSummary={(item: BioSummaryItem) => {
           slotItemIntoSection(slotSummaryFromBio(item, true));
-          onToast("Slotted summary", "success");
+          onToast("Added summary from Bio", "success");
         }}
         onSlotTimeline={(item: BioTimelineEntry) => {
           slotItemIntoSection(slotTimelineFromBio(item, true));
-          onToast(`Slotted "${item.title}"`, "success");
+          onToast(`Added "${item.title}"`, "success");
         }}
         onSlotProject={(item: BioProjectItem) => {
           slotItemIntoSection(slotProjectFromBio(item, true));
-          onToast(`Slotted "${item.name}"`, "success");
+          onToast(`Added "${item.name}"`, "success");
         }}
-        onToggleSkill={(tok: BioSkillToken, grp: BioSkillGroup) => {
-          if (!targetSectionForSlot) return;
-          const exists = targetSectionForSlot.items.some(
-            (x) => "bioSourceId" in x && x.bioSourceId === tok.id,
-          );
-          if (exists) {
-            commitResumeMutation((prev) => ({
-              ...prev,
-              sections: prev.sections.map((s) =>
-                s.id === targetSectionForSlot.id
-                  ? {
-                      ...s,
-                      items: s.items.filter(
-                        (x) => !("bioSourceId" in x && x.bioSourceId === tok.id),
-                      ),
-                    }
-                  : s,
-              ),
-            }));
-          } else {
-            commitResumeMutation((prev) => ({
-              ...prev,
-              sections: prev.sections.map((s) => {
-                if (s.id !== targetSectionForSlot.id) return s;
-                const prevOrder = s.skillsConfig?.categoryOrder ?? [];
-                const nextOrder = prevOrder.some(
-                  (c) => c.toLowerCase() === grp.category.toLowerCase(),
-                )
-                  ? prevOrder
-                  : [...prevOrder, grp.category];
-                return {
-                  ...s,
-                  skillsConfig: {
-                    ...(s.skillsConfig ?? {}),
-                    categoryOrder: nextOrder,
-                  },
-                  items: [...s.items, slotSkillFromBio(tok, grp, true)],
-                };
-              }),
-            }));
-          }
-        }}
-        onSlotSkillGroup={(grp: BioSkillGroup) => {
-          if (!targetSectionForSlot) return;
-          const existingIds = new Set(
-            targetSectionForSlot.items
-              .map((x) => ("bioSourceId" in x ? x.bioSourceId : undefined))
-              .filter(Boolean),
-          );
-          const additions = grp.skills
-            .filter((t) => !existingIds.has(t.id))
-            .map((t) => slotSkillFromBio(t, grp, true));
-          if (additions.length > 0) {
-            commitResumeMutation((prev) => ({
-              ...prev,
-              sections: prev.sections.map((s) => {
-                if (s.id !== targetSectionForSlot.id) return s;
-                const prevOrder = s.skillsConfig?.categoryOrder ?? [];
-                const nextOrder = prevOrder.some(
-                  (c) => c.toLowerCase() === grp.category.toLowerCase(),
-                )
-                  ? prevOrder
-                  : [...prevOrder, grp.category];
-                return {
-                  ...s,
-                  skillsConfig: {
-                    ...(s.skillsConfig ?? {}),
-                    categoryOrder: nextOrder,
-                  },
-                  items: [...s.items, ...additions],
-                };
-              }),
-            }));
-            onToast(
-              `Slotted "${grp.category}" (${additions.length} skills)`,
-              "success",
-            );
-          }
-        }}
-        onSlotSkillGroups={(groups: BioSkillGroup[]) => {
-          if (!targetSectionForSlot || groups.length === 0) return;
-          const existingIds = new Set(
-            targetSectionForSlot.items
-              .map((x) => ("bioSourceId" in x ? x.bioSourceId : undefined))
-              .filter(Boolean),
-          );
-          const additions: ResumeSkillItem[] = [];
-          const addedCategories: string[] = [];
-          for (const grp of groups) {
-            const catAdd = grp.skills
-              .filter((t) => !existingIds.has(t.id))
-              .map((t) => {
-                existingIds.add(t.id);
-                return slotSkillFromBio(t, grp, true);
-              });
-            if (catAdd.length > 0) {
-              additions.push(...catAdd);
-              addedCategories.push(grp.category);
-            }
-          }
-          if (additions.length > 0) {
-            commitResumeMutation((prev) => ({
-              ...prev,
-              sections: prev.sections.map((s) => {
-                if (s.id !== targetSectionForSlot.id) return s;
-                const nextOrder = [...(s.skillsConfig?.categoryOrder ?? [])];
-                for (const grp of groups) {
-                  if (
-                    !nextOrder.some(
-                      (c) => c.toLowerCase() === grp.category.toLowerCase(),
-                    )
-                  ) {
-                    nextOrder.push(grp.category);
-                  }
-                }
-                return {
-                  ...s,
-                  skillsConfig: {
-                    ...(s.skillsConfig ?? {}),
-                    categoryOrder: nextOrder,
-                  },
-                  items: [...s.items, ...additions],
-                };
-              }),
-            }));
-            onToast(
-              `Slotted ${additions.length} skills across ${addedCategories.length} categories`,
-              "success",
-            );
-          }
-        }}
-        onUnslotSkillGroup={(grp: BioSkillGroup) => {
-          if (!targetSectionForSlot) return;
-          const bioIds = new Set(grp.skills.map((t) => t.id));
-          commitResumeMutation((prev) => ({
-            ...prev,
-            sections: prev.sections.map((s) =>
-              s.id === targetSectionForSlot.id
-                ? {
-                    ...s,
-                    items: s.items.filter((raw) => {
-                      const sk = raw as ResumeSkillItem;
-                      return !(
-                        (sk.bioSourceId && bioIds.has(sk.bioSourceId)) ||
-                        sk.bioGroupId === grp.id
-                      );
-                    }),
-                  }
-                : s,
-            ),
-          }));
-          onToast(`Removed "${grp.category}" skills`, "neutral");
-        }}
-        onAddCustomSkill={(name, category) => {
-          if (!targetSectionForSlot) return;
-          const cleanCat = category || "General";
-          commitResumeMutation((prev) => ({
-            ...prev,
-            sections: prev.sections.map((s) => {
-              if (s.id !== targetSectionForSlot.id) return s;
-              const prevOrder = s.skillsConfig?.categoryOrder ?? [];
-              const nextOrder = prevOrder.some(
-                (c) => c.toLowerCase() === cleanCat.toLowerCase(),
-              )
-                ? prevOrder
-                : [...prevOrder, cleanCat];
-              return {
-                ...s,
-                skillsConfig: {
-                  ...(s.skillsConfig ?? {}),
-                  categoryOrder: nextOrder,
-                },
-                items: [
-                  ...s.items,
-                  {
-                    id: dossierUid("rit"),
-                    linkWithBio: false,
-                    name,
-                    category: cleanCat,
-                  },
-                ],
-              };
-            }),
-          }));
-        }}
+        onToggleSkill={slotPickerSkillHandlers.onToggleSkill}
+        onSlotSkillGroup={slotPickerSkillHandlers.onSlotSkillGroup}
+        onSlotSkillGroups={slotPickerSkillHandlers.onSlotSkillGroups}
+        onUnslotSkillGroup={slotPickerSkillHandlers.onUnslotSkillGroup}
+        onAddCustomSkill={slotPickerSkillHandlers.onAddCustomSkill}
         onSlotCustom={(cSec: BioCustomSection, item) => {
           slotItemIntoSection(slotCustomEntryFromBio(cSec, item, true));
-          onToast(`Slotted item from "${cSec.title}"`, "success");
+          onToast(`Added item from "${cSec.title}"`, "success");
         }}
       />
 
-      {/* Reused Upgraded AddSectionPopover */}
+      {/* AddSectionPopover */}
       <AddSectionPopover
         open={addSectionOpen}
         anchorRect={addSectionAnchorRect}
