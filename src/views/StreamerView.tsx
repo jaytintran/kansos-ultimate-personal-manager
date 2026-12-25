@@ -94,11 +94,14 @@ import {
 import {
   loadStreamerLocalTabLayouts,
   loadStreamerMaxMountedTabsMobile,
+  loadStreamerQueueCoverLimit,
   resolveStreamerTabLocalLayout,
   seedStreamerLocalTabLayouts,
   setStreamerMaxMountedTabsMobile,
+  setStreamerQueueCoverLimit,
   setStreamerTabLocalLayout,
   STREAMER_LOCAL_LAYOUTS_EVENT,
+  type QueueCoverLimit,
   type StreamerLocalTabLayout,
   type StreamSortMode,
 } from "../utils/streamerLocalLayout";
@@ -301,6 +304,15 @@ export const StreamerView = forwardRef<
   const handleChangeMaxMountedTabsMobile = useCallback((limit: number) => {
     const saved = setStreamerMaxMountedTabsMobile(limit);
     setMaxMountedTabsMobile(saved);
+  }, []);
+
+  const [queueCoverLimit, setQueueCoverLimit] = useState<QueueCoverLimit>(() =>
+    loadStreamerQueueCoverLimit(),
+  );
+
+  const handleChangeQueueCoverLimit = useCallback((limit: QueueCoverLimit) => {
+    const saved = setStreamerQueueCoverLimit(limit);
+    setQueueCoverLimit(saved);
   }, []);
 
   useEffect(() => {
@@ -2107,6 +2119,8 @@ export const StreamerView = forwardRef<
           maxMountedTabsMobile={maxMountedTabsMobile}
           onChangeMaxMountedTabsMobile={handleChangeMaxMountedTabsMobile}
           mountedTabCount={mountedTabDescriptors.length}
+          queueCoverLimit={queueCoverLimit}
+          onChangeQueueCoverLimit={handleChangeQueueCoverLimit}
           sidebarOpen={isLargeViewport ? desktopSidebarOpen : mobileSidebarOpen}
           onToggleSidebar={handleToggleSidebar}
           onTogglePlayPauseAll={() => {
@@ -2305,6 +2319,7 @@ export const StreamerView = forwardRef<
                 playerMode={tab.playerMode}
                 sortMode={tab.sortMode}
                 lowPowerMode={effectiveLowPower}
+                queueCoverLimit={queueCoverLimit}
                 isAndroidBackgrounded={isAndroidBackgrounded}
                 throttleBackgroundUi={powerPrefs.throttleBackgroundUi}
                 sleepTimerActive={sleepRemainingSeconds !== null}

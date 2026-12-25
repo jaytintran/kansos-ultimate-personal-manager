@@ -33,6 +33,7 @@ import { useOnlineStatus } from '../../hooks/useOnlineStatus';
 import { StackSlot, StreamItem, StreamViewMode } from '../../types';
 import type { AudioTrackRecord } from '../../types/audio';
 import { isAudioStreamItem } from '../../utils/streamerAudio';
+import type { QueueCoverLimit } from '../../utils/streamerLocalLayout';
 import { buildYouTubeEmbedUrl, getYouTubeWatchUrl } from '../../utils/youtube';
 import { AudioArtwork } from '../audio/AudioArtwork';
 import { QueueMosaicCover, type QueueCoverItem } from './QueueMosaicCover';
@@ -65,6 +66,7 @@ interface StreamSlotCardProps {
   queueIndex?: number;
   queueCount?: number;
   queueItems?: QueueCoverItem[];
+  queueCoverLimit?: QueueCoverLimit;
   onQueuePrev?: () => void;
   onQueueNext?: () => void;
   onOpenQueueDrawer?: () => void;
@@ -150,6 +152,7 @@ export const StreamSlotCard: React.FC<StreamSlotCardProps> = ({
   queueIndex = 0,
   queueCount = 1,
   queueItems = [],
+  queueCoverLimit = 4,
   onQueuePrev,
   onQueueNext,
   onOpenQueueDrawer,
@@ -2049,6 +2052,7 @@ export const StreamSlotCard: React.FC<StreamSlotCardProps> = ({
                 >
                   <QueueMosaicCover
                     items={queueItems}
+                    maxCovers={queueCoverLimit}
                     compact={(isTable && !isTableExpanded) || isMobileMixer}
                     lowPowerMode={lowPowerMode}
                   />
@@ -2601,7 +2605,7 @@ export const StreamSlotCard: React.FC<StreamSlotCardProps> = ({
 
             {/* Col 7 (Desktop) / Row 1 Right (Mobile): Open on YouTube / Open in Audio + Remove */}
             <div className="col-start-3 row-start-1 flex items-center justify-end gap-0.5 shrink-0 md:col-start-7 md:row-start-1">
-              {isAudioStream ? (
+              {isQueue ? null : isAudioStream ? (
                 onOpenInAudio && (
                   <button
                     type="button"
@@ -3012,6 +3016,26 @@ export const StreamSlotCard: React.FC<StreamSlotCardProps> = ({
                 )}
               </div>
 
+              {isQueue && onOpenQueueDrawer && (
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    onOpenQueueDrawer();
+                  }}
+                  title="Open queue folder drawer"
+                  className={`${compactDense ? 'h-5 px-1.5 text-[10px]' : 'h-6 px-2 text-[11px]'} rounded-md border font-mono tabular-nums inline-flex items-center gap-1 shrink-0 cursor-pointer transition-opacity hover:opacity-90`}
+                  style={{
+                    backgroundColor: 'var(--accent-soft)',
+                    borderColor: 'var(--accent)',
+                    color: 'var(--accent)',
+                  }}
+                >
+                  <Layers className="w-3 h-3" />
+                  <span>{queueIndex + 1}/{queueCount}</span>
+                </button>
+              )}
+
               <div
                 className={`flex items-center gap-0.5 shrink-0 ${
                   compactDense
@@ -3019,27 +3043,7 @@ export const StreamSlotCard: React.FC<StreamSlotCardProps> = ({
                     : ''
                 }`}
               >
-                {isQueue && onOpenQueueDrawer && (
-                  <button
-                    type="button"
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      onOpenQueueDrawer();
-                    }}
-                    title="Open queue folder drawer"
-                    className={`${compactDense ? 'h-5 px-1.5 text-[10px]' : 'h-6 px-2 text-[11px]'} rounded-md border font-mono tabular-nums inline-flex items-center gap-1 shrink-0 cursor-pointer transition-opacity hover:opacity-90`}
-                    style={{
-                      backgroundColor: 'var(--accent-soft)',
-                      borderColor: 'var(--accent)',
-                      color: 'var(--accent)',
-                    }}
-                  >
-                    <Layers className="w-3 h-3" />
-                    <span>{queueIndex + 1}/{queueCount}</span>
-                  </button>
-                )}
-
-                {isAudioStream ? (
+                {isQueue ? null : isAudioStream ? (
                   onOpenInAudio && (
                     <button
                       type="button"

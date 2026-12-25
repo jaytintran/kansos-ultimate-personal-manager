@@ -3,6 +3,7 @@ import { Folder, MonitorPlay } from 'lucide-react';
 import type { StreamItem } from '../../types';
 import type { AudioTrackRecord } from '../../types/audio';
 import { isAudioStreamItem } from '../../utils/streamerAudio';
+import type { QueueCoverLimit } from '../../utils/streamerLocalLayout';
 import { AudioArtwork } from '../audio/AudioArtwork';
 
 export interface QueueCoverItem {
@@ -12,6 +13,7 @@ export interface QueueCoverItem {
 
 interface QueueMosaicCoverProps {
   items: QueueCoverItem[];
+  maxCovers?: QueueCoverLimit;
   compact?: boolean;
   lowPowerMode?: boolean;
   className?: string;
@@ -83,14 +85,29 @@ const MosaicTile: React.FC<{
   );
 };
 
+function computeMosaicGrid(count: number): { cols: number; rows: number } {
+  if (count <= 1) return { cols: 1, rows: 1 };
+  if (count === 2) return { cols: 2, rows: 1 };
+  if (count <= 4) return { cols: 2, rows: 2 };
+  if (count <= 6) return { cols: 3, rows: 2 };
+  if (count <= 9) return { cols: 3, rows: 3 };
+  if (count <= 12) return { cols: 4, rows: 3 };
+  if (count <= 16) return { cols: 4, rows: 4 };
+  // Bias slightly wider to match 16:9 Folder Card aspect ratio
+  const cols = Math.ceil(Math.sqrt(count * 1.35));
+  const rows = Math.ceil(count / cols);
+  return { cols, rows };
+}
+
 export const QueueMosaicCover: React.FC<QueueMosaicCoverProps> = ({
   items,
+  maxCovers = 4,
   compact = false,
   lowPowerMode = false,
   className = '',
 }) => {
-  const tiles = items.slice(0, 4);
-  const gapClass = compact ? 'gap-px' : 'gap-[1.5px]';
+  const tiles = maxCovers === 'auto' ? items : items.slice(0, maxCovers);
+  const gapClass = compact || tiles.length > 9 ? 'gap-px' : 'gap-[1.5px]';
 
   if (tiles.length === 0) {
     return (
@@ -116,26 +133,6 @@ export const QueueMosaicCover: React.FC<QueueMosaicCoverProps> = ({
           compact={compact}
           lowPowerMode={lowPowerMode}
         />
-      </div>
-    );
-  }
-
-  if (tiles.length === 2) {
-    return (
-      <div
-        aria-hidden="true"
-        className={`w-full h-full grid grid-cols-2 ${gapClass} overflow-hidden select-none ${className}`}
-        style={{ backgroundColor: 'var(--bg-surface)' }}
-      >
-        {tiles.map((item, idx) => (
-          <MosaicTile
-            key={`${item.stream.id}-${idx}`}
-            item={item}
-            index={idx}
-            compact={compact}
-            lowPowerMode={lowPowerMode}
-          />
-        ))}
       </div>
     );
   }
@@ -175,18 +172,24 @@ export const QueueMosaicCover: React.FC<QueueMosaicCoverProps> = ({
     );
   }
 
+  const { cols, rows } = computeMosaicGrid(tiles.length);
+
   return (
     <div
       aria-hidden="true"
-      className={`w-full h-full grid grid-cols-2 grid-rows-2 ${gapClass} overflow-hidden select-none ${className}`}
-      style={{ backgroundColor: 'var(--bg-surface)' }}
+      className={`w-full h-full grid ${gapClass} overflow-hidden select-none ${className}`}
+      style={{
+        backgroundColor: 'var(--bg-surface)',
+        gridTemplateColumns: `repeat(${cols}, minmax(0, 1fr))`,
+        gridTemplateRows: `repeat(${rows}, minmax(0, 1fr))`,
+      }}
     >
       {tiles.map((item, idx) => (
         <div key={`${item.stream.id}-${idx}`} className="min-h-0 min-w-0">
           <MosaicTile
             item={item}
             index={idx}
-            compact={compact}
+            compact={compact || tiles.length > 6}
             lowPowerMode={lowPowerMode}
           />
         </div>

@@ -34,10 +34,15 @@ import {
   StreamSizingMode,
   StreamViewMode,
 } from "../../types";
-import type { StreamSortMode } from "../../utils/streamerLocalLayout";
+import type {
+  QueueCoverLimit,
+  StreamSortMode,
+} from "../../utils/streamerLocalLayout";
 import {
+  DEFAULT_QUEUE_COVER_LIMIT,
   MAX_MAX_MOUNTED_TABS_MOBILE,
   MIN_MAX_MOUNTED_TABS_MOBILE,
+  QUEUE_COVER_LIMIT_OPTIONS,
 } from "../../utils/streamerLocalLayout";
 import { BottomSheet } from "../ui/BottomSheet";
 
@@ -81,6 +86,8 @@ interface StreamerTransportBarProps {
   maxMountedTabsMobile?: number;
   onChangeMaxMountedTabsMobile?: (limit: number) => void;
   mountedTabCount?: number;
+  queueCoverLimit?: QueueCoverLimit;
+  onChangeQueueCoverLimit?: (limit: QueueCoverLimit) => void;
 }
 
 const LAYOUT_PRESETS: { id: StreamLayoutMode; label: string }[] = [
@@ -174,6 +181,8 @@ export const StreamerTransportBar: React.FC<StreamerTransportBarProps> = ({
   maxMountedTabsMobile = 3,
   onChangeMaxMountedTabsMobile,
   mountedTabCount,
+  queueCoverLimit = DEFAULT_QUEUE_COVER_LIMIT,
+  onChangeQueueCoverLimit,
 }) => {
   const [openPopover, setOpenPopover] = useState<
     "display" | "layout" | "audio" | "view" | "sleep" | "save" | "clear" | "volume" | null
@@ -997,6 +1006,62 @@ export const StreamerTransportBar: React.FC<StreamerTransportBarProps> = ({
                   {lowPowerActive ? "On" : "Off"}
                 </span>
               </button>
+            )}
+
+            {onChangeQueueCoverLimit && (
+              <div className="space-y-1.5">
+                <div className="flex items-center justify-between">
+                  <span
+                    className="text-[11px] font-semibold uppercase tracking-wider"
+                    style={{ color: "var(--text-muted)" }}
+                  >
+                    Queue Folder Covers
+                  </span>
+                  <span
+                    className="text-[11px] font-mono tabular-nums"
+                    style={{ color: "var(--text-muted)" }}
+                  >
+                    {queueCoverLimit === "auto"
+                      ? "Fit all"
+                      : `Up to ${queueCoverLimit}`}
+                  </span>
+                </div>
+                <div
+                  className="grid grid-cols-6 gap-1 p-1 rounded-xl border"
+                  style={{
+                    backgroundColor: "var(--bg-surface-subtle)",
+                    borderColor: "var(--border-subtle)",
+                  }}
+                  role="group"
+                  aria-label="Queue folder cover count"
+                >
+                  {QUEUE_COVER_LIMIT_OPTIONS.map((opt) => {
+                    const active = queueCoverLimit === opt.id;
+                    return (
+                      <button
+                        key={String(opt.id)}
+                        type="button"
+                        onClick={() => onChangeQueueCoverLimit(opt.id)}
+                        aria-pressed={active}
+                        className="h-8 rounded-lg text-[11px] font-semibold font-mono tabular-nums transition-colors cursor-pointer"
+                        style={{
+                          backgroundColor: active
+                            ? "var(--bg-surface)"
+                            : "transparent",
+                          color: active
+                            ? "var(--accent)"
+                            : "var(--text-secondary)",
+                          boxShadow: active
+                            ? "0 1px 2px rgba(0,0,0,0.08)"
+                            : "none",
+                        }}
+                      >
+                        {opt.label}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
             )}
           </div>
 
@@ -1925,6 +1990,54 @@ export const StreamerTransportBar: React.FC<StreamerTransportBarProps> = ({
                         {lowPowerActive ? "On" : "Off"}
                       </span>
                     </button>
+                  )}
+
+                  {onChangeQueueCoverLimit && (
+                    <div className="space-y-1.5 pt-1">
+                      <div className="flex items-center justify-between">
+                        <span
+                          className="text-[10.5px] font-semibold uppercase tracking-wider"
+                          style={{ color: "var(--text-muted)" }}
+                        >
+                          Queue Folder Covers
+                        </span>
+                        <span
+                          className="text-[10.5px] font-mono tabular-nums"
+                          style={{ color: "var(--text-muted)" }}
+                        >
+                          {queueCoverLimit === "auto"
+                            ? "Fit all"
+                            : `Max ${queueCoverLimit}`}
+                        </span>
+                      </div>
+                      <div className="grid grid-cols-6 gap-1">
+                        {QUEUE_COVER_LIMIT_OPTIONS.map((opt) => {
+                          const active = queueCoverLimit === opt.id;
+                          return (
+                            <button
+                              key={String(opt.id)}
+                              type="button"
+                              onClick={() => onChangeQueueCoverLimit(opt.id)}
+                              aria-pressed={active}
+                              className="h-7 rounded-md border text-[11px] font-mono tabular-nums font-medium cursor-pointer transition-colors"
+                              style={{
+                                backgroundColor: active
+                                  ? "var(--accent-soft)"
+                                  : "var(--bg-surface)",
+                                borderColor: active
+                                  ? "var(--accent)"
+                                  : "var(--border-subtle)",
+                                color: active
+                                  ? "var(--accent)"
+                                  : "var(--text-secondary)",
+                              }}
+                            >
+                              {opt.label}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
                   )}
                 </div>
 

@@ -1,8 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import {
-  ArrowDown,
-  ArrowUp,
   FolderOpen,
   GripVertical,
   Headphones,
@@ -60,6 +58,51 @@ interface StreamQueueDrawerProps {
 
 const LOOP_PRESETS = [1, 2, 3, 5, 10] as const;
 
+type QueueDrawerRowSize = "small" | "default" | "large";
+
+const QUEUE_DRAWER_WIDTH_KEY = "kanso_streamer_queue_drawer_width_v1";
+const QUEUE_DRAWER_ROW_SIZE_KEY = "kanso_streamer_queue_drawer_row_size_v1";
+const DEFAULT_DRAWER_WIDTH = 430;
+const MIN_DRAWER_WIDTH = 320;
+
+function getMaxDrawerWidth(): number {
+  if (typeof window === "undefined") return 920;
+  return Math.max(MIN_DRAWER_WIDTH, Math.min(920, Math.round(window.innerWidth * 0.88)));
+}
+
+function clampDrawerWidth(raw: number): number {
+  if (!Number.isFinite(raw)) return DEFAULT_DRAWER_WIDTH;
+  return Math.max(MIN_DRAWER_WIDTH, Math.min(getMaxDrawerWidth(), Math.round(raw)));
+}
+
+function loadDrawerWidth(): number {
+  if (typeof localStorage === "undefined") return DEFAULT_DRAWER_WIDTH;
+  try {
+    const raw = localStorage.getItem(QUEUE_DRAWER_WIDTH_KEY);
+    if (!raw) return DEFAULT_DRAWER_WIDTH;
+    return clampDrawerWidth(Number(raw));
+  } catch {
+    return DEFAULT_DRAWER_WIDTH;
+  }
+}
+
+function loadRowSize(): QueueDrawerRowSize {
+  if (typeof localStorage === "undefined") return "default";
+  try {
+    const raw = localStorage.getItem(QUEUE_DRAWER_ROW_SIZE_KEY);
+    if (raw === "small" || raw === "default" || raw === "large") return raw;
+    return "default";
+  } catch {
+    return "default";
+  }
+}
+
+const ROW_SIZE_OPTIONS: { id: QueueDrawerRowSize; label: string }[] = [
+  { id: "small", label: "Small" },
+  { id: "default", label: "Default" },
+  { id: "large", label: "Large" },
+];
+
 export const StreamQueueDrawer: React.FC<StreamQueueDrawerProps> = ({
   open,
   slot,
@@ -91,7 +134,66 @@ export const StreamQueueDrawer: React.FC<StreamQueueDrawerProps> = ({
   const [addQuery, setAddQuery] = useState("");
   const [dragIdx, setDragIdx] = useState<number | null>(null);
   const [hoverIdx, setHoverIdx] = useState<number | null>(null);
+  const [drawerWidth, setDrawerWidth] = useState<number>(() => loadDrawerWidth());
+  const [isDesktop, setIsDesktop] = useState<boolean>(() =>
+    typeof window !== "undefined" ? window.innerWidth >= 1024 : true,
+  );
+  const [isResizing, setIsResizing] = useState(false);
+  const [rowSize, setRowSize] = useState<QueueDrawerRowSize>(() => loadRowSize());
   const titleInputRef = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const onResize = () => {
+      setIsDesktop(window.innerWidth >= 1024);
+      setDrawerWidth((prev) => clampDrawerWidth(prev));
+    };
+    window.addEventListener("resize", onResize);
+    return () => window.removeEventListener("resize", onResize);
+  }, []);
+
+  const handleChangeRowSize = (next: QueueDrawerRowSize) => {
+    setRowSize(next);
+    try {
+      localStorage.setItem(QUEUE_DRAWER_ROW_SIZE_KEY, next);
+    } catch {
+      // Ignore storage errors
+    }
+  };
+
+  const startResize = (e: React.PointerEvent) => {
+    if (!isDesktop) return;
+    e.preventDefault();
+    e.stopPropagation();
+    const startX = e.clientX;
+    const startWidth = drawerWidth;
+    setIsResizing(true);
+    const prevUserSelect = document.body.style.userSelect;
+    const prevCursor = document.body.style.cursor;
+    document.body.style.userSelect = "none";
+    document.body.style.cursor = "col-resize";
+
+    let latestWidth = startWidth;
+    const onMove = (ev: PointerEvent) => {
+      const delta = startX - ev.clientX;
+      latestWidth = clampDrawerWidth(startWidth + delta);
+      setDrawerWidth(latestWidth);
+    };
+    const onUp = () => {
+      setIsResizing(false);
+      document.body.style.userSelect = prevUserSelect;
+      document.body.style.cursor = prevCursor;
+      window.removeEventListener("pointermove", onMove);
+      window.removeEventListener("pointerup", onUp);
+      try {
+        localStorage.setItem(QUEUE_DRAWER_WIDTH_KEY, String(latestWidth));
+      } catch {
+        // Ignore storage errors
+      }
+    };
+    window.addEventListener("pointermove", onMove);
+    window.addEventListener("pointerup", onUp);
+  };
 
   const queueIds = useMemo(() => (slot ? getSlotQueueStreamIds(slot) : []), [slot]);
   const activeIdx = slot ? clampQueueIndex(slot) : 0;
@@ -168,12 +270,38 @@ export const StreamQueueDrawer: React.FC<StreamQueueDrawerProps> = ({
         role="dialog"
         aria-modal="true"
         aria-label={`Queue: ${displayTitle}`}
-        className="relative z-10 w-full lg:w-[430px] lg:max-w-[92vw] max-h-[85vh] lg:max-h-none lg:h-full rounded-t-2xl lg:rounded-none border-t lg:border-t-0 lg:border-l flex flex-col overflow-hidden shadow-2xl"
+        className="relative z-10 w-full lg:max-w-[92vw] max-h-[85vh] lg:max-h-none lg:h-full rounded-t-2xl lg:rounded-none border-t lg:border-t-0 lg:border-l flex flex-col overflow-hidden shadow-2xl"
         style={{
           backgroundColor: "var(--bg-elevated)",
-          borderColor: "var(--border-strong)",
+          borderColor: isResizing ? "var(--accent)" : "var(--border-strong)",
+          width: isDesktop ? `${drawerWidth}px` : undefined,
         }}
       >
+        {/* Desktop left-edge horizontal resize handle */}
+        <div
+          role="separator"
+          aria-orientation="vertical"
+          aria-label="Resize queue drawer"
+          title="Drag to resize · Double-click to reset"
+          onPointerDown={startResize}
+          onDoubleClick={() => {
+            setDrawerWidth(DEFAULT_DRAWER_WIDTH);
+            try {
+              localStorage.setItem(QUEUE_DRAWER_WIDTH_KEY, String(DEFAULT_DRAWER_WIDTH));
+            } catch {
+              // Ignore storage errors
+            }
+          }}
+          className="hidden lg:flex absolute top-0 bottom-0 left-0 w-2.5 z-30 cursor-col-resize items-center justify-center group/resize touch-none"
+        >
+          <span
+            className={`w-[3px] h-10 rounded-full transition-colors ${
+              isResizing
+                ? "bg-[var(--accent)]"
+                : "bg-transparent group-hover/resize:bg-[var(--accent)]/70"
+            }`}
+          />
+        </div>
         {/* Mobile drag notch */}
         <div className="lg:hidden flex justify-center pt-2 pb-0.5 shrink-0">
           <span
@@ -372,6 +500,44 @@ export const StreamQueueDrawer: React.FC<StreamQueueDrawerProps> = ({
               );
             })}
           </div>
+
+          {/* Segmented row density control */}
+          <div className="flex items-center justify-between gap-2 pt-0.5">
+            <span
+              className="text-[11px] font-medium"
+              style={{ color: "var(--text-muted)" }}
+            >
+              Row size
+            </span>
+            <div
+              className="inline-grid grid-cols-3 gap-0.5 p-0.5 rounded-lg border"
+              style={{
+                backgroundColor: "var(--bg-surface)",
+                borderColor: "var(--border-subtle)",
+              }}
+              role="group"
+              aria-label="Queue drawer row size"
+            >
+              {ROW_SIZE_OPTIONS.map((opt) => {
+                const active = rowSize === opt.id;
+                return (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    onClick={() => handleChangeRowSize(opt.id)}
+                    aria-pressed={active}
+                    className="h-6 px-2.5 rounded-md text-[11px] font-medium transition-colors cursor-pointer whitespace-nowrap"
+                    style={{
+                      backgroundColor: active ? "var(--accent-soft)" : "transparent",
+                      color: active ? "var(--accent)" : "var(--text-secondary)",
+                    }}
+                  >
+                    {opt.label}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
         </div>
 
         {/* Track List */}
@@ -418,7 +584,13 @@ export const StreamQueueDrawer: React.FC<StreamQueueDrawerProps> = ({
                   setHoverIdx(null);
                 }}
                 onClick={() => onJumpToIndex(slot.slotId, idx)}
-                className="group relative flex items-center gap-2 px-2 py-2 rounded-xl cursor-pointer transition-colors hover:bg-[var(--bg-surface-hover)]"
+                className={`group relative flex items-center rounded-xl cursor-pointer transition-colors hover:bg-[var(--bg-surface-hover)] ${
+                  rowSize === "small"
+                    ? "gap-1.5 px-1.5 py-1"
+                    : rowSize === "large"
+                      ? "gap-3 px-2.5 py-2.5"
+                      : "gap-2 px-2 py-2"
+                }`}
                 style={{
                   backgroundColor: isCurrent ? "var(--accent-soft)" : undefined,
                   opacity: dragIdx === idx ? 0.5 : 1,
@@ -436,12 +608,14 @@ export const StreamQueueDrawer: React.FC<StreamQueueDrawerProps> = ({
                     className="cursor-grab active:cursor-grabbing opacity-35 group-hover:opacity-80 shrink-0"
                     style={{ color: "var(--text-muted)" }}
                   >
-                    <GripVertical className="w-3.5 h-3.5" />
+                    <GripVertical className={rowSize === "small" ? "w-3 h-3" : "w-3.5 h-3.5"} />
                   </span>
                 )}
 
                 <span
-                  className="w-5 text-center text-[11px] font-mono tabular-nums shrink-0"
+                  className={`text-center font-mono tabular-nums shrink-0 ${
+                    rowSize === "small" ? "w-4 text-[10px]" : "w-5 text-[11px]"
+                  }`}
                   style={{ color: isCurrent ? "var(--accent)" : "var(--text-muted)" }}
                 >
                   {isCurrent && isPlaying ? (
@@ -453,7 +627,13 @@ export const StreamQueueDrawer: React.FC<StreamQueueDrawerProps> = ({
 
                 {/* Thumbnail */}
                 <div
-                  className="w-11 h-7 rounded-md overflow-hidden border shrink-0 flex items-center justify-center"
+                  className={`overflow-hidden border shrink-0 flex items-center justify-center ${
+                    rowSize === "small"
+                      ? "w-8 h-5 rounded"
+                      : rowSize === "large"
+                        ? "w-20 h-12 rounded-lg"
+                        : "w-11 h-7 rounded-md"
+                  }`}
                   style={{
                     borderColor: "var(--border-subtle)",
                     backgroundColor: "var(--bg-canvas)",
@@ -467,10 +647,12 @@ export const StreamQueueDrawer: React.FC<StreamQueueDrawerProps> = ({
                         title={matchedTrack.title || title}
                         artist={matchedTrack.artist || st.channel || ""}
                         format={matchedTrack.format || "MP3"}
-                        className="w-full h-full object-cover"
+                        size={rowSize === "small" ? "sm" : "md"}
+                        aspect="video"
+                        className="w-full h-full !aspect-auto !rounded-none !border-0 object-cover"
                       />
                     ) : (
-                      <Headphones className="w-3.5 h-3.5" style={{ color: "var(--text-muted)" }} />
+                      <Headphones className={rowSize === "small" ? "w-3 h-3" : "w-3.5 h-3.5"} style={{ color: "var(--text-muted)" }} />
                     )
                   ) : st.thumbnailUrl ? (
                     <img
@@ -479,36 +661,46 @@ export const StreamQueueDrawer: React.FC<StreamQueueDrawerProps> = ({
                       className="w-full h-full object-cover"
                     />
                   ) : (
-                    <MonitorPlay className="w-3.5 h-3.5" style={{ color: "var(--text-muted)" }} />
+                    <MonitorPlay className={rowSize === "small" ? "w-3 h-3" : "w-3.5 h-3.5"} style={{ color: "var(--text-muted)" }} />
                   )}
                 </div>
 
                 <div className="flex-1 min-w-0">
                   <div
-                    className="text-xs font-medium truncate"
+                    className={`font-medium truncate ${
+                      rowSize === "small"
+                        ? "text-[11px]"
+                        : rowSize === "large"
+                          ? "text-sm leading-snug"
+                          : "text-xs"
+                    }`}
                     style={{ color: isCurrent ? "var(--accent)" : "var(--text-primary)" }}
                   >
                     {title}
                   </div>
-                  <div
-                    className="flex items-center gap-1 text-[10px] truncate"
-                    style={{ color: "var(--text-muted)" }}
-                  >
-                    <span className="inline-flex items-center gap-0.5 shrink-0">
-                      {isAudio ? (
-                        <Headphones className="w-2.5 h-2.5" />
-                      ) : (
-                        <MonitorPlay className="w-2.5 h-2.5" />
+                  {rowSize !== "small" && (
+                    <div
+                      className={`flex items-center gap-1 truncate ${
+                        rowSize === "large" ? "text-[11px] mt-0.5" : "text-[10px]"
+                      }`}
+                      style={{ color: "var(--text-muted)" }}
+                    >
+                      <span className="inline-flex items-center gap-0.5 shrink-0">
+                        {isAudio ? (
+                          <Headphones className="w-2.5 h-2.5" />
+                        ) : (
+                          <MonitorPlay className="w-2.5 h-2.5" />
+                        )}
+                        {isAudio ? "Audio" : "YT"}
+                      </span>
+                      {st.channel && (
+                        <>
+                          <span>·</span>
+                          <span className="truncate">{st.channel}</span>
+                        </>
                       )}
-                      {isAudio ? "Audio" : "YT"}
-                    </span>
-                    {st.channel && (
-                      <>
-                        <span>·</span>
-                        <span className="truncate">{st.channel}</span>
-                      </>
-                    )}
-                  </div>
+                    </div>
+                  )}
                 </div>
 
                 {/* Quick Item Actions */}
@@ -516,48 +708,35 @@ export const StreamQueueDrawer: React.FC<StreamQueueDrawerProps> = ({
                   className="flex items-center gap-0.5 shrink-0"
                   onClick={(e) => e.stopPropagation()}
                 >
-                  {queueIds.length > 1 && (
-                    <div className="hidden sm:flex items-center opacity-0 group-hover:opacity-100 focus-within:opacity-100 transition-opacity">
-                      <button
-                        type="button"
-                        disabled={idx === 0}
-                        onClick={() => onReorderQueueItem(slot.slotId, idx, idx - 1)}
-                        title="Move up"
-                        className="h-6 w-6 rounded inline-flex items-center justify-center hover:bg-[var(--bg-surface)] disabled:opacity-25 cursor-pointer"
-                        style={{ color: "var(--text-muted)" }}
-                      >
-                        <ArrowUp className="w-3 h-3" />
-                      </button>
-                      <button
-                        type="button"
-                        disabled={idx === queueIds.length - 1}
-                        onClick={() => onReorderQueueItem(slot.slotId, idx, idx + 1)}
-                        title="Move down"
-                        className="h-6 w-6 rounded inline-flex items-center justify-center hover:bg-[var(--bg-surface)] disabled:opacity-25 cursor-pointer"
-                        style={{ color: "var(--text-muted)" }}
-                      >
-                        <ArrowDown className="w-3 h-3" />
-                      </button>
-                    </div>
-                  )}
-
                   <button
                     type="button"
                     onClick={() => onEjectQueueItem(slot.slotId, idx)}
                     title="Eject to canvas as its own card"
-                    className="h-7 w-7 rounded-lg inline-flex items-center justify-center hover:bg-[var(--bg-surface)] cursor-pointer"
+                    className={`rounded-lg inline-flex items-center justify-center hover:bg-[var(--bg-surface)] cursor-pointer ${
+                      rowSize === "small"
+                        ? "h-6 w-6"
+                        : rowSize === "large"
+                          ? "h-8 w-8"
+                          : "h-7 w-7"
+                    }`}
                     style={{ color: "var(--text-secondary)" }}
                   >
-                    <FolderOpen className="w-3.5 h-3.5" />
+                    <FolderOpen className={rowSize === "small" ? "w-3 h-3" : "w-3.5 h-3.5"} />
                   </button>
                   <button
                     type="button"
                     onClick={() => onRemoveQueueItem(slot.slotId, idx)}
                     title="Remove from queue"
-                    className="h-7 w-7 rounded-lg inline-flex items-center justify-center hover:bg-[var(--bg-surface)] cursor-pointer"
+                    className={`rounded-lg inline-flex items-center justify-center hover:bg-[var(--bg-surface)] cursor-pointer ${
+                      rowSize === "small"
+                        ? "h-6 w-6"
+                        : rowSize === "large"
+                          ? "h-8 w-8"
+                          : "h-7 w-7"
+                    }`}
                     style={{ color: "var(--danger, #dc2626)" }}
                   >
-                    <Trash2 className="w-3.5 h-3.5" />
+                    <Trash2 className={rowSize === "small" ? "w-3 h-3" : "w-3.5 h-3.5"} />
                   </button>
                 </div>
               </div>

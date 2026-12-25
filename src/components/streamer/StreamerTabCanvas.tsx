@@ -110,6 +110,7 @@ interface StreamerTabCanvasProps {
   playerMode: "clean" | "native";
   sortMode?: StreamSortMode;
   lowPowerMode?: boolean;
+  queueCoverLimit?: import("../../utils/streamerLocalLayout").QueueCoverLimit;
   isAndroidBackgrounded?: boolean;
   throttleBackgroundUi?: boolean;
   sleepTimerActive?: boolean;
@@ -243,6 +244,7 @@ export const StreamerTabCanvas: React.FC<StreamerTabCanvasProps> = ({
   playerMode,
   sortMode = "custom",
   lowPowerMode = false,
+  queueCoverLimit = 4,
   isAndroidBackgrounded = false,
   throttleBackgroundUi = true,
   sleepTimerActive = false,
@@ -3323,9 +3325,12 @@ export const StreamerTabCanvas: React.FC<StreamerTabCanvasProps> = ({
 
             const isQueue = isQueueSlot(slot);
             const queueIds = isQueue ? getSlotQueueStreamIds(slot) : [];
+            const queueCoverIds =
+              queueCoverLimit === "auto"
+                ? queueIds
+                : queueIds.slice(0, queueCoverLimit);
             const queueItems = isQueue
-              ? queueIds
-                  .slice(0, 4)
+              ? queueCoverIds
                   .map((id) => {
                     const qStream = streamById.get(id);
                     if (!qStream) return null;
@@ -3391,6 +3396,7 @@ export const StreamerTabCanvas: React.FC<StreamerTabCanvasProps> = ({
                 queueIndex={clampQueueIndex(slot)}
                 queueCount={queueIds.length}
                 queueItems={queueItems}
+                queueCoverLimit={queueCoverLimit}
                 onQueuePrev={() => handleQueuePrev(slot)}
                 onQueueNext={() => handleQueueNext(slot)}
                 onOpenQueueDrawer={

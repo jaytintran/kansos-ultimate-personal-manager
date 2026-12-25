@@ -51,6 +51,70 @@ export function setStreamerMaxMountedTabsMobile(limit: number): number {
   return clamped;
 }
 
+export type QueueCoverLimit = 1 | 2 | 4 | 6 | 9 | "auto";
+
+export const STREAMER_QUEUE_COVER_LIMIT_KEY =
+  "kanso_streamer_queue_cover_limit_v1";
+export const DEFAULT_QUEUE_COVER_LIMIT: QueueCoverLimit = 4;
+
+export const QUEUE_COVER_LIMIT_OPTIONS: {
+  id: QueueCoverLimit;
+  label: string;
+}[] = [
+  { id: 1, label: "1" },
+  { id: 2, label: "2" },
+  { id: 4, label: "4" },
+  { id: 6, label: "6" },
+  { id: 9, label: "9" },
+  { id: "auto", label: "Auto" },
+];
+
+export function loadStreamerQueueCoverLimit(): QueueCoverLimit {
+  if (typeof localStorage === "undefined") {
+    return DEFAULT_QUEUE_COVER_LIMIT;
+  }
+  try {
+    const raw = localStorage.getItem(STREAMER_QUEUE_COVER_LIMIT_KEY);
+    if (!raw) return DEFAULT_QUEUE_COVER_LIMIT;
+    if (raw === "auto") return "auto";
+    const parsed = Number(raw);
+    if (
+      parsed === 1 ||
+      parsed === 2 ||
+      parsed === 4 ||
+      parsed === 6 ||
+      parsed === 9
+    ) {
+      return parsed;
+    }
+    return DEFAULT_QUEUE_COVER_LIMIT;
+  } catch {
+    return DEFAULT_QUEUE_COVER_LIMIT;
+  }
+}
+
+export function setStreamerQueueCoverLimit(
+  limit: QueueCoverLimit,
+): QueueCoverLimit {
+  const valid: QueueCoverLimit =
+    limit === "auto" ||
+    limit === 1 ||
+    limit === 2 ||
+    limit === 4 ||
+    limit === 6 ||
+    limit === 9
+      ? limit
+      : DEFAULT_QUEUE_COVER_LIMIT;
+  if (typeof localStorage !== "undefined") {
+    try {
+      localStorage.setItem(STREAMER_QUEUE_COVER_LIMIT_KEY, String(valid));
+    } catch {
+      // Ignore storage errors
+    }
+  }
+  return valid;
+}
+
 export interface StreamerLocalTabLayout {
   viewMode: StreamViewMode;
   layoutMode: StreamLayoutMode;
