@@ -2077,6 +2077,11 @@ export const StreamerTabCanvas: React.FC<StreamerTabCanvasProps> = ({
               slot.slotId,
             );
           }
+          if (lowPowerModeRef.current) {
+            sendYouTubeCommand(iframe, "setPlaybackQuality", ["tiny"], slot.slotId);
+          } else if (isMobilePlaybackRef.current) {
+            sendYouTubeCommand(iframe, "setPlaybackQuality", ["medium"], slot.slotId);
+          }
         }
       }
     },
@@ -3971,6 +3976,7 @@ export const StreamerTabCanvas: React.FC<StreamerTabCanvasProps> = ({
         viewMuted={viewMuted}
         masterVolume={masterVolume}
         sleepFadeMultiplier={sleepFadeMultiplier}
+        lowPowerMode={lowPowerMode}
       />
     </div>
   );

@@ -315,8 +315,15 @@ export const StreamSlotCard: React.FC<StreamSlotCardProps> = ({
     }
   }, [isOnline]);
 
-  // Capture initial start/resume offset once per slot/video mount so auto-saving resumeSeconds
-  // during playback never mutates the iframe URL or reloads playback.
+  const shouldMountIframe =
+    !isAudioStream && !isSimultaneous && (!lowPowerMode || displayPlaying);
+
+  // Track previous committed iframe mount state & videoId (StrictMode-safe via useEffect)
+  const wasIframeMountedRef = useRef<boolean>(false);
+  const lastVideoIdRef = useRef<string>(stream.videoId);
+
+  // Capture initial start/resume offset once per fresh mount so auto-saving resumeSeconds
+  // or live playback ticks never mutate the iframe URL or reload playback.
   const mountStartRef = useRef<{ key: string; seconds: number | undefined }>({
     key: '',
     seconds: undefined,
@@ -327,38 +334,65 @@ export const StreamSlotCard: React.FC<StreamSlotCardProps> = ({
       : typeof stream.startSeconds === 'number' && stream.startSeconds > 0
         ? Math.floor(stream.startSeconds)
         : 0;
-  const mountKey = `${slot.slotId}:${stream.videoId}`;
-  if (mountStartRef.current.key !== mountKey) {
-    const initialSec =
-      currentTime >= 1
-        ? Math.floor(currentTime)
-        : savedStartSeconds > 0
-          ? savedStartSeconds
-          : undefined;
-    mountStartRef.current = { key: mountKey, seconds: initialSec };
-  }
 
-  // Freeze initial YouTube embed URL per slot/video mount so toggling Low-Power later
-  // (e.g. screen lock/unlock) never mutates <iframe src> or interrupts playing audio.
-  const mountEmbedRef = useRef<{ key: string; url: string }>({
-    key: '',
+  // Freeze initial YouTube embed URL per mount so:
+  // 1) toggling Low-Power later never interrupts an actively playing iframe
+  // 2) YouTube -> YouTube Queue advances keep the iframe src frozen so loadVideoById plays seamlessly
+  // 3) paused Low-Power iframes clear & remount fresh at the saved timestamp with autoplay=1 on Play
+  const mountEmbedRef = useRef<{
+    baseKey: string;
+    videoKey: string;
+    url: string;
+  }>({
+    baseKey: '',
+    videoKey: '',
     url: '',
   });
-  const embedKey = `${slot.slotId}:${stream.videoId}:${cleanPlayer ? 1 : 0}:${iframeReloadNonce}`;
-  if (mountEmbedRef.current.key !== embedKey) {
-    mountEmbedRef.current = {
-      key: embedKey,
-      url: buildYouTubeEmbedUrl(
-        stream.videoId,
-        cleanPlayer,
-        mountStartRef.current.seconds,
-        {
-          lowPower: lowPowerMode,
-          capMobileQuality: !isDesktopGridViewport,
-        },
-      ),
-    };
+  const embedBaseKey = `${slot.slotId}:${cleanPlayer ? 1 : 0}:${iframeReloadNonce}`;
+  const embedVideoKey = `${embedBaseKey}:${stream.videoId}`;
+
+  if (!shouldMountIframe) {
+    mountStartRef.current = { key: '', seconds: undefined };
+    mountEmbedRef.current = { baseKey: '', videoKey: '', url: '' };
+  } else {
+    const canReuseQueueIframe =
+      isQueue &&
+      wasIframeMountedRef.current &&
+      mountEmbedRef.current.baseKey === embedBaseKey &&
+      mountEmbedRef.current.url !== '';
+
+    if (!canReuseQueueIframe && mountEmbedRef.current.videoKey !== embedVideoKey) {
+      const videoChangedWhileUnmounted = lastVideoIdRef.current !== stream.videoId;
+      const initialSec =
+        !videoChangedWhileUnmounted && currentTime >= 1
+          ? Math.floor(currentTime)
+          : savedStartSeconds > 0
+            ? savedStartSeconds
+            : undefined;
+      mountStartRef.current = { key: `${slot.slotId}:${stream.videoId}`, seconds: initialSec };
+      mountEmbedRef.current = {
+        baseKey: embedBaseKey,
+        videoKey: embedVideoKey,
+        url: buildYouTubeEmbedUrl(
+          stream.videoId,
+          cleanPlayer,
+          initialSec,
+          {
+            lowPower: lowPowerMode,
+            capMobileQuality: !isDesktopGridViewport,
+            autoplay: isPlaying,
+          },
+        ),
+      };
+    }
   }
+
+  useEffect(() => {
+    wasIframeMountedRef.current = shouldMountIframe;
+    if (shouldMountIframe) {
+      lastVideoIdRef.current = stream.videoId;
+    }
+  }, [shouldMountIframe, stream.videoId]);
 
   // Manual numeric loop count draft & compact loop/speed dropdown state
   const [loopDraft, setLoopDraft] = useState(String(slot.loopCount));
@@ -1975,24 +2009,26 @@ export const StreamSlotCard: React.FC<StreamSlotCardProps> = ({
                 <div className="absolute inset-0 bg-neutral-950" aria-hidden="true" />
               ) : (
                 <>
-                  <iframe
-                    key={`${slot.slotId}-${iframeReloadNonce}`}
-                    ref={iframeRef}
-                    onLoad={(e) => onIframeLoad(e.currentTarget)}
-                    src={mountEmbedRef.current.url}
-                    title={displayTitle}
-                    className={
-                      lowPowerMode || isAudioMode
-                        ? 'absolute bottom-0 right-0 w-px h-px opacity-0 pointer-events-none border-0'
-                        : `absolute inset-0 w-full h-full border-0 ${
-                            cleanPlayer || isAnyDragging || (isTable && !isTableExpanded) || isMobileMixer
-                              ? 'pointer-events-none'
-                              : ''
-                          }`
-                    }
-                    allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share"
-                    allowFullScreen
-                  />
+                  {shouldMountIframe && (
+                    <iframe
+                      key={`${slot.slotId}-${iframeReloadNonce}`}
+                      ref={iframeRef}
+                      onLoad={(e) => onIframeLoad(e.currentTarget)}
+                      src={mountEmbedRef.current.url}
+                      title={displayTitle}
+                      className={
+                        lowPowerMode || isAudioMode
+                          ? 'absolute bottom-0 right-0 w-px h-px opacity-0 pointer-events-none border-0'
+                          : `absolute inset-0 w-full h-full border-0 ${
+                              cleanPlayer || isAnyDragging || (isTable && !isTableExpanded) || isMobileMixer
+                                ? 'pointer-events-none'
+                                : ''
+                            }`
+                      }
+                      allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share"
+                      allowFullScreen
+                    />
+                  )}
                   {(lowPowerMode || isAudioMode) && (
                     <div
                       aria-hidden="true"

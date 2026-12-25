@@ -27,6 +27,7 @@ interface SimultaneousLayerHostProps {
   viewMuted: boolean;
   masterVolume: number;
   sleepFadeMultiplier: number;
+  lowPowerMode?: boolean;
 }
 
 interface LayerEntry {
@@ -80,12 +81,14 @@ export const SimultaneousLayerHost: React.FC<SimultaneousLayerHostProps> = ({
   viewMuted,
   masterVolume,
   sleepFadeMultiplier,
+  lowPowerMode = false,
 }) => {
   const iframeRefs = useRef<Record<string, HTMLIFrameElement | null>>({});
   const audioRefs = useRef<Record<string, HTMLAudioElement | null>>({});
   const iframeReadyRef = useRef<Set<string>>(new Set());
   const windowToKeyRef = useRef<WeakMap<Window, string>>(new WeakMap());
   const mountEmbedUrlRef = useRef<Record<string, string>>({});
+  const layerTimesRef = useRef<Record<string, number>>({});
   const latestEntriesRef = useRef<Map<string, LayerEntry>>(new Map());
   const resolvedAudioCacheRef = useRef<
     Record<string, { key: string; url: string; revoke: () => void }>
@@ -149,14 +152,18 @@ export const SimultaneousLayerHost: React.FC<SimultaneousLayerHostProps> = ({
 
     // Clean up frozen embed URLs & ready flags for removed layers
     for (const key of Object.keys(mountEmbedUrlRef.current)) {
-      if (!map.has(key)) {
+      const entry = map.get(key);
+      if (!entry || (lowPowerMode && !entry.isAudio && !entry.state.playing)) {
         delete mountEmbedUrlRef.current[key];
         iframeReadyRef.current.delete(key);
         delete iframeRefs.current[key];
+      }
+      if (!entry) {
         delete audioRefs.current[key];
+        delete layerTimesRef.current[key];
       }
     }
-  }, [entries]);
+  }, [entries, lowPowerMode]);
 
   // Resolve local audio blob URLs for active simultaneous audio layers
   useEffect(() => {
@@ -306,7 +313,7 @@ export const SimultaneousLayerHost: React.FC<SimultaneousLayerHostProps> = ({
       const msg = data as {
         event?: string;
         id?: string;
-        info?: number | { playerState?: number };
+        info?: number | { playerState?: number; currentTime?: number };
       };
 
       let matchedKey: string | undefined;
@@ -349,8 +356,20 @@ export const SimultaneousLayerHost: React.FC<SimultaneousLayerHostProps> = ({
         playerState = msg.info.playerState;
       }
 
+      if (
+        msg.event === "infoDelivery" &&
+        msg.info &&
+        typeof msg.info === "object" &&
+        typeof msg.info.currentTime === "number" &&
+        Number.isFinite(msg.info.currentTime) &&
+        msg.info.currentTime >= 0
+      ) {
+        layerTimesRef.current[matchedKey] = msg.info.currentTime;
+      }
+
       // Infinite loop every simultaneous layer automatically
       if (playerState === 0 && entry.state.playing) {
+        layerTimesRef.current[matchedKey] = 0;
         sendYtCmd(iframe, "seekTo", [0, true], matchedKey);
         sendYtCmd(iframe, "playVideo", [], matchedKey);
       }
@@ -401,11 +420,19 @@ export const SimultaneousLayerHost: React.FC<SimultaneousLayerHostProps> = ({
         }
 
         if (!entry.stream.videoId) return null;
+        // In Low-Power Mode, unmount paused YouTube layer iframes immediately and resume from saved timestamp on Play
+        if (lowPowerMode && !entry.state.playing) {
+          delete mountEmbedUrlRef.current[entry.key];
+          iframeReadyRef.current.delete(entry.key);
+          delete iframeRefs.current[entry.key];
+          return null;
+        }
         if (!mountEmbedUrlRef.current[entry.key]) {
+          const savedSec = Math.floor(layerTimesRef.current[entry.key] || 0);
           mountEmbedUrlRef.current[entry.key] = buildYouTubeEmbedUrl(
             entry.stream.videoId,
             true,
-            undefined,
+            savedSec > 0 ? savedSec : undefined,
             {
               lowPower: true,
               autoplay: entry.state.playing,
