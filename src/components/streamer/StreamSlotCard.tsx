@@ -7,13 +7,16 @@ import {
   Clock,
   CloudDownload,
   ExternalLink,
+  Folder,
   Headphones,
   Infinity as InfinityIcon,
   Layers,
+  LayoutGrid,
   Link2,
   Loader2,
   Maximize2,
   Minimize2,
+  MonitorPlay,
   Pause,
   Play,
   Repeat,
@@ -32,6 +35,7 @@ import type { AudioTrackRecord } from '../../types/audio';
 import { isAudioStreamItem } from '../../utils/streamerAudio';
 import { buildYouTubeEmbedUrl, getYouTubeWatchUrl } from '../../utils/youtube';
 import { AudioArtwork } from '../audio/AudioArtwork';
+import { QueueMosaicCover, type QueueCoverItem } from './QueueMosaicCover';
 
 interface StreamSlotCardProps {
   slot: StackSlot;
@@ -60,6 +64,7 @@ interface StreamSlotCardProps {
   queueLabel?: string;
   queueIndex?: number;
   queueCount?: number;
+  queueItems?: QueueCoverItem[];
   onQueuePrev?: () => void;
   onQueueNext?: () => void;
   onOpenQueueDrawer?: () => void;
@@ -144,6 +149,7 @@ export const StreamSlotCard: React.FC<StreamSlotCardProps> = ({
   queueLabel,
   queueIndex = 0,
   queueCount = 1,
+  queueItems = [],
   onQueuePrev,
   onQueueNext,
   onOpenQueueDrawer,
@@ -211,12 +217,17 @@ export const StreamSlotCard: React.FC<StreamSlotCardProps> = ({
 
   const displayTitle = stream.customLabel || stream.title;
   const effectiveQueueLabel = isQueue ? (queueLabel?.trim() || `Queue (${queueCount})`) : '';
-  const subtitleParts = [
-    isQueue ? effectiveQueueLabel : '',
-    stream.channel || (isAudioStream ? 'Local Audio' : 'YouTube'),
-    isAudioStream && stream.audioFormat ? stream.audioFormat.toUpperCase() : stream.category || 'General',
-    isMobileTable || isMobileMixer || (isAudioMode && !isDesktopGridViewport) ? '' : loopStatusText,
-  ].filter(Boolean);
+  const subtitleParts = isQueue
+    ? [
+        displayTitle,
+        stream.channel || (isAudioStream ? 'Local Audio' : 'YouTube'),
+        isMobileTable || isMobileMixer || (isAudioMode && !isDesktopGridViewport) ? '' : loopStatusText,
+      ].filter(Boolean)
+    : [
+        stream.channel || (isAudioStream ? 'Local Audio' : 'YouTube'),
+        isAudioStream && stream.audioFormat ? stream.audioFormat.toUpperCase() : stream.category || 'General',
+        isMobileTable || isMobileMixer || (isAudioMode && !isDesktopGridViewport) ? '' : loopStatusText,
+      ].filter(Boolean);
 
   const [tableExpanded, setTableExpanded] = useState(false);
   const isTableExpanded = isTable && isDesktopGridViewport && tableExpanded;
@@ -236,6 +247,38 @@ export const StreamSlotCard: React.FC<StreamSlotCardProps> = ({
   const [iframeReloadNonce, setIframeReloadNonce] = useState(0);
   const showOfflinePoster = !isAudioStream && (!isOnline || needsOfflineReload);
   const displayPlaying = showOfflinePoster ? false : isPlaying;
+
+  const [peekQueueMosaic, setPeekQueueMosaic] = useState(false);
+  const prevDisplayPlayingRef = useRef(displayPlaying);
+  useEffect(() => {
+    if (!isQueue) {
+      setPeekQueueMosaic(false);
+    }
+  }, [isQueue]);
+  useEffect(() => {
+    if (!prevDisplayPlayingRef.current && displayPlaying && peekQueueMosaic) {
+      setPeekQueueMosaic(false);
+    }
+    prevDisplayPlayingRef.current = displayPlaying;
+  }, [displayPlaying, peekQueueMosaic]);
+
+  const isCompactQueueThumb = (isTable && !isTableExpanded) || isMobileMixer || isAudioMode;
+  const canToggleQueueMosaicView =
+    isQueue &&
+    !isAudioStream &&
+    !lowPowerMode &&
+    !showOfflinePoster &&
+    !isCompactQueueThumb &&
+    displayPlaying;
+  const showQueueMosaicOverlay =
+    isQueue &&
+    !audioMissing &&
+    (isCompactQueueThumb ||
+      isAudioStream ||
+      lowPowerMode ||
+      showOfflinePoster ||
+      !displayPlaying ||
+      peekQueueMosaic);
 
   const watchUrl = getYouTubeWatchUrl(stream);
   const fallbackThumbUrl =
@@ -1613,7 +1656,9 @@ export const StreamSlotCard: React.FC<StreamSlotCardProps> = ({
         isTable
           ? `${!isLastRow ? 'border-b' : ''} ${
               isFirstRow ? 'rounded-t-[11px] md:rounded-t-none' : ''
-            } ${isLastRow ? 'rounded-b-[11px]' : ''} hover:bg-[var(--bg-surface-hover)]/40`
+            } ${isLastRow ? 'rounded-b-[11px]' : ''} ${
+              isQueue ? 'border-l-2' : ''
+            } hover:bg-[var(--bg-surface-hover)]/40`
           : 'rounded-xl border'
       } ${isDragging ? 'opacity-45 scale-[0.98]' : isVideoOffline ? 'opacity-80' : ''} ${
         dropPosition
@@ -1625,31 +1670,34 @@ export const StreamSlotCard: React.FC<StreamSlotCardProps> = ({
         backgroundColor: isTable
           ? isDragging
             ? 'var(--bg-surface)'
-            : 'transparent'
+            : isQueue
+              ? 'color-mix(in srgb, var(--accent) 4%, transparent)'
+              : 'transparent'
           : 'var(--bg-surface)',
-        borderColor: dropPosition ? 'var(--accent)' : 'var(--border-subtle)',
+        borderColor: dropPosition
+          ? 'var(--accent)'
+          : isQueue && !isTable
+            ? 'color-mix(in srgb, var(--accent) 36%, var(--border-subtle))'
+            : 'var(--border-subtle)',
+        ...(isTable && isQueue
+          ? {
+              borderLeftColor: 'var(--accent)',
+            }
+          : {}),
       }}
     >
-      {/* Subtle stacked-deck backing layers for Queue Folder Cards */}
+      {/* Subtle folder tab silhouette on top edge for Queue Folder Cards */}
       {isQueue && !isTable && (
-        <>
-          <div
-            aria-hidden="true"
-            className="pointer-events-none absolute -top-1 left-2 right-2 h-2 rounded-t-xl border border-b-0 -z-10"
-            style={{
-              backgroundColor: 'var(--bg-surface-subtle)',
-              borderColor: 'var(--border-subtle)',
-            }}
-          />
-          <div
-            aria-hidden="true"
-            className="pointer-events-none absolute -top-2 left-4 right-4 h-2 rounded-t-xl border border-b-0 opacity-65 -z-20"
-            style={{
-              backgroundColor: 'var(--bg-surface-subtle)',
-              borderColor: 'var(--border-subtle)',
-            }}
-          />
-        </>
+        <div
+          aria-hidden="true"
+          className="pointer-events-none absolute -top-[6px] left-2.5 h-[7px] w-14 rounded-t-md border border-b-0 z-0"
+          style={{
+            backgroundColor: 'color-mix(in srgb, var(--accent) 18%, var(--bg-surface-subtle))',
+            borderColor: dropPosition
+              ? 'var(--accent)'
+              : 'color-mix(in srgb, var(--accent) 38%, var(--border-subtle))',
+          }}
+        />
       )}
 
       {/* Directional accent insertion bar when reordering */}
@@ -1971,31 +2019,130 @@ export const StreamSlotCard: React.FC<StreamSlotCardProps> = ({
                   )}
                 </>
               )}
-              {isAudioMode ? (
-                !audioMissing && (
+              {/* 2x2 Folder Mosaic overlay for Queue Folder Cards (keeps iframe & audio continuously mounted underneath) */}
+              {showQueueMosaicOverlay && (
+                <div
+                  aria-hidden="true"
+                  className="absolute inset-0 z-[6] bg-neutral-950 select-none overflow-hidden"
+                >
+                  <QueueMosaicCover
+                    items={queueItems}
+                    compact={(isTable && !isTableExpanded) || isMobileMixer}
+                    lowPowerMode={lowPowerMode}
+                  />
+                  {!isCompactQueueThumb && (
+                    <div
+                      className={`pointer-events-none absolute inset-0 ${
+                        isVideoOffline
+                          ? 'bg-gradient-to-t from-black/75 via-black/25 to-black/30'
+                          : lowPowerMode && !isAudioStream
+                            ? 'bg-gradient-to-t from-black/75 via-black/20 to-black/25'
+                            : 'bg-gradient-to-t from-black/45 via-transparent to-black/20'
+                      }`}
+                    />
+                  )}
+                  {isVideoOffline && (
+                    <span
+                      title="Offline — reconnect to stream"
+                      aria-label="Offline"
+                      className={`pointer-events-none absolute z-20 inline-flex items-center justify-center rounded-md bg-black/75 border border-white/15 text-amber-300 shadow-sm ${
+                        isCompactQueueThumb
+                          ? 'top-1 right-1 w-4.5 h-4.5'
+                          : isTable && isTableExpanded
+                            ? 'bottom-2 right-2 w-6 h-6'
+                            : 'top-2 right-2 w-6 h-6'
+                      }`}
+                    >
+                      <WifiOff className={isCompactQueueThumb ? 'w-2.5 h-2.5' : 'w-3.5 h-3.5'} />
+                    </span>
+                  )}
+                  {!isCompactQueueThumb && lowPowerMode && !isAudioStream && !isVideoOffline && (
+                    <div
+                      className={`pointer-events-none absolute left-2.5 flex items-center gap-1.5 text-white/95 font-medium drop-shadow ${
+                        isTiles || compactDense ? 'bottom-3 text-[10px]' : 'bottom-3.5 text-[11px]'
+                      }`}
+                    >
+                      <Headphones className="w-3.5 h-3.5 shrink-0" />
+                      <span>{isTiles || compactDense ? 'Audio' : 'Audio only · Low-Power'}</span>
+                    </div>
+                  )}
+                  {displayPlaying && !isCompactQueueThumb && (
+                    <div
+                      aria-hidden="true"
+                      className="pointer-events-none absolute inset-0 ring-2 ring-inset ring-[var(--accent)]"
+                    />
+                  )}
+                </div>
+              )}
+
+              {showQueueMosaicOverlay && !isCompactQueueThumb && onOpenQueueDrawer ? (
+                /* Clicking the Queue Folder mosaic opens the Queue Drawer; Play button starts playback */
+                <button
+                  type="button"
+                  onPointerDown={(e) => {
+                    didDragRef.current = false;
+                    lastVideoPointerTypeRef.current = e.pointerType;
+                  }}
+                  onClick={(e) => {
+                    if (isAnyDragging || didDragRef.current) return;
+                    e.stopPropagation();
+                    onOpenQueueDrawer();
+                  }}
+                  title={`Open queue folder: ${effectiveQueueLabel}`}
+                  aria-label={`Open queue folder ${effectiveQueueLabel}`}
+                  className="group/mosaic absolute inset-0 z-10 flex items-center justify-center bg-black/0 hover:bg-black/30 transition-colors cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-[var(--accent)]"
+                >
+                  <span className="opacity-0 group-hover/mosaic:opacity-100 transition-opacity inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-black/75 text-white border border-white/20 text-[11px] font-medium shadow-md">
+                    <Folder className="w-3 h-3 shrink-0" />
+                    <span>Open queue</span>
+                  </span>
+                </button>
+              ) : isAudioMode ? (
+                isQueue && onOpenQueueDrawer ? (
                   <button
                     type="button"
-                    onPointerDown={(e) => {
+                    onPointerDown={() => {
                       didDragRef.current = false;
-                      handlePlayButtonPointerDown(e);
                     }}
                     onClick={(e) => {
                       if (isAnyDragging || didDragRef.current) return;
-                      handlePlayButtonClick(e);
+                      e.stopPropagation();
+                      onOpenQueueDrawer();
                     }}
-                    aria-label={isPlaying ? `Pause ${displayTitle}` : `Play ${displayTitle}`}
-                    aria-pressed={isPlaying}
-                    className="absolute inset-0 z-10 touch-pan-y select-none cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-[var(--accent)] group/audiothumb"
+                    title={`Open queue folder: ${effectiveQueueLabel}`}
+                    aria-label={`Open queue folder ${effectiveQueueLabel}`}
+                    className="group/audiothumb absolute inset-0 z-10 flex items-center justify-center bg-black/0 hover:bg-black/35 transition-colors touch-pan-y select-none cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-[var(--accent)]"
                   >
-                    {isAudioStream && (
-                      <span className="sr-only">
-                        {isPlaying ? 'Pause' : 'Play'}
-                      </span>
-                    )}
+                    <span className="opacity-0 group-hover/audiothumb:opacity-100 transition-opacity w-6 h-6 rounded-full bg-black/75 text-white border border-white/20 flex items-center justify-center shadow-xs">
+                      <Folder className="w-3 h-3" />
+                    </span>
                   </button>
+                ) : (
+                  !audioMissing && (
+                    <button
+                      type="button"
+                      onPointerDown={(e) => {
+                        didDragRef.current = false;
+                        handlePlayButtonPointerDown(e);
+                      }}
+                      onClick={(e) => {
+                        if (isAnyDragging || didDragRef.current) return;
+                        handlePlayButtonClick(e);
+                      }}
+                      aria-label={isPlaying ? `Pause ${displayTitle}` : `Play ${displayTitle}`}
+                      aria-pressed={isPlaying}
+                      className="absolute inset-0 z-10 touch-pan-y select-none cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-[var(--accent)] group/audiothumb"
+                    >
+                      {isAudioStream && (
+                        <span className="sr-only">
+                          {isPlaying ? 'Pause' : 'Play'}
+                        </span>
+                      )}
+                    </button>
+                  )
                 )
               ) : (isTable && !isTableExpanded) || isMobileMixer ? (
-                /* Desktop-only inline expand overlay in Table mode; on mobile Table & Mobile Mixer, tapping mini preview toggles play/pause */
+                /* Desktop-only inline expand overlay in Table mode; on mobile Table & Mobile Mixer, tapping mini preview toggles play/pause (or opens queue drawer on mobile mixer queue) */
                 isDesktopGridViewport ? (
                   <button
                     type="button"
@@ -2086,7 +2233,7 @@ export const StreamSlotCard: React.FC<StreamSlotCardProps> = ({
             </div>
 
             {/* Top-left Play/Pause pill + Mini Clickable Time Badge on the video frame */}
-            {(cleanPlayer || lowPowerMode || isAudioStream || showOfflinePoster) &&
+            {(showQueueMosaicOverlay || cleanPlayer || lowPowerMode || isAudioStream || showOfflinePoster) &&
               !audioMissing &&
               !isAnyDragging &&
               (!isTable || isTableExpanded) &&
@@ -2164,6 +2311,27 @@ export const StreamSlotCard: React.FC<StreamSlotCardProps> = ({
               </div>
             )}
 
+            {/* Subtle toggle to peek between live YouTube video and 2x2 Queue Cover Mosaic while playing */}
+            {canToggleQueueMosaicView && !isAnyDragging && !(isTable && isTableExpanded) && (
+              <button
+                type="button"
+                onPointerDown={(e) => e.stopPropagation()}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  setPeekQueueMosaic((prev) => !prev);
+                }}
+                title={peekQueueMosaic ? 'Show live video' : 'Show queue covers'}
+                aria-label={peekQueueMosaic ? 'Show live video' : 'Show queue covers'}
+                className="absolute top-2 right-2 z-20 h-6.5 w-6.5 rounded-full bg-black/70 hover:bg-black/90 text-white border border-white/15 shadow-sm inline-flex items-center justify-center transition-colors cursor-pointer"
+              >
+                {peekQueueMosaic ? (
+                  <MonitorPlay className="w-3.5 h-3.5" />
+                ) : (
+                  <LayoutGrid className="w-3.5 h-3.5" />
+                )}
+              </button>
+            )}
+
             {/* Desktop inline expanded collapse button */}
             {isTable && isTableExpanded && !isAnyDragging && (
               <button
@@ -2239,7 +2407,14 @@ export const StreamSlotCard: React.FC<StreamSlotCardProps> = ({
               }
             >
               <div className="text-[13px] font-medium leading-snug flex items-center gap-1.5 min-w-0">
-                <span className="truncate">{displayTitle}</span>
+                {isQueue && (
+                  <Folder
+                    className="w-3.5 h-3.5 shrink-0"
+                    style={{ color: 'var(--accent)' }}
+                    aria-hidden="true"
+                  />
+                )}
+                <span className="truncate">{isQueue ? effectiveQueueLabel : displayTitle}</span>
                 {isQueue && onOpenQueueDrawer && (
                   <button
                     type="button"
@@ -2474,10 +2649,17 @@ export const StreamSlotCard: React.FC<StreamSlotCardProps> = ({
               >
                 <div className="min-w-0 flex-1">
                   <div
-                    className="text-[13px] md:text-sm font-medium leading-snug truncate"
-                    title={displayTitle}
+                    className="text-[13px] md:text-sm font-medium leading-snug flex items-center gap-1.5 min-w-0"
+                    title={isQueue ? effectiveQueueLabel : displayTitle}
                   >
-                    {displayTitle}
+                    {isQueue && (
+                      <Folder
+                        className="w-3.5 h-3.5 shrink-0"
+                        style={{ color: 'var(--accent)' }}
+                        aria-hidden="true"
+                      />
+                    )}
+                    <span className="truncate">{isQueue ? effectiveQueueLabel : displayTitle}</span>
                   </div>
                   {audioMissing ? (
                     <div className="flex flex-wrap items-center gap-1.5 mt-0.5">
@@ -2715,8 +2897,12 @@ export const StreamSlotCard: React.FC<StreamSlotCardProps> = ({
                 isMobileMixer
                   ? undefined
                   : {
-                      borderColor: 'var(--border-subtle)',
-                      backgroundColor: 'var(--bg-surface-subtle)',
+                      borderColor: isQueue
+                        ? 'color-mix(in srgb, var(--accent) 26%, var(--border-subtle))'
+                        : 'var(--border-subtle)',
+                      backgroundColor: isQueue
+                        ? 'color-mix(in srgb, var(--accent) 6%, var(--bg-surface-subtle))'
+                        : 'var(--bg-surface-subtle)',
                     }
               }
               title={
@@ -2735,10 +2921,17 @@ export const StreamSlotCard: React.FC<StreamSlotCardProps> = ({
                       : isMobileMixer
                         ? 'text-[13px]'
                         : 'text-sm'
-                  } font-medium leading-snug truncate`}
-                  title={displayTitle}
+                  } font-medium leading-snug flex items-center gap-1.5 min-w-0`}
+                  title={isQueue ? effectiveQueueLabel : displayTitle}
                 >
-                  {displayTitle}
+                  {isQueue && (
+                    <Folder
+                      className={`${isTiles || compactDense ? 'w-3 h-3' : 'w-3.5 h-3.5'} shrink-0`}
+                      style={{ color: 'var(--accent)' }}
+                      aria-hidden="true"
+                    />
+                  )}
+                  <span className="truncate">{isQueue ? effectiveQueueLabel : displayTitle}</span>
                 </div>
                 {!isTiles && !compactDense && (
                   audioMissing && isMobileMixer ? (
@@ -3084,7 +3277,7 @@ export const StreamSlotCard: React.FC<StreamSlotCardProps> = ({
                   </button>
                 )}
 
-                {(cleanPlayer || isAudioStream || showOfflinePoster) && (
+                {(isQueue || cleanPlayer || isAudioStream || showOfflinePoster) && (
                   <button
                     type="button"
                     disabled={audioMissing}

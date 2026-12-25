@@ -24,7 +24,7 @@ import {
  * - Always expanded (no collapse/expand clutter)
  * - Auto-detects language with lowlight + manual searchable override popover
  * - Syntax-highlighted raw Markdown & clean plain text styling
- * - Quiet word-wrap toggle, copy button, and optional subtle line count
+ * - Quiet word-wrap toggle and copy button
  */
 export const TiptapCodeBlockView: React.FC<NodeViewProps> = ({
   node,
@@ -40,10 +40,6 @@ export const TiptapCodeBlockView: React.FC<NodeViewProps> = ({
 
   const rawLanguage = String(node.attrs.language || 'auto');
   const codeText = node.textContent || '';
-  const lineCount = useMemo(() => {
-    if (!codeText) return 1;
-    return codeText.split('\n').length;
-  }, [codeText]);
 
   const resolvedLang = useMemo(
     () => resolveCodeLanguage(rawLanguage, codeText),
@@ -259,15 +255,6 @@ export const TiptapCodeBlockView: React.FC<NodeViewProps> = ({
               </div>
             )}
           </div>
-
-          {lineCount >= 2 && (
-            <span
-              className="text-[10px] font-mono tabular-nums opacity-65"
-              style={{ color: 'var(--text-muted)' }}
-            >
-              {lineCount} lines
-            </span>
-          )}
         </div>
 
         <div className="flex items-center gap-0.5 shrink-0">

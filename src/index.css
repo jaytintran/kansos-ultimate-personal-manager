@@ -2233,15 +2233,39 @@ div[data-type="column"]:focus-within,
   background: linear-gradient(to bottom, transparent 0%, var(--bg-surface-subtle) 92%);
 }
 
-/* Unified adaptive code block surface (slightly deeper in both light & dark themes) */
+/* Unified adaptive code block surface (richly deepened in light, sepia & dark themes) */
 .kanso-code-block-shell {
-  border-color: var(--border-subtle);
-  background-color: color-mix(in srgb, var(--bg-surface-subtle) 86%, var(--text-primary) 5%);
+  border-color: color-mix(in srgb, var(--border-strong) 72%, var(--border-subtle));
+  background-color: color-mix(in srgb, var(--bg-surface-subtle) 86%, black 14%);
 }
 
 .kanso-code-block-header {
-  border-color: color-mix(in srgb, var(--border-subtle) 85%, var(--text-primary) 6%);
-  background-color: color-mix(in srgb, var(--bg-surface-subtle) 78%, var(--text-primary) 7%);
+  border-color: color-mix(in srgb, var(--border-strong) 62%, var(--border-subtle));
+  background-color: color-mix(in srgb, var(--bg-surface-subtle) 78%, black 22%);
+}
+
+.dark .kanso-code-block-shell,
+[data-reader-surface="dark"] .kanso-code-block-shell {
+  border-color: color-mix(in srgb, var(--border-strong) 65%, var(--border-subtle));
+  background-color: color-mix(in srgb, var(--bg-canvas) 60%, black 40%);
+}
+
+.dark .kanso-code-block-header,
+[data-reader-surface="dark"] .kanso-code-block-header {
+  border-color: color-mix(in srgb, var(--border-subtle) 80%, black 20%);
+  background-color: color-mix(in srgb, var(--bg-canvas) 46%, black 54%);
+}
+
+[data-reader-surface="light"] .kanso-code-block-shell,
+[data-reader-surface="sepia"] .kanso-code-block-shell {
+  border-color: color-mix(in srgb, var(--border-strong) 72%, var(--border-subtle));
+  background-color: color-mix(in srgb, var(--bg-surface-subtle) 86%, black 14%);
+}
+
+[data-reader-surface="light"] .kanso-code-block-header,
+[data-reader-surface="sepia"] .kanso-code-block-header {
+  border-color: color-mix(in srgb, var(--border-strong) 62%, var(--border-subtle));
+  background-color: color-mix(in srgb, var(--bg-surface-subtle) 78%, black 22%);
 }
 
 .kanso-code-block-shell pre {

@@ -3321,6 +3321,26 @@ export const StreamerTabCanvas: React.FC<StreamerTabCanvasProps> = ({
                 (stream.audioTrackId && downloadingAudioIds?.has(stream.audioTrackId)),
             );
 
+            const isQueue = isQueueSlot(slot);
+            const queueIds = isQueue ? getSlotQueueStreamIds(slot) : [];
+            const queueItems = isQueue
+              ? queueIds
+                  .slice(0, 4)
+                  .map((id) => {
+                    const qStream = streamById.get(id);
+                    if (!qStream) return null;
+                    const qIsAudio = isAudioStreamItem(qStream);
+                    const qMatchedTrack = qIsAudio
+                      ? findMatchedAudioTrack(qStream, audioTracks, audioTrackById)
+                      : null;
+                    return {
+                      stream: qStream,
+                      matchedAudioTrack: qMatchedTrack,
+                    };
+                  })
+                  .filter((entry): entry is NonNullable<typeof entry> => entry !== null)
+              : [];
+
             return (
               <StreamSlotCard
                 key={slot.slotId}
@@ -3362,14 +3382,15 @@ export const StreamerTabCanvas: React.FC<StreamerTabCanvasProps> = ({
                 onAudioPause={(el) => handleAudioPauseEvent(slot, el)}
                 onAudioEnded={(el) => handleAudioEndedEvent(slot, el)}
                 onAudioError={() => {
-                  if (isQueueSlot(slot) && getSlotQueueStreamIds(slot).length > 1) {
+                  if (isQueue && queueIds.length > 1) {
                     skipBrokenQueueTrack(slot, "audio error");
                   }
                 }}
-                isQueue={isQueueSlot(slot)}
+                isQueue={isQueue}
                 queueLabel={slot.queueLabel}
                 queueIndex={clampQueueIndex(slot)}
-                queueCount={getSlotQueueStreamIds(slot).length}
+                queueCount={queueIds.length}
+                queueItems={queueItems}
                 onQueuePrev={() => handleQueuePrev(slot)}
                 onQueueNext={() => handleQueueNext(slot)}
                 onOpenQueueDrawer={
