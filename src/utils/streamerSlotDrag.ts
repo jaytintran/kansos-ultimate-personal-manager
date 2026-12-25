@@ -1,12 +1,15 @@
 export const STREAM_SLOT_DRAG_MIME = "application/x-kanso-stream-slot-id";
 export const STREAM_SLOT_PAYLOAD_MIME = "application/x-kanso-stream-slot-payload";
 export const STREAM_VAULT_ITEM_DRAG_MIME = "application/x-kanso-stream-item-id";
+export const STREAM_PLAYLIST_DRAG_MIME = "application/x-kanso-stream-playlist-id";
 
 export interface ActiveStreamSlotDrag {
   sourceTabKey: string;
   slotId: string;
   streamId: string;
   title: string;
+  isQueue?: boolean;
+  queueCount?: number;
 }
 
 export interface StreamSlotDropHover {
@@ -31,16 +34,34 @@ export function isVaultStreamDragEvent(e: {
   return types.includes(STREAM_VAULT_ITEM_DRAG_MIME);
 }
 
+export function isPlaylistDragEvent(e: {
+  dataTransfer?: DataTransfer | null;
+}): boolean {
+  const types = Array.from(e.dataTransfer?.types ?? []);
+  return types.includes(STREAM_PLAYLIST_DRAG_MIME);
+}
+
 export function isAnyStreamDragEvent(e: {
   dataTransfer?: DataTransfer | null;
 }): boolean {
-  return isStreamSlotDragEvent(e) || isVaultStreamDragEvent(e);
+  return (
+    isStreamSlotDragEvent(e) ||
+    isVaultStreamDragEvent(e) ||
+    isPlaylistDragEvent(e)
+  );
 }
 
 export function readVaultStreamDragId(e: {
   dataTransfer?: DataTransfer | null;
 }): string | null {
   const raw = e.dataTransfer?.getData(STREAM_VAULT_ITEM_DRAG_MIME)?.trim();
+  return raw || null;
+}
+
+export function readPlaylistDragId(e: {
+  dataTransfer?: DataTransfer | null;
+}): string | null {
+  const raw = e.dataTransfer?.getData(STREAM_PLAYLIST_DRAG_MIME)?.trim();
   return raw || null;
 }
 

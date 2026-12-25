@@ -714,14 +714,26 @@ function createDefaultSlot(
   streamId: string,
   overrides?: Partial<Omit<StackSlot, "slotId" | "streamId">>,
 ): StackSlot {
+  const queueIds =
+    Array.isArray(overrides?.queueStreamIds) && overrides!.queueStreamIds.length >= 1
+      ? [...overrides!.queueStreamIds]
+      : undefined;
+  const activeQueueIndex = queueIds
+    ? Math.max(0, Math.min(queueIds.length - 1, Math.floor(overrides?.activeQueueIndex ?? 0)))
+    : undefined;
   return {
     slotId: uid("slot"),
-    streamId,
+    streamId: queueIds ? queueIds[activeQueueIndex!] : streamId,
     volume: overrides?.volume ?? 100,
     muted: overrides?.muted ?? false,
     loopMode: overrides?.loopMode ?? "infinite",
     loopCount: Math.max(1, overrides?.loopCount ?? 10),
     playbackRate: overrides?.playbackRate ?? 1,
+    ...(queueIds ? { queueStreamIds: queueIds, activeQueueIndex } : {}),
+    ...(typeof overrides?.queueLabel === "string" && overrides.queueLabel.trim()
+      ? { queueLabel: overrides.queueLabel.trim() }
+      : {}),
+    ...(typeof overrides?.shuffle === "boolean" ? { shuffle: overrides.shuffle } : {}),
   };
 }
 
@@ -731,9 +743,44 @@ function normalizeStackSlotsList(
   validStreamIds: Set<string>,
 ): StackSlot[] {
   if (Array.isArray(rawSlots) && rawSlots.length > 0) {
-    return rawSlots
-      .filter((sl) => sl && validStreamIds.has(sl.streamId))
-      .map((sl) => ({
+    const out: StackSlot[] = [];
+    for (const sl of rawSlots) {
+      if (!sl) continue;
+      if (Array.isArray(sl.queueStreamIds) && sl.queueStreamIds.length >= 1) {
+        const cleanQueueIds = sl.queueStreamIds.filter((id) =>
+          validStreamIds.has(id),
+        );
+        if (cleanQueueIds.length === 0) continue;
+        const safeIdx =
+          typeof sl.activeQueueIndex === "number" &&
+          Number.isFinite(sl.activeQueueIndex)
+            ? Math.max(0, Math.min(cleanQueueIds.length - 1, Math.floor(sl.activeQueueIndex)))
+            : 0;
+        out.push({
+          slotId: sl.slotId || uid("slot"),
+          streamId: cleanQueueIds[safeIdx],
+          volume:
+            typeof sl.volume === "number"
+              ? Math.max(0, Math.min(100, Math.round(sl.volume)))
+              : 100,
+          muted: Boolean(sl.muted),
+          loopMode: sl.loopMode === "count" ? "count" : "infinite",
+          loopCount:
+            typeof sl.loopCount === "number" && sl.loopCount >= 1
+              ? Math.round(sl.loopCount)
+              : 10,
+          playbackRate: typeof sl.playbackRate === "number" ? sl.playbackRate : 1,
+          queueStreamIds: cleanQueueIds,
+          activeQueueIndex: safeIdx,
+          ...(typeof sl.queueLabel === "string" && sl.queueLabel.trim()
+            ? { queueLabel: sl.queueLabel.trim() }
+            : {}),
+          ...(typeof sl.shuffle === "boolean" ? { shuffle: sl.shuffle } : {}),
+        });
+        continue;
+      }
+      if (!validStreamIds.has(sl.streamId)) continue;
+      out.push({
         slotId: sl.slotId || uid("slot"),
         streamId: sl.streamId,
         volume:
@@ -747,7 +794,9 @@ function normalizeStackSlotsList(
             ? Math.round(sl.loopCount)
             : 10,
         playbackRate: typeof sl.playbackRate === "number" ? sl.playbackRate : 1,
-      }));
+      });
+    }
+    return out;
   }
   if (Array.isArray(rawStreamIds) && rawStreamIds.length > 0) {
     return rawStreamIds
@@ -2222,6 +2271,10 @@ interface WorkspaceContextValue {
   reorderActiveSlots: (
     fromIndex: number,
     toIndex: number,
+    targetTabKey?: string | null,
+  ) => void;
+  replaceTabSlots: (
+    updater: (slots: StackSlot[]) => StackSlot[],
     targetTabKey?: string | null,
   ) => void;
   incrementStreamListen: (id: string) => void;
@@ -10345,7 +10398,12 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
         if (!sourceSlot) return prev;
 
         const clonedSlot = stripSlotToSyncDefaults({
-          ...createDefaultSlot(sourceSlot.streamId),
+          ...createDefaultSlot(sourceSlot.streamId, {
+            queueStreamIds: sourceSlot.queueStreamIds,
+            queueLabel: sourceSlot.queueLabel,
+            activeQueueIndex: sourceSlot.activeQueueIndex,
+            shuffle: sourceSlot.shuffle,
+          }),
           slotId: newSlotId,
         });
 
@@ -10422,6 +10480,49 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
           list.splice(toIndex, 0, moved);
           return list;
         }),
+      );
+    },
+    [mutateWorkspace],
+  );
+
+  const replaceTabSlots = useCallback(
+    (
+      updater: (slots: StackSlot[]) => StackSlot[],
+      targetTabKey?: string | null,
+    ) => {
+      const ws = latestWorkspaceRef.current;
+      const presetIdx = resolveTargetPresetIndex(ws, targetTabKey);
+      const resolvedKey =
+        presetIdx !== -1 ? ws.streamPresets[presetIdx].id : "scratch";
+      const localPrefs = loadStreamerLocalAudioPrefs();
+      const rawSlots =
+        presetIdx !== -1
+          ? ws.streamPresets[presetIdx].slots ?? []
+          : ws.streamerState.activeSlots ?? [];
+      const resolvedCurrent = rawSlots.map((sl) =>
+        resolveStreamerLocalSlotAudio(resolvedKey, sl, localPrefs),
+      );
+      const nextResolved = updater(resolvedCurrent);
+
+      const audioUpdates: Array<{
+        slotId: string;
+        patch: Partial<StackSlot>;
+        seed: StackSlot;
+      }> = [];
+      for (const nextSl of nextResolved) {
+        audioUpdates.push({
+          slotId: nextSl.slotId,
+          patch: extractSlotAudioSettings(nextSl),
+          seed: nextSl,
+        });
+      }
+      if (audioUpdates.length > 0) {
+        setStreamerLocalSlotsAudioBatch(resolvedKey, audioUpdates);
+      }
+
+      const nextSyncSlots = nextResolved.map(stripSlotToSyncDefaults);
+      mutateWorkspace((prev) =>
+        applySlotsUpdateToTab(prev, resolvedKey, () => nextSyncSlots),
       );
     },
     [mutateWorkspace],
@@ -16870,6 +16971,7 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
       transferStreamSlotBetweenTabs,
       clearStreamSlots,
       reorderActiveSlots,
+      replaceTabSlots,
       incrementStreamListen,
       addStreamFolder,
       updateStreamFolder,
@@ -17163,6 +17265,7 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
       transferStreamSlotBetweenTabs,
       clearStreamSlots,
       reorderActiveSlots,
+      replaceTabSlots,
       incrementStreamListen,
       addStreamFolder,
       updateStreamFolder,

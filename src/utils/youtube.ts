@@ -399,6 +399,7 @@ export type YouTubeCommandName =
   | 'seekTo'
   | 'setPlaybackRate'
   | 'setPlaybackQuality'
+  | 'loadVideoById'
   | 'addEventListener';
 
 export function sendYouTubeCommand(
@@ -441,6 +442,7 @@ export function registerYouTubeListener(iframe: HTMLIFrameElement | null, widget
     );
     sendYouTubeCommand(iframe, 'addEventListener', ['onStateChange'], widgetId);
     sendYouTubeCommand(iframe, 'addEventListener', ['onPlaybackRateChange'], widgetId);
+    sendYouTubeCommand(iframe, 'addEventListener', ['onError'], widgetId);
   } catch {
     // Ignore cross-origin postMessage restrictions
   }
@@ -454,6 +456,7 @@ export interface ParsedYouTubeMessage {
   currentTime?: number;
   duration?: number;
   playbackRate?: number;
+  errorCode?: number;
 }
 
 const YOUTUBE_ORIGINS = new Set([
@@ -491,6 +494,10 @@ export function parseYouTubeMessage(event: MessageEvent): ParsedYouTubeMessage |
 
   if (eventName === 'onPlaybackRateChange' && typeof record.info === 'number') {
     return { event: eventName, id, playbackRate: record.info };
+  }
+
+  if (eventName === 'onError' && typeof record.info === 'number') {
+    return { event: eventName, id, errorCode: record.info };
   }
 
   if (

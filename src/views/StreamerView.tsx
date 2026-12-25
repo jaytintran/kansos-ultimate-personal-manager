@@ -43,6 +43,12 @@ import {
   StreamerTopBar,
 } from "../components/streamer/StreamerTopBar";
 import { StreamerTransportBar } from "../components/streamer/StreamerTransportBar";
+import { StreamQueueDrawer } from "../components/streamer/StreamQueueDrawer";
+import {
+  NestedPlaylistDropModal,
+  SaveQueueAsPlaylistModal,
+  UnwrapSingleItemQueueModal,
+} from "../components/streamer/StreamQueueModals";
 import { StreamVaultView } from "../components/streamer/StreamVaultView";
 import { useAudioSync } from "../context/AudioSyncContext";
 import { useWorkspace } from "../context/WorkspaceContext";
@@ -111,6 +117,17 @@ import {
   StreamSlotDropHover,
 } from "../utils/streamerSlotDrag";
 import {
+  clampQueueIndex,
+  extractPresetNestedStrategy,
+  getPresetRawSlots,
+  getQueueDisplayTitle,
+  getSlotQueueStreamIds,
+  isQueueSlot,
+  makeQueueSlotId,
+  presetContainsQueueSlots,
+  unwrapQueueSlot,
+} from "../utils/streamerQueue";
+import {
   fetchYouTubeMetadata,
   getYouTubeWatchUrl,
   parseBatchYouTubeUrls,
@@ -167,6 +184,7 @@ export const StreamerView = forwardRef<
     updateStreamSlot,
     updateAllStreamSlots,
     removeStreamSlot,
+    replaceTabSlots,
     transferStreamSlotBetweenTabs,
     clearStreamSlots,
     reorderActiveSlots,
@@ -959,6 +977,32 @@ export const StreamerView = forwardRef<
   >({});
   const tabControllersRef = useRef<Record<string, TabPlaybackController>>({});
 
+  // Queue Folder Card UI state
+  const [queueDrawerTarget, setQueueDrawerTarget] = useState<{
+    tabKey: string;
+    slotId: string;
+  } | null>(null);
+  const [saveQueueModalTarget, setSaveQueueModalTarget] = useState<{
+    tabKey: string;
+    slotId: string;
+  } | null>(null);
+  const [nestedPlaylistDrop, setNestedPlaylistDrop] = useState<{
+    tabKey: string;
+    presetId: string;
+  } | null>(null);
+  const [unwrapPrompt, setUnwrapPrompt] = useState<{
+    tabKey: string;
+    slotId: string;
+    mode: "remove" | "eject";
+    index: number;
+  } | null>(null);
+
+  useBackHandler(
+    Boolean(queueDrawerTarget),
+    BACK_PRIORITY.MODAL,
+    () => setQueueDrawerTarget(null),
+  );
+
   const handleRuntimeChange = useCallback(
     (tabKey: string, summary: TabRuntimeSummary) => {
       setTabRuntimeMap((prev) => {
@@ -1672,6 +1716,304 @@ export const StreamerView = forwardRef<
     ],
   );
 
+  // Queue Folder Card helpers & actions
+  const validStreamIdSet = useMemo(
+    () => new Set(streams.map((s) => s.id)),
+    [streams],
+  );
+
+  const getSlotsForTabKey = useCallback(
+    (tabKey: string): StackSlot[] => {
+      if (tabKey === "scratch") {
+        return (streamerState.activeSlots ?? []).map((sl) =>
+          resolveStreamerLocalSlotAudio("scratch", sl, localAudioPrefs),
+        );
+      }
+      const preset = presetById.get(tabKey);
+      if (!preset) return [];
+      return getPresetRawSlots(preset).map((sl) =>
+        resolveStreamerLocalSlotAudio(preset.id, sl, localAudioPrefs),
+      );
+    },
+    [streamerState.activeSlots, presetById, localAudioPrefs],
+  );
+
+  const activeQueueDrawerSlot = useMemo(() => {
+    if (!queueDrawerTarget) return null;
+    const list = getSlotsForTabKey(queueDrawerTarget.tabKey);
+    return list.find((s) => s.slotId === queueDrawerTarget.slotId) ?? null;
+  }, [queueDrawerTarget, getSlotsForTabKey]);
+
+  const activeSaveQueueSlot = useMemo(() => {
+    if (!saveQueueModalTarget) return null;
+    const list = getSlotsForTabKey(saveQueueModalTarget.tabKey);
+    return list.find((s) => s.slotId === saveQueueModalTarget.slotId) ?? null;
+  }, [saveQueueModalTarget, getSlotsForTabKey]);
+
+  const activeNestedPreset = useMemo(() => {
+    if (!nestedPlaylistDrop) return null;
+    return presetById.get(nestedPlaylistDrop.presetId) ?? null;
+  }, [nestedPlaylistDrop, presetById]);
+
+  const activeUnwrapSlot = useMemo(() => {
+    if (!unwrapPrompt) return null;
+    const list = getSlotsForTabKey(unwrapPrompt.tabKey);
+    return list.find((s) => s.slotId === unwrapPrompt.slotId) ?? null;
+  }, [unwrapPrompt, getSlotsForTabKey]);
+
+  const applyNestedPlaylistDrop = useCallback(
+    (tabKey: string, presetId: string, mode: "keep" | "skip" | "flatten") => {
+      const preset = presetById.get(presetId);
+      if (!preset) return;
+      const generated = extractPresetNestedStrategy(
+        preset,
+        mode,
+        validStreamIdSet,
+      );
+      if (generated.length === 0) {
+        pushToast(
+          mode === "skip"
+            ? `No standalone streams in "${preset.name}"`
+            : `"${preset.name}" has no playable streams`,
+          "error",
+        );
+        return;
+      }
+      promoteIfPreview(tabKey);
+      replaceTabSlots((prev) => [...prev, ...generated], tabKey);
+      if (mode === "keep") {
+        pushToast(
+          `Added ${generated.length} card${generated.length === 1 ? "" : "s"} from "${preset.name}"`,
+          "success",
+        );
+      } else {
+        const count = getSlotQueueStreamIds(generated[0]).length;
+        pushToast(
+          `Added "${preset.name}" as Queue Card (${count} tracks)`,
+          "success",
+        );
+      }
+    },
+    [presetById, validStreamIdSet, promoteIfPreview, replaceTabSlots, pushToast],
+  );
+
+  const handleDropPlaylistToTab = useCallback(
+    (presetId: string, tabKey: string) => {
+      const preset = presetById.get(presetId);
+      if (!preset) return;
+      if (presetContainsQueueSlots(preset)) {
+        setNestedPlaylistDrop({ tabKey, presetId });
+        return;
+      }
+      applyNestedPlaylistDrop(tabKey, presetId, "flatten");
+    },
+    [presetById, applyNestedPlaylistDrop],
+  );
+
+  const handleConvertSlotToQueue = useCallback(
+    (tabKey: string, slotId: string) => {
+      promoteIfPreview(tabKey);
+      replaceTabSlots(
+        (prev) =>
+          prev.map((sl) => {
+            if (sl.slotId !== slotId) return sl;
+            if (isQueueSlot(sl)) return sl;
+            return {
+              ...sl,
+              queueStreamIds: [sl.streamId],
+              activeQueueIndex: 0,
+              shuffle: false,
+              loopMode: "infinite",
+            };
+          }),
+        tabKey,
+      );
+      setQueueDrawerTarget({ tabKey, slotId });
+      pushToast("Converted to Queue Folder Card", "success");
+    },
+    [promoteIfPreview, replaceTabSlots, pushToast],
+  );
+
+  const handleUnwrapQueue = useCallback(
+    (tabKey: string, slotId: string) => {
+      promoteIfPreview(tabKey);
+      let unwrappedCount = 0;
+      replaceTabSlots((prev) => {
+        const target = prev.find((s) => s.slotId === slotId);
+        if (!target) return prev;
+        unwrappedCount = getSlotQueueStreamIds(target).length;
+        return unwrapQueueSlot(prev, slotId);
+      }, tabKey);
+      if (
+        queueDrawerTarget?.tabKey === tabKey &&
+        queueDrawerTarget.slotId === slotId
+      ) {
+        setQueueDrawerTarget(null);
+      }
+      if (unwrappedCount > 0) {
+        pushToast(
+          `Unwrapped queue into ${unwrappedCount} card${unwrappedCount === 1 ? "" : "s"}`,
+          "success",
+        );
+      }
+    },
+    [promoteIfPreview, replaceTabSlots, queueDrawerTarget, pushToast],
+  );
+
+  const executeQueueItemRemoval = useCallback(
+    (
+      tabKey: string,
+      slotId: string,
+      index: number,
+      mode: "remove" | "eject",
+      unwrapAfter: boolean,
+    ) => {
+      promoteIfPreview(tabKey);
+      let ejectedTitle = "";
+      let closeDrawer = false;
+
+      replaceTabSlots((prev) => {
+        const slotIdx = prev.findIndex((s) => s.slotId === slotId);
+        if (slotIdx === -1) return prev;
+        const target = prev[slotIdx];
+        const ids = getSlotQueueStreamIds(target);
+        if (index < 0 || index >= ids.length) return prev;
+
+        const removedStreamId = ids[index];
+        const removedStream = streamById.get(removedStreamId);
+        ejectedTitle =
+          removedStream?.customLabel || removedStream?.title || "Track";
+
+        const remaining = ids.filter((_, i) => i !== index);
+        const curActive = clampQueueIndex(target);
+        let nextActive = curActive;
+        if (index < curActive) nextActive = Math.max(0, curActive - 1);
+        else if (nextActive >= remaining.length) {
+          nextActive = Math.max(0, remaining.length - 1);
+        }
+
+        const nextSlots = [...prev];
+        if (remaining.length === 0) {
+          nextSlots.splice(slotIdx, 1);
+          closeDrawer = true;
+        } else if (unwrapAfter && remaining.length === 1) {
+          const singleSlot: StackSlot = {
+            slotId: makeQueueSlotId("slot"),
+            streamId: remaining[0],
+            volume: target.volume,
+            muted: target.muted,
+            loopMode: "infinite",
+            loopCount: target.loopCount,
+            playbackRate: target.playbackRate ?? 1,
+          };
+          nextSlots.splice(slotIdx, 1, singleSlot);
+          closeDrawer = true;
+        } else {
+          nextSlots[slotIdx] = {
+            ...target,
+            streamId: remaining[nextActive],
+            queueStreamIds: remaining,
+            activeQueueIndex: nextActive,
+          };
+        }
+
+        if (mode === "eject") {
+          const ejectedSlot: StackSlot = {
+            slotId: makeQueueSlotId("slot"),
+            streamId: removedStreamId,
+            volume: target.volume,
+            muted: target.muted,
+            loopMode: "infinite",
+            loopCount: 10,
+            playbackRate: target.playbackRate ?? 1,
+          };
+          nextSlots.splice(slotIdx + 1, 0, ejectedSlot);
+        }
+        return nextSlots;
+      }, tabKey);
+
+      if (
+        closeDrawer &&
+        queueDrawerTarget?.tabKey === tabKey &&
+        queueDrawerTarget.slotId === slotId
+      ) {
+        setQueueDrawerTarget(null);
+      }
+      if (ejectedTitle) {
+        pushToast(
+          mode === "eject"
+            ? `Ejected "${ejectedTitle}" to canvas`
+            : `Removed "${ejectedTitle}" from queue`,
+          "success",
+        );
+      }
+    },
+    [promoteIfPreview, replaceTabSlots, streamById, queueDrawerTarget, pushToast],
+  );
+
+  const handleRequestQueueItemRemoveOrEject = useCallback(
+    (tabKey: string, slotId: string, index: number, mode: "remove" | "eject") => {
+      const list = getSlotsForTabKey(tabKey);
+      const target = list.find((s) => s.slotId === slotId);
+      if (!target) return;
+      const ids = getSlotQueueStreamIds(target);
+      if (ids.length === 2) {
+        setUnwrapPrompt({ tabKey, slotId, mode, index });
+        return;
+      }
+      executeQueueItemRemoval(tabKey, slotId, index, mode, false);
+    },
+    [getSlotsForTabKey, executeQueueItemRemoval],
+  );
+
+  const handleSaveQueueCreateNew = useCallback(
+    (name: string, slot: StackSlot) => {
+      const ids = getSlotQueueStreamIds(slot).filter((id) =>
+        validStreamIdSet.has(id),
+      );
+      if (ids.length === 0) return;
+      const standaloneSlots: StackSlot[] = ids.map((sid) => ({
+        slotId: makeQueueSlotId("slot"),
+        streamId: sid,
+        volume: slot.volume,
+        muted: slot.muted,
+        loopMode: "infinite",
+        loopCount: 10,
+        playbackRate: slot.playbackRate ?? 1,
+      }));
+      createNewStreamPlaylistTab({
+        name,
+        slots: standaloneSlots,
+      });
+      setSaveQueueModalTarget(null);
+      pushToast(`Saved "${name}" playlist (${ids.length} tracks)`, "success");
+    },
+    [validStreamIdSet, createNewStreamPlaylistTab, pushToast],
+  );
+
+  const handleSaveQueueUpdateExisting = useCallback(
+    (presetId: string, name: string, slot: StackSlot) => {
+      const ids = getSlotQueueStreamIds(slot).filter((id) =>
+        validStreamIdSet.has(id),
+      );
+      if (ids.length === 0) return;
+      const standaloneSlots: StackSlot[] = ids.map((sid) => ({
+        slotId: makeQueueSlotId("slot"),
+        streamId: sid,
+        volume: slot.volume,
+        muted: slot.muted,
+        loopMode: "infinite",
+        loopCount: 10,
+        playbackRate: slot.playbackRate ?? 1,
+      }));
+      updateStreamPreset(presetId, { name });
+      replaceTabSlots(() => standaloneSlots, presetId);
+      setSaveQueueModalTarget(null);
+      pushToast(`Updated "${name}" playlist (${ids.length} tracks)`, "success");
+    },
+    [validStreamIdSet, updateStreamPreset, replaceTabSlots, pushToast],
+  );
+
   const handleStartSleepTimer = useCallback(
     (minutes: number) => {
       const safeMins = Math.max(1, Math.min(480, Math.round(minutes)));
@@ -2056,6 +2398,25 @@ export const StreamerView = forwardRef<
                 onPullAudioStream={(stream) => void handlePullAudioStream(stream)}
                 onRelinkAudioStream={(stream) => void handleRelinkAudioStream(stream)}
                 onOpenAddSourceModal={() => setAddSourceModalOpen(true)}
+                onReplaceSlots={(updater) => {
+                  promoteIfPreview(tab.tabKey);
+                  replaceTabSlots(updater, tab.tabKey);
+                }}
+                onDropPlaylistToTab={(presetId) =>
+                  handleDropPlaylistToTab(presetId, tab.tabKey)
+                }
+                onOpenQueueDrawer={(slotId) =>
+                  setQueueDrawerTarget({ tabKey: tab.tabKey, slotId })
+                }
+                onSaveQueueAsPlaylist={(slotId) =>
+                  setSaveQueueModalTarget({ tabKey: tab.tabKey, slotId })
+                }
+                onConvertSlotToQueue={(slotId) =>
+                  handleConvertSlotToQueue(tab.tabKey, slotId)
+                }
+                onUnwrapQueue={(slotId) =>
+                  handleUnwrapQueue(tab.tabKey, slotId)
+                }
               />
             ))}
 
@@ -2688,6 +3049,270 @@ export const StreamerView = forwardRef<
           onCloseAllTabs={closeAllStreamTabs}
           onCreateNewTab={() => createNewStreamPlaylistTab()}
           onOpenPlaylistsDrawer={() => setMobileSidebarOpen(true)}
+        />
+
+        {/* Queue Folder Card Inspector Drawer (desktop right / mobile bottom sheet) */}
+        {queueDrawerTarget && (
+          <StreamQueueDrawer
+            open={Boolean(activeQueueDrawerSlot)}
+            slot={activeQueueDrawerSlot}
+            isPlaying={
+              activeQueueDrawerSlot
+                ? (tabControllersRef.current[
+                    queueDrawerTarget.tabKey
+                  ]?.getSlotPlaybackState(activeQueueDrawerSlot.slotId)
+                    .isPlaying ?? false)
+                : false
+            }
+            completedLoops={
+              activeQueueDrawerSlot
+                ? (tabControllersRef.current[
+                    queueDrawerTarget.tabKey
+                  ]?.getSlotPlaybackState(activeQueueDrawerSlot.slotId)
+                    .completedLoops ?? 0)
+                : 0
+            }
+            streamById={streamById}
+            allVaultStreams={streams}
+            audioTracks={audioTracks}
+            audioTrackById={audioTrackById}
+            onClose={() => setQueueDrawerTarget(null)}
+            onRenameQueue={(slotId, nextLabel) => {
+              promoteIfPreview(queueDrawerTarget.tabKey);
+              updateStreamSlot(
+                slotId,
+                { queueLabel: nextLabel || undefined },
+                queueDrawerTarget.tabKey,
+              );
+            }}
+            onJumpToIndex={(slotId, index) => {
+              tabControllersRef.current[queueDrawerTarget.tabKey]?.queueJumpTo(
+                slotId,
+                index,
+              );
+            }}
+            onPrev={(slotId) => {
+              tabControllersRef.current[queueDrawerTarget.tabKey]?.queuePrev(
+                slotId,
+              );
+            }}
+            onNext={(slotId) => {
+              tabControllersRef.current[queueDrawerTarget.tabKey]?.queueNext(
+                slotId,
+              );
+            }}
+            onTogglePlayPause={(slotId) => {
+              tabControllersRef.current[
+                queueDrawerTarget.tabKey
+              ]?.toggleSlotPlayPause(slotId);
+            }}
+            onToggleShuffle={(slotId) => {
+              if (!activeQueueDrawerSlot) return;
+              promoteIfPreview(queueDrawerTarget.tabKey);
+              updateStreamSlot(
+                slotId,
+                { shuffle: !activeQueueDrawerSlot.shuffle },
+                queueDrawerTarget.tabKey,
+              );
+            }}
+            onSetLoopMode={(slotId, mode) => {
+              promoteIfPreview(queueDrawerTarget.tabKey);
+              updateStreamSlot(
+                slotId,
+                { loopMode: mode },
+                queueDrawerTarget.tabKey,
+              );
+            }}
+            onSetLoopCount={(slotId, count) => {
+              promoteIfPreview(queueDrawerTarget.tabKey);
+              updateStreamSlot(
+                slotId,
+                { loopMode: "count", loopCount: Math.max(1, count) },
+                queueDrawerTarget.tabKey,
+              );
+            }}
+            onReorderQueueItem={(slotId, fromIndex, toIndex) => {
+              if (fromIndex === toIndex) return;
+              promoteIfPreview(queueDrawerTarget.tabKey);
+              replaceTabSlots(
+                (prev) =>
+                  prev.map((sl) => {
+                    if (sl.slotId !== slotId) return sl;
+                    const ids = [...getSlotQueueStreamIds(sl)];
+                    if (
+                      fromIndex < 0 ||
+                      fromIndex >= ids.length ||
+                      toIndex < 0 ||
+                      toIndex >= ids.length
+                    ) {
+                      return sl;
+                    }
+                    const activeId = ids[clampQueueIndex(sl)];
+                    const [moved] = ids.splice(fromIndex, 1);
+                    ids.splice(toIndex, 0, moved);
+                    const nextActiveIdx = Math.max(0, ids.indexOf(activeId));
+                    return {
+                      ...sl,
+                      queueStreamIds: ids,
+                      activeQueueIndex: nextActiveIdx,
+                      streamId: ids[nextActiveIdx],
+                    };
+                  }),
+                queueDrawerTarget.tabKey,
+              );
+            }}
+            onEjectQueueItem={(slotId, index) =>
+              handleRequestQueueItemRemoveOrEject(
+                queueDrawerTarget.tabKey,
+                slotId,
+                index,
+                "eject",
+              )
+            }
+            onRemoveQueueItem={(slotId, index) =>
+              handleRequestQueueItemRemoveOrEject(
+                queueDrawerTarget.tabKey,
+                slotId,
+                index,
+                "remove",
+              )
+            }
+            onAppendStreamToQueue={(slotId, streamId) => {
+              promoteIfPreview(queueDrawerTarget.tabKey);
+              replaceTabSlots(
+                (prev) =>
+                  prev.map((sl) => {
+                    if (sl.slotId !== slotId) return sl;
+                    const ids = getSlotQueueStreamIds(sl);
+                    if (ids.includes(streamId)) return sl;
+                    return {
+                      ...sl,
+                      queueStreamIds: [...ids, streamId],
+                      activeQueueIndex: clampQueueIndex(sl),
+                    };
+                  }),
+                queueDrawerTarget.tabKey,
+              );
+            }}
+            onUnwrapQueue={(slotId) =>
+              handleUnwrapQueue(queueDrawerTarget.tabKey, slotId)
+            }
+            onOpenSaveAsPlaylist={(slotId) =>
+              setSaveQueueModalTarget({
+                tabKey: queueDrawerTarget.tabKey,
+                slotId,
+              })
+            }
+          />
+        )}
+
+        {/* Save Queue Folder Card as Playlist Modal (duplicate detection) */}
+        <SaveQueueAsPlaylistModal
+          open={Boolean(saveQueueModalTarget && activeSaveQueueSlot)}
+          defaultName={
+            activeSaveQueueSlot
+              ? getQueueDisplayTitle(
+                  activeSaveQueueSlot,
+                  streamById.get(activeSaveQueueSlot.streamId),
+                )
+              : ""
+          }
+          queueStreamIds={
+            activeSaveQueueSlot
+              ? getSlotQueueStreamIds(activeSaveQueueSlot)
+              : []
+          }
+          existingPresets={streamPresets}
+          onClose={() => setSaveQueueModalTarget(null)}
+          onCreateNew={(name) => {
+            if (activeSaveQueueSlot) {
+              handleSaveQueueCreateNew(name, activeSaveQueueSlot);
+            }
+          }}
+          onUpdateExisting={(presetId, name) => {
+            if (activeSaveQueueSlot) {
+              handleSaveQueueUpdateExisting(
+                presetId,
+                name,
+                activeSaveQueueSlot,
+              );
+            }
+          }}
+        />
+
+        {/* Nested Playlist Drop Prompt Modal */}
+        <NestedPlaylistDropModal
+          open={Boolean(nestedPlaylistDrop && activeNestedPreset)}
+          presetName={activeNestedPreset?.name ?? ""}
+          queueCardCount={
+            activeNestedPreset
+              ? getPresetRawSlots(activeNestedPreset).filter((s) =>
+                  isQueueSlot(s),
+                ).length
+              : 0
+          }
+          totalFlatCount={
+            activeNestedPreset
+              ? (() => {
+                  const res = extractPresetNestedStrategy(
+                    activeNestedPreset,
+                    "flatten",
+                    validStreamIdSet,
+                  );
+                  return res[0] ? getSlotQueueStreamIds(res[0]).length : 0;
+                })()
+              : 0
+          }
+          topLevelOnlyCount={
+            activeNestedPreset
+              ? (() => {
+                  const res = extractPresetNestedStrategy(
+                    activeNestedPreset,
+                    "skip",
+                    validStreamIdSet,
+                  );
+                  return res[0] ? getSlotQueueStreamIds(res[0]).length : 0;
+                })()
+              : 0
+          }
+          onClose={() => setNestedPlaylistDrop(null)}
+          onChoose={(mode) => {
+            if (!nestedPlaylistDrop) return;
+            const { tabKey, presetId } = nestedPlaylistDrop;
+            setNestedPlaylistDrop(null);
+            applyNestedPlaylistDrop(tabKey, presetId, mode);
+          }}
+        />
+
+        {/* Unwrap vs Keep 1-Item Queue Folder Modal */}
+        <UnwrapSingleItemQueueModal
+          open={Boolean(unwrapPrompt && activeUnwrapSlot)}
+          queueName={
+            activeUnwrapSlot
+              ? getQueueDisplayTitle(
+                  activeUnwrapSlot,
+                  streamById.get(activeUnwrapSlot.streamId),
+                )
+              : "Queue"
+          }
+          actionLabel={
+            unwrapPrompt?.mode === "eject"
+              ? "eject that track"
+              : "remove that track"
+          }
+          onClose={() => setUnwrapPrompt(null)}
+          onUnwrap={() => {
+            if (!unwrapPrompt) return;
+            const p = unwrapPrompt;
+            setUnwrapPrompt(null);
+            executeQueueItemRemoval(p.tabKey, p.slotId, p.index, p.mode, true);
+          }}
+          onKeepFolder={() => {
+            if (!unwrapPrompt) return;
+            const p = unwrapPrompt;
+            setUnwrapPrompt(null);
+            executeQueueItemRemoval(p.tabKey, p.slotId, p.index, p.mode, false);
+          }}
         />
       </div>
     </div>

@@ -71,11 +71,27 @@ export function extractSlotAudioSettings(
 }
 
 export function stripSlotToSyncDefaults(slot: StackSlot): StackSlot {
-  return {
+  const out: StackSlot = {
     slotId: slot.slotId,
     streamId: slot.streamId,
     ...DEFAULT_STREAMER_SLOT_AUDIO,
   };
+  if (Array.isArray(slot.queueStreamIds) && slot.queueStreamIds.length >= 1) {
+    out.queueStreamIds = [...slot.queueStreamIds];
+    out.activeQueueIndex =
+      typeof slot.activeQueueIndex === "number" &&
+      Number.isFinite(slot.activeQueueIndex)
+        ? Math.max(0, Math.min(slot.queueStreamIds.length - 1, Math.floor(slot.activeQueueIndex)))
+        : 0;
+    out.streamId = slot.queueStreamIds[out.activeQueueIndex] ?? slot.streamId;
+  }
+  if (typeof slot.queueLabel === "string" && slot.queueLabel.trim()) {
+    out.queueLabel = slot.queueLabel.trim();
+  }
+  if (typeof slot.shuffle === "boolean") {
+    out.shuffle = slot.shuffle;
+  }
+  return out;
 }
 
 export function loadStreamerLocalAudioPrefs(): StreamerLocalAudioPrefs {

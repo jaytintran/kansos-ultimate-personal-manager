@@ -506,6 +506,14 @@ export interface StackSlot {
   loopMode: "infinite" | "count";
   loopCount: number; // finite loop target >= 1
   playbackRate?: number; // 0.25..2
+  /** When defined, this slot acts as a Queue Folder Card playing stream IDs sequentially. */
+  queueStreamIds?: string[];
+  /** Optional custom display title for the Queue Folder Card. */
+  queueLabel?: string;
+  /** Index inside queueStreamIds currently active/loaded. */
+  activeQueueIndex?: number;
+  /** When true, next track picks a random index different from current. */
+  shuffle?: boolean;
 }
 
 export interface StreamFolder {

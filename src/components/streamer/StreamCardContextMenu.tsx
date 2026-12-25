@@ -7,14 +7,19 @@ import {
   Copy,
   ExternalLink,
   FastForward,
+  FolderOpen,
   Headphones,
   Infinity as InfinityIcon,
+  Layers,
   Link2,
   Pause,
   Pencil,
   Play,
   Repeat,
   RotateCcw,
+  Save,
+  SkipBack,
+  SkipForward,
   Star,
   Trash2,
   Volume2,
@@ -53,6 +58,16 @@ interface StreamCardContextMenuProps {
   onPullAudio?: () => void;
   onRelinkAudio?: () => void;
   onOpenInAudio?: () => void;
+  isQueue?: boolean;
+  queueIndex?: number;
+  queueCount?: number;
+  queueLabel?: string;
+  onOpenQueueDrawer?: () => void;
+  onQueuePrev?: () => void;
+  onQueueNext?: () => void;
+  onSaveQueueAsPlaylist?: () => void;
+  onUnwrapQueue?: () => void;
+  onConvertToQueue?: () => void;
 }
 
 const LOOP_PRESETS = [3, 5, 10] as const;
@@ -87,6 +102,16 @@ export const StreamCardContextMenu: React.FC<StreamCardContextMenuProps> = ({
   onPullAudio,
   onRelinkAudio,
   onOpenInAudio,
+  isQueue = false,
+  queueIndex = 0,
+  queueCount = 0,
+  queueLabel,
+  onOpenQueueDrawer,
+  onQueuePrev,
+  onQueueNext,
+  onSaveQueueAsPlaylist,
+  onUnwrapQueue,
+  onConvertToQueue,
 }) => {
   const isAudioStream = isAudioStreamItem(stream);
   const menuRef = useRef<HTMLDivElement | null>(null);
@@ -478,6 +503,130 @@ export const StreamCardContextMenu: React.FC<StreamCardContextMenuProps> = ({
           className="my-1 border-t"
           style={{ borderColor: "var(--border-subtle)" }}
         />
+
+        {/* Queue Folder Actions */}
+        {isQueue ? (
+          <>
+            {onOpenQueueDrawer && (
+              <button
+                type="button"
+                role="menuitem"
+                onClick={() => {
+                  onClose();
+                  onOpenQueueDrawer();
+                }}
+                className={itemCls}
+                style={{ color: "var(--accent)" }}
+              >
+                <Layers className="w-3.5 h-3.5 shrink-0" />
+                <span className="flex-1 truncate">
+                  Open Queue ({queueIndex + 1}/{queueCount})
+                </span>
+              </button>
+            )}
+            {(onQueuePrev || onQueueNext) && queueCount > 1 && (
+              <div className="flex items-center gap-1 px-1">
+                {onQueuePrev && (
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      onQueuePrev();
+                      onClose();
+                    }}
+                    className="flex-1 h-7 px-2 rounded-lg text-[11px] font-medium flex items-center justify-center gap-1 cursor-pointer hover:bg-[var(--bg-surface-hover)]"
+                    style={{ color: "var(--text-secondary)" }}
+                  >
+                    <SkipBack className="w-3 h-3" />
+                    <span>Prev</span>
+                  </button>
+                )}
+                {onQueueNext && (
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      onQueueNext();
+                      onClose();
+                    }}
+                    className="flex-1 h-7 px-2 rounded-lg text-[11px] font-medium flex items-center justify-center gap-1 cursor-pointer hover:bg-[var(--bg-surface-hover)]"
+                    style={{ color: "var(--text-secondary)" }}
+                  >
+                    <SkipForward className="w-3 h-3" />
+                    <span>Next</span>
+                  </button>
+                )}
+              </div>
+            )}
+            {onSaveQueueAsPlaylist && (
+              <button
+                type="button"
+                role="menuitem"
+                onClick={() => {
+                  onClose();
+                  onSaveQueueAsPlaylist();
+                }}
+                className={itemCls}
+                style={{ color: "var(--text-primary)" }}
+              >
+                <Save
+                  className="w-3.5 h-3.5 shrink-0"
+                  style={{ color: "var(--text-secondary)" }}
+                />
+                <span>
+                  Save {queueLabel ? `"${queueLabel}"` : "Queue"} as Playlist…
+                </span>
+              </button>
+            )}
+            {onUnwrapQueue && (
+              <button
+                type="button"
+                role="menuitem"
+                onClick={() => {
+                  onUnwrapQueue();
+                  onClose();
+                }}
+                className={itemCls}
+                style={{ color: "var(--text-primary)" }}
+              >
+                <FolderOpen
+                  className="w-3.5 h-3.5 shrink-0"
+                  style={{ color: "var(--text-secondary)" }}
+                />
+                <span>Unwrap Queue Folder</span>
+              </button>
+            )}
+            <div
+              className="my-1 border-t"
+              style={{ borderColor: "var(--border-subtle)" }}
+            />
+          </>
+        ) : (
+          onConvertToQueue && (
+            <>
+              <button
+                type="button"
+                role="menuitem"
+                onClick={() => {
+                  onConvertToQueue();
+                  onClose();
+                }}
+                className={itemCls}
+                style={{ color: "var(--text-primary)" }}
+              >
+                <Layers
+                  className="w-3.5 h-3.5 shrink-0"
+                  style={{ color: "var(--accent)" }}
+                />
+                <span>Make Queue Folder</span>
+              </button>
+              <div
+                className="my-1 border-t"
+                style={{ borderColor: "var(--border-subtle)" }}
+              />
+            </>
+          )
+        )}
 
         {/* Edit Stream Details */}
         <button

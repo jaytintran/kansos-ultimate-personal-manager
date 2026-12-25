@@ -47,12 +47,23 @@ import {
 } from "../../utils/youtube";
 import {
   ActiveStreamSlotDrag,
+  isPlaylistDragEvent,
   isVaultStreamDragEvent,
+  readPlaylistDragId,
   readVaultStreamDragId,
   STREAM_SLOT_DRAG_MIME,
   STREAM_SLOT_PAYLOAD_MIME,
   StreamSlotDropHover,
 } from "../../utils/streamerSlotDrag";
+import {
+  appendStreamIdToTargetSlot,
+  clampQueueIndex,
+  getSlotQueueStreamIds,
+  isQueueSlot,
+  mergeSlotIntoTargetSlot,
+  resolveNextQueueIndex,
+  resolvePrevQueueIndex,
+} from "../../utils/streamerQueue";
 import { AudioArtwork } from "../audio/AudioArtwork";
 import { StreamCardContextMenu } from "./StreamCardContextMenu";
 import { StreamSlotCard } from "./StreamSlotCard";
@@ -78,6 +89,14 @@ export interface TabPlaybackController {
   muteAll: () => void;
   syncAll: () => void;
   stopAll: (silentToast?: boolean) => void;
+  queuePrev: (slotId: string) => void;
+  queueNext: (slotId: string) => void;
+  queueJumpTo: (slotId: string, index: number) => void;
+  toggleSlotPlayPause: (slotId: string) => void;
+  getSlotPlaybackState: (slotId: string) => {
+    isPlaying: boolean;
+    completedLoops: number;
+  };
 }
 
 interface StreamerTabCanvasProps {
@@ -147,6 +166,32 @@ interface StreamerTabCanvasProps {
   onPullAudioStream?: (stream: StreamItem) => void;
   onRelinkAudioStream?: (stream: StreamItem) => void;
   onOpenAddSourceModal?: () => void;
+  onReplaceSlots?: (updater: (slots: StackSlot[]) => StackSlot[]) => void;
+  onDropPlaylistToTab?: (presetId: string) => void;
+  onOpenQueueDrawer?: (slotId: string) => void;
+  onSaveQueueAsPlaylist?: (slotId: string) => void;
+  onConvertSlotToQueue?: (slotId: string) => void;
+  onUnwrapQueue?: (slotId: string) => void;
+}
+
+function resolveCardDropZone(
+  clientX: number,
+  clientY: number,
+  rect: DOMRect,
+  singleColDropAxis: boolean,
+): "before" | "after" | "queue" {
+  if (singleColDropAxis) {
+    const h = Math.max(1, rect.height);
+    const ratio = (clientY - rect.top) / h;
+    if (ratio < 0.25) return "before";
+    if (ratio > 0.75) return "after";
+    return "queue";
+  }
+  const w = Math.max(1, rect.width);
+  const ratio = (clientX - rect.left) / w;
+  if (ratio < 0.25) return "before";
+  if (ratio > 0.75) return "after";
+  return "queue";
 }
 
 function resolveGridColumns(
@@ -239,6 +284,12 @@ export const StreamerTabCanvas: React.FC<StreamerTabCanvasProps> = ({
   onPullAudioStream,
   onRelinkAudioStream,
   onOpenAddSourceModal,
+  onReplaceSlots,
+  onDropPlaylistToTab,
+  onOpenQueueDrawer,
+  onSaveQueueAsPlaylist,
+  onConvertSlotToQueue,
+  onUnwrapQueue,
 }) => {
   const onCanvasInteractRef = useRef(onCanvasInteract);
   onCanvasInteractRef.current = onCanvasInteract;
@@ -321,6 +372,11 @@ export const StreamerTabCanvas: React.FC<StreamerTabCanvasProps> = ({
   const [emptyQuickUrl, setEmptyQuickUrl] = useState("");
   const [emptyQuickBusy, setEmptyQuickBusy] = useState(false);
   const [isVaultDragOverCanvas, setIsVaultDragOverCanvas] = useState(false);
+  const [isPlaylistDragOverCanvas, setIsPlaylistDragOverCanvas] = useState(false);
+
+  const pendingQueueAutoplayRef = useRef<Record<string, boolean>>({});
+  const queueSkipAttemptsRef = useRef<Record<string, number>>({});
+  const queueSkipTimerRef = useRef<Record<string, number>>({});
 
   const iframeRefs = useRef<Record<string, HTMLIFrameElement | null>>({});
   const iframeWindowToSlotRef = useRef<WeakMap<Window, string>>(new WeakMap());
@@ -457,7 +513,7 @@ export const StreamerTabCanvas: React.FC<StreamerTabCanvasProps> = ({
   const [draggingSlotId, setDraggingSlotId] = useState<string | null>(null);
   const [slotDropTarget, setSlotDropTarget] = useState<{
     slotId: string;
-    position: "before" | "after";
+    position: "before" | "after" | "queue";
   } | null>(null);
 
   const clearSlotDragState = useCallback(() => {
@@ -496,6 +552,23 @@ export const StreamerTabCanvas: React.FC<StreamerTabCanvasProps> = ({
   sleepFadeRef.current = sleepFadeMultiplier;
   const completedLoopsRef = useRef(completedLoops);
   completedLoopsRef.current = completedLoops;
+  const onUpdateSlotRef = useRef(onUpdateSlot);
+  onUpdateSlotRef.current = onUpdateSlot;
+  const audioTracksRef = useRef(audioTracks);
+  audioTracksRef.current = audioTracks;
+  const audioTrackByIdRef = useRef(audioTrackById);
+  audioTrackByIdRef.current = audioTrackById;
+  const availableAudioTrackIdsRef = useRef(availableAudioTrackIds);
+  availableAudioTrackIdsRef.current = availableAudioTrackIds;
+
+  useEffect(() => {
+    return () => {
+      for (const timer of Object.values(queueSkipTimerRef.current)) {
+        window.clearTimeout(timer);
+      }
+      queueSkipTimerRef.current = {};
+    };
+  }, []);
 
   const applySlotAudio = useCallback(
     (
@@ -1056,6 +1129,9 @@ export const StreamerTabCanvas: React.FC<StreamerTabCanvasProps> = ({
         }
 
         if (nextState === 1 || nextState === 3) {
+          if (nextState === 1) {
+            queueSkipAttemptsRef.current[matchedSlotId] = 0;
+          }
           playingIntentsRef.current.add(matchedSlotId);
           setAllPaused(false);
           if (slot && iframe) {
@@ -1070,6 +1146,41 @@ export const StreamerTabCanvas: React.FC<StreamerTabCanvasProps> = ({
             }
           }
         } else if (nextState === 0 && slot) {
+          const queueIds = getSlotQueueStreamIds(slot);
+          if (isQueueSlot(slot) && queueIds.length > 1) {
+            const { nextIndex, wrappedLoop } = resolveNextQueueIndex(slot);
+            if (wrappedLoop) {
+              const nextCount = (completedLoopsRef.current[matchedSlotId] || 0) + 1;
+              completedLoopsRef.current = {
+                ...completedLoopsRef.current,
+                [matchedSlotId!]: nextCount,
+              };
+              setCompletedLoops((prev) => ({
+                ...prev,
+                [matchedSlotId!]: nextCount,
+              }));
+              if (slot.loopMode !== "infinite" && nextCount >= slot.loopCount) {
+                playingIntentsRef.current.delete(matchedSlotId);
+                markIntentionalPause();
+                setLoopDoneMap((prev) => ({ ...prev, [matchedSlotId!]: true }));
+                sendYouTubeCommand(iframe, "pauseVideo", [], slot.slotId);
+                setPlayerStates((prev) =>
+                  prev[matchedSlotId!] === 2
+                    ? prev
+                    : { ...prev, [matchedSlotId!]: 2 },
+                );
+                return;
+              }
+            }
+            playingIntentsRef.current.add(matchedSlotId);
+            setLoopDoneMap((prev) => ({ ...prev, [matchedSlotId!]: false }));
+            advanceQueueSlotRef.current(slot, nextIndex, {
+              autoplay: true,
+              isAutoSkip: false,
+            });
+            return;
+          }
+
           const nextCount = (completedLoopsRef.current[matchedSlotId] || 0) + 1;
           completedLoopsRef.current = {
             ...completedLoopsRef.current,
@@ -1103,6 +1214,16 @@ export const StreamerTabCanvas: React.FC<StreamerTabCanvasProps> = ({
             ? prev
             : { ...prev, [matchedSlotId!]: nextState },
         );
+      }
+
+      if (parsed.errorCode !== undefined) {
+        const slot = activeSlotByIdMapRef.current.get(matchedSlotId);
+        if (slot && isQueueSlot(slot) && getSlotQueueStreamIds(slot).length > 1) {
+          skipBrokenQueueTrackRef.current(
+            slot,
+            "YouTube track unavailable",
+          );
+        }
       }
 
       if (parsed.currentTime !== undefined || parsed.duration !== undefined) {
@@ -1217,6 +1338,16 @@ export const StreamerTabCanvas: React.FC<StreamerTabCanvasProps> = ({
         ...prev,
         [slot.slotId]: { currentTime: cur, duration: dur },
       }));
+      if (pendingQueueAutoplayRef.current[slot.slotId]) {
+        delete pendingQueueAutoplayRef.current[slot.slotId];
+        el.playbackRate = slot.playbackRate ?? 1;
+        applySlotAudio(slot, null, sleepFadeRef.current);
+        void el.play().catch(() => {});
+        playingIntentsRef.current.add(slot.slotId);
+        setPlayerStates((prev) =>
+          prev[slot.slotId] === 1 ? prev : { ...prev, [slot.slotId]: 1 },
+        );
+      }
     },
     [applySlotAudio],
   );
@@ -1282,6 +1413,7 @@ export const StreamerTabCanvas: React.FC<StreamerTabCanvasProps> = ({
 
   const handleAudioPlayEvent = useCallback(
     (slot: StackSlot) => {
+      queueSkipAttemptsRef.current[slot.slotId] = 0;
       playingIntentsRef.current.add(slot.slotId);
       setAllPaused(false);
       applySlotAudio(slot, null, sleepFadeRef.current);
@@ -1312,6 +1444,36 @@ export const StreamerTabCanvas: React.FC<StreamerTabCanvasProps> = ({
 
   const handleAudioEndedEvent = useCallback(
     (slot: StackSlot, el: HTMLAudioElement) => {
+      const queueIds = getSlotQueueStreamIds(slot);
+      if (isQueueSlot(slot) && queueIds.length > 1) {
+        const { nextIndex, wrappedLoop } = resolveNextQueueIndex(slot);
+        if (wrappedLoop) {
+          const nextCount = (completedLoopsRef.current[slot.slotId] || 0) + 1;
+          completedLoopsRef.current = {
+            ...completedLoopsRef.current,
+            [slot.slotId]: nextCount,
+          };
+          setCompletedLoops((prev) => ({
+            ...prev,
+            [slot.slotId]: nextCount,
+          }));
+          if (slot.loopMode !== "infinite" && nextCount >= slot.loopCount) {
+            playingIntentsRef.current.delete(slot.slotId);
+            markIntentionalPause();
+            setLoopDoneMap((prev) => ({ ...prev, [slot.slotId]: true }));
+            setPlayerStates((prev) => ({ ...prev, [slot.slotId]: 2 }));
+            return;
+          }
+        }
+        playingIntentsRef.current.add(slot.slotId);
+        setLoopDoneMap((prev) => ({ ...prev, [slot.slotId]: false }));
+        advanceQueueSlotRef.current(slot, nextIndex, {
+          autoplay: true,
+          isAutoSkip: false,
+        });
+        return;
+      }
+
       const nextCount = (completedLoopsRef.current[slot.slotId] || 0) + 1;
       completedLoopsRef.current = {
         ...completedLoopsRef.current,
@@ -1760,6 +1922,228 @@ export const StreamerTabCanvas: React.FC<StreamerTabCanvasProps> = ({
     [controlSlotPause, controlSlotSeek, markIntentionalPause, onNotify],
   );
 
+  // Queue advancement & auto-skip logic (mixed YouTube + local Audio)
+  const advanceQueueSlotRef = useRef<
+    (
+      slot: StackSlot,
+      nextIndex: number,
+      options?: { autoplay?: boolean; isAutoSkip?: boolean },
+    ) => void
+  >(() => {});
+  const skipBrokenQueueTrackRef = useRef<
+    (slot: StackSlot, reason: string) => void
+  >(() => {});
+
+  const advanceQueueSlot = useCallback(
+    (
+      slot: StackSlot,
+      nextIndex: number,
+      options?: { autoplay?: boolean; isAutoSkip?: boolean },
+    ) => {
+      const ids = getSlotQueueStreamIds(slot);
+      if (ids.length === 0) return;
+      const safeIdx = Math.max(0, Math.min(ids.length - 1, nextIndex));
+      const nextStreamId = ids[safeIdx];
+      const nextStream = streamByIdRef.current.get(nextStreamId);
+      const prevStream = streamByIdRef.current.get(slot.streamId);
+      const shouldAutoplay = options?.autoplay ?? true;
+
+      if (!options?.isAutoSkip) {
+        queueSkipAttemptsRef.current[slot.slotId] = 0;
+      }
+
+      if (!nextStream) {
+        skipBrokenQueueTrackRef.current(slot, "track missing");
+        return;
+      }
+
+      const nextIsAudio = isAudioStreamItem(nextStream);
+      if (nextIsAudio && shouldAutoplay) {
+        const matched = findMatchedAudioTrack(
+          nextStream,
+          audioTracksRef.current,
+          audioTrackByIdRef.current,
+        );
+        const available = Boolean(
+          matched && availableAudioTrackIdsRef.current?.has(matched.id),
+        );
+        if (!available) {
+          skipBrokenQueueTrackRef.current(slot, "audio unavailable offline");
+          return;
+        }
+      }
+
+      // Reset progress readout for the newly selected track
+      delete latestProgressRef.current[slot.slotId];
+      delete pendingProgressRef.current[slot.slotId];
+      setPlaybackProgress((prev) => ({
+        ...prev,
+        [slot.slotId]: { currentTime: 0, duration: 0 },
+      }));
+
+      const nextSlot: StackSlot = {
+        ...slot,
+        activeQueueIndex: safeIdx,
+        streamId: nextStreamId,
+      };
+      onUpdateSlotRef.current(slot.slotId, {
+        activeQueueIndex: safeIdx,
+        streamId: nextStreamId,
+      });
+
+      if (shouldAutoplay) {
+        allPausedRef.current = false;
+        setAllPaused(false);
+        setLoopDoneMap((prev) =>
+          prev[slot.slotId] ? { ...prev, [slot.slotId]: false } : prev,
+        );
+        playingIntentsRef.current.add(slot.slotId);
+        pendingQueueAutoplayRef.current[slot.slotId] = nextIsAudio;
+        setPlayerStates((prev) => ({ ...prev, [slot.slotId]: 1 }));
+      } else {
+        pendingQueueAutoplayRef.current[slot.slotId] = false;
+      }
+
+      const prevIsAudio = prevStream ? isAudioStreamItem(prevStream) : false;
+      // Seamless iframe reuse for YouTube -> YouTube queue switches
+      if (!prevIsAudio && !nextIsAudio && nextStream.videoId) {
+        const iframe = iframeRefs.current[slot.slotId] || null;
+        if (iframe) {
+          const startSec =
+            typeof nextStream.resumeSeconds === "number" &&
+            nextStream.resumeSeconds > 0
+              ? Math.floor(nextStream.resumeSeconds)
+              : typeof nextStream.startSeconds === "number" &&
+                  nextStream.startSeconds > 0
+                ? Math.floor(nextStream.startSeconds)
+                : 0;
+          if (shouldAutoplay) {
+            sendYouTubeCommand(
+              iframe,
+              "loadVideoById",
+              [nextStream.videoId, startSec],
+              slot.slotId,
+            );
+          } else {
+            sendYouTubeCommand(
+              iframe,
+              "pauseVideo",
+              [],
+              slot.slotId,
+            );
+            sendYouTubeCommand(
+              iframe,
+              "loadVideoById",
+              [nextStream.videoId, startSec],
+              slot.slotId,
+            );
+            window.setTimeout(() => {
+              sendYouTubeCommand(iframe, "pauseVideo", [], slot.slotId);
+            }, 180);
+          }
+          applySlotAudio(nextSlot, iframe, sleepFadeRef.current);
+          if ((nextSlot.playbackRate ?? 1) !== 1) {
+            sendYouTubeCommand(
+              iframe,
+              "setPlaybackRate",
+              [nextSlot.playbackRate ?? 1],
+              slot.slotId,
+            );
+          }
+        }
+      }
+    },
+    [applySlotAudio],
+  );
+  advanceQueueSlotRef.current = advanceQueueSlot;
+
+  const skipBrokenQueueTrack = useCallback(
+    (slot: StackSlot, reason: string) => {
+      const ids = getSlotQueueStreamIds(slot);
+      if (ids.length <= 1) {
+        playingIntentsRef.current.delete(slot.slotId);
+        setPlayerStates((prev) => ({ ...prev, [slot.slotId]: 2 }));
+        onNotifyRef.current?.(`Skipped track (${reason})`, "error");
+        return;
+      }
+      const attempts = (queueSkipAttemptsRef.current[slot.slotId] || 0) + 1;
+      queueSkipAttemptsRef.current[slot.slotId] = attempts;
+      if (attempts >= ids.length) {
+        queueSkipAttemptsRef.current[slot.slotId] = 0;
+        playingIntentsRef.current.delete(slot.slotId);
+        markIntentionalPause();
+        setPlayerStates((prev) => ({ ...prev, [slot.slotId]: 2 }));
+        onNotifyRef.current?.(
+          "No playable tracks found in queue",
+          "error",
+        );
+        return;
+      }
+
+      const brokenStream = streamByIdRef.current.get(slot.streamId);
+      const brokenTitle =
+        brokenStream?.customLabel || brokenStream?.title || "Track";
+      onNotifyRef.current?.(
+        `Skipped "${brokenTitle}" (${reason})`,
+        "error",
+      );
+
+      if (queueSkipTimerRef.current[slot.slotId]) {
+        window.clearTimeout(queueSkipTimerRef.current[slot.slotId]);
+      }
+      const { nextIndex } = resolveNextQueueIndex(slot);
+      queueSkipTimerRef.current[slot.slotId] = window.setTimeout(() => {
+        delete queueSkipTimerRef.current[slot.slotId];
+        const latestSlot =
+          activeSlotByIdMapRef.current.get(slot.slotId) ?? slot;
+        advanceQueueSlotRef.current(latestSlot, nextIndex, {
+          autoplay: true,
+          isAutoSkip: true,
+        });
+      }, 150);
+    },
+    [markIntentionalPause],
+  );
+  skipBrokenQueueTrackRef.current = skipBrokenQueueTrack;
+
+  const handleQueuePrev = useCallback(
+    (slot: StackSlot) => {
+      onCanvasInteractRef.current?.();
+      const ids = getSlotQueueStreamIds(slot);
+      if (ids.length <= 1) return;
+      const st = playerStatesRef.current[slot.slotId];
+      const wasPlaying = st === 1 || st === 3 || playingIntentsRef.current.has(slot.slotId);
+      const prevIdx = resolvePrevQueueIndex(slot);
+      advanceQueueSlot(slot, prevIdx, { autoplay: wasPlaying, isAutoSkip: false });
+    },
+    [advanceQueueSlot],
+  );
+
+  const handleQueueNext = useCallback(
+    (slot: StackSlot) => {
+      onCanvasInteractRef.current?.();
+      const ids = getSlotQueueStreamIds(slot);
+      if (ids.length <= 1) return;
+      const st = playerStatesRef.current[slot.slotId];
+      const wasPlaying = st === 1 || st === 3 || playingIntentsRef.current.has(slot.slotId);
+      const { nextIndex } = resolveNextQueueIndex(slot);
+      advanceQueueSlot(slot, nextIndex, { autoplay: wasPlaying, isAutoSkip: false });
+    },
+    [advanceQueueSlot],
+  );
+
+  const handleQueueJumpTo = useCallback(
+    (slotId: string, index: number) => {
+      const slot = activeSlotByIdMapRef.current.get(slotId);
+      if (!slot) return;
+      onCanvasInteractRef.current?.();
+      advanceQueueSlot(slot, index, { autoplay: true, isAutoSkip: false });
+    },
+    [advanceQueueSlot],
+  );
+
+  const toggleSlotPlayPauseRef = useRef<(slotId: string) => void>(() => {});
+
   // Register imperative controller for parent StreamerView
   useEffect(() => {
     onRegisterController(tabKey, {
@@ -1770,6 +2154,25 @@ export const StreamerTabCanvas: React.FC<StreamerTabCanvasProps> = ({
       muteAll,
       syncAll: handleSyncAll,
       stopAll: stopAllStreams,
+      queuePrev: (slotId: string) => {
+        const slot = activeSlotByIdMapRef.current.get(slotId);
+        if (slot) handleQueuePrev(slot);
+      },
+      queueNext: (slotId: string) => {
+        const slot = activeSlotByIdMapRef.current.get(slotId);
+        if (slot) handleQueueNext(slot);
+      },
+      queueJumpTo: handleQueueJumpTo,
+      toggleSlotPlayPause: (slotId: string) => {
+        toggleSlotPlayPauseRef.current(slotId);
+      },
+      getSlotPlaybackState: (slotId: string) => {
+        const st = playerStatesRef.current[slotId];
+        return {
+          isPlaying: st === 1 || st === 3,
+          completedLoops: completedLoopsRef.current[slotId] || 0,
+        };
+      },
     });
   }, [
     tabKey,
@@ -1781,6 +2184,9 @@ export const StreamerTabCanvas: React.FC<StreamerTabCanvasProps> = ({
     muteAll,
     handleSyncAll,
     stopAllStreams,
+    handleQueuePrev,
+    handleQueueNext,
+    handleQueueJumpTo,
   ]);
 
   useEffect(() => {
@@ -1883,7 +2289,10 @@ export const StreamerTabCanvas: React.FC<StreamerTabCanvasProps> = ({
       loopDoneMap,
     ],
   );
-
+  toggleSlotPlayPauseRef.current = (slotId: string) => {
+    const slot = activeSlotByIdMapRef.current.get(slotId);
+    if (slot) handleToggleCardPlayPause(slot);
+  };
   const handleSeekSlot = useCallback(
     (slot: StackSlot, targetSeconds: number) => {
       onCanvasInteractRef.current?.();
@@ -2136,12 +2545,73 @@ export const StreamerTabCanvas: React.FC<StreamerTabCanvasProps> = ({
     [activeSlots, onReorderSlots],
   );
 
+  const handleMergeSlotsIntoQueue = useCallback(
+    (sourceSlotId: string, targetSlotId: string) => {
+      if (!onReplaceSlots || !sourceSlotId || !targetSlotId || sourceSlotId === targetSlotId) {
+        return;
+      }
+      onCanvasInteractRef.current?.();
+      let addedCount = 0;
+      let targetCount = 0;
+      let targetName = "Queue";
+      onReplaceSlots((prev) => {
+        const res = mergeSlotIntoTargetSlot(prev, sourceSlotId, targetSlotId);
+        if (!res) return prev;
+        addedCount = res.addedCount;
+        targetCount = getSlotQueueStreamIds(res.targetSlot).length;
+        const activeStream = streamByIdRef.current.get(res.targetSlot.streamId);
+        targetName =
+          res.targetSlot.queueLabel?.trim() ||
+          activeStream?.customLabel ||
+          activeStream?.title ||
+          "Queue";
+        return res.nextSlots;
+      });
+      if (targetCount > 0) {
+        onNotify(
+          addedCount > 0
+            ? `Queued into "${targetName}" (${targetCount} tracks)`
+            : `Already in "${targetName}"`,
+          "success",
+        );
+      }
+    },
+    [onReplaceSlots, onNotify],
+  );
+
+  const handleAppendVaultStreamToCardQueue = useCallback(
+    (streamId: string, targetSlotId: string) => {
+      if (!onReplaceSlots || !streamId || !targetSlotId) return;
+      onCanvasInteractRef.current?.();
+      let added = false;
+      let targetCount = 0;
+      onReplaceSlots((prev) => {
+        const res = appendStreamIdToTargetSlot(prev, streamId, targetSlotId);
+        if (!res) return prev;
+        added = res.added;
+        targetCount = getSlotQueueStreamIds(res.targetSlot).length;
+        return res.nextSlots;
+      });
+      const stream = streamByIdRef.current.get(streamId);
+      const label = stream?.customLabel || stream?.title || "Stream";
+      if (targetCount > 0) {
+        onNotify(
+          added
+            ? `Added "${label}" to queue (${targetCount} tracks)`
+            : `"${label}" is already in that queue`,
+          "success",
+        );
+      }
+    },
+    [onReplaceSlots, onNotify],
+  );
+
   const resolveSlotTouchDrop = useCallback(
     (
       clientX: number,
       clientY: number,
       activeSlotId: string,
-    ): { slotId: string; position: "before" | "after" } | null => {
+    ): { slotId: string; position: "before" | "after" | "queue" } | null => {
       if (activeSlots.length <= 1) return null;
       for (const slot of activeSlots) {
         if (slot.slotId === activeSlotId) continue;
@@ -2154,13 +2624,12 @@ export const StreamerTabCanvas: React.FC<StreamerTabCanvasProps> = ({
           clientY >= rect.top &&
           clientY <= rect.bottom
         ) {
-          const position: "before" | "after" = singleColDropAxis
-            ? clientY < rect.top + rect.height / 2
-              ? "before"
-              : "after"
-            : clientX < rect.left + rect.width / 2
-              ? "before"
-              : "after";
+          const position = resolveCardDropZone(
+            clientX,
+            clientY,
+            rect,
+            singleColDropAxis,
+          );
           return { slotId: slot.slotId, position };
         }
       }
@@ -2214,6 +2683,13 @@ export const StreamerTabCanvas: React.FC<StreamerTabCanvasProps> = ({
     <div
       aria-hidden={!isVisible}
       onDragOver={(e) => {
+        if (onDropPlaylistToTab && isPlaylistDragEvent(e)) {
+          e.preventDefault();
+          e.dataTransfer.dropEffect = "copy";
+          if (!isPlaylistDragOverCanvas) setIsPlaylistDragOverCanvas(true);
+          if (isVaultDragOverCanvas) setIsVaultDragOverCanvas(false);
+          return;
+        }
         if (!onStackStreamToTab || !isVaultStreamDragEvent(e)) return;
         e.preventDefault();
         e.dataTransfer.dropEffect = "copy";
@@ -2222,12 +2698,25 @@ export const StreamerTabCanvas: React.FC<StreamerTabCanvasProps> = ({
       onDragLeave={(e) => {
         if (!e.currentTarget.contains(e.relatedTarget as Node)) {
           setIsVaultDragOverCanvas(false);
+          setIsPlaylistDragOverCanvas(false);
         }
       }}
       onDrop={(e) => {
+        if (onDropPlaylistToTab && isPlaylistDragEvent(e)) {
+          const presetId = readPlaylistDragId(e);
+          setIsPlaylistDragOverCanvas(false);
+          setIsVaultDragOverCanvas(false);
+          if (!presetId) return;
+          e.preventDefault();
+          e.stopPropagation();
+          onCanvasInteractRef.current?.();
+          onDropPlaylistToTab(presetId);
+          return;
+        }
         if (!onStackStreamToTab || !isVaultStreamDragEvent(e)) return;
         const streamId = readVaultStreamDragId(e);
         setIsVaultDragOverCanvas(false);
+        setIsPlaylistDragOverCanvas(false);
         if (!streamId) return;
         e.preventDefault();
         e.stopPropagation();
@@ -2244,7 +2733,7 @@ export const StreamerTabCanvas: React.FC<StreamerTabCanvasProps> = ({
                 ? "overflow-x-auto"
                 : "overflow-x-hidden"
             } p-3.5 sm:p-5 ${
-              isVaultDragOverCanvas
+              isVaultDragOverCanvas || isPlaylistDragOverCanvas
                 ? "ring-2 ring-inset ring-[var(--accent)] bg-[var(--accent-soft)]/15"
                 : ""
             }`
@@ -2252,7 +2741,7 @@ export const StreamerTabCanvas: React.FC<StreamerTabCanvasProps> = ({
       }
       style={{ backgroundColor: "var(--bg-canvas)" }}
     >
-      {isVaultDragOverCanvas && isVisible && (
+      {(isVaultDragOverCanvas || isPlaylistDragOverCanvas) && isVisible && (
         <div className="pointer-events-none sticky top-2 z-30 flex justify-center">
           <div
             className="px-3 py-1 rounded-full border text-xs font-semibold shadow-sm"
@@ -2262,7 +2751,9 @@ export const StreamerTabCanvas: React.FC<StreamerTabCanvasProps> = ({
               color: "var(--accent)",
             }}
           >
-            Drop to add stream to “{tabLabel}”
+            {isPlaylistDragOverCanvas
+              ? `Drop playlist as Queue Card in “${tabLabel}”`
+              : `Drop to add stream to “${tabLabel}”`}
           </div>
         </div>
       )}
@@ -2870,6 +3361,20 @@ export const StreamerTabCanvas: React.FC<StreamerTabCanvasProps> = ({
                 onAudioPlay={() => handleAudioPlayEvent(slot)}
                 onAudioPause={(el) => handleAudioPauseEvent(slot, el)}
                 onAudioEnded={(el) => handleAudioEndedEvent(slot, el)}
+                onAudioError={() => {
+                  if (isQueueSlot(slot) && getSlotQueueStreamIds(slot).length > 1) {
+                    skipBrokenQueueTrack(slot, "audio error");
+                  }
+                }}
+                isQueue={isQueueSlot(slot)}
+                queueLabel={slot.queueLabel}
+                queueIndex={clampQueueIndex(slot)}
+                queueCount={getSlotQueueStreamIds(slot).length}
+                onQueuePrev={() => handleQueuePrev(slot)}
+                onQueueNext={() => handleQueueNext(slot)}
+                onOpenQueueDrawer={
+                  onOpenQueueDrawer ? () => onOpenQueueDrawer(slot.slotId) : undefined
+                }
                 onPullAudio={
                   onPullAudioStream ? () => onPullAudioStream(stream) : undefined
                 }
@@ -2898,12 +3403,18 @@ export const StreamerTabCanvas: React.FC<StreamerTabCanvasProps> = ({
                 }}
                 onIframeLoad={(el) => handleIframeLoad(slot, el)}
                 onDragStart={(e) => {
-                  const streamTitle = stream.customLabel || stream.title;
+                  const slotIsQueue = isQueueSlot(slot);
+                  const queueIds = getSlotQueueStreamIds(slot);
+                  const streamTitle = slotIsQueue
+                    ? slot.queueLabel?.trim() || `Queue (${queueIds.length})`
+                    : stream.customLabel || stream.title;
                   const payload: ActiveStreamSlotDrag = {
                     sourceTabKey: tabKey,
                     slotId: slot.slotId,
                     streamId: slot.streamId,
                     title: streamTitle,
+                    isQueue: slotIsQueue,
+                    queueCount: queueIds.length,
                   };
                   e.dataTransfer.setData(STREAM_SLOT_DRAG_MIME, slot.slotId);
                   e.dataTransfer.setData(
@@ -2930,6 +3441,31 @@ export const StreamerTabCanvas: React.FC<StreamerTabCanvasProps> = ({
                   });
                 }}
                 onDragOver={(e) => {
+                  if (onReplaceSlots && isVaultStreamDragEvent(e)) {
+                    const rect = e.currentTarget.getBoundingClientRect();
+                    const zone = resolveCardDropZone(
+                      e.clientX,
+                      e.clientY,
+                      rect,
+                      singleColDropAxis,
+                    );
+                    if (zone === "queue") {
+                      e.preventDefault();
+                      e.stopPropagation();
+                      e.dataTransfer.dropEffect = "copy";
+                      if (isVaultDragOverCanvas) setIsVaultDragOverCanvas(false);
+                      setSlotDropTarget((prev) =>
+                        prev?.slotId === slot.slotId && prev.position === "queue"
+                          ? prev
+                          : { slotId: slot.slotId, position: "queue" },
+                      );
+                    } else {
+                      setSlotDropTarget((prev) =>
+                        prev?.slotId === slot.slotId ? null : prev,
+                      );
+                    }
+                    return;
+                  }
                   if (activeSlots.length <= 1) return;
                   const hasSlotType =
                     Array.from(e.dataTransfer.types).includes(
@@ -2941,13 +3477,12 @@ export const StreamerTabCanvas: React.FC<StreamerTabCanvasProps> = ({
                   e.preventDefault();
                   e.dataTransfer.dropEffect = "move";
                   const rect = e.currentTarget.getBoundingClientRect();
-                  const position: "before" | "after" = singleColDropAxis
-                    ? e.clientY < rect.top + rect.height / 2
-                      ? "before"
-                      : "after"
-                    : e.clientX < rect.left + rect.width / 2
-                      ? "before"
-                      : "after";
+                  const position = resolveCardDropZone(
+                    e.clientX,
+                    e.clientY,
+                    rect,
+                    singleColDropAxis,
+                  );
                   setSlotDropTarget((prev) =>
                     prev?.slotId === slot.slotId && prev.position === position
                       ? prev
@@ -2962,6 +3497,25 @@ export const StreamerTabCanvas: React.FC<StreamerTabCanvasProps> = ({
                   }
                 }}
                 onDrop={(e) => {
+                  if (onReplaceSlots && isVaultStreamDragEvent(e)) {
+                    const rect = e.currentTarget.getBoundingClientRect();
+                    const zone = resolveCardDropZone(
+                      e.clientX,
+                      e.clientY,
+                      rect,
+                      singleColDropAxis,
+                    );
+                    if (zone === "queue") {
+                      const streamId = readVaultStreamDragId(e);
+                      clearSlotDragState();
+                      setIsVaultDragOverCanvas(false);
+                      if (!streamId) return;
+                      e.preventDefault();
+                      e.stopPropagation();
+                      handleAppendVaultStreamToCardQueue(streamId, slot.slotId);
+                    }
+                    return;
+                  }
                   if (activeSlots.length <= 1) return;
                   const hasSlotType =
                     Array.from(e.dataTransfer.types).includes(
@@ -2972,21 +3526,33 @@ export const StreamerTabCanvas: React.FC<StreamerTabCanvasProps> = ({
                     e.dataTransfer.getData(STREAM_SLOT_DRAG_MIME) ||
                     activeDragSlotIdRef.current;
                   const rect = e.currentTarget.getBoundingClientRect();
-                  const position: "before" | "after" = singleColDropAxis
-                    ? e.clientY < rect.top + rect.height / 2
-                      ? "before"
-                      : "after"
-                    : e.clientX < rect.left + rect.width / 2
-                      ? "before"
-                      : "after";
+                  const position = resolveCardDropZone(
+                    e.clientX,
+                    e.clientY,
+                    rect,
+                    singleColDropAxis,
+                  );
                   clearSlotDragState();
                   if (!draggedId || draggedId === slot.slotId) return;
                   e.preventDefault();
-                  handleReorderSlot(draggedId, slot.slotId, position);
+                  e.stopPropagation();
+                  if (position === "queue" && onReplaceSlots) {
+                    handleMergeSlotsIntoQueue(draggedId, slot.slotId);
+                  } else {
+                    handleReorderSlot(
+                      draggedId,
+                      slot.slotId,
+                      position === "queue" ? "after" : position,
+                    );
+                  }
                 }}
                 onDragEnd={clearSlotDragState}
                 onHeaderTouchDragStart={(clientX, clientY) => {
-                  const streamTitle = stream.customLabel || stream.title;
+                  const slotIsQueue = isQueueSlot(slot);
+                  const queueIds = getSlotQueueStreamIds(slot);
+                  const streamTitle = slotIsQueue
+                    ? slot.queueLabel?.trim() || `Queue (${queueIds.length})`
+                    : stream.customLabel || stream.title;
                   activeDragSlotIdRef.current = slot.slotId;
                   setDraggingSlotId(slot.slotId);
                   setSlotDropTarget(null);
@@ -2996,6 +3562,8 @@ export const StreamerTabCanvas: React.FC<StreamerTabCanvasProps> = ({
                       slotId: slot.slotId,
                       streamId: slot.streamId,
                       title: streamTitle,
+                      isQueue: slotIsQueue,
+                      queueCount: queueIds.length,
                     },
                     clientX,
                     clientY,
@@ -3024,11 +3592,17 @@ export const StreamerTabCanvas: React.FC<StreamerTabCanvasProps> = ({
                       clientY,
                     );
                     if (externalHover) {
+                      const slotIsQueue = isQueueSlot(slot);
+                      const queueIds = getSlotQueueStreamIds(slot);
                       const payload: ActiveStreamSlotDrag = {
                         sourceTabKey: tabKey,
                         slotId: slot.slotId,
                         streamId: slot.streamId,
-                        title: stream.customLabel || stream.title,
+                        title: slotIsQueue
+                          ? slot.queueLabel?.trim() || `Queue (${queueIds.length})`
+                          : stream.customLabel || stream.title,
+                        isQueue: slotIsQueue,
+                        queueCount: queueIds.length,
                       };
                       clearSlotDragState();
                       onTouchDropSlotToTab?.(
@@ -3042,11 +3616,15 @@ export const StreamerTabCanvas: React.FC<StreamerTabCanvasProps> = ({
                       slotDropTarget;
                     clearSlotDragState();
                     if (target && target.slotId !== slot.slotId) {
-                      handleReorderSlot(
-                        slot.slotId,
-                        target.slotId,
-                        target.position,
-                      );
+                      if (target.position === "queue" && onReplaceSlots) {
+                        handleMergeSlotsIntoQueue(slot.slotId, target.slotId);
+                      } else {
+                        handleReorderSlot(
+                          slot.slotId,
+                          target.slotId,
+                          target.position === "queue" ? "after" : target.position,
+                        );
+                      }
                     }
                   } else {
                     clearSlotDragState();
@@ -3244,6 +3822,30 @@ export const StreamerTabCanvas: React.FC<StreamerTabCanvasProps> = ({
                 onCanvasInteractRef.current?.();
                 onRemoveSlot(targetSlot.slotId);
               }}
+              isQueue={isQueueSlot(targetSlot)}
+              queueIndex={clampQueueIndex(targetSlot)}
+              queueCount={getSlotQueueStreamIds(targetSlot).length}
+              queueLabel={targetSlot.queueLabel}
+              onOpenQueueDrawer={
+                onOpenQueueDrawer
+                  ? () => onOpenQueueDrawer(targetSlot.slotId)
+                  : undefined
+              }
+              onQueuePrev={() => handleQueuePrev(targetSlot)}
+              onQueueNext={() => handleQueueNext(targetSlot)}
+              onSaveQueueAsPlaylist={
+                onSaveQueueAsPlaylist
+                  ? () => onSaveQueueAsPlaylist(targetSlot.slotId)
+                  : undefined
+              }
+              onUnwrapQueue={
+                onUnwrapQueue ? () => onUnwrapQueue(targetSlot.slotId) : undefined
+              }
+              onConvertToQueue={
+                onConvertSlotToQueue
+                  ? () => onConvertSlotToQueue(targetSlot.slotId)
+                  : undefined
+              }
             />
           );
         })()}
