@@ -50,6 +50,7 @@ import {
   type QueuePlayMode,
 } from "../../utils/streamerQueueLayers";
 import { useCachedStreamThumb } from "../../utils/streamThumbCache";
+import { formatMediaTimestamp } from "../../utils/youtube";
 import { AudioArtwork } from "../audio/AudioArtwork";
 
 interface StreamQueueDrawerProps {
@@ -57,6 +58,13 @@ interface StreamQueueDrawerProps {
   slot: StackSlot | null;
   isPlaying: boolean;
   completedLoops: number;
+  getPlaybackState?: (slotId: string) => {
+    isPlaying: boolean;
+    completedLoops: number;
+    currentTime: number;
+    duration: number;
+  };
+  onSeek?: (slotId: string, seconds: number) => void;
   streamById: Map<string, StreamItem>;
   allVaultStreams: StreamItem[];
   audioTracks: AudioTrackRecord[];
@@ -192,6 +200,8 @@ export const StreamQueueDrawer: React.FC<StreamQueueDrawerProps> = ({
   slot,
   isPlaying,
   completedLoops,
+  getPlaybackState,
+  onSeek,
   streamById,
   allVaultStreams,
   audioTracks,
@@ -234,6 +244,13 @@ export const StreamQueueDrawer: React.FC<StreamQueueDrawerProps> = ({
     () => getQueueDrawerViewMode(),
   );
   const [pendingSimWarning, setPendingSimWarning] = useState(false);
+  const [liveProgress, setLiveProgress] = useState<{
+    isPlaying: boolean;
+    completedLoops: number;
+    currentTime: number;
+    duration: number;
+  }>({ isPlaying, completedLoops, currentTime: 0, duration: 0 });
+  const [scrubSeconds, setScrubSeconds] = useState<number | null>(null);
   const titleInputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
@@ -328,8 +345,27 @@ export const StreamQueueDrawer: React.FC<StreamQueueDrawerProps> = ({
       setAddOpen(false);
       setAddQuery("");
       setPendingSimWarning(false);
+      setScrubSeconds(null);
     }
   }, [open, slot?.slotId]);
+
+  useEffect(() => {
+    if (!open || !slot || isSimultaneous || !getPlaybackState) return;
+    const sync = () => {
+      const next = getPlaybackState(slot.slotId);
+      setLiveProgress((prev) =>
+        prev.isPlaying === next.isPlaying &&
+        prev.completedLoops === next.completedLoops &&
+        Math.abs(prev.currentTime - next.currentTime) < 0.25 &&
+        Math.abs(prev.duration - next.duration) < 0.25
+          ? prev
+          : next,
+      );
+    };
+    sync();
+    const timer = window.setInterval(sync, 450);
+    return () => window.clearInterval(timer);
+  }, [open, slot?.slotId, isSimultaneous, getPlaybackState]);
 
   useEffect(() => {
     if (!open) return;
@@ -1362,6 +1398,66 @@ export const StreamQueueDrawer: React.FC<StreamQueueDrawerProps> = ({
                         </button>
                       </div>
                     </div>
+
+                    {/* Progress / seek bar on the active row in Queue mode */}
+                    {isCurrent && !isSimultaneous && onSeek && (() => {
+                      const activeDur = liveProgress.duration;
+                      const activeTime =
+                        scrubSeconds !== null ? scrubSeconds : liveProgress.currentTime;
+                      const maxDur = activeDur > 0 ? activeDur : 0;
+                      const safeVal = maxDur > 0 ? Math.min(maxDur, Math.max(0, activeTime)) : 0;
+                      const commitSeek = (nextSec: number) => {
+                        setScrubSeconds(null);
+                        onSeek(slot.slotId, nextSec);
+                        setLiveProgress((prev) => ({
+                          ...prev,
+                          currentTime: nextSec,
+                        }));
+                      };
+                      return (
+                        <div
+                          className={`flex items-center gap-2 ${
+                            rowSize === "small" ? "mt-1 pl-6" : "mt-1.5 pl-8"
+                          }`}
+                          onClick={(e) => e.stopPropagation()}
+                        >
+                          <span
+                            className="text-[10px] font-mono tabular-nums shrink-0"
+                            style={{ color: "var(--text-muted)" }}
+                          >
+                            {formatMediaTimestamp(safeVal)}
+                          </span>
+                          <input
+                            type="range"
+                            min={0}
+                            max={maxDur > 0 ? maxDur : 100}
+                            step={1}
+                            value={safeVal}
+                            disabled={maxDur <= 0}
+                            onChange={(e) => {
+                              setScrubSeconds(Number(e.target.value));
+                            }}
+                            onMouseUp={(e) => {
+                              commitSeek(Number(e.currentTarget.value));
+                            }}
+                            onTouchEnd={(e) => {
+                              commitSeek(Number(e.currentTarget.value));
+                            }}
+                            onKeyUp={(e) => {
+                              commitSeek(Number(e.currentTarget.value));
+                            }}
+                            aria-label={`Seek ${title}`}
+                            className="flex-1 min-w-0 h-1.5 accent-[var(--accent)] cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
+                          />
+                          <span
+                            className="text-[10px] font-mono tabular-nums shrink-0"
+                            style={{ color: "var(--text-muted)" }}
+                          >
+                            {maxDur > 0 ? formatMediaTimestamp(maxDur) : "--:--"}
+                          </span>
+                        </div>
+                      );
+                    })()}
 
                     {/* Per-layer volume & speed controls in Simultaneous rows mode */}
                     {isSimultaneous && (

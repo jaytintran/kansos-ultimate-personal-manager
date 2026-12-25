@@ -3131,6 +3131,22 @@ export const StreamerView = forwardRef<
                 queueDrawerTarget.tabKey
               ]?.toggleSlotPlayPause(slotId);
             }}
+            getPlaybackState={(slotId) =>
+              tabControllersRef.current[
+                queueDrawerTarget.tabKey
+              ]?.getSlotPlaybackState(slotId) ?? {
+                isPlaying: false,
+                completedLoops: 0,
+                currentTime: 0,
+                duration: 0,
+              }
+            }
+            onSeek={(slotId, seconds) => {
+              tabControllersRef.current[queueDrawerTarget.tabKey]?.seekSlot(
+                slotId,
+                seconds,
+              );
+            }}
             onToggleShuffle={(slotId) => {
               if (!activeQueueDrawerSlot) return;
               promoteIfPreview(queueDrawerTarget.tabKey);

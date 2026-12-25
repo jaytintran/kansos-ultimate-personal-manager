@@ -104,9 +104,12 @@ export interface TabPlaybackController {
   queueNext: (slotId: string) => void;
   queueJumpTo: (slotId: string, index: number) => void;
   toggleSlotPlayPause: (slotId: string) => void;
+  seekSlot: (slotId: string, seconds: number) => void;
   getSlotPlaybackState: (slotId: string) => {
     isPlaying: boolean;
     completedLoops: number;
+    currentTime: number;
+    duration: number;
   };
 }
 
@@ -2175,6 +2178,7 @@ export const StreamerTabCanvas: React.FC<StreamerTabCanvasProps> = ({
   );
 
   const toggleSlotPlayPauseRef = useRef<(slotId: string) => void>(() => {});
+  const seekSlotRef = useRef<(slotId: string, seconds: number) => void>(() => {});
 
   // Register imperative controller for parent StreamerView
   useEffect(() => {
@@ -2198,11 +2202,17 @@ export const StreamerTabCanvas: React.FC<StreamerTabCanvasProps> = ({
       toggleSlotPlayPause: (slotId: string) => {
         toggleSlotPlayPauseRef.current(slotId);
       },
+      seekSlot: (slotId: string, seconds: number) => {
+        seekSlotRef.current(slotId, seconds);
+      },
       getSlotPlaybackState: (slotId: string) => {
         const st = playerStatesRef.current[slotId];
+        const prog = latestProgressRef.current[slotId];
         return {
           isPlaying: st === 1 || st === 3,
           completedLoops: completedLoopsRef.current[slotId] || 0,
+          currentTime: prog?.currentTime ?? 0,
+          duration: prog?.duration ?? 0,
         };
       },
     });
@@ -2381,6 +2391,10 @@ export const StreamerTabCanvas: React.FC<StreamerTabCanvasProps> = ({
     },
     [controlSlotSeek],
   );
+  seekSlotRef.current = (slotId: string, seconds: number) => {
+    const slot = activeSlotByIdMapRef.current.get(slotId);
+    if (slot) handleSeekSlot(slot, seconds);
+  };
 
   const handleToggleCardMute = useCallback(
     (slot: StackSlot) => {
