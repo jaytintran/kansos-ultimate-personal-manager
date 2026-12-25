@@ -1,6 +1,12 @@
 import { common, createLowlight } from 'lowlight';
 import type { Node as PMNode } from '@tiptap/pm/model';
-import { Plugin, PluginKey } from '@tiptap/pm/state';
+import {
+  AllSelection,
+  type EditorState,
+  Plugin,
+  PluginKey,
+  TextSelection,
+} from '@tiptap/pm/state';
 import { Decoration, DecorationSet } from '@tiptap/pm/view';
 
 const lowlight = createLowlight(common);
@@ -352,6 +358,90 @@ export function createCodeHighlightPlugin(nodeName = 'codeBlock'): Plugin<Decora
       decorations(state) {
         return highlightPluginKey.getState(state);
       },
+    },
+  });
+}
+
+function findContainingCodeBlockRange(
+  state: EditorState,
+  nodeName: string,
+): { start: number; end: number } | null {
+  const { $from, $to } = state.selection;
+  for (let d = $from.depth; d > 0; d--) {
+    if ($from.node(d).type.name === nodeName) {
+      const start = $from.start(d);
+      const end = $from.end(d);
+      if ($to.pos >= start && $to.pos <= end) {
+        return { start, end };
+      }
+      return null;
+    }
+  }
+  return null;
+}
+
+const selectAllPluginKey = new PluginKey('kansoCodeBlockSelectAll');
+
+/**
+ * Scopes Ctrl+A / Cmd+A and native mobile/context-menu "Select All" to only
+ * the content of the active code block instead of selecting the entire note.
+ */
+export function createCodeBlockSelectAllPlugin(nodeName = 'codeBlock'): Plugin {
+  return new Plugin({
+    key: selectAllPluginKey,
+    props: {
+      handleKeyDown(view, event) {
+        const isModA =
+          (event.metaKey || event.ctrlKey) &&
+          !event.altKey &&
+          !event.shiftKey &&
+          event.key.toLowerCase() === 'a';
+        if (!isModA) return false;
+
+        const block = findContainingCodeBlockRange(view.state, nodeName);
+        if (!block) return false;
+
+        event.preventDefault();
+        event.stopPropagation();
+        const { selection } = view.state;
+        if (selection.from === block.start && selection.to === block.end) {
+          return true;
+        }
+        view.dispatch(
+          view.state.tr
+            .setMeta(selectAllPluginKey, true)
+            .setSelection(TextSelection.create(view.state.doc, block.start, block.end))
+            .scrollIntoView(),
+        );
+        return true;
+      },
+    },
+    appendTransaction(transactions, oldState, newState) {
+      if (transactions.some((tr) => tr.docChanged || tr.getMeta(selectAllPluginKey))) {
+        return null;
+      }
+      if (newState.selection.eq(oldState.selection)) return null;
+
+      const prevBlock = findContainingCodeBlockRange(oldState, nodeName);
+      if (!prevBlock) return null;
+
+      const docEnd = newState.doc.content.size;
+      const firstPos = TextSelection.atStart(newState.doc).from;
+      const lastPos = TextSelection.atEnd(newState.doc).to;
+      const isAllSelected =
+        newState.selection instanceof AllSelection ||
+        (newState.selection.from <= firstPos &&
+          newState.selection.to >= lastPos &&
+          (newState.selection.from < prevBlock.start ||
+            newState.selection.to > prevBlock.end));
+
+      if (!isAllSelected) return null;
+
+      const clampedStart = Math.min(prevBlock.start, docEnd);
+      const clampedEnd = Math.min(prevBlock.end, docEnd);
+      return newState.tr
+        .setMeta(selectAllPluginKey, true)
+        .setSelection(TextSelection.create(newState.doc, clampedStart, clampedEnd));
     },
   });
 }

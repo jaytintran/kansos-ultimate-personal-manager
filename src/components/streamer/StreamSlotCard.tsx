@@ -1659,7 +1659,9 @@ export const StreamSlotCard: React.FC<StreamSlotCardProps> = ({
             } ${isLastRow ? 'rounded-b-[11px]' : ''} ${
               isQueue ? 'border-l-2' : ''
             } hover:bg-[var(--bg-surface-hover)]/40`
-          : 'rounded-xl border'
+          : isQueue
+            ? 'rounded-tl-none rounded-tr-xl rounded-b-xl border'
+            : 'rounded-xl border'
       } ${isDragging ? 'opacity-45 scale-[0.98]' : isVideoOffline ? 'opacity-80' : ''} ${
         dropPosition
           ? 'ring-1 ring-[var(--accent)]/60 ring-offset-1 ring-offset-[var(--bg-canvas)] z-10'
@@ -1686,19 +1688,39 @@ export const StreamSlotCard: React.FC<StreamSlotCardProps> = ({
           : {}),
       }}
     >
-      {/* Subtle folder tab silhouette on top edge for Queue Folder Cards */}
-      {isQueue && !isTable && (
-        <div
-          aria-hidden="true"
-          className="pointer-events-none absolute -top-[6px] left-2.5 h-[7px] w-14 rounded-t-md border border-b-0 z-0"
-          style={{
-            backgroundColor: 'color-mix(in srgb, var(--accent) 18%, var(--bg-surface-subtle))',
-            borderColor: dropPosition
-              ? 'var(--accent)'
-              : 'color-mix(in srgb, var(--accent) 38%, var(--border-subtle))',
-          }}
-        />
-      )}
+      {/* Seamless flush-left folder tab silhouette matching the card header background and border */}
+      {isQueue && !isTable && (() => {
+        const tabBorderColor = dropPosition
+          ? 'var(--accent)'
+          : 'color-mix(in srgb, var(--accent) 36%, var(--border-subtle))';
+        const tabFillColor =
+          isAudioMode || isMobileMixer
+            ? 'var(--bg-surface)'
+            : 'color-mix(in srgb, var(--accent) 6%, var(--bg-surface-subtle))';
+        return (
+          <svg
+            aria-hidden="true"
+            width="76"
+            height="10"
+            viewBox="0 0 76 10"
+            fill="none"
+            className="pointer-events-none absolute -top-[8px] -left-[1px] z-[2] overflow-visible"
+          >
+            {/* Fill extends 1px below the card's top border to seamlessly erase the border seam */}
+            <path
+              d="M 0 10 V 8 C 0 3.6 3.4 0.5 8 0.5 H 51 C 57.2 0.5 59.5 7.5 66 7.5 H 76 V 10 Z"
+              fill={tabFillColor}
+            />
+            {/* Continuous outer contour joining left vertical border to horizontal top border */}
+            <path
+              d="M 0.5 10 V 8 C 0.5 3.6 3.6 0.5 8 0.5 H 51 C 57.2 0.5 59.5 7.5 66 7.5 H 76"
+              stroke={tabBorderColor}
+              strokeWidth="1"
+              vectorEffect="non-scaling-stroke"
+            />
+          </svg>
+        );
+      })()}
 
       {/* Directional accent insertion bar when reordering */}
       {(dropPosition === 'before' || dropPosition === 'after') && (
@@ -1726,7 +1748,7 @@ export const StreamSlotCard: React.FC<StreamSlotCardProps> = ({
       {dropPosition === 'queue' && (
         <div
           aria-hidden="true"
-          className="pointer-events-none absolute inset-0 rounded-xl border-2 border-[var(--accent)] bg-[var(--accent-soft)]/30 backdrop-blur-[1px] z-30 flex items-center justify-center"
+          className="pointer-events-none absolute inset-0 rounded-tl-none rounded-tr-xl rounded-b-xl border-2 border-[var(--accent)] bg-[var(--accent-soft)]/30 backdrop-blur-[1px] z-30 flex items-center justify-center"
         >
           <div
             className="px-3 py-1.5 rounded-full border shadow-lg inline-flex items-center gap-1.5 text-xs font-semibold"
@@ -1747,10 +1769,10 @@ export const StreamSlotCard: React.FC<StreamSlotCardProps> = ({
           isTable
             ? 'px-2.5 py-2 md:px-3 md:py-2 grid grid-cols-[64px_minmax(0,1fr)_auto] md:grid-cols-[72px_minmax(0,1fr)_32px_32px_92px_98px_58px] items-center gap-x-2.5 md:gap-x-2 gap-y-1.5'
             : isMixer
-              ? 'grid grid-cols-[72px_minmax(0,1fr)] items-center gap-x-2.5 gap-y-2 p-2.5 md:p-0 md:gap-0 md:flex md:flex-row rounded-[11px] overflow-hidden'
+              ? `grid grid-cols-[72px_minmax(0,1fr)] items-center gap-x-2.5 gap-y-2 p-2.5 md:p-0 md:gap-0 md:flex md:flex-row ${isQueue ? 'rounded-tl-none rounded-tr-[11px] rounded-b-[11px]' : 'rounded-[11px]'} overflow-hidden`
               : isAudioMode
-                ? 'grid grid-cols-[84px_minmax(0,1fr)] sm:grid-cols-[96px_minmax(0,1fr)] items-center gap-x-3 gap-y-2 p-2.5 md:flex md:flex-row md:items-center md:gap-3.5 md:px-3.5 md:py-2.5 rounded-[11px] overflow-hidden'
-                : 'rounded-[11px] overflow-hidden flex flex-col'
+                ? `grid grid-cols-[84px_minmax(0,1fr)] sm:grid-cols-[96px_minmax(0,1fr)] items-center gap-x-3 gap-y-2 p-2.5 md:flex md:flex-row md:items-center md:gap-3.5 md:px-3.5 md:py-2.5 ${isQueue ? 'rounded-tl-none rounded-tr-[11px] rounded-b-[11px]' : 'rounded-[11px]'} overflow-hidden`
+                : `${isQueue ? 'rounded-tl-none rounded-tr-[11px] rounded-b-[11px]' : 'rounded-[11px]'} overflow-hidden flex flex-col`
         }
       >
         {/* Video Frame (kept continuously mounted in identical DOM path across Grid / Tiles / Mixer / Audio / Table so audio never drops) */}

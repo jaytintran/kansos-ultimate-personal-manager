@@ -11,7 +11,10 @@ import {
 import { TextSelection } from '@tiptap/pm/state';
 import CodeBlock from '@tiptap/extension-code-block';
 import { TiptapCodeBlockView } from '../TiptapCodeBlockView';
-import { createCodeHighlightPlugin } from '../../utils/tiptapCodeHighlight';
+import {
+  createCodeBlockSelectAllPlugin,
+  createCodeHighlightPlugin,
+} from '../../utils/tiptapCodeHighlight';
 import {
   AlertTriangle,
   Check,
@@ -503,6 +506,7 @@ export const CodeBlockWithLang = CodeBlock.extend({
     return [
       ...(this.parent?.() ?? []),
       createCodeHighlightPlugin(this.name),
+      createCodeBlockSelectAllPlugin(this.name),
     ];
   },
 });

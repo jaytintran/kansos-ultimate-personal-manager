@@ -118,6 +118,7 @@ import { TableSizePickerModal } from './notes/TableSizePickerModal';
 import { TiptapCodeBlockView } from './TiptapCodeBlockView';
 import {
   CODE_LANGUAGE_OPTIONS,
+  createCodeBlockSelectAllPlugin,
   createCodeHighlightPlugin,
 } from '../utils/tiptapCodeHighlight';
 
@@ -160,6 +161,7 @@ const CustomCodeBlock = CodeBlock.extend({
     return [
       ...(this.parent?.() ?? []),
       createCodeHighlightPlugin(this.name),
+      createCodeBlockSelectAllPlugin(this.name),
     ];
   },
 });
@@ -2637,7 +2639,6 @@ export const TiptapEditor: React.FC<TiptapEditorProps> = ({
   } catch {
     isTableActive = false;
   }
-  const currentCodeLang = (editor.getAttributes('codeBlock')?.language as string) || 'auto';
 
   const applySlashItem = (item: SlashItem) => {
     if (slashRangeRef.current) {
@@ -4530,70 +4531,6 @@ export const TiptapEditor: React.FC<TiptapEditorProps> = ({
         className="relative"
       >
         {/* Static top editorial bar removed globally so desktop uses floating selection bar only and mobile uses keyboard-docked bar only */}
-        {isCodeBlockActive && !hideBorderlessToolbar && (
-          <div className="hidden lg:flex items-center justify-end gap-2 mb-2">
-            <select
-              value={currentCodeLang}
-              onChange={(e) =>
-                editor
-                  .chain()
-                  .focus()
-                  .updateAttributes('codeBlock', { language: e.target.value })
-                  .run()
-              }
-              aria-label="Code language"
-              className="h-7 px-2 rounded-md border text-[11px] font-mono outline-none"
-              style={{
-                backgroundColor: 'var(--bg-surface)',
-                borderColor: 'var(--border-subtle)',
-                color: 'var(--text-primary)',
-              }}
-            >
-              {CODE_LANGUAGES.map((lang) => (
-                <option key={lang} value={lang}>
-                  {lang}
-                </option>
-              ))}
-            </select>
-          </div>
-        )}
-
-        {/* Mobile Code Block language selector (when inside code block on mobile) */}
-        {isCodeBlockActive && (
-          <div className="lg:hidden flex items-center justify-end gap-2 mb-2">
-            <span
-              className="text-[11px] font-mono inline-flex items-center gap-1"
-              style={{ color: 'var(--text-muted)' }}
-            >
-              <Terminal className="w-3 h-3" />
-              <span>Code language</span>
-            </span>
-            <select
-              value={currentCodeLang}
-              onChange={(e) =>
-                editor
-                  .chain()
-                  .focus()
-                  .updateAttributes('codeBlock', { language: e.target.value })
-                  .run()
-              }
-              aria-label="Code language"
-              className="h-7 px-2 rounded-md border text-[11px] font-mono outline-none"
-              style={{
-                backgroundColor: 'var(--bg-surface)',
-                borderColor: 'var(--border-subtle)',
-                color: 'var(--text-primary)',
-              }}
-            >
-              {CODE_LANGUAGES.map((lang) => (
-                <option key={lang} value={lang}>
-                  {lang}
-                </option>
-              ))}
-            </select>
-          </div>
-        )}
-
         {/* Floating Selection Toolbar (appears above highlighted text on desktop & touch) */}
         {floatingSelectionBar}
 
@@ -5022,32 +4959,6 @@ export const TiptapEditor: React.FC<TiptapEditorProps> = ({
         >
           <Table2 className="w-4 h-4" />
         </ToolbarBtn>
-
-        {isCodeBlockActive && (
-          <select
-            value={currentCodeLang}
-            onChange={(e) =>
-              editor
-                .chain()
-                .focus()
-                .updateAttributes('codeBlock', { language: e.target.value })
-                .run()
-            }
-            aria-label="Code language"
-            className="h-7 px-2 rounded-md border text-[11px] font-mono outline-none ml-0.5"
-            style={{
-              backgroundColor: 'var(--bg-surface)',
-              borderColor: 'var(--border-subtle)',
-              color: 'var(--text-primary)',
-            }}
-          >
-            {CODE_LANGUAGES.map((lang) => (
-              <option key={lang} value={lang}>
-                {lang}
-              </option>
-            ))}
-          </select>
-        )}
 
         <div className="ml-auto flex items-center gap-0.5">
           <ToolbarBtn
