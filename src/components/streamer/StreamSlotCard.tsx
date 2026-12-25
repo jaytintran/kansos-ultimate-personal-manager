@@ -37,6 +37,7 @@ import type { QueueCoverLimit } from '../../utils/streamerLocalLayout';
 import { buildYouTubeEmbedUrl, getYouTubeWatchUrl } from '../../utils/youtube';
 import { AudioArtwork } from '../audio/AudioArtwork';
 import { QueueMosaicCover, type QueueCoverItem } from './QueueMosaicCover';
+import { useCachedStreamThumb } from '../../utils/streamThumbCache';
 
 interface StreamSlotCardProps {
   slot: StackSlot;
@@ -67,6 +68,8 @@ interface StreamSlotCardProps {
   queueCount?: number;
   queueItems?: QueueCoverItem[];
   queueCoverLimit?: QueueCoverLimit;
+  isSimultaneous?: boolean;
+  simultaneousPlayingCount?: number;
   onQueuePrev?: () => void;
   onQueueNext?: () => void;
   onOpenQueueDrawer?: () => void;
@@ -153,6 +156,8 @@ export const StreamSlotCard: React.FC<StreamSlotCardProps> = ({
   queueCount = 1,
   queueItems = [],
   queueCoverLimit = 4,
+  isSimultaneous = false,
+  simultaneousPlayingCount = 0,
   onQueuePrev,
   onQueueNext,
   onOpenQueueDrawer,
@@ -268,6 +273,7 @@ export const StreamSlotCard: React.FC<StreamSlotCardProps> = ({
   const isCompactQueueThumb = (isTable && !isTableExpanded) || isMobileMixer || isAudioMode;
   const canToggleQueueMosaicView =
     isQueue &&
+    !isSimultaneous &&
     !isAudioStream &&
     !lowPowerMode &&
     !showOfflinePoster &&
@@ -275,23 +281,23 @@ export const StreamSlotCard: React.FC<StreamSlotCardProps> = ({
     displayPlaying;
   const showQueueMosaicOverlay =
     isQueue &&
-    !audioMissing &&
-    (isCompactQueueThumb ||
-      isAudioStream ||
-      lowPowerMode ||
-      showOfflinePoster ||
-      !displayPlaying ||
-      peekQueueMosaic);
+    (isSimultaneous ||
+      (!audioMissing &&
+        (isCompactQueueThumb ||
+          isAudioStream ||
+          lowPowerMode ||
+          showOfflinePoster ||
+          !displayPlaying ||
+          peekQueueMosaic)));
 
   const watchUrl = getYouTubeWatchUrl(stream);
-  const fallbackThumbUrl =
-    stream.thumbnailUrl ||
-    (stream.videoId ? `https://i.ytimg.com/vi/${stream.videoId}/hqdefault.jpg` : '');
+  const cachedThumbUrl = useCachedStreamThumb(isAudioStream ? null : stream);
+  const fallbackThumbUrl = cachedThumbUrl;
   const [thumbFailed, setThumbFailed] = useState(false);
 
   useEffect(() => {
     setThumbFailed(false);
-  }, [stream.videoId, stream.thumbnailUrl]);
+  }, [stream.videoId, stream.thumbnailUrl, cachedThumbUrl]);
 
   useEffect(() => {
     if (isAudioStream) {
@@ -1796,7 +1802,7 @@ export const StreamSlotCard: React.FC<StreamSlotCardProps> = ({
             <div className="absolute inset-0 overflow-hidden">
               {isAudioStream ? (
                 <>
-                  {isAudioFileAvailable && audioPlaybackUrl && (
+                  {!isSimultaneous && isAudioFileAvailable && audioPlaybackUrl && (
                     <audio
                       ref={audioRef}
                       src={audioPlaybackUrl}
@@ -1965,6 +1971,8 @@ export const StreamSlotCard: React.FC<StreamSlotCardProps> = ({
                     </span>
                   )}
                 </div>
+              ) : isSimultaneous ? (
+                <div className="absolute inset-0 bg-neutral-950" aria-hidden="true" />
               ) : (
                 <>
                   <iframe
@@ -2448,7 +2456,11 @@ export const StreamSlotCard: React.FC<StreamSlotCardProps> = ({
                       e.stopPropagation();
                       onOpenQueueDrawer();
                     }}
-                    title="Open queue folder"
+                    title={
+                      isSimultaneous
+                        ? `Open layer mixer (${simultaneousPlayingCount}/${queueCount} playing simultaneously)`
+                        : "Open queue folder"
+                    }
                     className="h-5 px-1.5 rounded-md border text-[10px] font-mono tabular-nums inline-flex items-center gap-1 shrink-0 cursor-pointer hover:opacity-90"
                     style={{
                       backgroundColor: 'var(--accent-soft)',
@@ -2457,7 +2469,11 @@ export const StreamSlotCard: React.FC<StreamSlotCardProps> = ({
                     }}
                   >
                     <Layers className="w-2.5 h-2.5" />
-                    <span>{queueIndex + 1}/{queueCount}</span>
+                    <span>
+                      {isSimultaneous
+                        ? `${simultaneousPlayingCount}/${queueCount}`
+                        : `${queueIndex + 1}/${queueCount}`}
+                    </span>
                   </button>
                 )}
               </div>
@@ -2776,7 +2792,11 @@ export const StreamSlotCard: React.FC<StreamSlotCardProps> = ({
                     e.stopPropagation();
                     onOpenQueueDrawer();
                   }}
-                  title="Open queue folder"
+                  title={
+                    isSimultaneous
+                      ? `Open layer mixer (${simultaneousPlayingCount}/${queueCount} playing simultaneously)`
+                      : "Open queue folder"
+                  }
                   className="h-8 md:h-7 px-2 rounded-lg border text-[10px] font-mono tabular-nums inline-flex items-center gap-1 shrink-0 cursor-pointer hover:opacity-90"
                   style={{
                     backgroundColor: 'var(--accent-soft)',
@@ -2785,7 +2805,11 @@ export const StreamSlotCard: React.FC<StreamSlotCardProps> = ({
                   }}
                 >
                   <Layers className="w-3 h-3" />
-                  <span>{queueIndex + 1}/{queueCount}</span>
+                  <span>
+                    {isSimultaneous
+                      ? `${simultaneousPlayingCount}/${queueCount}`
+                      : `${queueIndex + 1}/${queueCount}`}
+                  </span>
                 </button>
               )}
 

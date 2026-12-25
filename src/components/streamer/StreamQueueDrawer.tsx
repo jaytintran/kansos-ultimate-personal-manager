@@ -1,11 +1,14 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import {
+  AlertTriangle,
   FolderOpen,
   GripVertical,
   Headphones,
   Infinity as InfinityIcon,
   Layers,
+  LayoutGrid,
+  List,
   ListPlus,
   Pause,
   Play,
@@ -18,6 +21,8 @@ import {
   SkipForward,
   Trash2,
   MonitorPlay,
+  Volume2,
+  VolumeX,
   X,
 } from "lucide-react";
 import type { StackSlot, StreamItem } from "../../types";
@@ -28,6 +33,23 @@ import {
   getQueueDisplayTitle,
   getSlotQueueStreamIds,
 } from "../../utils/streamerQueue";
+import {
+  DEFAULT_QUEUE_LAYER_STATE,
+  getQueueDrawerViewMode,
+  getQueueLayerStatesSnapshot,
+  getQueueSlotPlayModesSnapshot,
+  makeQueueLayerKey,
+  patchAllQueueLayersForSlot,
+  patchQueueLayerState,
+  setQueueDrawerViewMode,
+  setQueueSlotPlayMode,
+  SIMULTANEOUS_SOFT_WARNING_THRESHOLD,
+  subscribeQueueLayerPrefs,
+  type QueueDrawerViewMode,
+  type QueueLayerState,
+  type QueuePlayMode,
+} from "../../utils/streamerQueueLayers";
+import { useCachedStreamThumb } from "../../utils/streamThumbCache";
 import { AudioArtwork } from "../audio/AudioArtwork";
 
 interface StreamQueueDrawerProps {
@@ -57,6 +79,7 @@ interface StreamQueueDrawerProps {
 }
 
 const LOOP_PRESETS = [1, 2, 3, 5, 10] as const;
+const SPEED_PRESETS = [0.5, 0.75, 1, 1.25, 1.5, 2] as const;
 
 type QueueDrawerRowSize = "small" | "default" | "large";
 
@@ -97,11 +120,72 @@ function loadRowSize(): QueueDrawerRowSize {
   }
 }
 
+function nextPlaybackSpeed(current: number): number {
+  const idx = SPEED_PRESETS.findIndex((s) => Math.abs(s - current) < 0.01);
+  if (idx === -1) return 1;
+  return SPEED_PRESETS[(idx + 1) % SPEED_PRESETS.length];
+}
+
 const ROW_SIZE_OPTIONS: { id: QueueDrawerRowSize; label: string }[] = [
   { id: "small", label: "Small" },
   { id: "default", label: "Default" },
   { id: "large", label: "Large" },
 ];
+
+const DrawerStreamThumb: React.FC<{
+  stream: StreamItem;
+  isAudio: boolean;
+  matchedTrack: AudioTrackRecord | null;
+  title: string;
+  size?: "sm" | "md";
+  className?: string;
+}> = ({ stream, isAudio, matchedTrack, title, size = "md", className = "" }) => {
+  const cachedUrl = useCachedStreamThumb(isAudio ? null : stream);
+  const [failed, setFailed] = useState(false);
+
+  useEffect(() => {
+    setFailed(false);
+  }, [cachedUrl]);
+
+  if (isAudio) {
+    return matchedTrack ? (
+      <AudioArtwork
+        coverDataUrl={matchedTrack.coverDataUrl}
+        paletteIndex={matchedTrack.coverPaletteIndex}
+        title={matchedTrack.title || title}
+        artist={matchedTrack.artist || stream.channel || ""}
+        format={matchedTrack.format || "MP3"}
+        size={size}
+        aspect="video"
+        className={`w-full h-full !aspect-auto !rounded-none !border-0 object-cover ${className}`}
+      />
+    ) : (
+      <Headphones
+        className={size === "sm" ? "w-3 h-3" : "w-4 h-4"}
+        style={{ color: "var(--text-muted)" }}
+      />
+    );
+  }
+
+  if (cachedUrl && !failed) {
+    return (
+      <img
+        src={cachedUrl}
+        alt=""
+        referrerPolicy="no-referrer"
+        onError={() => setFailed(true)}
+        className={`w-full h-full object-cover ${className}`}
+      />
+    );
+  }
+
+  return (
+    <MonitorPlay
+      className={size === "sm" ? "w-3 h-3" : "w-4 h-4"}
+      style={{ color: "var(--text-muted)" }}
+    />
+  );
+};
 
 export const StreamQueueDrawer: React.FC<StreamQueueDrawerProps> = ({
   open,
@@ -140,7 +224,25 @@ export const StreamQueueDrawer: React.FC<StreamQueueDrawerProps> = ({
   );
   const [isResizing, setIsResizing] = useState(false);
   const [rowSize, setRowSize] = useState<QueueDrawerRowSize>(() => loadRowSize());
+  const [slotPlayModes, setSlotPlayModes] = useState<Record<string, QueuePlayMode>>(
+    () => getQueueSlotPlayModesSnapshot(),
+  );
+  const [layerStates, setLayerStates] = useState<Record<string, QueueLayerState>>(
+    () => getQueueLayerStatesSnapshot(),
+  );
+  const [drawerViewMode, setDrawerViewModeState] = useState<QueueDrawerViewMode>(
+    () => getQueueDrawerViewMode(),
+  );
+  const [pendingSimWarning, setPendingSimWarning] = useState(false);
   const titleInputRef = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    return subscribeQueueLayerPrefs(() => {
+      setSlotPlayModes(getQueueSlotPlayModesSnapshot());
+      setLayerStates(getQueueLayerStatesSnapshot());
+      setDrawerViewModeState(getQueueDrawerViewMode());
+    });
+  }, []);
 
   useEffect(() => {
     if (typeof window === "undefined") return;
@@ -199,6 +301,25 @@ export const StreamQueueDrawer: React.FC<StreamQueueDrawerProps> = ({
   const activeIdx = slot ? clampQueueIndex(slot) : 0;
   const activeStream = queueIds[activeIdx] ? streamById.get(queueIds[activeIdx]) : null;
   const displayTitle = slot ? getQueueDisplayTitle(slot, activeStream) : "";
+  const isSimultaneous = slot ? slotPlayModes[slot.slotId] === "simultaneous" : false;
+
+  const simultaneousStats = useMemo(() => {
+    if (!slot || !isSimultaneous) {
+      return { playingCount: 0, anyPlaying: false, allMuted: false };
+    }
+    let playingCount = 0;
+    let mutedCount = 0;
+    for (const sid of queueIds) {
+      const st = layerStates[makeQueueLayerKey(slot.slotId, sid)] ?? DEFAULT_QUEUE_LAYER_STATE;
+      if (st.playing) playingCount += 1;
+      if (st.muted) mutedCount += 1;
+    }
+    return {
+      playingCount,
+      anyPlaying: playingCount > 0,
+      allMuted: queueIds.length > 0 && mutedCount === queueIds.length,
+    };
+  }, [slot, isSimultaneous, queueIds, layerStates]);
 
   useEffect(() => {
     if (open && slot) {
@@ -206,6 +327,7 @@ export const StreamQueueDrawer: React.FC<StreamQueueDrawerProps> = ({
       setEditingTitle(false);
       setAddOpen(false);
       setAddQuery("");
+      setPendingSimWarning(false);
     }
   }, [open, slot?.slotId]);
 
@@ -252,6 +374,38 @@ export const StreamQueueDrawer: React.FC<StreamQueueDrawerProps> = ({
     if (trimmed !== (slot.queueLabel ?? "")) {
       onRenameQueue(slot.slotId, trimmed);
     }
+  };
+
+  const handleRequestPlayMode = (nextMode: QueuePlayMode) => {
+    if (nextMode === "simultaneous" && !isSimultaneous) {
+      if (queueIds.length > SIMULTANEOUS_SOFT_WARNING_THRESHOLD) {
+        setPendingSimWarning(true);
+        return;
+      }
+      setQueueSlotPlayMode(slot.slotId, "simultaneous");
+      return;
+    }
+    setPendingSimWarning(false);
+    setQueueSlotPlayMode(slot.slotId, nextMode);
+  };
+
+  const handleConfirmSimultaneous = () => {
+    setPendingSimWarning(false);
+    setQueueSlotPlayMode(slot.slotId, "simultaneous");
+  };
+
+  const handleMasterPlayAllToggle = () => {
+    patchAllQueueLayersForSlot(slot.slotId, queueIds, (cur) => ({
+      ...cur,
+      playing: !simultaneousStats.anyPlaying,
+    }));
+  };
+
+  const handleMasterMuteAllToggle = () => {
+    patchAllQueueLayersForSlot(slot.slotId, queueIds, (cur) => ({
+      ...cur,
+      muted: !simultaneousStats.allMuted,
+    }));
   };
 
   const isInfinite = slot.loopMode === "infinite";
@@ -302,6 +456,7 @@ export const StreamQueueDrawer: React.FC<StreamQueueDrawerProps> = ({
             }`}
           />
         </div>
+
         {/* Mobile drag notch */}
         <div className="lg:hidden flex justify-center pt-2 pb-0.5 shrink-0">
           <span
@@ -366,10 +521,13 @@ export const StreamQueueDrawer: React.FC<StreamQueueDrawerProps> = ({
                   className="text-[11px] font-mono tabular-nums"
                   style={{ color: "var(--text-muted)" }}
                 >
-                  {activeIdx + 1} / {queueIds.length} tracks ·{" "}
-                  {isInfinite
-                    ? `Loop ∞${completedLoops > 0 ? ` (${completedLoops} done)` : ""}`
-                    : `Loop ${completedLoops}/${slot.loopCount}`}
+                  {isSimultaneous
+                    ? `${simultaneousStats.playingCount} / ${queueIds.length} layers live · Loop ∞ · Local`
+                    : `${activeIdx + 1} / ${queueIds.length} tracks · ${
+                        isInfinite
+                          ? `Loop ∞${completedLoops > 0 ? ` (${completedLoops} done)` : ""}`
+                          : `Loop ${completedLoops}/${slot.loopCount}`
+                      }`}
                 </div>
               </button>
             )}
@@ -386,7 +544,7 @@ export const StreamQueueDrawer: React.FC<StreamQueueDrawerProps> = ({
           </button>
         </div>
 
-        {/* Playback + Loop + Shuffle Strip */}
+        {/* Mode Switcher + Playback Strip */}
         <div
           className="shrink-0 px-4 py-2.5 border-b space-y-2.5"
           style={{
@@ -394,357 +552,891 @@ export const StreamQueueDrawer: React.FC<StreamQueueDrawerProps> = ({
             borderColor: "var(--border-subtle)",
           }}
         >
+          {/* Queue vs Simultaneous mode (device-local only) */}
           <div className="flex items-center justify-between gap-2">
-            <div className="flex items-center gap-1">
-              <button
-                type="button"
-                onClick={() => onPrev(slot.slotId)}
-                disabled={queueIds.length <= 1}
-                title="Previous track"
-                className="h-8 w-8 rounded-lg border inline-flex items-center justify-center cursor-pointer hover:bg-[var(--bg-surface-hover)] disabled:opacity-35"
-                style={{
-                  backgroundColor: "var(--bg-surface)",
-                  borderColor: "var(--border-subtle)",
-                  color: "var(--text-primary)",
-                }}
-              >
-                <SkipBack className="w-3.5 h-3.5" />
-              </button>
-              <button
-                type="button"
-                onClick={() => onTogglePlayPause(slot.slotId)}
-                title={isPlaying ? "Pause" : "Play"}
-                className="h-8 px-3 rounded-lg inline-flex items-center gap-1.5 text-xs font-medium cursor-pointer"
-                style={{
-                  backgroundColor: "var(--accent)",
-                  color: "var(--accent-fg)",
-                }}
-              >
-                {isPlaying ? (
-                  <Pause className="w-3.5 h-3.5" />
-                ) : (
-                  <Play className="w-3.5 h-3.5" />
-                )}
-                <span>{isPlaying ? "Pause" : "Play"}</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => onNext(slot.slotId)}
-                disabled={queueIds.length <= 1}
-                title="Next track"
-                className="h-8 w-8 rounded-lg border inline-flex items-center justify-center cursor-pointer hover:bg-[var(--bg-surface-hover)] disabled:opacity-35"
-                style={{
-                  backgroundColor: "var(--bg-surface)",
-                  borderColor: "var(--border-subtle)",
-                  color: "var(--text-primary)",
-                }}
-              >
-                <SkipForward className="w-3.5 h-3.5" />
-              </button>
-            </div>
-
-            <button
-              type="button"
-              onClick={() => onToggleShuffle(slot.slotId)}
-              className="h-8 px-2.5 rounded-lg border text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer transition-colors"
-              style={{
-                backgroundColor: slot.shuffle ? "var(--accent-soft)" : "var(--bg-surface)",
-                borderColor: slot.shuffle ? "var(--accent)" : "var(--border-subtle)",
-                color: slot.shuffle ? "var(--accent)" : "var(--text-secondary)",
-              }}
-            >
-              <Shuffle className="w-3.5 h-3.5" />
-              <span>Shuffle</span>
-            </button>
-          </div>
-
-          <div className="flex flex-wrap items-center gap-1.5">
-            <span
-              className="text-[11px] font-medium mr-1"
-              style={{ color: "var(--text-muted)" }}
-            >
-              Loop:
-            </span>
-            <button
-              type="button"
-              onClick={() => onSetLoopMode(slot.slotId, "infinite")}
-              className="h-6 px-2 rounded-md border text-[11px] font-medium inline-flex items-center gap-1 cursor-pointer"
-              style={{
-                backgroundColor: isInfinite ? "var(--accent-soft)" : "var(--bg-surface)",
-                borderColor: isInfinite ? "var(--accent)" : "var(--border-subtle)",
-                color: isInfinite ? "var(--accent)" : "var(--text-secondary)",
-              }}
-            >
-              <InfinityIcon className="w-3 h-3" />
-              <span>Infinite</span>
-            </button>
-            {LOOP_PRESETS.map((cnt) => {
-              const active = !isInfinite && slot.loopCount === cnt;
-              return (
-                <button
-                  key={cnt}
-                  type="button"
-                  onClick={() => {
-                    onSetLoopCount(slot.slotId, cnt);
-                    if (isInfinite) onSetLoopMode(slot.slotId, "count");
-                  }}
-                  className="h-6 px-2 rounded-md border text-[11px] font-mono tabular-nums cursor-pointer"
-                  style={{
-                    backgroundColor: active ? "var(--accent-soft)" : "var(--bg-surface)",
-                    borderColor: active ? "var(--accent)" : "var(--border-subtle)",
-                    color: active ? "var(--accent)" : "var(--text-secondary)",
-                  }}
-                >
-                  {cnt === 1 ? "Once" : `${cnt}×`}
-                </button>
-              );
-            })}
-          </div>
-
-          {/* Segmented row density control */}
-          <div className="flex items-center justify-between gap-2 pt-0.5">
-            <span
-              className="text-[11px] font-medium"
-              style={{ color: "var(--text-muted)" }}
-            >
-              Row size
-            </span>
             <div
-              className="inline-grid grid-cols-3 gap-0.5 p-0.5 rounded-lg border"
+              className="inline-grid grid-cols-2 gap-0.5 p-0.5 rounded-lg border flex-1"
               style={{
                 backgroundColor: "var(--bg-surface)",
                 borderColor: "var(--border-subtle)",
               }}
               role="group"
-              aria-label="Queue drawer row size"
+              aria-label="Folder playback mode"
             >
-              {ROW_SIZE_OPTIONS.map((opt) => {
-                const active = rowSize === opt.id;
-                return (
+              <button
+                type="button"
+                onClick={() => handleRequestPlayMode("queue")}
+                aria-pressed={!isSimultaneous}
+                className="h-7 px-2.5 rounded-md text-[11px] font-medium transition-colors cursor-pointer"
+                style={{
+                  backgroundColor: !isSimultaneous ? "var(--accent-soft)" : "transparent",
+                  color: !isSimultaneous ? "var(--accent)" : "var(--text-secondary)",
+                }}
+              >
+                Queue
+              </button>
+              <button
+                type="button"
+                onClick={() => handleRequestPlayMode("simultaneous")}
+                aria-pressed={isSimultaneous}
+                className="h-7 px-2.5 rounded-md text-[11px] font-medium transition-colors cursor-pointer inline-flex items-center justify-center gap-1"
+                style={{
+                  backgroundColor: isSimultaneous ? "var(--accent-soft)" : "transparent",
+                  color: isSimultaneous ? "var(--accent)" : "var(--text-secondary)",
+                }}
+              >
+                <Layers className="w-3 h-3" />
+                <span>Simultaneous</span>
+              </button>
+            </div>
+
+            {isSimultaneous && (
+              <div
+                className="inline-grid grid-cols-2 gap-0.5 p-0.5 rounded-lg border shrink-0"
+                style={{
+                  backgroundColor: "var(--bg-surface)",
+                  borderColor: "var(--border-subtle)",
+                }}
+                role="group"
+                aria-label="Layer view layout"
+              >
+                <button
+                  type="button"
+                  onClick={() => setQueueDrawerViewMode("rows")}
+                  aria-pressed={drawerViewMode === "rows"}
+                  title="Rows view"
+                  className="h-7 px-2 rounded-md text-[11px] font-medium inline-flex items-center gap-1 cursor-pointer transition-colors"
+                  style={{
+                    backgroundColor:
+                      drawerViewMode === "rows" ? "var(--accent-soft)" : "transparent",
+                    color:
+                      drawerViewMode === "rows" ? "var(--accent)" : "var(--text-secondary)",
+                  }}
+                >
+                  <List className="w-3.5 h-3.5" />
+                  <span>Rows</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setQueueDrawerViewMode("cards")}
+                  aria-pressed={drawerViewMode === "cards"}
+                  title="Cards view"
+                  className="h-7 px-2 rounded-md text-[11px] font-medium inline-flex items-center gap-1 cursor-pointer transition-colors"
+                  style={{
+                    backgroundColor:
+                      drawerViewMode === "cards" ? "var(--accent-soft)" : "transparent",
+                    color:
+                      drawerViewMode === "cards" ? "var(--accent)" : "var(--text-secondary)",
+                  }}
+                >
+                  <LayoutGrid className="w-3.5 h-3.5" />
+                  <span>Cards</span>
+                </button>
+              </div>
+            )}
+          </div>
+
+          {/* Soft warning banner for >8 simultaneous items */}
+          {pendingSimWarning && (
+            <div
+              className="rounded-xl border p-2.5 space-y-2 text-xs"
+              style={{
+                backgroundColor: "color-mix(in srgb, var(--warning, #d97706) 12%, var(--bg-surface))",
+                borderColor: "color-mix(in srgb, var(--warning, #d97706) 45%, transparent)",
+                color: "var(--text-primary)",
+              }}
+            >
+              <div className="flex items-start gap-2">
+                <AlertTriangle
+                  className="w-4 h-4 shrink-0 mt-0.5"
+                  style={{ color: "var(--warning, #d97706)" }}
+                />
+                <div className="text-[11px] leading-relaxed">
+                  <strong>{queueIds.length} streams</strong> playing simultaneously may slow down
+                  older or mobile devices. You can still turn it on anytime.
+                </div>
+              </div>
+              <div className="flex items-center justify-end gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => setPendingSimWarning(false)}
+                  className="h-7 px-2.5 rounded-lg border text-[11px] font-medium cursor-pointer"
+                  style={{
+                    backgroundColor: "var(--bg-surface)",
+                    borderColor: "var(--border-subtle)",
+                    color: "var(--text-secondary)",
+                  }}
+                >
+                  Cancel
+                </button>
+                <button
+                  type="button"
+                  onClick={handleConfirmSimultaneous}
+                  className="h-7 px-2.5 rounded-lg text-[11px] font-medium cursor-pointer"
+                  style={{
+                    backgroundColor: "var(--accent)",
+                    color: "var(--accent-fg)",
+                  }}
+                >
+                  Turn on anyway
+                </button>
+              </div>
+            </div>
+          )}
+
+          {isSimultaneous ? (
+            <>
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-1.5">
                   <button
-                    key={opt.id}
                     type="button"
-                    onClick={() => handleChangeRowSize(opt.id)}
-                    aria-pressed={active}
-                    className="h-6 px-2.5 rounded-md text-[11px] font-medium transition-colors cursor-pointer whitespace-nowrap"
+                    onClick={handleMasterPlayAllToggle}
+                    className="h-8 px-3 rounded-lg inline-flex items-center gap-1.5 text-xs font-medium cursor-pointer"
                     style={{
-                      backgroundColor: active ? "var(--accent-soft)" : "transparent",
-                      color: active ? "var(--accent)" : "var(--text-secondary)",
+                      backgroundColor: "var(--accent)",
+                      color: "var(--accent-fg)",
                     }}
                   >
-                    {opt.label}
+                    {simultaneousStats.anyPlaying ? (
+                      <Pause className="w-3.5 h-3.5" />
+                    ) : (
+                      <Play className="w-3.5 h-3.5" />
+                    )}
+                    <span>{simultaneousStats.anyPlaying ? "Pause All" : "Play All"}</span>
                   </button>
+                  <button
+                    type="button"
+                    onClick={handleMasterMuteAllToggle}
+                    className="h-8 px-2.5 rounded-lg border text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer hover:bg-[var(--bg-surface-hover)]"
+                    style={{
+                      backgroundColor: simultaneousStats.allMuted
+                        ? "var(--accent-soft)"
+                        : "var(--bg-surface)",
+                      borderColor: simultaneousStats.allMuted
+                        ? "var(--accent)"
+                        : "var(--border-subtle)",
+                      color: simultaneousStats.allMuted
+                        ? "var(--accent)"
+                        : "var(--text-secondary)",
+                    }}
+                  >
+                    {simultaneousStats.allMuted ? (
+                      <VolumeX className="w-3.5 h-3.5" />
+                    ) : (
+                      <Volume2 className="w-3.5 h-3.5" />
+                    )}
+                    <span>{simultaneousStats.allMuted ? "Unmute All" : "Mute All"}</span>
+                  </button>
+                </div>
+                <span
+                  className="text-[11px] font-medium inline-flex items-center gap-1 px-2 py-1 rounded-md border"
+                  style={{
+                    backgroundColor: "var(--bg-surface)",
+                    borderColor: "var(--border-subtle)",
+                    color: "var(--text-muted)",
+                  }}
+                >
+                  <InfinityIcon className="w-3 h-3" style={{ color: "var(--accent)" }} />
+                  <span>All loop</span>
+                </span>
+              </div>
+
+              {drawerViewMode === "rows" && (
+                <div className="flex items-center justify-between gap-2 pt-0.5">
+                  <span
+                    className="text-[11px] font-medium"
+                    style={{ color: "var(--text-muted)" }}
+                  >
+                    Row size
+                  </span>
+                  <div
+                    className="inline-grid grid-cols-3 gap-0.5 p-0.5 rounded-lg border"
+                    style={{
+                      backgroundColor: "var(--bg-surface)",
+                      borderColor: "var(--border-subtle)",
+                    }}
+                    role="group"
+                    aria-label="Queue drawer row size"
+                  >
+                    {ROW_SIZE_OPTIONS.map((opt) => {
+                      const active = rowSize === opt.id;
+                      return (
+                        <button
+                          key={opt.id}
+                          type="button"
+                          onClick={() => handleChangeRowSize(opt.id)}
+                          aria-pressed={active}
+                          className="h-6 px-2.5 rounded-md text-[11px] font-medium transition-colors cursor-pointer whitespace-nowrap"
+                          style={{
+                            backgroundColor: active ? "var(--accent-soft)" : "transparent",
+                            color: active ? "var(--accent)" : "var(--text-secondary)",
+                          }}
+                        >
+                          {opt.label}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
+            </>
+          ) : (
+            <>
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-1">
+                  <button
+                    type="button"
+                    onClick={() => onPrev(slot.slotId)}
+                    disabled={queueIds.length <= 1}
+                    title="Previous track"
+                    className="h-8 w-8 rounded-lg border inline-flex items-center justify-center cursor-pointer hover:bg-[var(--bg-surface-hover)] disabled:opacity-35"
+                    style={{
+                      backgroundColor: "var(--bg-surface)",
+                      borderColor: "var(--border-subtle)",
+                      color: "var(--text-primary)",
+                    }}
+                  >
+                    <SkipBack className="w-3.5 h-3.5" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => onTogglePlayPause(slot.slotId)}
+                    title={isPlaying ? "Pause" : "Play"}
+                    className="h-8 px-3 rounded-lg inline-flex items-center gap-1.5 text-xs font-medium cursor-pointer"
+                    style={{
+                      backgroundColor: "var(--accent)",
+                      color: "var(--accent-fg)",
+                    }}
+                  >
+                    {isPlaying ? (
+                      <Pause className="w-3.5 h-3.5" />
+                    ) : (
+                      <Play className="w-3.5 h-3.5" />
+                    )}
+                    <span>{isPlaying ? "Pause" : "Play"}</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => onNext(slot.slotId)}
+                    disabled={queueIds.length <= 1}
+                    title="Next track"
+                    className="h-8 w-8 rounded-lg border inline-flex items-center justify-center cursor-pointer hover:bg-[var(--bg-surface-hover)] disabled:opacity-35"
+                    style={{
+                      backgroundColor: "var(--bg-surface)",
+                      borderColor: "var(--border-subtle)",
+                      color: "var(--text-primary)",
+                    }}
+                  >
+                    <SkipForward className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+
+                <button
+                  type="button"
+                  onClick={() => onToggleShuffle(slot.slotId)}
+                  className="h-8 px-2.5 rounded-lg border text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer transition-colors"
+                  style={{
+                    backgroundColor: slot.shuffle ? "var(--accent-soft)" : "var(--bg-surface)",
+                    borderColor: slot.shuffle ? "var(--accent)" : "var(--border-subtle)",
+                    color: slot.shuffle ? "var(--accent)" : "var(--text-secondary)",
+                  }}
+                >
+                  <Shuffle className="w-3.5 h-3.5" />
+                  <span>Shuffle</span>
+                </button>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-1.5">
+                <span
+                  className="text-[11px] font-medium mr-1"
+                  style={{ color: "var(--text-muted)" }}
+                >
+                  Loop:
+                </span>
+                <button
+                  type="button"
+                  onClick={() => onSetLoopMode(slot.slotId, "infinite")}
+                  className="h-6 px-2 rounded-md border text-[11px] font-medium inline-flex items-center gap-1 cursor-pointer"
+                  style={{
+                    backgroundColor: isInfinite ? "var(--accent-soft)" : "var(--bg-surface)",
+                    borderColor: isInfinite ? "var(--accent)" : "var(--border-subtle)",
+                    color: isInfinite ? "var(--accent)" : "var(--text-secondary)",
+                  }}
+                >
+                  <InfinityIcon className="w-3 h-3" />
+                  <span>Infinite</span>
+                </button>
+                {LOOP_PRESETS.map((cnt) => {
+                  const active = !isInfinite && slot.loopCount === cnt;
+                  return (
+                    <button
+                      key={cnt}
+                      type="button"
+                      onClick={() => {
+                        onSetLoopCount(slot.slotId, cnt);
+                        if (isInfinite) onSetLoopMode(slot.slotId, "count");
+                      }}
+                      className="h-6 px-2 rounded-md border text-[11px] font-mono tabular-nums cursor-pointer"
+                      style={{
+                        backgroundColor: active ? "var(--accent-soft)" : "var(--bg-surface)",
+                        borderColor: active ? "var(--accent)" : "var(--border-subtle)",
+                        color: active ? "var(--accent)" : "var(--text-secondary)",
+                      }}
+                    >
+                      {cnt === 1 ? "Once" : `${cnt}×`}
+                    </button>
+                  );
+                })}
+              </div>
+
+              {/* Segmented row density control */}
+              <div className="flex items-center justify-between gap-2 pt-0.5">
+                <span
+                  className="text-[11px] font-medium"
+                  style={{ color: "var(--text-muted)" }}
+                >
+                  Row size
+                </span>
+                <div
+                  className="inline-grid grid-cols-3 gap-0.5 p-0.5 rounded-lg border"
+                  style={{
+                    backgroundColor: "var(--bg-surface)",
+                    borderColor: "var(--border-subtle)",
+                  }}
+                  role="group"
+                  aria-label="Queue drawer row size"
+                >
+                  {ROW_SIZE_OPTIONS.map((opt) => {
+                    const active = rowSize === opt.id;
+                    return (
+                      <button
+                        key={opt.id}
+                        type="button"
+                        onClick={() => handleChangeRowSize(opt.id)}
+                        aria-pressed={active}
+                        className="h-6 px-2.5 rounded-md text-[11px] font-medium transition-colors cursor-pointer whitespace-nowrap"
+                        style={{
+                          backgroundColor: active ? "var(--accent-soft)" : "transparent",
+                          color: active ? "var(--accent)" : "var(--text-secondary)",
+                        }}
+                      >
+                        {opt.label}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            </>
+          )}
+        </div>
+
+        {/* Track List / Layer Canvas */}
+        <div className="flex-1 min-h-0 overflow-y-auto px-2.5 py-2.5">
+          {isSimultaneous && drawerViewMode === "cards" ? (
+            <div
+              className="grid gap-2.5"
+              style={{
+                gridTemplateColumns: "repeat(auto-fill, minmax(195px, 1fr))",
+              }}
+            >
+              {queueIds.map((streamId, idx) => {
+                const st = streamById.get(streamId);
+                if (!st) return null;
+                const isAudio = isAudioStreamItem(st);
+                const matchedTrack = isAudio
+                  ? findMatchedAudioTrack(st, audioTracks, audioTrackById)
+                  : null;
+                const title = st.customLabel || st.title;
+                const layerKey = makeQueueLayerKey(slot.slotId, streamId);
+                const layer = layerStates[layerKey] ?? DEFAULT_QUEUE_LAYER_STATE;
+                const effectiveMuted = layer.muted || layer.volume === 0;
+
+                return (
+                  <div
+                    key={`${streamId}-${idx}`}
+                    className="rounded-xl border overflow-hidden flex flex-col transition-colors"
+                    style={{
+                      backgroundColor: "var(--bg-surface)",
+                      borderColor: layer.playing ? "var(--accent)" : "var(--border-subtle)",
+                    }}
+                  >
+                    <div className="relative aspect-video bg-neutral-950 overflow-hidden flex items-center justify-center">
+                      <DrawerStreamThumb
+                        stream={st}
+                        isAudio={isAudio}
+                        matchedTrack={matchedTrack}
+                        title={title}
+                        size="md"
+                      />
+                      <button
+                        type="button"
+                        onClick={() =>
+                          patchQueueLayerState(slot.slotId, streamId, {
+                            playing: !layer.playing,
+                          })
+                        }
+                        aria-label={layer.playing ? `Pause ${title}` : `Play ${title}`}
+                        className="absolute inset-0 flex items-center justify-center bg-black/25 hover:bg-black/40 transition-colors cursor-pointer"
+                      >
+                        <span
+                          className="w-9 h-9 rounded-full flex items-center justify-center shadow-md"
+                          style={{
+                            backgroundColor: layer.playing
+                              ? "var(--accent)"
+                              : "rgba(0,0,0,0.68)",
+                            color: layer.playing ? "var(--accent-fg)" : "#fff",
+                          }}
+                        >
+                          {layer.playing ? (
+                            <Pause className="w-4 h-4 fill-current" />
+                          ) : (
+                            <Play className="w-4 h-4 fill-current ml-0.5" />
+                          )}
+                        </span>
+                      </button>
+                      <span
+                        className="absolute top-1.5 right-1.5 px-1.5 py-0.5 rounded-md text-[9.5px] font-mono inline-flex items-center gap-0.5"
+                        style={{
+                          backgroundColor: "rgba(0,0,0,0.65)",
+                          color: "#fff",
+                        }}
+                      >
+                        <InfinityIcon className="w-2.5 h-2.5" />
+                      </span>
+                    </div>
+
+                    <div className="p-2.5 space-y-2 flex-1 flex flex-col justify-between">
+                      <div className="min-w-0">
+                        <div
+                          className="text-xs font-medium truncate"
+                          style={{
+                            color: layer.playing ? "var(--accent)" : "var(--text-primary)",
+                          }}
+                          title={title}
+                        >
+                          {title}
+                        </div>
+                        <div
+                          className="text-[10px] truncate flex items-center gap-1 mt-0.5"
+                          style={{ color: "var(--text-muted)" }}
+                        >
+                          {isAudio ? (
+                            <Headphones className="w-2.5 h-2.5 shrink-0" />
+                          ) : (
+                            <MonitorPlay className="w-2.5 h-2.5 shrink-0" />
+                          )}
+                          <span className="truncate">
+                            {st.channel || (isAudio ? "Audio" : "YouTube")}
+                          </span>
+                        </div>
+                      </div>
+
+                      <div className="space-y-1.5">
+                        <div className="flex items-center gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() =>
+                              patchQueueLayerState(slot.slotId, streamId, {
+                                muted: !layer.muted,
+                              })
+                            }
+                            aria-label={effectiveMuted ? "Unmute layer" : "Mute layer"}
+                            className="h-6 w-6 rounded-md inline-flex items-center justify-center shrink-0 hover:bg-[var(--bg-surface-hover)] cursor-pointer"
+                            style={{
+                              color: effectiveMuted ? "var(--accent)" : "var(--text-secondary)",
+                            }}
+                          >
+                            {effectiveMuted ? (
+                              <VolumeX className="w-3.5 h-3.5" />
+                            ) : (
+                              <Volume2 className="w-3.5 h-3.5" />
+                            )}
+                          </button>
+                          <input
+                            type="range"
+                            min={0}
+                            max={100}
+                            value={effectiveMuted ? 0 : layer.volume}
+                            onChange={(e) => {
+                              const vol = Number(e.target.value);
+                              patchQueueLayerState(slot.slotId, streamId, {
+                                volume: vol,
+                                muted: vol === 0,
+                              });
+                            }}
+                            aria-label={`${title} volume`}
+                            className="flex-1 min-w-0 h-1.5 accent-[var(--accent)] cursor-pointer"
+                          />
+                          <button
+                            type="button"
+                            onClick={() =>
+                              patchQueueLayerState(slot.slotId, streamId, {
+                                playbackRate: nextPlaybackSpeed(layer.playbackRate),
+                              })
+                            }
+                            title="Cycle playback speed"
+                            className="h-6 px-1.5 rounded-md border text-[10px] font-mono tabular-nums shrink-0 cursor-pointer hover:bg-[var(--bg-surface-hover)]"
+                            style={{
+                              borderColor: "var(--border-subtle)",
+                              color: "var(--text-secondary)",
+                            }}
+                          >
+                            {layer.playbackRate}×
+                          </button>
+                        </div>
+
+                        <div
+                          className="flex items-center justify-end gap-1 pt-1 border-t"
+                          style={{ borderColor: "var(--border-subtle)" }}
+                        >
+                          <button
+                            type="button"
+                            onClick={() => onEjectQueueItem(slot.slotId, idx)}
+                            title="Eject to canvas as its own card"
+                            className="h-6 w-6 rounded-md inline-flex items-center justify-center hover:bg-[var(--bg-surface-hover)] cursor-pointer"
+                            style={{ color: "var(--text-secondary)" }}
+                          >
+                            <FolderOpen className="w-3 h-3" />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => onRemoveQueueItem(slot.slotId, idx)}
+                            title="Remove from folder"
+                            className="h-6 w-6 rounded-md inline-flex items-center justify-center hover:bg-[var(--bg-surface-hover)] cursor-pointer"
+                            style={{ color: "var(--danger, #dc2626)" }}
+                          >
+                            <Trash2 className="w-3 h-3" />
+                          </button>
+                        </div>
+                      </div>
+                    </div>
+                  </div>
                 );
               })}
             </div>
-          </div>
-        </div>
+          ) : (
+            <div className="space-y-0.5">
+              {queueIds.map((streamId, idx) => {
+                const st = streamById.get(streamId);
+                if (!st) return null;
+                const isCurrent = !isSimultaneous && idx === activeIdx;
+                const isAudio = isAudioStreamItem(st);
+                const matchedTrack = isAudio
+                  ? findMatchedAudioTrack(st, audioTracks, audioTrackById)
+                  : null;
+                const title = st.customLabel || st.title;
+                const isDropTarget = hoverIdx === idx && dragIdx !== null && dragIdx !== idx;
 
-        {/* Track List */}
-        <div className="flex-1 min-h-0 overflow-y-auto px-2 py-2 space-y-0.5">
-          {queueIds.map((streamId, idx) => {
-            const st = streamById.get(streamId);
-            if (!st) return null;
-            const isCurrent = idx === activeIdx;
-            const isAudio = isAudioStreamItem(st);
-            const matchedTrack = isAudio
-              ? findMatchedAudioTrack(st, audioTracks, audioTrackById)
-              : null;
-            const title = st.customLabel || st.title;
-            const isDropTarget = hoverIdx === idx && dragIdx !== null && dragIdx !== idx;
+                const layerKey = makeQueueLayerKey(slot.slotId, streamId);
+                const layer = layerStates[layerKey] ?? DEFAULT_QUEUE_LAYER_STATE;
+                const layerMuted = layer.muted || layer.volume === 0;
+                const highlightRow = isSimultaneous ? layer.playing : isCurrent;
 
-            return (
-              <div
-                key={`${streamId}-${idx}`}
-                draggable={queueIds.length > 1}
-                onDragStart={(e) => {
-                  setDragIdx(idx);
-                  e.dataTransfer.effectAllowed = "move";
-                  e.dataTransfer.setData("text/plain", String(idx));
-                }}
-                onDragOver={(e) => {
-                  if (dragIdx === null || dragIdx === idx) return;
-                  e.preventDefault();
-                  e.dataTransfer.dropEffect = "move";
-                  setHoverIdx(idx);
-                }}
-                onDragLeave={() => {
-                  setHoverIdx((prev) => (prev === idx ? null : prev));
-                }}
-                onDrop={(e) => {
-                  e.preventDefault();
-                  if (dragIdx !== null && dragIdx !== idx) {
-                    onReorderQueueItem(slot.slotId, dragIdx, idx);
-                  }
-                  setDragIdx(null);
-                  setHoverIdx(null);
-                }}
-                onDragEnd={() => {
-                  setDragIdx(null);
-                  setHoverIdx(null);
-                }}
-                onClick={() => onJumpToIndex(slot.slotId, idx)}
-                className={`group relative flex items-center rounded-xl cursor-pointer transition-colors hover:bg-[var(--bg-surface-hover)] ${
-                  rowSize === "small"
-                    ? "gap-1.5 px-1.5 py-1"
-                    : rowSize === "large"
-                      ? "gap-3 px-2.5 py-2.5"
-                      : "gap-2 px-2 py-2"
-                }`}
-                style={{
-                  backgroundColor: isCurrent ? "var(--accent-soft)" : undefined,
-                  opacity: dragIdx === idx ? 0.5 : 1,
-                }}
-              >
-                {isDropTarget && (
-                  <span
-                    className="absolute left-2 right-2 top-0 h-[2px] rounded-full"
-                    style={{ backgroundColor: "var(--accent)" }}
-                  />
-                )}
-
-                {queueIds.length > 1 && (
-                  <span
-                    className="cursor-grab active:cursor-grabbing opacity-35 group-hover:opacity-80 shrink-0"
-                    style={{ color: "var(--text-muted)" }}
-                  >
-                    <GripVertical className={rowSize === "small" ? "w-3 h-3" : "w-3.5 h-3.5"} />
-                  </span>
-                )}
-
-                <span
-                  className={`text-center font-mono tabular-nums shrink-0 ${
-                    rowSize === "small" ? "w-4 text-[10px]" : "w-5 text-[11px]"
-                  }`}
-                  style={{ color: isCurrent ? "var(--accent)" : "var(--text-muted)" }}
-                >
-                  {isCurrent && isPlaying ? (
-                    <Play className="w-3 h-3 inline fill-current" />
-                  ) : (
-                    idx + 1
-                  )}
-                </span>
-
-                {/* Thumbnail */}
-                <div
-                  className={`overflow-hidden border shrink-0 flex items-center justify-center ${
-                    rowSize === "small"
-                      ? "w-8 h-5 rounded"
-                      : rowSize === "large"
-                        ? "w-20 h-12 rounded-lg"
-                        : "w-11 h-7 rounded-md"
-                  }`}
-                  style={{
-                    borderColor: "var(--border-subtle)",
-                    backgroundColor: "var(--bg-canvas)",
-                  }}
-                >
-                  {isAudio ? (
-                    matchedTrack ? (
-                      <AudioArtwork
-                        coverDataUrl={matchedTrack.coverDataUrl}
-                        paletteIndex={matchedTrack.coverPaletteIndex}
-                        title={matchedTrack.title || title}
-                        artist={matchedTrack.artist || st.channel || ""}
-                        format={matchedTrack.format || "MP3"}
-                        size={rowSize === "small" ? "sm" : "md"}
-                        aspect="video"
-                        className="w-full h-full !aspect-auto !rounded-none !border-0 object-cover"
-                      />
-                    ) : (
-                      <Headphones className={rowSize === "small" ? "w-3 h-3" : "w-3.5 h-3.5"} style={{ color: "var(--text-muted)" }} />
-                    )
-                  ) : st.thumbnailUrl ? (
-                    <img
-                      src={st.thumbnailUrl}
-                      alt=""
-                      className="w-full h-full object-cover"
-                    />
-                  ) : (
-                    <MonitorPlay className={rowSize === "small" ? "w-3 h-3" : "w-3.5 h-3.5"} style={{ color: "var(--text-muted)" }} />
-                  )}
-                </div>
-
-                <div className="flex-1 min-w-0">
+                return (
                   <div
-                    className={`font-medium truncate ${
+                    key={`${streamId}-${idx}`}
+                    draggable={queueIds.length > 1}
+                    onDragStart={(e) => {
+                      setDragIdx(idx);
+                      e.dataTransfer.effectAllowed = "move";
+                      e.dataTransfer.setData("text/plain", String(idx));
+                    }}
+                    onDragOver={(e) => {
+                      if (dragIdx === null || dragIdx === idx) return;
+                      e.preventDefault();
+                      e.dataTransfer.dropEffect = "move";
+                      setHoverIdx(idx);
+                    }}
+                    onDragLeave={() => {
+                      setHoverIdx((prev) => (prev === idx ? null : prev));
+                    }}
+                    onDrop={(e) => {
+                      e.preventDefault();
+                      if (dragIdx !== null && dragIdx !== idx) {
+                        onReorderQueueItem(slot.slotId, dragIdx, idx);
+                      }
+                      setDragIdx(null);
+                      setHoverIdx(null);
+                    }}
+                    onDragEnd={() => {
+                      setDragIdx(null);
+                      setHoverIdx(null);
+                    }}
+                    onClick={() => {
+                      if (isSimultaneous) {
+                        patchQueueLayerState(slot.slotId, streamId, {
+                          playing: !layer.playing,
+                        });
+                      } else {
+                        onJumpToIndex(slot.slotId, idx);
+                      }
+                    }}
+                    className={`group relative rounded-xl cursor-pointer transition-colors hover:bg-[var(--bg-surface-hover)] ${
                       rowSize === "small"
-                        ? "text-[11px]"
+                        ? "px-1.5 py-1"
                         : rowSize === "large"
-                          ? "text-sm leading-snug"
-                          : "text-xs"
+                          ? "px-2.5 py-2.5"
+                          : "px-2 py-2"
                     }`}
-                    style={{ color: isCurrent ? "var(--accent)" : "var(--text-primary)" }}
+                    style={{
+                      backgroundColor: highlightRow ? "var(--accent-soft)" : undefined,
+                      opacity: dragIdx === idx ? 0.5 : 1,
+                    }}
                   >
-                    {title}
-                  </div>
-                  {rowSize !== "small" && (
-                    <div
-                      className={`flex items-center gap-1 truncate ${
-                        rowSize === "large" ? "text-[11px] mt-0.5" : "text-[10px]"
-                      }`}
-                      style={{ color: "var(--text-muted)" }}
-                    >
-                      <span className="inline-flex items-center gap-0.5 shrink-0">
-                        {isAudio ? (
-                          <Headphones className="w-2.5 h-2.5" />
-                        ) : (
-                          <MonitorPlay className="w-2.5 h-2.5" />
-                        )}
-                        {isAudio ? "Audio" : "YT"}
-                      </span>
-                      {st.channel && (
-                        <>
-                          <span>·</span>
-                          <span className="truncate">{st.channel}</span>
-                        </>
-                      )}
-                    </div>
-                  )}
-                </div>
+                    {isDropTarget && (
+                      <span
+                        className="absolute left-2 right-2 top-0 h-[2px] rounded-full"
+                        style={{ backgroundColor: "var(--accent)" }}
+                      />
+                    )}
 
-                {/* Quick Item Actions */}
-                <div
-                  className="flex items-center gap-0.5 shrink-0"
-                  onClick={(e) => e.stopPropagation()}
-                >
-                  <button
-                    type="button"
-                    onClick={() => onEjectQueueItem(slot.slotId, idx)}
-                    title="Eject to canvas as its own card"
-                    className={`rounded-lg inline-flex items-center justify-center hover:bg-[var(--bg-surface)] cursor-pointer ${
-                      rowSize === "small"
-                        ? "h-6 w-6"
-                        : rowSize === "large"
-                          ? "h-8 w-8"
-                          : "h-7 w-7"
-                    }`}
-                    style={{ color: "var(--text-secondary)" }}
-                  >
-                    <FolderOpen className={rowSize === "small" ? "w-3 h-3" : "w-3.5 h-3.5"} />
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => onRemoveQueueItem(slot.slotId, idx)}
-                    title="Remove from queue"
-                    className={`rounded-lg inline-flex items-center justify-center hover:bg-[var(--bg-surface)] cursor-pointer ${
-                      rowSize === "small"
-                        ? "h-6 w-6"
-                        : rowSize === "large"
-                          ? "h-8 w-8"
-                          : "h-7 w-7"
-                    }`}
-                    style={{ color: "var(--danger, #dc2626)" }}
-                  >
-                    <Trash2 className={rowSize === "small" ? "w-3 h-3" : "w-3.5 h-3.5"} />
-                  </button>
-                </div>
-              </div>
-            );
-          })}
+                    <div
+                      className={`flex items-center ${
+                        rowSize === "small"
+                          ? "gap-1.5"
+                          : rowSize === "large"
+                            ? "gap-3"
+                            : "gap-2"
+                      }`}
+                    >
+                      {queueIds.length > 1 && (
+                        <span
+                          className="cursor-grab active:cursor-grabbing opacity-35 group-hover:opacity-80 shrink-0"
+                          style={{ color: "var(--text-muted)" }}
+                        >
+                          <GripVertical
+                            className={rowSize === "small" ? "w-3 h-3" : "w-3.5 h-3.5"}
+                          />
+                        </span>
+                      )}
+
+                      {isSimultaneous ? (
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            patchQueueLayerState(slot.slotId, streamId, {
+                              playing: !layer.playing,
+                            });
+                          }}
+                          aria-label={layer.playing ? `Pause ${title}` : `Play ${title}`}
+                          className={`rounded-full inline-flex items-center justify-center shrink-0 cursor-pointer ${
+                            rowSize === "small" ? "w-6 h-6" : "w-7 h-7"
+                          }`}
+                          style={{
+                            backgroundColor: layer.playing
+                              ? "var(--accent)"
+                              : "var(--bg-surface)",
+                            color: layer.playing
+                              ? "var(--accent-fg)"
+                              : "var(--text-primary)",
+                            border: layer.playing
+                              ? "none"
+                              : "1px solid var(--border-subtle)",
+                          }}
+                        >
+                          {layer.playing ? (
+                            <Pause className="w-3 h-3 fill-current" />
+                          ) : (
+                            <Play className="w-3 h-3 fill-current ml-0.5" />
+                          )}
+                        </button>
+                      ) : (
+                        <span
+                          className={`text-center font-mono tabular-nums shrink-0 ${
+                            rowSize === "small" ? "w-4 text-[10px]" : "w-5 text-[11px]"
+                          }`}
+                          style={{ color: isCurrent ? "var(--accent)" : "var(--text-muted)" }}
+                        >
+                          {isCurrent && isPlaying ? (
+                            <Play className="w-3 h-3 inline fill-current" />
+                          ) : (
+                            idx + 1
+                          )}
+                        </span>
+                      )}
+
+                      {/* Thumbnail */}
+                      <div
+                        className={`overflow-hidden border shrink-0 flex items-center justify-center ${
+                          rowSize === "small"
+                            ? "w-8 h-5 rounded"
+                            : rowSize === "large"
+                              ? "w-20 h-12 rounded-lg"
+                              : "w-11 h-7 rounded-md"
+                        }`}
+                        style={{
+                          borderColor: "var(--border-subtle)",
+                          backgroundColor: "var(--bg-canvas)",
+                        }}
+                      >
+                        <DrawerStreamThumb
+                          stream={st}
+                          isAudio={isAudio}
+                          matchedTrack={matchedTrack}
+                          title={title}
+                          size={rowSize === "small" ? "sm" : "md"}
+                        />
+                      </div>
+
+                      <div className="flex-1 min-w-0">
+                        <div
+                          className={`font-medium truncate ${
+                            rowSize === "small"
+                              ? "text-[11px]"
+                              : rowSize === "large"
+                                ? "text-sm leading-snug"
+                                : "text-xs"
+                          }`}
+                          style={{
+                            color: highlightRow ? "var(--accent)" : "var(--text-primary)",
+                          }}
+                        >
+                          {title}
+                        </div>
+                        {rowSize !== "small" && (
+                          <div
+                            className={`flex items-center gap-1 truncate ${
+                              rowSize === "large" ? "text-[11px] mt-0.5" : "text-[10px]"
+                            }`}
+                            style={{ color: "var(--text-muted)" }}
+                          >
+                            <span className="inline-flex items-center gap-0.5 shrink-0">
+                              {isAudio ? (
+                                <Headphones className="w-2.5 h-2.5" />
+                              ) : (
+                                <MonitorPlay className="w-2.5 h-2.5" />
+                              )}
+                              {isAudio ? "Audio" : "YT"}
+                            </span>
+                            {st.channel && (
+                              <>
+                                <span>·</span>
+                                <span className="truncate">{st.channel}</span>
+                              </>
+                            )}
+                            {isSimultaneous && (
+                              <>
+                                <span>·</span>
+                                <InfinityIcon className="w-2.5 h-2.5 shrink-0" />
+                              </>
+                            )}
+                          </div>
+                        )}
+                      </div>
+
+                      {/* Quick Item Actions */}
+                      <div
+                        className="flex items-center gap-0.5 shrink-0"
+                        onClick={(e) => e.stopPropagation()}
+                      >
+                        <button
+                          type="button"
+                          onClick={() => onEjectQueueItem(slot.slotId, idx)}
+                          title="Eject to canvas as its own card"
+                          className={`rounded-lg inline-flex items-center justify-center hover:bg-[var(--bg-surface)] cursor-pointer ${
+                            rowSize === "small"
+                              ? "h-6 w-6"
+                              : rowSize === "large"
+                                ? "h-8 w-8"
+                                : "h-7 w-7"
+                          }`}
+                          style={{ color: "var(--text-secondary)" }}
+                        >
+                          <FolderOpen className={rowSize === "small" ? "w-3 h-3" : "w-3.5 h-3.5"} />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => onRemoveQueueItem(slot.slotId, idx)}
+                          title="Remove from queue"
+                          className={`rounded-lg inline-flex items-center justify-center hover:bg-[var(--bg-surface)] cursor-pointer ${
+                            rowSize === "small"
+                              ? "h-6 w-6"
+                              : rowSize === "large"
+                                ? "h-8 w-8"
+                                : "h-7 w-7"
+                          }`}
+                          style={{ color: "var(--danger, #dc2626)" }}
+                        >
+                          <Trash2 className={rowSize === "small" ? "w-3 h-3" : "w-3.5 h-3.5"} />
+                        </button>
+                      </div>
+                    </div>
+
+                    {/* Per-layer volume & speed controls in Simultaneous rows mode */}
+                    {isSimultaneous && (
+                      <div
+                        className={`flex items-center gap-2 ${
+                          rowSize === "small" ? "mt-1 pl-7" : "mt-1.5 pl-9"
+                        }`}
+                        onClick={(e) => e.stopPropagation()}
+                      >
+                        <button
+                          type="button"
+                          onClick={() =>
+                            patchQueueLayerState(slot.slotId, streamId, {
+                              muted: !layer.muted,
+                            })
+                          }
+                          aria-label={layerMuted ? "Unmute layer" : "Mute layer"}
+                          className="h-5 w-5 rounded inline-flex items-center justify-center shrink-0 hover:bg-[var(--bg-surface)] cursor-pointer"
+                          style={{
+                            color: layerMuted ? "var(--accent)" : "var(--text-secondary)",
+                          }}
+                        >
+                          {layerMuted ? (
+                            <VolumeX className="w-3 h-3" />
+                          ) : (
+                            <Volume2 className="w-3 h-3" />
+                          )}
+                        </button>
+                        <input
+                          type="range"
+                          min={0}
+                          max={100}
+                          value={layerMuted ? 0 : layer.volume}
+                          onChange={(e) => {
+                            const vol = Number(e.target.value);
+                            patchQueueLayerState(slot.slotId, streamId, {
+                              volume: vol,
+                              muted: vol === 0,
+                            });
+                          }}
+                          aria-label={`${title} volume`}
+                          className="flex-1 min-w-0 h-1.5 accent-[var(--accent)] cursor-pointer"
+                        />
+                        <span
+                          className="text-[10px] font-mono tabular-nums w-7 text-right shrink-0"
+                          style={{ color: "var(--text-muted)" }}
+                        >
+                          {layerMuted ? 0 : layer.volume}%
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            patchQueueLayerState(slot.slotId, streamId, {
+                              playbackRate: nextPlaybackSpeed(layer.playbackRate),
+                            })
+                          }
+                          title="Cycle playback speed"
+                          className="h-5 px-1.5 rounded border text-[10px] font-mono tabular-nums shrink-0 cursor-pointer hover:bg-[var(--bg-surface)]"
+                          style={{
+                            borderColor: "var(--border-subtle)",
+                            color: "var(--text-secondary)",
+                          }}
+                        >
+                          {layer.playbackRate}×
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+          )}
 
           {/* Quick Add from Vault */}
-          <div className="pt-2 px-1">
+          <div className="pt-2.5">
             {addOpen ? (
               <div
                 className="rounded-xl border p-2.5 space-y-2"

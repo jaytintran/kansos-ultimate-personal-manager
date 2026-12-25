@@ -29,6 +29,7 @@ import {
   Zap,
 } from "lucide-react";
 import {
+  StreamItem,
   StreamLayoutMode,
   StreamPlaylistFolder,
   StreamSizingMode,
@@ -45,6 +46,7 @@ import {
   QUEUE_COVER_LIMIT_OPTIONS,
 } from "../../utils/streamerLocalLayout";
 import { BottomSheet } from "../ui/BottomSheet";
+import { ThumbnailCacheManager } from "./ThumbnailCacheManager";
 
 interface StreamerTransportBarProps {
   stackedCount: number;
@@ -88,6 +90,7 @@ interface StreamerTransportBarProps {
   mountedTabCount?: number;
   queueCoverLimit?: QueueCoverLimit;
   onChangeQueueCoverLimit?: (limit: QueueCoverLimit) => void;
+  streams?: StreamItem[];
 }
 
 const LAYOUT_PRESETS: { id: StreamLayoutMode; label: string }[] = [
@@ -183,6 +186,7 @@ export const StreamerTransportBar: React.FC<StreamerTransportBarProps> = ({
   mountedTabCount,
   queueCoverLimit = DEFAULT_QUEUE_COVER_LIMIT,
   onChangeQueueCoverLimit,
+  streams = [],
 }) => {
   const [openPopover, setOpenPopover] = useState<
     "display" | "layout" | "audio" | "view" | "sleep" | "save" | "clear" | "volume" | null
@@ -1063,6 +1067,13 @@ export const StreamerTransportBar: React.FC<StreamerTransportBarProps> = ({
                 </div>
               </div>
             )}
+
+            <div
+              className="pt-2.5 border-t"
+              style={{ borderColor: "var(--border-subtle)" }}
+            >
+              <ThumbnailCacheManager streams={streams} />
+            </div>
           </div>
 
           {/* 2. Layout & Viewport Sizing (hidden in Mixer, Audio & Table modes) */}
@@ -2039,6 +2050,13 @@ export const StreamerTransportBar: React.FC<StreamerTransportBarProps> = ({
                       </div>
                     </div>
                   )}
+
+                  <div
+                    className="pt-2 border-t"
+                    style={{ borderColor: "var(--border-subtle)" }}
+                  >
+                    <ThumbnailCacheManager streams={streams} compact />
+                  </div>
                 </div>
 
                 {/* Grid Columns & Sizing */}

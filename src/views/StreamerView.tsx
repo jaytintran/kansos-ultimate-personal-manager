@@ -49,6 +49,7 @@ import {
   SaveQueueAsPlaylistModal,
   UnwrapSingleItemQueueModal,
 } from "../components/streamer/StreamQueueModals";
+import { pruneOrphanedStreamThumbs } from "../utils/streamThumbCache";
 import { StreamVaultView } from "../components/streamer/StreamVaultView";
 import { useAudioSync } from "../context/AudioSyncContext";
 import { useWorkspace } from "../context/WorkspaceContext";
@@ -1734,6 +1735,14 @@ export const StreamerView = forwardRef<
     [streams],
   );
 
+  // Auto-prune orphaned YouTube thumbnails whenever streams are removed (local-only store)
+  useEffect(() => {
+    const timer = window.setTimeout(() => {
+      void pruneOrphanedStreamThumbs(validStreamIdSet);
+    }, 600);
+    return () => window.clearTimeout(timer);
+  }, [validStreamIdSet]);
+
   const getSlotsForTabKey = useCallback(
     (tabKey: string): StackSlot[] => {
       if (tabKey === "scratch") {
@@ -2121,6 +2130,7 @@ export const StreamerView = forwardRef<
           mountedTabCount={mountedTabDescriptors.length}
           queueCoverLimit={queueCoverLimit}
           onChangeQueueCoverLimit={handleChangeQueueCoverLimit}
+          streams={streams}
           sidebarOpen={isLargeViewport ? desktopSidebarOpen : mobileSidebarOpen}
           onToggleSidebar={handleToggleSidebar}
           onTogglePlayPauseAll={() => {

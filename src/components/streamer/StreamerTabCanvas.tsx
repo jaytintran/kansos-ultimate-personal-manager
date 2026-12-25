@@ -64,6 +64,17 @@ import {
   resolveNextQueueIndex,
   resolvePrevQueueIndex,
 } from "../../utils/streamerQueue";
+import {
+  DEFAULT_QUEUE_LAYER_STATE,
+  getQueueLayerStatesSnapshot,
+  getQueueSlotPlayModesSnapshot,
+  makeQueueLayerKey,
+  patchAllQueueLayersForSlot,
+  subscribeQueueLayerPrefs,
+  type QueueLayerState,
+  type QueuePlayMode,
+} from "../../utils/streamerQueueLayers";
+import { SimultaneousLayerHost } from "./SimultaneousLayerHost";
 import { AudioArtwork } from "../audio/AudioArtwork";
 import { StreamCardContextMenu } from "./StreamCardContextMenu";
 import { StreamSlotCard } from "./StreamSlotCard";
@@ -358,6 +369,20 @@ export const StreamerTabCanvas: React.FC<StreamerTabCanvasProps> = ({
   const [viewMuted, setViewMuted] = useState(false);
   const [allPaused, setAllPaused] = useState(false);
   const [playerStates, setPlayerStates] = useState<Record<string, number>>({});
+  const [slotPlayModes, setSlotPlayModes] = useState<Record<string, QueuePlayMode>>(
+    () => getQueueSlotPlayModesSnapshot(),
+  );
+  const [layerStates, setLayerStates] = useState<Record<string, QueueLayerState>>(
+    () => getQueueLayerStatesSnapshot(),
+  );
+  const prevSlotPlayModesRef = useRef<Record<string, QueuePlayMode>>(slotPlayModes);
+
+  useEffect(() => {
+    return subscribeQueueLayerPrefs(() => {
+      setSlotPlayModes(getQueueSlotPlayModesSnapshot());
+      setLayerStates(getQueueLayerStatesSnapshot());
+    });
+  }, []);
   const [playbackProgress, setPlaybackProgress] = useState<
     Record<string, { currentTime: number; duration: number }>
   >({});
@@ -2250,10 +2275,21 @@ export const StreamerTabCanvas: React.FC<StreamerTabCanvasProps> = ({
     [controlSlotPlay, controlSlotSeek],
   );
 
-  // Per-card Play/Pause toggle
+  // Per-card Play/Pause toggle (controls ALL layers when Queue Folder is in Simultaneous mode)
   const handleToggleCardPlayPause = useCallback(
     (slot: StackSlot) => {
       onCanvasInteractRef.current?.();
+      if (isQueueSlot(slot) && slotPlayModes[slot.slotId] === "simultaneous") {
+        const qIds = getSlotQueueStreamIds(slot);
+        const anyPlaying = qIds.some(
+          (id) => layerStates[makeQueueLayerKey(slot.slotId, id)]?.playing,
+        );
+        patchAllQueueLayersForSlot(slot.slotId, qIds, (cur) => ({
+          ...cur,
+          playing: !anyPlaying,
+        }));
+        return;
+      }
       const st = playerStatesRef.current[slot.slotId];
       const currentlyPlaying = st === 1 || st === 3;
       if (currentlyPlaying) {
@@ -2289,8 +2325,24 @@ export const StreamerTabCanvas: React.FC<StreamerTabCanvasProps> = ({
       controlSlotPlay,
       handleResetSlotLoop,
       loopDoneMap,
+      slotPlayModes,
+      layerStates,
     ],
   );
+
+  // Pause single-slot active media whenever a Queue Folder switches into Simultaneous mode
+  useEffect(() => {
+    const prev = prevSlotPlayModesRef.current;
+    for (const [slotId, mode] of Object.entries(slotPlayModes)) {
+      if (mode === "simultaneous" && prev[slotId] !== "simultaneous") {
+        playingIntentsRef.current.delete(slotId);
+        preBackgroundPlayingRef.current.delete(slotId);
+        controlSlotPause(slotId);
+        setPlayerStates((curr) => (curr[slotId] === 2 ? curr : { ...curr, [slotId]: 2 }));
+      }
+    }
+    prevSlotPlayModesRef.current = slotPlayModes;
+  }, [slotPlayModes, controlSlotPause]);
   toggleSlotPlayPauseRef.current = (slotId: string) => {
     const slot = activeSlotByIdMapRef.current.get(slotId);
     if (slot) handleToggleCardPlayPause(slot);
@@ -2336,9 +2388,26 @@ export const StreamerTabCanvas: React.FC<StreamerTabCanvasProps> = ({
         }));
         return;
       }
-      onUpdateSlot(slot.slotId, { muted: !slot.muted });
+      const nextMuted = !slot.muted;
+      onUpdateSlot(slot.slotId, { muted: nextMuted });
+      if (
+        !nextMuted &&
+        isQueueSlot(slot) &&
+        slotPlayModes[slot.slotId] === "simultaneous"
+      ) {
+        const qIds = getSlotQueueStreamIds(slot);
+        const allLayersMuted =
+          qIds.length > 0 &&
+          qIds.every((id) => layerStates[makeQueueLayerKey(slot.slotId, id)]?.muted);
+        if (allLayersMuted) {
+          patchAllQueueLayersForSlot(slot.slotId, qIds, (cur) => ({
+            ...cur,
+            muted: false,
+          }));
+        }
+      }
     },
-    [viewMuted, onUpdateAllSlots, onUpdateSlot],
+    [viewMuted, onUpdateAllSlots, onUpdateSlot, slotPlayModes, layerStates],
   );
 
   const handleChangeCardVolume = useCallback(
@@ -3325,6 +3394,18 @@ export const StreamerTabCanvas: React.FC<StreamerTabCanvasProps> = ({
 
             const isQueue = isQueueSlot(slot);
             const queueIds = isQueue ? getSlotQueueStreamIds(slot) : [];
+            const isSlotSimultaneous =
+              isQueue && slotPlayModes[slot.slotId] === "simultaneous";
+            const simultaneousPlayingCount = isSlotSimultaneous
+              ? queueIds.filter(
+                  (id) =>
+                    (layerStates[makeQueueLayerKey(slot.slotId, id)] ??
+                      DEFAULT_QUEUE_LAYER_STATE).playing,
+                ).length
+              : 0;
+            const effectiveSlotPlaying = isSlotSimultaneous
+              ? simultaneousPlayingCount > 0
+              : isSlotPlaying;
             const queueCoverIds =
               queueCoverLimit === "auto"
                 ? queueIds
@@ -3359,7 +3440,7 @@ export const StreamerTabCanvas: React.FC<StreamerTabCanvasProps> = ({
                 isDesktopGridViewport={isDesktopGridViewport}
                 isFirstRow={visualIndex === 0}
                 isLastRow={visualIndex === activeSlots.length - 1 && !onOpenAddSourceModal}
-                isPlaying={isSlotPlaying}
+                isPlaying={effectiveSlotPlaying}
                 currentTime={slotPlayback?.currentTime ?? 0}
                 duration={slotPlayback?.duration ?? 0}
                 isGloballyMuted={viewMuted}
@@ -3397,6 +3478,8 @@ export const StreamerTabCanvas: React.FC<StreamerTabCanvasProps> = ({
                 queueCount={queueIds.length}
                 queueItems={queueItems}
                 queueCoverLimit={queueCoverLimit}
+                isSimultaneous={isSlotSimultaneous}
+                simultaneousPlayingCount={simultaneousPlayingCount}
                 onQueuePrev={() => handleQueuePrev(slot)}
                 onQueueNext={() => handleQueueNext(slot)}
                 onOpenQueueDrawer={
@@ -3876,6 +3959,19 @@ export const StreamerTabCanvas: React.FC<StreamerTabCanvasProps> = ({
             />
           );
         })()}
+      {/* Persistent headless host for Queue Folders in Simultaneous mode */}
+      <SimultaneousLayerHost
+        slots={activeSlots}
+        slotPlayModes={slotPlayModes}
+        layerStates={layerStates}
+        streamById={streamById}
+        audioTracks={audioTracks}
+        audioTrackById={audioTrackById}
+        availableAudioTrackIds={availableAudioTrackIds}
+        viewMuted={viewMuted}
+        masterVolume={masterVolume}
+        sleepFadeMultiplier={sleepFadeMultiplier}
+      />
     </div>
   );
 };

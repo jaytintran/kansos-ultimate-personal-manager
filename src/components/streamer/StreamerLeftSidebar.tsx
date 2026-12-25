@@ -36,6 +36,7 @@ import {
   isVaultStreamDragEvent,
   readStreamSlotDragPayload,
   readVaultStreamDragId,
+  setActivePlaylistDragId,
   STREAM_VAULT_ITEM_DRAG_MIME,
   StreamSlotDropHover,
 } from "../../utils/streamerSlotDrag";
@@ -870,10 +871,14 @@ const StreamerSidebarBody: React.FC<SidebarBodyProps> = ({
         onDragStart={(e) => {
           e.stopPropagation();
           e.dataTransfer.setData(PLAYLIST_DRAG_MIME, preset.id);
-          e.dataTransfer.effectAllowed = "move";
+          e.dataTransfer.effectAllowed = "copyMove";
           dragPlaylistIdRef.current = preset.id;
+          setActivePlaylistDragId(preset.id);
         }}
-        onDragEnd={clearDragState}
+        onDragEnd={() => {
+          setActivePlaylistDragId(null);
+          clearDragState();
+        }}
         onDragOver={(e) => {
           const types = Array.from(e.dataTransfer.types);
           if (types.includes(PLAYLIST_DRAG_MIME) || dragPlaylistIdRef.current) {

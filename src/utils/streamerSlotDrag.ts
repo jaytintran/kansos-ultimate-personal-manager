@@ -34,11 +34,21 @@ export function isVaultStreamDragEvent(e: {
   return types.includes(STREAM_VAULT_ITEM_DRAG_MIME);
 }
 
+let activePlaylistDragId: string | null = null;
+
+export function setActivePlaylistDragId(presetId: string | null): void {
+  activePlaylistDragId = presetId;
+}
+
+export function getActivePlaylistDragId(): string | null {
+  return activePlaylistDragId;
+}
+
 export function isPlaylistDragEvent(e: {
   dataTransfer?: DataTransfer | null;
 }): boolean {
   const types = Array.from(e.dataTransfer?.types ?? []);
-  return types.includes(STREAM_PLAYLIST_DRAG_MIME);
+  return types.includes(STREAM_PLAYLIST_DRAG_MIME) || Boolean(activePlaylistDragId);
 }
 
 export function isAnyStreamDragEvent(e: {
@@ -62,7 +72,7 @@ export function readPlaylistDragId(e: {
   dataTransfer?: DataTransfer | null;
 }): string | null {
   const raw = e.dataTransfer?.getData(STREAM_PLAYLIST_DRAG_MIME)?.trim();
-  return raw || null;
+  return raw || activePlaylistDragId || null;
 }
 
 export function readStreamSlotDragPayload(

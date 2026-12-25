@@ -5,6 +5,7 @@ import type { AudioTrackRecord } from '../../types/audio';
 import { isAudioStreamItem } from '../../utils/streamerAudio';
 import type { QueueCoverLimit } from '../../utils/streamerLocalLayout';
 import { AudioArtwork } from '../audio/AudioArtwork';
+import { useCachedStreamThumb } from '../../utils/streamThumbCache';
 
 export interface QueueCoverItem {
   stream: StreamItem;
@@ -27,9 +28,7 @@ const MosaicTile: React.FC<{
 }> = ({ item, index, compact, lowPowerMode }) => {
   const { stream, matchedAudioTrack } = item;
   const isAudio = isAudioStreamItem(stream);
-  const thumbUrl =
-    stream.thumbnailUrl ||
-    (stream.videoId ? `https://i.ytimg.com/vi/${stream.videoId}/hqdefault.jpg` : '');
+  const thumbUrl = useCachedStreamThumb(isAudio ? null : stream);
   const [imgFailed, setImgFailed] = useState(false);
 
   useEffect(() => {
