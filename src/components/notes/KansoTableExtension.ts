@@ -6,6 +6,7 @@ import { selectedRect } from "@tiptap/pm/tables";
 import type { EditorView, ViewMutationRecord } from "@tiptap/pm/view";
 
 export type TableCellMode = "wrap" | "truncate";
+export type TableOverflowMode = "expand" | "scroll";
 export const OPEN_TABLE_ACTIONS_EVENT = "kanso:open-table-actions";
 
 const FIXED_CELL_MIN_WIDTH = 64;
@@ -620,6 +621,10 @@ export class KansoTableView extends TableView {
       node.attrs?.cellMode === "truncate" ? "truncate" : "wrap";
     this.dom.setAttribute("data-cell-mode", cellMode);
 
+    const overflowMode: TableOverflowMode =
+      node.attrs?.overflowMode === "scroll" ? "scroll" : "expand";
+    this.dom.setAttribute("data-overflow-mode", overflowMode);
+
     const isEditable = Boolean(this.view?.editable);
     this.dom.setAttribute("data-editable", isEditable ? "true" : "false");
   }
@@ -694,6 +699,17 @@ export const KansoTable = Table.extend({
         renderHTML: (attrs) =>
           attrs.cellMode === "truncate"
             ? { "data-cell-mode": "truncate" }
+            : {},
+      },
+      overflowMode: {
+        default: "expand" as TableOverflowMode,
+        parseHTML: (el) =>
+          el.getAttribute("data-overflow-mode") === "scroll"
+            ? "scroll"
+            : "expand",
+        renderHTML: (attrs) =>
+          attrs.overflowMode === "scroll"
+            ? { "data-overflow-mode": "scroll" }
             : {},
       },
     };

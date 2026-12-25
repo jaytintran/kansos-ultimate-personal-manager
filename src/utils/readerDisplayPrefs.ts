@@ -41,14 +41,14 @@ export const DEFAULT_AI_VAULT_DISPLAY_PREFS: ReaderDisplayPrefs = {
 export const DEFAULT_NOTES_DISPLAY_PREFS: ReaderDisplayPrefs = {
   fontFamily: "auto",
   fontSize: 16,
-  lineHeight: 1.72,
+  lineHeight: 1.6,
   letterSpacing: 0,
   headingScale: 1,
   headingWeight: 700,
   headingTopSpacing: 1,
-  paragraphGap: 0.55,
+  paragraphGap: 0.45,
   turnSpacing: 20,
-  pageWidth: 768,
+  pageWidth: 800,
 };
 
 export interface ReaderDisplayPreset {

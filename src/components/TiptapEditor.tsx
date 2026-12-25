@@ -112,8 +112,14 @@ import {
   getActiveResizeColumnIndex,
   sortTableByActiveColumn,
   type TableCellMode,
+  type TableOverflowMode,
 } from './notes/KansoTableExtension';
 import { TableSizePickerModal } from './notes/TableSizePickerModal';
+import { TiptapCodeBlockView } from './TiptapCodeBlockView';
+import {
+  CODE_LANGUAGE_OPTIONS,
+  createCodeHighlightPlugin,
+} from '../utils/tiptapCodeHighlight';
 
 function getMountedEditorDom(
   editor: Editor | null | undefined,
@@ -126,176 +132,35 @@ function getMountedEditorDom(
   }
 }
 
-export const CODE_LANGUAGES = [
-  'plaintext',
-  'javascript',
-  'typescript',
-  'jsx',
-  'tsx',
-  'json',
-  'html',
-  'css',
-  'bash',
-  'python',
-  'java',
-  'c',
-  'cpp',
-  'csharp',
-  'go',
-  'rust',
-  'sql',
-  'yaml',
-  'markdown',
-] as const;
-
-const CodeBlockWithControlsView: React.FC<NodeViewProps> = ({
-  node,
-  updateAttributes,
-  editor,
-}) => {
-  const [copied, setCopied] = useState(false);
-  const [wrapped, setWrapped] = useState(false);
-  const [collapsed, setCollapsed] = useState(false);
-  const language = String(node.attrs.language || 'plaintext');
-  const codeText = node.textContent || '';
-  const lineCount = codeText ? codeText.split('\n').length : 1;
-
-  const handleCopy = (e: React.MouseEvent) => {
-    e.preventDefault();
-    e.stopPropagation();
-    if (typeof navigator !== 'undefined' && navigator.clipboard) {
-      void navigator.clipboard.writeText(codeText);
-      setCopied(true);
-      window.setTimeout(() => setCopied(false), 1600);
-    }
-  };
-
-  return (
-    <NodeViewWrapper className="kanso-code-block-shell my-2.5 rounded-lg border overflow-hidden">
-      <div
-        contentEditable={false}
-        className="flex items-center justify-between gap-2 px-2.5 py-1 border-b text-[11px] select-none"
-        style={{
-          backgroundColor: 'var(--bg-surface-subtle)',
-          borderColor: 'var(--border-subtle)',
-          color: 'var(--text-muted)',
-        }}
-      >
-        <div className="flex items-center gap-2 min-w-0">
-          {editor.isEditable ? (
-            <select
-              value={CODE_LANGUAGES.includes(language as (typeof CODE_LANGUAGES)[number]) ? language : 'plaintext'}
-              onChange={(e) => updateAttributes({ language: e.target.value })}
-              aria-label="Code language"
-              className="bg-transparent font-mono font-medium outline-none cursor-pointer"
-              style={{ color: 'var(--text-secondary)' }}
-            >
-              {!CODE_LANGUAGES.includes(language as (typeof CODE_LANGUAGES)[number]) && language && (
-                <option value={language}>{language}</option>
-              )}
-              {CODE_LANGUAGES.map((lang) => (
-                <option key={lang} value={lang}>
-                  {lang}
-                </option>
-              ))}
-            </select>
-          ) : (
-            <span className="font-mono font-medium" style={{ color: 'var(--text-secondary)' }}>
-              {language}
-            </span>
-          )}
-          <span className="font-mono tabular-nums text-[10px] opacity-75">
-            {lineCount} {lineCount === 1 ? 'line' : 'lines'}
-          </span>
-        </div>
-
-        <div className="flex items-center gap-1 shrink-0">
-          <button
-            type="button"
-            onMouseDown={(e) => {
-              e.preventDefault();
-              setWrapped((v) => !v);
-            }}
-            className="h-6 px-1.5 rounded inline-flex items-center gap-1 transition-colors hover:bg-[var(--bg-surface-hover)] cursor-pointer"
-            style={{
-              backgroundColor: wrapped ? 'var(--accent-soft)' : 'transparent',
-              color: wrapped ? 'var(--accent)' : 'var(--text-muted)',
-            }}
-            title={wrapped ? 'Disable line wrap' : 'Wrap long lines'}
-          >
-            <WrapText className="w-3 h-3" />
-            <span className="hidden sm:inline">Wrap</span>
-          </button>
-
-          <button
-            type="button"
-            onMouseDown={(e) => {
-              e.preventDefault();
-              setCollapsed((v) => !v);
-            }}
-            className="h-6 px-1.5 rounded inline-flex items-center gap-1 transition-colors hover:bg-[var(--bg-surface-hover)] cursor-pointer"
-            style={{ color: 'var(--text-muted)' }}
-            title={collapsed ? 'Expand code block' : 'Collapse code block'}
-          >
-            {collapsed ? (
-              <ChevronDown className="w-3 h-3" />
-            ) : (
-              <ChevronUp className="w-3 h-3" />
-            )}
-            <span className="hidden sm:inline">{collapsed ? 'Expand' : 'Collapse'}</span>
-          </button>
-
-          <button
-            type="button"
-            onMouseDown={handleCopy}
-            className="h-6 px-1.5 rounded inline-flex items-center gap-1 transition-colors hover:bg-[var(--bg-surface-hover)] cursor-pointer"
-            style={{ color: copied ? 'var(--accent)' : 'var(--text-muted)' }}
-            title="Copy code"
-          >
-            {copied ? <Check className="w-3 h-3" /> : <Copy className="w-3 h-3" />}
-            <span>{copied ? 'Copied' : 'Copy'}</span>
-          </button>
-        </div>
-      </div>
-
-      {!collapsed && (
-        <pre
-          data-language={language}
-          className={`!m-0 !border-0 !rounded-none ${
-            wrapped ? '!whitespace-pre-wrap !break-words overflow-x-hidden' : 'overflow-x-auto'
-          }`}
-        >
-          <NodeViewContent
-            as={'code' as 'div'}
-            className={`language-${language} ${wrapped ? 'whitespace-pre-wrap break-words' : ''}`}
-          />
-        </pre>
-      )}
-    </NodeViewWrapper>
-  );
-};
+export const CODE_LANGUAGES = CODE_LANGUAGE_OPTIONS.map((opt) => opt.id);
 
 const CustomCodeBlock = CodeBlock.extend({
   addAttributes() {
     return {
       ...this.parent?.(),
       language: {
-        default: 'plaintext',
+        default: 'auto',
         parseHTML: (element) =>
           element.getAttribute('data-language') ||
           element
             .querySelector('code')
             ?.getAttribute('class')
             ?.replace(/^language-/, '') ||
-          'plaintext',
+          'auto',
         renderHTML: (attributes) => ({
-          'data-language': attributes.language || 'plaintext',
+          'data-language': attributes.language || 'auto',
         }),
       },
     };
   },
   addNodeView() {
-    return ReactNodeViewRenderer(CodeBlockWithControlsView);
+    return ReactNodeViewRenderer(TiptapCodeBlockView);
+  },
+  addProseMirrorPlugins() {
+    return [
+      ...(this.parent?.() ?? []),
+      createCodeHighlightPlugin(this.name),
+    ];
   },
 });
 
@@ -2758,6 +2623,7 @@ export const TiptapEditor: React.FC<TiptapEditorProps> = ({
   let activeCellAlign: TableCellAlign = null;
   let freezeFirstCol = false;
   let tableCellMode: TableCellMode = 'wrap';
+  let tableOverflowMode: TableOverflowMode = 'expand';
   try {
     isTableActive = !editor.isDestroyed && editor.isActive('table');
     if (isTableActive) {
@@ -2766,11 +2632,12 @@ export const TiptapEditor: React.FC<TiptapEditorProps> = ({
       const attrs = editor.getAttributes('table') || {};
       freezeFirstCol = Boolean(attrs.freezeFirstCol);
       tableCellMode = attrs.cellMode === 'truncate' ? 'truncate' : 'wrap';
+      tableOverflowMode = attrs.overflowMode === 'scroll' ? 'scroll' : 'expand';
     }
   } catch {
     isTableActive = false;
   }
-  const currentCodeLang = (editor.getAttributes('codeBlock')?.language as string) || 'plaintext';
+  const currentCodeLang = (editor.getAttributes('codeBlock')?.language as string) || 'auto';
 
   const applySlashItem = (item: SlashItem) => {
     if (slashRangeRef.current) {
@@ -3824,6 +3691,27 @@ export const TiptapEditor: React.FC<TiptapEditorProps> = ({
             icon={<WrapText className="w-3 h-3" />}
             label="Compact"
             title={tableCellMode === 'truncate' ? 'Wrap cell text' : 'Compact single-line cells'}
+          />
+          <GridActionBtn
+            sheetMode={sheetMode}
+            horizontal
+            active={tableOverflowMode === 'scroll'}
+            onClick={() =>
+              editor
+                .chain()
+                .focus()
+                .updateAttributes('table', {
+                  overflowMode: tableOverflowMode === 'scroll' ? 'expand' : 'scroll',
+                })
+                .run()
+            }
+            icon={<ArrowLeftRight className="w-3 h-3" />}
+            label={tableOverflowMode === 'scroll' ? 'Scroll' : 'Fit All'}
+            title={
+              tableOverflowMode === 'scroll'
+                ? 'Switch to expanded view (show all rows & wrapped cells)'
+                : 'Switch to compact scrollable table'
+            }
           />
           <GridActionBtn
             sheetMode={sheetMode}

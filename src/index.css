@@ -374,7 +374,7 @@
   min-height: var(--kanso-tiptap-min-h, 180px);
   font-family: var(--kanso-font-notes, var(--kanso-font-body, 'DM Sans', -apple-system, BlinkMacSystemFont, sans-serif));
   font-size: 0.9375rem;
-  line-height: 1.65;
+  line-height: 1.6;
   color: var(--text-primary);
 }
 
@@ -396,85 +396,93 @@
 
 .kanso-tiptap .ProseMirror h1 {
   font-family: var(--kanso-font-display, 'Plus Jakarta Sans', sans-serif);
-  font-size: 1.55rem;
+  font-size: 1.625rem;
   font-weight: 700;
   line-height: 1.25;
-  margin-top: 1.5rem;
-  margin-bottom: 0.55rem;
+  margin-top: 1.85rem;
+  margin-bottom: 0.35rem;
   letter-spacing: -0.025em;
 }
 
 .kanso-tiptap .ProseMirror h2 {
   font-family: var(--kanso-font-display, 'Plus Jakarta Sans', sans-serif);
-  font-size: 1.3rem;
-  font-weight: 700;
+  font-size: 1.35rem;
+  font-weight: 650;
   line-height: 1.3;
-  margin-top: 1.35rem;
-  margin-bottom: 0.45rem;
-  letter-spacing: -0.018em;
+  margin-top: 1.5rem;
+  margin-bottom: 0.28rem;
+  letter-spacing: -0.02em;
 }
 
 .kanso-tiptap .ProseMirror h3 {
   font-family: var(--kanso-font-display, 'Plus Jakarta Sans', sans-serif);
-  font-size: 1.125rem;
-  font-weight: 700;
+  font-size: 1.15rem;
+  font-weight: 600;
   line-height: 1.35;
-  margin-top: 1.1rem;
-  margin-bottom: 0.35rem;
-  letter-spacing: -0.01em;
+  margin-top: 1.15rem;
+  margin-bottom: 0.22rem;
+  letter-spacing: -0.012em;
 }
 
 .kanso-tiptap .ProseMirror h4 {
   font-family: var(--kanso-font-display, 'Plus Jakarta Sans', sans-serif);
   font-size: 1rem;
-  font-weight: 700;
+  font-weight: 600;
   line-height: 1.4;
   margin-top: 0.95rem;
-  margin-bottom: 0.3rem;
+  margin-bottom: 0.18rem;
 }
 
 .kanso-tiptap .ProseMirror > h1:first-child,
 .kanso-tiptap .ProseMirror > h2:first-child,
-.kanso-tiptap .ProseMirror > h3:first-child {
-  margin-top: 0.25rem;
+.kanso-tiptap .ProseMirror > h3:first-child,
+.kanso-tiptap .ProseMirror > h4:first-child {
+  margin-top: 0.2rem;
 }
 
 .kanso-tiptap .ProseMirror p {
-  margin-bottom: 0.55rem;
+  margin-bottom: 0.45rem;
 }
 
 .kanso-tiptap .ProseMirror ul:not([data-type="taskList"]) {
   list-style-type: disc;
-  padding-left: 1.35rem;
-  margin-bottom: 0.6rem;
+  padding-left: 1.45rem;
+  margin-top: 0.15rem;
+  margin-bottom: 0.5rem;
 }
 
 .kanso-tiptap .ProseMirror ol {
   list-style-type: decimal;
-  padding-left: 1.35rem;
-  margin-bottom: 0.6rem;
+  padding-left: 1.45rem;
+  margin-top: 0.15rem;
+  margin-bottom: 0.5rem;
 }
 
 .kanso-tiptap .ProseMirror li {
-  margin-bottom: 0.2rem;
+  margin-bottom: 0.14rem;
+}
+
+.kanso-tiptap .ProseMirror li > p {
+  margin-bottom: 0.12rem;
 }
 
 .kanso-tiptap .ProseMirror ul[data-type="taskList"] {
   list-style: none;
   padding-left: 0;
-  margin-bottom: 0.6rem;
+  margin-top: 0.15rem;
+  margin-bottom: 0.5rem;
 }
 
 .kanso-tiptap .ProseMirror ul[data-type="taskList"] li {
   display: flex;
   align-items: flex-start;
   gap: 0.55rem;
-  margin-bottom: 0.3rem;
+  margin-bottom: 0.22rem;
 }
 
 .kanso-tiptap .ProseMirror ul[data-type="taskList"] li > label {
   flex: 0 0 auto;
-  margin-top: 0.22rem;
+  margin-top: 0.26rem;
   user-select: none;
 }
 
@@ -494,76 +502,102 @@
   color: var(--text-muted);
 }
 
+/* Minimal Notion-style blockquote: crisp left border only, no background */
 .kanso-tiptap .ProseMirror blockquote {
-  padding: 0.7rem 1rem 0.7rem 1.05rem;
-  margin: 0.75rem 0;
-  border-radius: 0.625rem;
-  border: 1px solid color-mix(in srgb, var(--accent) 22%, var(--border-subtle));
-  border-left: 4px solid var(--accent);
-  background-color: color-mix(in srgb, var(--accent) 7%, var(--bg-surface-subtle));
+  padding: 0.1rem 0 0.1rem 0.95rem;
+  margin: 0.65rem 0;
+  border: none;
+  border-left: 3px solid var(--text-primary);
+  border-radius: 0;
+  background-color: transparent;
   color: var(--text-primary);
-  font-style: italic;
+  font-style: normal;
 }
 
 .kanso-tiptap .ProseMirror blockquote > p:last-child {
   margin-bottom: 0;
 }
 
+/* Inline code: soft tinted pill matching theme accent */
 .kanso-tiptap .ProseMirror code {
-  font-family: var(--kanso-font-mono, 'JetBrains Mono', monospace);
+  font-family: var(--kanso-font-mono, 'JetBrains Mono', ui-monospace, monospace);
   font-size: 0.85em;
-  background-color: var(--bg-surface-subtle);
-  padding: 0.15rem 0.35rem;
+  font-weight: 500;
+  color: var(--accent);
+  background-color: color-mix(in srgb, var(--accent) 11%, var(--bg-surface-subtle));
+  padding: 0.12em 0.38em;
   border-radius: 0.3rem;
 }
 
 .kanso-tiptap .ProseMirror pre {
-  font-family: var(--kanso-font-mono, 'JetBrains Mono', monospace);
-  font-size: 0.84rem;
-  background-color: var(--bg-surface-subtle);
+  font-family: var(--kanso-font-mono, 'JetBrains Mono', ui-monospace, monospace);
+  font-size: 0.8125rem;
+  line-height: 1.62;
+  background-color: color-mix(in srgb, var(--bg-surface-subtle) 86%, var(--text-primary) 5%);
   border: 1px solid var(--border-subtle);
-  border-radius: 0.6rem;
-  padding: 0.75rem 0.9rem;
-  margin: 0.75rem 0;
+  border-radius: 0.75rem;
+  padding: 0.85rem 1rem;
+  margin: 0.95rem 0;
   overflow-x: auto;
+  color: var(--text-primary);
 }
 
 .kanso-tiptap .ProseMirror pre code {
   background: transparent;
+  color: inherit;
   padding: 0;
+  font-weight: 400;
+  font-size: inherit;
 }
 
 .kanso-tiptap .ProseMirror hr {
   border: none;
   border-top: 1px solid var(--border-subtle);
-  margin: 1rem 0;
+  margin: 1.45rem 0;
 }
 
 .kanso-tiptap .ProseMirror .kanso-table-shell {
   position: relative;
-  margin: 1rem 0;
+  margin: 1.15rem 0;
   width: 100%;
   max-width: 100%;
 }
 
+/* Wide table breakout into free horizontal side gutters on desktop Notes canvas */
+.kanso-note-editor-surface:not(.kanso-note-full-width) .kanso-tiptap .ProseMirror .kanso-table-shell:not([data-overflow-mode="scroll"]) {
+  width: calc(100% + (var(--kanso-table-breakout, 0px) * 2));
+  max-width: calc(100% + (var(--kanso-table-breakout, 0px) * 2));
+  margin-left: calc(var(--kanso-table-breakout, 0px) * -1);
+  margin-right: calc(var(--kanso-table-breakout, 0px) * -1);
+}
+
+/* Default expanded table: show ALL rows & wrap cells (no cramped vertical scroll box) */
 .kanso-tiptap .ProseMirror .kanso-table-shell .tableWrapper {
   margin: 0;
-  overflow: auto;
+  overflow-x: auto;
+  overflow-y: visible;
   max-width: 100%;
-  max-height: min(68vh, 560px);
-  border-radius: 0.25rem;
+  max-height: none;
+  border-radius: 0.5rem;
   border: 1px solid var(--border-subtle);
   background-color: var(--bg-surface);
   scrollbar-width: thin;
   scrollbar-color: var(--border-strong) transparent;
 }
 
-.kanso-tiptap .ProseMirror .tableWrapper {
-  margin: 0.9rem 0;
+/* Optional compact scrollable table mode (toggled via corner menu "Fit All / Scroll") */
+.kanso-tiptap .ProseMirror .kanso-table-shell[data-overflow-mode="scroll"] .tableWrapper {
   overflow: auto;
-  max-width: 100%;
   max-height: min(68vh, 560px);
-  border-radius: 0.25rem;
+}
+
+.kanso-tiptap .ProseMirror .tableWrapper {
+  margin: 1rem 0;
+  overflow-x: auto;
+  overflow-y: visible;
+  max-width: 100%;
+  max-height: none;
+  border-radius: 0.5rem;
   border: 1px solid var(--border-subtle);
   background-color: var(--bg-surface);
   scrollbar-width: thin;
@@ -593,7 +627,7 @@
   z-index: 6;
   opacity: 0;
   transition: opacity 150ms ease;
-  border-radius: 0.2rem;
+  border-radius: 0.35rem;
 }
 
 .kanso-tiptap .ProseMirror .kanso-table-fade-left {
@@ -618,32 +652,39 @@
 .kanso-tiptap .ProseMirror table {
   border-collapse: separate;
   border-spacing: 0;
-  table-layout: fixed;
+  table-layout: auto;
   width: 100%;
-  min-width: 100%;
+  min-width: 0;
   margin: 0;
-  overflow: clip;
   font-size: 0.875rem;
   line-height: 1.5;
   font-variant-numeric: tabular-nums;
 }
 
+.kanso-tiptap .ProseMirror .kanso-table-shell[data-overflow-mode="scroll"] table {
+  table-layout: fixed;
+  min-width: 100%;
+}
+
+/* Clean Notion-inspired cells: subtle horizontal rules, no harsh vertical gridlines */
 .kanso-tiptap .ProseMirror th,
 .kanso-tiptap .ProseMirror td {
   position: relative;
   vertical-align: top;
-  min-width: 64px;
-  padding: 0.5rem 0.7rem;
-  border-right: 1px solid var(--border-subtle);
+  min-width: 72px;
+  padding: 0.55rem 0.8rem;
+  border-right: none;
   border-bottom: 1px solid var(--border-subtle);
   box-sizing: border-box;
+  white-space: normal;
   word-break: break-word;
+  overflow-wrap: anywhere;
   background-color: var(--bg-surface);
   transition: background-color 120ms ease;
 }
 
 .kanso-tiptap .ProseMirror tbody tr:hover td {
-  background-color: color-mix(in srgb, var(--bg-surface-hover) 50%, var(--bg-surface));
+  background-color: color-mix(in srgb, var(--bg-surface-hover) 45%, var(--bg-surface));
 }
 
 .kanso-tiptap .ProseMirror th:last-child,
@@ -657,7 +698,7 @@
 }
 
 .kanso-tiptap .ProseMirror th {
-  background-color: var(--bg-surface-subtle);
+  background-color: color-mix(in srgb, var(--bg-surface-subtle) 85%, var(--bg-surface));
   color: var(--text-primary);
   font-weight: 600;
   font-size: 0.8125rem;
@@ -666,8 +707,8 @@
   border-bottom: 1px solid var(--border-strong);
 }
 
-/* Sticky header row during vertical table scrolling */
-.kanso-tiptap .ProseMirror tbody > tr:first-child > th {
+/* Sticky header row during vertical scroll when compact scroll mode is active */
+.kanso-tiptap .ProseMirror .kanso-table-shell[data-overflow-mode="scroll"] tbody > tr:first-child > th {
   position: sticky;
   top: 0;
   z-index: 3;
@@ -679,7 +720,7 @@
   position: sticky;
   left: 0;
   z-index: 2;
-  border-right: 1px solid var(--border-strong);
+  border-right: 1px solid var(--border-subtle);
 }
 
 .kanso-tiptap .ProseMirror .kanso-table-shell[data-freeze-first-col="true"] tbody > tr:first-child > th:first-child {
@@ -688,7 +729,7 @@
 
 .kanso-tiptap .ProseMirror .kanso-table-shell[data-freeze-first-col="true"][data-scroll-left="true"] tbody > tr > th:first-child,
 .kanso-tiptap .ProseMirror .kanso-table-shell[data-freeze-first-col="true"][data-scroll-left="true"] tbody > tr > td:first-child {
-  box-shadow: 4px 0 10px -4px rgba(0, 0, 0, 0.28);
+  box-shadow: 4px 0 10px -4px rgba(0, 0, 0, 0.22);
 }
 
 /* Compact single-line cell mode (expands on focus/edit) */
@@ -796,11 +837,11 @@
   min-height: 360px;
   font-family: inherit;
   font-size: 1rem;
-  line-height: 1.72;
+  line-height: 1.6;
 }
 
 .kanso-tiptap.kanso-tiptap-compact .ProseMirror {
-  min-height: var(--kanso-tiptap-min-h, 1.72em);
+  min-height: var(--kanso-tiptap-min-h, 1.6em);
 }
 
 .kanso-tiptap.kanso-tiptap-compact .ProseMirror > *:last-child {
@@ -810,28 +851,36 @@
 .kanso-notion-editor .ProseMirror h1 {
   font-size: 1.875rem;
   font-weight: 700;
-  line-height: 1.22;
+  line-height: 1.25;
   margin-top: 2rem;
-  margin-bottom: 0.65rem;
+  margin-bottom: 0.4rem;
   letter-spacing: -0.028em;
 }
 
 .kanso-notion-editor .ProseMirror h2 {
-  font-size: 1.475rem;
-  font-weight: 700;
-  line-height: 1.28;
-  margin-top: 1.75rem;
-  margin-bottom: 0.55rem;
-  letter-spacing: -0.02em;
+  font-size: 1.5rem;
+  font-weight: 650;
+  line-height: 1.3;
+  margin-top: 1.65rem;
+  margin-bottom: 0.3rem;
+  letter-spacing: -0.022em;
 }
 
 .kanso-notion-editor .ProseMirror h3 {
-  font-size: 1.225rem;
-  font-weight: 700;
+  font-size: 1.25rem;
+  font-weight: 600;
   line-height: 1.35;
-  margin-top: 1.35rem;
-  margin-bottom: 0.4rem;
-  letter-spacing: -0.012em;
+  margin-top: 1.25rem;
+  margin-bottom: 0.24rem;
+  letter-spacing: -0.015em;
+}
+
+.kanso-notion-editor .ProseMirror h4 {
+  font-size: 1.0625rem;
+  font-weight: 600;
+  line-height: 1.4;
+  margin-top: 1rem;
+  margin-bottom: 0.2rem;
 }
 
 .kanso-notion-editor .ProseMirror .kanso-note-link,
@@ -2184,18 +2233,36 @@ div[data-type="column"]:focus-within,
   background: linear-gradient(to bottom, transparent 0%, var(--bg-surface-subtle) 92%);
 }
 
+/* Unified adaptive code block surface (slightly deeper in both light & dark themes) */
 .kanso-code-block-shell {
   border-color: var(--border-subtle);
-  background-color: var(--bg-surface);
+  background-color: color-mix(in srgb, var(--bg-surface-subtle) 86%, var(--text-primary) 5%);
+}
+
+.kanso-code-block-header {
+  border-color: color-mix(in srgb, var(--border-subtle) 85%, var(--text-primary) 6%);
+  background-color: color-mix(in srgb, var(--bg-surface-subtle) 78%, var(--text-primary) 7%);
 }
 
 .kanso-code-block-shell pre {
   font-family: var(--kanso-font-mono, 'JetBrains Mono', ui-monospace, monospace);
   font-size: 0.8125rem;
-  line-height: 1.58;
-  padding: 0.75rem 0.95rem;
-  background-color: var(--bg-surface-subtle);
+  line-height: 1.62;
+  padding: 0.85rem 1rem;
+  background-color: transparent;
   color: var(--text-primary);
+  scrollbar-width: thin;
+  scrollbar-color: var(--border-strong) transparent;
+}
+
+.kanso-code-block-shell pre::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+.kanso-code-block-shell pre::-webkit-scrollbar-thumb {
+  background-color: var(--border-strong);
+  border-radius: 9999px;
 }
 
 .kanso-code-block-shell pre code {
@@ -2203,6 +2270,8 @@ div[data-type="column"]:focus-within,
   padding: 0 !important;
   border: 0 !important;
   font-size: inherit;
+  font-weight: 400 !important;
+  color: inherit !important;
 }
 
 .kanso-code-fade {

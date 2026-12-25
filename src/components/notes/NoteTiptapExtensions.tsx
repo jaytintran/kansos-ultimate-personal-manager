@@ -10,6 +10,8 @@ import {
 } from '@tiptap/react';
 import { TextSelection } from '@tiptap/pm/state';
 import CodeBlock from '@tiptap/extension-code-block';
+import { TiptapCodeBlockView } from '../TiptapCodeBlockView';
+import { createCodeHighlightPlugin } from '../../utils/tiptapCodeHighlight';
 import {
   AlertTriangle,
   Check,
@@ -473,106 +475,35 @@ export const ToggleNode = Node.create({
 });
 
 // ============================================================================
-// 3. Code Block with Language Selector & Copy Button
+// 3. Code Block with Auto-Detect Syntax Highlighting & Slim Header
 // ============================================================================
-
-const CODE_LANGUAGES = [
-  { id: 'plaintext', label: 'Plain Text' },
-  { id: 'typescript', label: 'TypeScript' },
-  { id: 'javascript', label: 'JavaScript' },
-  { id: 'python', label: 'Python' },
-  { id: 'bash', label: 'Shell / Bash' },
-  { id: 'json', label: 'JSON' },
-  { id: 'sql', label: 'SQL' },
-  { id: 'html', label: 'HTML' },
-  { id: 'css', label: 'CSS' },
-  { id: 'markdown', label: 'Markdown' },
-  { id: 'rust', label: 'Rust' },
-  { id: 'go', label: 'Go' },
-];
-
-const CodeBlockNodeView: React.FC<NodeViewProps> = ({ node, updateAttributes }) => {
-  const [copied, setCopied] = useState(false);
-  const language = (node.attrs.language as string) || 'plaintext';
-
-  const handleCopy = async () => {
-    try {
-      await navigator.clipboard.writeText(node.textContent || '');
-      setCopied(true);
-      window.setTimeout(() => setCopied(false), 1600);
-    } catch {
-      // Ignore clipboard permission errors
-    }
-  };
-
-  return (
-    <NodeViewWrapper
-      className="my-3 rounded-xl border overflow-hidden"
-      style={{
-        backgroundColor: 'var(--bg-surface-subtle)',
-        borderColor: 'var(--border-subtle)',
-      }}
-    >
-      <div
-        contentEditable={false}
-        className="flex items-center justify-between px-3 py-1.5 border-b text-xs"
-        style={{
-          backgroundColor: 'color-mix(in srgb, var(--bg-surface) 70%, var(--bg-surface-subtle))',
-          borderColor: 'var(--border-subtle)',
-        }}
-      >
-        <select
-          value={language}
-          onChange={(e) => updateAttributes({ language: e.target.value })}
-          onKeyDown={(e) => e.stopPropagation()}
-          aria-label="Code block language"
-          className="bg-transparent text-xs font-mono outline-none cursor-pointer"
-          style={{ color: 'var(--text-secondary)' }}
-        >
-          {CODE_LANGUAGES.map((lang) => (
-            <option key={lang.id} value={lang.id}>
-              {lang.label}
-            </option>
-          ))}
-        </select>
-
-        <button
-          type="button"
-          onClick={() => void handleCopy()}
-          className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[11px] font-medium transition-colors hover:bg-[var(--bg-surface-hover)]"
-          style={{ color: copied ? 'var(--success)' : 'var(--text-secondary)' }}
-        >
-          {copied ? <Check className="w-3 h-3" /> : <Copy className="w-3 h-3" />}
-          <span>{copied ? 'Copied' : 'Copy'}</span>
-        </button>
-      </div>
-
-      <pre className="!m-0 !border-0 !rounded-none !bg-transparent px-3.5 py-3 overflow-x-auto text-[13px] font-mono leading-relaxed">
-        <NodeViewContent<'code'> as="code" />
-      </pre>
-    </NodeViewWrapper>
-  );
-};
 
 export const CodeBlockWithLang = CodeBlock.extend({
   addAttributes() {
     return {
       ...this.parent?.(),
       language: {
-        default: 'plaintext',
+        default: 'auto',
         parseHTML: (el) =>
           el.getAttribute('data-language') ||
           el.querySelector('code')?.className.match(/language-([a-z0-9_-]+)/i)?.[1] ||
-          'plaintext',
+          'auto',
         renderHTML: (attrs) => ({
-          'data-language': attrs.language || 'plaintext',
+          'data-language': attrs.language || 'auto',
         }),
       },
     };
   },
 
   addNodeView() {
-    return ReactNodeViewRenderer(CodeBlockNodeView);
+    return ReactNodeViewRenderer(TiptapCodeBlockView);
+  },
+
+  addProseMirrorPlugins() {
+    return [
+      ...(this.parent?.() ?? []),
+      createCodeHighlightPlugin(this.name),
+    ];
   },
 });
 
