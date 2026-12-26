@@ -2831,12 +2831,24 @@ export const StreamerView = forwardRef<
               setSubView("grid");
             }}
             onEditStream={(stream) => setEditingStreamId(stream.id)}
-            onResetAllListenStats={() => {
+            onRemoveFromHistory={(streamId) => {
+              updateStream(streamId, {
+                listenCount: 0,
+                lastListenedAt: null,
+                lastProgressPct: null,
+              });
+            }}
+            onClearAllHistory={() => {
               streams.forEach((s) => {
-                if ((s.listenCount ?? 0) > 0 || s.lastListenedAt) {
+                if (
+                  (s.listenCount ?? 0) > 0 ||
+                  s.lastListenedAt ||
+                  s.lastProgressPct != null
+                ) {
                   updateStream(s.id, {
                     listenCount: 0,
                     lastListenedAt: null,
+                    lastProgressPct: null,
                   });
                 }
               });

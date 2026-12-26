@@ -566,6 +566,7 @@ export interface StreamItem {
   rating?: number; // 0..5
   listenCount?: number;
   lastListenedAt?: string | null;
+  lastProgressPct?: number | null; // 0..100 integer progress of most recent listen (synced via R2)
   startSeconds?: number; // parsed from ?t= / ?start=
   resumeSeconds?: number; // saved playback position (auto-saved for videos > 45 min)
   durationSeconds?: number; // cached YouTube or audio duration

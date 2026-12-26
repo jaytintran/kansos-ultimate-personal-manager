@@ -38,10 +38,7 @@ import {
   isAudioStreamItem,
 } from "../../utils/streamerAudio";
 import type { StreamSortMode } from "../../utils/streamerLocalLayout";
-import {
-  recordStreamHistorySession,
-  updateLatestStreamHistoryProgress,
-} from "../../utils/streamerHistory";
+import { computeStreamProgressPct } from "../../utils/streamerHistory";
 import {
   formatMediaTimestamp,
   getYouTubeWatchUrl,
@@ -460,7 +457,12 @@ export const StreamerTabCanvas: React.FC<StreamerTabCanvasProps> = ({
   const historyTrackRef = useRef<
     Record<
       string,
-      { streamId: string; recordedAtMs: number; lastPctWriteAtMs: number }
+      {
+        streamId: string;
+        lastWriteAtMs: number;
+        lastPct: number | null;
+        completedThisPlay: boolean;
+      }
     >
   >({});
   const pendingProgressRef = useRef<
@@ -486,47 +488,93 @@ export const StreamerTabCanvas: React.FC<StreamerTabCanvasProps> = ({
         : slot.streamId;
       if (!activeStreamId) return;
 
-      const completed = Boolean(opts?.completed);
-      const forcePct = Boolean(opts?.forcePct);
-      if (!completed && (!Number.isFinite(currentTime) || currentTime < 15)) {
-        return;
-      }
-
+      const hasDur = Number.isFinite(duration) && duration > 0;
+      const pct = computeStreamProgressPct(
+        currentTime,
+        duration,
+        opts?.completed,
+      );
+      const reachedEnd = Boolean(opts?.completed || (hasDur && currentTime / duration >= 0.98));
       const now = Date.now();
       const prev = historyTrackRef.current[slot.slotId];
-      const sameStream = prev && prev.streamId === activeStreamId;
-      const withinWindow = sameStream && now - prev.recordedAtMs <= 20 * 60 * 1000;
+      const sameStream = Boolean(prev && prev.streamId === activeStreamId);
 
-      if (!withinWindow) {
-        const result = recordStreamHistorySession({
-          streamId: activeStreamId,
-          currentTime,
-          duration,
-          completed,
-        });
-        historyTrackRef.current[slot.slotId] = {
-          streamId: activeStreamId,
-          recordedAtMs: now,
-          lastPctWriteAtMs: now,
-        };
-        if (result.isNewSession) {
+      // Reset completion lock when a replay/loop restarts near the beginning
+      const wasCompleted =
+        sameStream &&
+        prev!.completedThisPlay &&
+        !(hasDur && currentTime / duration < 0.2);
+
+      // Increment listenCount strictly on 100% / completion (once per playthrough)
+      if (reachedEnd) {
+        if (!wasCompleted) {
+          const patch: Partial<StreamItem> = {
+            lastListenedAt: new Date(now).toISOString(),
+            lastProgressPct: 100,
+          };
+          if (hasDur) {
+            const existingDur = streamByIdRef.current.get(activeStreamId)?.durationSeconds;
+            const roundedDur = Math.floor(duration);
+            if (!existingDur || Math.abs(existingDur - roundedDur) > 2) {
+              patch.durationSeconds = roundedDur;
+            }
+          }
+          onUpdateStreamRef.current?.(activeStreamId, patch);
           onIncrementListenRef.current?.(activeStreamId);
+          historyTrackRef.current[slot.slotId] = {
+            streamId: activeStreamId,
+            lastWriteAtMs: now,
+            lastPct: 100,
+            completedThisPlay: true,
+          };
         }
         return;
       }
 
-      if (completed || forcePct || now - prev.lastPctWriteAtMs >= 30_000) {
-        updateLatestStreamHistoryProgress({
-          streamId: activeStreamId,
-          currentTime,
-          duration,
-          completed,
-        });
-        historyTrackRef.current[slot.slotId] = {
-          ...prev,
-          lastPctWriteAtMs: now,
-        };
+      // Skip updating progress during the first 15s (unless paused explicitly)
+      const forcePct = Boolean(opts?.forcePct);
+      if (!forcePct && (!Number.isFinite(currentTime) || currentTime < 15)) {
+        if (!sameStream || wasCompleted !== Boolean(prev?.completedThisPlay)) {
+          historyTrackRef.current[slot.slotId] = {
+            streamId: activeStreamId,
+            lastWriteAtMs: prev?.lastWriteAtMs ?? 0,
+            lastPct: sameStream ? prev!.lastPct : null,
+            completedThisPlay: false,
+          };
+        }
+        return;
       }
+
+      const lastWrite = sameStream ? prev!.lastWriteAtMs : 0;
+      const lastPct = sameStream ? prev!.lastPct : null;
+      const pctChanged = pct !== null && pct !== lastPct;
+      if (!forcePct && now - lastWrite < 30_000) {
+        return;
+      }
+      if (sameStream && !pctChanged && now - lastWrite < 60_000) {
+        return;
+      }
+
+      const patch: Partial<StreamItem> = {
+        lastListenedAt: new Date(now).toISOString(),
+      };
+      if (pct !== null) {
+        patch.lastProgressPct = pct;
+      }
+      if (hasDur) {
+        const existingDur = streamByIdRef.current.get(activeStreamId)?.durationSeconds;
+        const roundedDur = Math.floor(duration);
+        if (!existingDur || Math.abs(existingDur - roundedDur) > 2) {
+          patch.durationSeconds = roundedDur;
+        }
+      }
+      onUpdateStreamRef.current?.(activeStreamId, patch);
+      historyTrackRef.current[slot.slotId] = {
+        streamId: activeStreamId,
+        lastWriteAtMs: now,
+        lastPct: pct ?? lastPct,
+        completedThisPlay: wasCompleted,
+      };
     },
     [],
   );
@@ -1726,18 +1774,23 @@ export const StreamerTabCanvas: React.FC<StreamerTabCanvasProps> = ({
   const isAllPaused = allPaused && activeSlots.length > 0 && !isPlaying;
   const usesWebViewMedia = playingCount > 0;
 
-  // Stamp lastListenedAt whenever a slot starts playing (throttled per stream)
+  // Stamp lastListenedAt whenever a slot starts playing (queue-aware)
   const prevPlayingStreamRef = useRef<Set<string>>(new Set());
   useEffect(() => {
-    const currentPlayingSlotIds = new Set(playingSlots.map((sl) => sl.slotId));
+    const currentPlayingKeys = new Set<string>();
     const prev = prevPlayingStreamRef.current;
     const nowIso = new Date().toISOString();
     for (const sl of playingSlots) {
       if (playerStates[sl.slotId] !== 1) continue;
-      if (prev.has(sl.slotId)) continue;
-      onUpdateStreamRef.current?.(sl.streamId, { lastListenedAt: nowIso });
+      const activeStreamId = isQueueSlot(sl)
+        ? getSlotQueueStreamIds(sl)[clampQueueIndex(sl)] || sl.streamId
+        : sl.streamId;
+      const playKey = `${sl.slotId}:${activeStreamId}`;
+      currentPlayingKeys.add(playKey);
+      if (prev.has(playKey)) continue;
+      onUpdateStreamRef.current?.(activeStreamId, { lastListenedAt: nowIso });
     }
-    prevPlayingStreamRef.current = currentPlayingSlotIds;
+    prevPlayingStreamRef.current = currentPlayingKeys;
   }, [playingSlots, playerStates]);
 
   const backgroundMediaMeta = useMemo(() => {

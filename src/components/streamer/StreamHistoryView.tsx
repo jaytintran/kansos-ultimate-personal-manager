@@ -18,15 +18,12 @@ import type { StreamItem } from "../../types";
 import { useCachedStreamThumb } from "../../utils/streamThumbCache";
 import {
   buildStreamHistoryMarkdown,
-  clearStreamHistory,
+  clearLegacyLocalHistory,
   downloadStreamHistoryMarkdown,
-  loadStreamHistory,
-  pruneOrphanedStreamHistory,
-  removeStreamHistoryEntry,
-  STREAM_HISTORY_UPDATED_EVENT,
-  type StreamHistoryEntry,
+  getHistoryDateHeading,
+  resolveStreamProgressPct,
   type StreamHistoryGroupMode,
-  type StreamHistoryJoinedRow,
+  type StreamHistoryRow,
 } from "../../utils/streamerHistory";
 
 type HistoryFilterKind = "all" | "youtube" | "audio" | "in_progress" | "completed";
@@ -35,7 +32,8 @@ interface StreamHistoryViewProps {
   streams: StreamItem[];
   onPlayStream: (streamId: string) => void;
   onEditStream: (stream: StreamItem) => void;
-  onResetAllListenStats: () => void;
+  onRemoveFromHistory: (streamId: string) => void;
+  onClearAllHistory: () => void;
   onNotify?: (message: string, tone?: "success" | "error") => void;
 }
 
@@ -46,19 +44,6 @@ function formatDateTime(ms: number): string {
     hour: "numeric",
     minute: "2-digit",
   });
-}
-
-function getDateHeading(ms: number): string {
-  const d = new Date(ms);
-  const now = new Date();
-  const dayStart = (dt: Date) =>
-    new Date(dt.getFullYear(), dt.getMonth(), dt.getDate()).getTime();
-  const diffDays = Math.floor((dayStart(now) - dayStart(d)) / 86400000);
-  if (diffDays <= 0) return "Today";
-  if (diffDays === 1) return "Yesterday";
-  if (diffDays < 7) return "This Week";
-  if (diffDays < 30) return "This Month";
-  return d.toLocaleDateString(undefined, { year: "numeric", month: "long" });
 }
 
 const HistoryThumb: React.FC<{ stream: StreamItem }> = ({ stream }) => {
@@ -116,112 +101,50 @@ export const StreamHistoryView: React.FC<StreamHistoryViewProps> = ({
   streams,
   onPlayStream,
   onEditStream,
-  onResetAllListenStats,
+  onRemoveFromHistory,
+  onClearAllHistory,
   onNotify,
 }) => {
-  const [entries, setEntries] = useState<StreamHistoryEntry[]>(() =>
-    loadStreamHistory(),
-  );
   const [query, setQuery] = useState("");
   const [filterKind, setFilterKind] = useState<HistoryFilterKind>("all");
   const [groupMode, setGroupMode] = useState<StreamHistoryGroupMode>("date");
   const [copied, setCopied] = useState(false);
   const [clearModalOpen, setClearModalOpen] = useState(false);
 
+  // Drop the old local-only 500-entry ring buffer if present
   useEffect(() => {
-    const onUpdate = () => setEntries(loadStreamHistory());
-    window.addEventListener(STREAM_HISTORY_UPDATED_EVENT, onUpdate);
-    window.addEventListener("storage", onUpdate);
-    return () => {
-      window.removeEventListener(STREAM_HISTORY_UPDATED_EVENT, onUpdate);
-      window.removeEventListener("storage", onUpdate);
-    };
+    clearLegacyLocalHistory();
   }, []);
 
-  const streamById = useMemo(() => {
-    const map = new Map<string, StreamItem>();
-    for (const s of streams) map.set(s.id, s);
-    return map;
-  }, [streams]);
-
-  // Prune orphaned history references silently when Vault items are deleted
-  useEffect(() => {
-    if (streams.length === 0) return;
-    pruneOrphanedStreamHistory(new Set(streamById.keys()));
-  }, [streamById, streams.length]);
-
-  // Join live StreamItem metadata + include older items with lastListenedAt / listenCount > 0
-  const joinedRows = useMemo<StreamHistoryJoinedRow[]>(() => {
-    const rows: StreamHistoryJoinedRow[] = [];
-    const seenStreamIds = new Set<string>();
-
-    for (const entry of entries) {
-      const stream = streamById.get(entry.streamId);
-      if (!stream) continue;
-      seenStreamIds.add(stream.id);
-      const fallbackPct =
-        typeof stream.durationSeconds === "number" &&
-        stream.durationSeconds > 0 &&
-        typeof stream.resumeSeconds === "number" &&
-        stream.resumeSeconds > 0
-          ? Math.max(
-              0,
-              Math.min(
-                100,
-                Math.round((stream.resumeSeconds / stream.durationSeconds) * 100),
-              ),
-            )
-          : null;
-      const pct = entry.pct ?? fallbackPct;
-      rows.push({
-        entryId: entry.id,
-        stream,
-        at: entry.at,
-        pct,
-        completed: Boolean(entry.completed || (pct !== null && pct >= 90)),
-        listenCount: Math.max(1, stream.listenCount ?? 1),
-      });
-    }
-
-    // Backfill older listens that existed on StreamItem before the session log started
+  // Derive rows directly from R2-synced StreamItem stats (one row per played item, no cap)
+  const allRows = useMemo<StreamHistoryRow[]>(() => {
+    const rows: StreamHistoryRow[] = [];
     for (const stream of streams) {
-      if (seenStreamIds.has(stream.id)) continue;
-      const count = stream.listenCount ?? 0;
-      if (!stream.lastListenedAt && count <= 0) continue;
-      const at = stream.lastListenedAt
+      const listenCount = Math.max(0, stream.listenCount ?? 0);
+      const pct = resolveStreamProgressPct(stream);
+      const hasLastPlayed = Boolean(stream.lastListenedAt);
+      if (!hasLastPlayed && listenCount <= 0 && (pct ?? 0) <= 0) {
+        continue;
+      }
+      const rawAt = stream.lastListenedAt
         ? new Date(stream.lastListenedAt).getTime()
         : new Date(stream.addedAt).getTime();
-      if (!Number.isFinite(at)) continue;
-      const pct =
-        typeof stream.durationSeconds === "number" &&
-        stream.durationSeconds > 0 &&
-        typeof stream.resumeSeconds === "number" &&
-        stream.resumeSeconds > 0
-          ? Math.max(
-              0,
-              Math.min(
-                100,
-                Math.round((stream.resumeSeconds / stream.durationSeconds) * 100),
-              ),
-            )
-          : null;
+      const at = Number.isFinite(rawAt) ? rawAt : 0;
+      const completed = listenCount > 0 || pct === 100;
       rows.push({
-        entryId: `legacy_${stream.id}`,
         stream,
         at,
         pct,
-        completed: Boolean(pct !== null && pct >= 90),
-        listenCount: Math.max(1, count),
-        synthetic: true,
+        completed,
+        listenCount,
       });
     }
-
     return rows.sort((a, b) => b.at - a.at);
-  }, [entries, streamById, streams]);
+  }, [streams]);
 
   const filteredRows = useMemo(() => {
     const q = query.trim().toLowerCase();
-    const list = joinedRows.filter((row) => {
+    const list = allRows.filter((row) => {
       if (filterKind === "youtube" && row.stream.sourceType === "audio") {
         return false;
       }
@@ -231,7 +154,7 @@ export const StreamHistoryView: React.FC<StreamHistoryViewProps> = ({
       if (filterKind === "completed" && !row.completed) return false;
       if (
         filterKind === "in_progress" &&
-        (row.completed || row.pct === null || row.pct <= 0)
+        (row.pct === null || row.pct <= 0 || row.pct >= 100)
       ) {
         return false;
       }
@@ -245,28 +168,29 @@ export const StreamHistoryView: React.FC<StreamHistoryViewProps> = ({
     });
 
     if (groupMode === "most_listened") {
-      // Deduplicate by streamId for ranking
-      const best = new Map<string, StreamHistoryJoinedRow>();
-      for (const r of list) {
-        const prev = best.get(r.stream.id);
-        if (!prev || r.at > prev.at) best.set(r.stream.id, r);
-      }
-      return Array.from(best.values()).sort(
-        (a, b) => b.listenCount - a.listenCount || b.at - a.at,
-      );
+      return list
+        .slice()
+        .sort(
+          (a, b) =>
+            b.listenCount - a.listenCount ||
+            (b.pct ?? -1) - (a.pct ?? -1) ||
+            b.at - a.at,
+        );
     }
     return list;
-  }, [joinedRows, query, filterKind, groupMode]);
+  }, [allRows, query, filterKind, groupMode]);
 
   const groupedSections = useMemo(() => {
     if (groupMode === "all" || groupMode === "most_listened") {
       return [{ label: "", items: filteredRows }];
     }
-    const map = new Map<string, StreamHistoryJoinedRow[]>();
+    const map = new Map<string, StreamHistoryRow[]>();
     for (const r of filteredRows) {
       const label =
         groupMode === "date"
-          ? getDateHeading(r.at)
+          ? r.at > 0
+            ? getHistoryDateHeading(r.at)
+            : "Earlier"
           : groupMode === "type"
             ? r.stream.sourceType === "audio"
               ? "Local Audio"
@@ -283,20 +207,16 @@ export const StreamHistoryView: React.FC<StreamHistoryViewProps> = ({
   }, [filteredRows, groupMode]);
 
   const summary = useMemo(() => {
-    const uniqueIds = new Set<string>();
-    let totalListens = 0;
-    let completedCount = 0;
+    let totalCompletions = 0;
+    let completedItems = 0;
     for (const r of filteredRows) {
-      if (!uniqueIds.has(r.stream.id)) {
-        uniqueIds.add(r.stream.id);
-        totalListens += r.listenCount;
-      }
-      if (r.completed) completedCount += 1;
+      totalCompletions += r.listenCount;
+      if (r.completed) completedItems += 1;
     }
     return {
-      uniqueCount: uniqueIds.size,
-      totalListens,
-      completedCount,
+      itemCount: filteredRows.length,
+      totalCompletions,
+      completedItems,
     };
   }, [filteredRows]);
 
@@ -318,17 +238,10 @@ export const StreamHistoryView: React.FC<StreamHistoryViewProps> = ({
     }
   };
 
-  const handleClearLogOnly = () => {
-    clearStreamHistory();
+  const handleConfirmClearAll = () => {
+    onClearAllHistory();
     setClearModalOpen(false);
-    onNotify?.("Cleared session history log", "success");
-  };
-
-  const handleClearLogAndStats = () => {
-    clearStreamHistory();
-    onResetAllListenStats();
-    setClearModalOpen(false);
-    onNotify?.("Cleared history and reset listen counts", "success");
+    onNotify?.("Cleared listening history stats", "success");
   };
 
   return (
@@ -360,11 +273,11 @@ export const StreamHistoryView: React.FC<StreamHistoryViewProps> = ({
               className="hidden sm:flex items-center gap-2 text-[11px] font-mono tabular-nums"
               style={{ color: "var(--text-muted)" }}
             >
-              <span>{summary.uniqueCount} items</span>
+              <span>{summary.itemCount} items</span>
               <span>·</span>
-              <span>{summary.totalListens} listens</span>
+              <span>{summary.totalCompletions} completions</span>
               <span>·</span>
-              <span>{summary.completedCount} completed</span>
+              <span>{summary.completedItems} completed</span>
             </div>
           </div>
 
@@ -405,7 +318,7 @@ export const StreamHistoryView: React.FC<StreamHistoryViewProps> = ({
             </button>
             <button
               type="button"
-              disabled={joinedRows.length === 0}
+              disabled={allRows.length === 0}
               onClick={() => setClearModalOpen(true)}
               title="Clear listening history"
               className="h-8 px-2.5 rounded-lg border text-xs font-medium inline-flex items-center gap-1.5 hover:bg-[var(--bg-surface-hover)] disabled:opacity-40 cursor-pointer"
@@ -516,7 +429,7 @@ export const StreamHistoryView: React.FC<StreamHistoryViewProps> = ({
             >
               <option value="date">By Date</option>
               <option value="all">All (Recent)</option>
-              <option value="most_listened">Most Listened</option>
+              <option value="most_listened">Most Completed</option>
               <option value="type">By Type</option>
               <option value="channel">By Source</option>
             </select>
@@ -539,13 +452,13 @@ export const StreamHistoryView: React.FC<StreamHistoryViewProps> = ({
               className="text-sm font-medium"
               style={{ color: "var(--text-primary)" }}
             >
-              {joinedRows.length === 0
+              {allRows.length === 0
                 ? "No listening history yet"
-                : "No entries match your filters"}
+                : "No items match your filters"}
             </p>
             <p className="text-xs max-w-sm mx-auto">
-              {joinedRows.length === 0
-                ? "Play any YouTube stream or local audio track for 15 seconds and it will show up here automatically."
+              {allRows.length === 0
+                ? "Play any YouTube stream or audio track and its progress, last-played time, and completions will sync right here."
                 : "Try clearing your search or switching filters."}
             </p>
           </div>
@@ -583,7 +496,7 @@ export const StreamHistoryView: React.FC<StreamHistoryViewProps> = ({
 
                   return (
                     <div
-                      key={row.entryId}
+                      key={row.stream.id}
                       className="group p-3 flex items-center gap-3 hover:bg-[var(--bg-surface-hover)] transition-colors"
                     >
                       <HistoryThumb stream={row.stream} />
@@ -606,28 +519,34 @@ export const StreamHistoryView: React.FC<StreamHistoryViewProps> = ({
                                   {row.stream.channel}
                                 </span>
                               )}
-                              {row.stream.channel && <span>·</span>}
-                              <span className="inline-flex items-center gap-1 shrink-0 font-mono tabular-nums">
-                                <Clock className="w-3 h-3 opacity-70" />
-                                {formatDateTime(row.at)}
-                              </span>
+                              {row.stream.channel && row.at > 0 && <span>·</span>}
+                              {row.at > 0 && (
+                                <span className="inline-flex items-center gap-1 shrink-0 font-mono tabular-nums">
+                                  <Clock className="w-3 h-3 opacity-70" />
+                                  {formatDateTime(row.at)}
+                                </span>
+                              )}
                             </div>
                           </div>
 
                           <span
-                            title={`Listened ${row.listenCount} ${row.listenCount === 1 ? "time" : "times"}`}
+                            title={`Completed ${row.listenCount} ${row.listenCount === 1 ? "time" : "times"}`}
                             className="px-2 py-0.5 rounded-md border text-[11px] font-mono tabular-nums shrink-0"
                             style={{
                               backgroundColor: "var(--bg-canvas)",
                               borderColor: "var(--border-subtle)",
-                              color: "var(--text-secondary)",
+                              color:
+                                row.listenCount > 0
+                                  ? "var(--text-secondary)"
+                                  : "var(--text-muted)",
+                              opacity: row.listenCount > 0 ? 1 : 0.7,
                             }}
                           >
                             ×{row.listenCount}
                           </span>
                         </div>
 
-                        {/* Session progress bar */}
+                        {/* Latest progress bar */}
                         <div className="flex items-center gap-2.5">
                           <div
                             className="flex-1 h-1.5 rounded-full overflow-hidden max-w-[260px]"
@@ -637,11 +556,12 @@ export const StreamHistoryView: React.FC<StreamHistoryViewProps> = ({
                               className="h-full rounded-full transition-all"
                               style={{
                                 width: `${pct ?? 100}%`,
-                                backgroundColor: row.completed
-                                  ? "var(--success)"
-                                  : pct === null
-                                    ? "var(--border-strong)"
-                                    : "var(--accent)",
+                                backgroundColor:
+                                  pct === 100
+                                    ? "var(--success)"
+                                    : pct === null
+                                      ? "var(--border-strong)"
+                                      : "var(--accent)",
                                 opacity: pct === null ? 0.55 : 1,
                               }}
                             />
@@ -649,9 +569,10 @@ export const StreamHistoryView: React.FC<StreamHistoryViewProps> = ({
                           <span
                             className="text-[11px] font-mono tabular-nums shrink-0"
                             style={{
-                              color: row.completed
-                                ? "var(--success)"
-                                : "var(--text-muted)",
+                              color:
+                                pct === 100
+                                  ? "var(--success)"
+                                  : "var(--text-muted)",
                             }}
                           >
                             {pct !== null ? `${pct}%` : "Played"}
@@ -685,18 +606,19 @@ export const StreamHistoryView: React.FC<StreamHistoryViewProps> = ({
                         >
                           <Edit3 className="w-3.5 h-3.5" />
                         </button>
-                        {!row.synthetic && (
-                          <button
-                            type="button"
-                            onClick={() => removeStreamHistoryEntry(row.entryId)}
-                            title="Remove from history"
-                            aria-label={`Remove ${displayTitle} from history`}
-                            className="h-8 w-8 rounded-lg inline-flex items-center justify-center opacity-70 sm:opacity-0 sm:group-hover:opacity-100 hover:bg-[var(--bg-canvas)] cursor-pointer"
-                            style={{ color: "var(--text-muted)" }}
-                          >
-                            <X className="w-3.5 h-3.5" />
-                          </button>
-                        )}
+                        <button
+                          type="button"
+                          onClick={() => {
+                            onRemoveFromHistory(row.stream.id);
+                            onNotify?.("Removed from listening history", "success");
+                          }}
+                          title="Remove from history (keeps item in Vault)"
+                          aria-label={`Remove ${displayTitle} from history`}
+                          className="h-8 w-8 rounded-lg inline-flex items-center justify-center opacity-70 sm:opacity-0 sm:group-hover:opacity-100 hover:bg-[var(--bg-canvas)] cursor-pointer"
+                          style={{ color: "var(--text-muted)" }}
+                        >
+                          <X className="w-3.5 h-3.5" />
+                        </button>
                       </div>
                     </div>
                   );
@@ -736,33 +658,22 @@ export const StreamHistoryView: React.FC<StreamHistoryViewProps> = ({
                 className="text-xs leading-relaxed"
                 style={{ color: "var(--text-secondary)" }}
               >
-                Your saved streams and audio files in Vault will never be
-                deleted. Choose how much you want to clear:
+                This resets last-played times, progress percentages, and
+                completion counts on all items. Your saved streams and audio
+                files in Vault stay untouched.
               </p>
             </div>
             <div className="flex flex-col gap-2">
               <button
                 type="button"
-                onClick={handleClearLogOnly}
-                className="h-9 px-3 rounded-lg border text-xs font-medium hover:bg-[var(--bg-surface-hover)] cursor-pointer"
-                style={{
-                  backgroundColor: "var(--bg-surface)",
-                  borderColor: "var(--border-subtle)",
-                  color: "var(--text-primary)",
-                }}
-              >
-                Clear session log only (keep ×N counts)
-              </button>
-              <button
-                type="button"
-                onClick={handleClearLogAndStats}
+                onClick={handleConfirmClearAll}
                 className="h-9 px-3 rounded-lg text-xs font-semibold cursor-pointer"
                 style={{
                   backgroundColor: "var(--danger)",
                   color: "#fff",
                 }}
               >
-                Clear log & reset all listen counts
+                Clear History
               </button>
               <button
                 type="button"
