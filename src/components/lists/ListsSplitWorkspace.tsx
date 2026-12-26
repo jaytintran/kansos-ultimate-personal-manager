@@ -4,6 +4,7 @@ import {
   Calendar,
   ChevronDown,
   ChevronRight,
+  FolderOpen,
   FolderPlus,
   Hash,
   Layers,
@@ -22,11 +23,15 @@ import { formatCompactDayHeading, toLocalDateKey } from "../../utils/date";
 import { DynamicIcon } from "../IconLibrary";
 
 export type ListsSplitRightLayout = "grid" | "table";
+export type ListsSplitRightGroupBy = "none" | "status" | "tag" | "date";
 
 const SPLIT_WIDTH_STORAGE_KEY = "kanso_lists_split_pane_width_v1";
 const SPLIT_RIGHT_LAYOUT_KEY = "kanso_lists_split_right_layout_v1";
-const DEFAULT_SPLIT_WIDTH = 300;
-const MIN_SPLIT_WIDTH = 230;
+const SPLIT_RIGHT_GROUP_BY_KEY = "kanso_lists_split_right_group_by_v1";
+const SPLIT_COLLAPSED_ROWS_KEY = "kanso_lists_split_collapsed_rows_v1";
+
+const DEFAULT_SPLIT_WIDTH = 308;
+const MIN_SPLIT_WIDTH = 240;
 const MAX_SPLIT_WIDTH = 520;
 const LIST_ITEM_MIME = "application/x-kanso-list-item-id";
 
@@ -52,6 +57,31 @@ function loadRightLayout(): ListsSplitRightLayout {
   }
 }
 
+function loadRightGroupBy(): ListsSplitRightGroupBy {
+  if (typeof localStorage === "undefined") return "none";
+  try {
+    const raw = localStorage.getItem(SPLIT_RIGHT_GROUP_BY_KEY);
+    if (raw === "status" || raw === "tag" || raw === "date" || raw === "none") {
+      return raw;
+    }
+    return "none";
+  } catch {
+    return "none";
+  }
+}
+
+function loadCollapsedRows(): Record<string, boolean> {
+  if (typeof localStorage === "undefined") return {};
+  try {
+    const raw = localStorage.getItem(SPLIT_COLLAPSED_ROWS_KEY);
+    const parsed = raw ? JSON.parse(raw) : null;
+    if (parsed && typeof parsed === "object") return parsed;
+    return {};
+  } catch {
+    return {};
+  }
+}
+
 export interface ListsSplitStatusMeta {
   label: string;
   chipLabel: string;
@@ -71,6 +101,7 @@ interface BucketEntry {
   tag?: string | null; // null = Untagged
   color?: string;
   iconName?: string;
+  isDirect?: boolean;
 }
 
 interface ListsSplitWorkspaceProps {
@@ -121,11 +152,14 @@ function buildBuckets(
   items: ListItem[],
   by: ListsGroupBy,
   opts: {
-    currentList: ListCollection | null;
+    baseList: ListCollection | null;
     directSublists: ListCollection[];
     listTreeById: Map<string, ListCollection>;
     statusOrder: ListItemStatus[];
     statusMeta: Record<ListItemStatus, ListsSplitStatusMeta>;
+    includeEmptyDirect?: boolean;
+    directLabel?: string;
+    hideEmptySublists?: boolean;
   },
 ): BucketEntry[] {
   if (by === "none") return [];
@@ -140,8 +174,8 @@ function buildBuckets(
     }));
   }
 
-  if (by === "sublist" && opts.currentList) {
-    const baseList = opts.currentList;
+  if (by === "sublist" && opts.baseList) {
+    const baseList = opts.baseList;
     const directItems: ListItem[] = [];
     const childBuckets = new Map<string, ListItem[]>();
 
@@ -161,24 +195,27 @@ function buildBuckets(
     }
 
     const out: BucketEntry[] = [];
-    if (directItems.length > 0 || opts.directSublists.length > 0) {
+    if (opts.includeEmptyDirect || directItems.length > 0) {
       out.push({
         key: `sublist:__direct__:${baseList.id}`,
-        label: `Direct · ${baseList.title}`,
+        label: opts.directLabel || "Direct Items",
         listId: baseList.id,
         color: baseList.color || "var(--accent)",
         iconName: baseList.icon,
+        isDirect: true,
         items: directItems,
       });
     }
     for (const sub of opts.directSublists) {
+      const subItems = childBuckets.get(sub.id) || [];
+      if (opts.hideEmptySublists && subItems.length === 0) continue;
       out.push({
         key: `sublist:${sub.id}`,
         label: sub.title,
         listId: sub.id,
         color: sub.color || baseList.color || "var(--accent)",
         iconName: sub.icon,
-        items: childBuckets.get(sub.id) || [],
+        items: subItems,
       });
     }
     return out;
@@ -227,13 +264,12 @@ function buildBuckets(
 const GROUP_OPTIONS: Array<{
   id: ListsGroupBy;
   label: string;
-  shortLabel: string;
 }> = [
-  { id: "status", label: "Status", shortLabel: "Status" },
-  { id: "tag", label: "Tag", shortLabel: "Tag" },
-  { id: "date", label: "Due / Updated", shortLabel: "Date" },
-  { id: "sublist", label: "Sublist", shortLabel: "Sublist" },
-  { id: "none", label: "None", shortLabel: "None" },
+  { id: "status", label: "Status" },
+  { id: "tag", label: "Tag" },
+  { id: "date", label: "Due / Updated" },
+  { id: "sublist", label: "Sublist" },
+  { id: "none", label: "None" },
 ];
 
 export const ListsSplitWorkspace: React.FC<ListsSplitWorkspaceProps> = ({
@@ -242,6 +278,7 @@ export const ListsSplitWorkspace: React.FC<ListsSplitWorkspaceProps> = ({
   directSublists,
   sublistStatsMap,
   listTreeById,
+  listTreeChildrenMap,
   items,
   groupBy,
   thenBy,
@@ -270,6 +307,12 @@ export const ListsSplitWorkspace: React.FC<ListsSplitWorkspaceProps> = ({
   const [rightLayout, setRightLayout] = useState<ListsSplitRightLayout>(() =>
     loadRightLayout(),
   );
+  const [rightGroupBy, setRightGroupBy] = useState<ListsSplitRightGroupBy>(() =>
+    loadRightGroupBy(),
+  );
+  const [collapsedRows, setCollapsedRows] = useState<Record<string, boolean>>(
+    () => loadCollapsedRows(),
+  );
   const [isDesktop, setIsDesktop] = useState<boolean>(() =>
     typeof window !== "undefined" ? window.innerWidth >= 768 : true,
   );
@@ -278,9 +321,9 @@ export const ListsSplitWorkspace: React.FC<ListsSplitWorkspaceProps> = ({
   const [inlineQuery, setInlineQuery] = useState("");
   const [sublistsCollapsed, setSublistsCollapsed] = useState(false);
   const [selectedPrimaryKey, setSelectedPrimaryKey] = useState<string>("all");
-  const [selectedSecondaryKey, setSelectedSecondaryKey] = useState<string | null>(
-    null,
-  );
+  const [selectedSecondaryKey, setSelectedSecondaryKey] = useState<
+    string | null
+  >(null);
   const [collapsedRightGroups, setCollapsedRightGroups] = useState<
     Record<string, boolean>
   >({});
@@ -288,7 +331,7 @@ export const ListsSplitWorkspace: React.FC<ListsSplitWorkspaceProps> = ({
   const [quickAddOpen, setQuickAddOpen] = useState(false);
   const [quickAddText, setQuickAddText] = useState("");
   const quickAddInputRef = useRef<HTMLInputElement>(null);
-  const rowRefs = useRef<Record<string, HTMLButtonElement | null>>({});
+  const rowRefs = useRef<Record<string, HTMLElement | null>>({});
 
   useEffect(() => {
     if (typeof window === "undefined") return;
@@ -306,7 +349,7 @@ export const ListsSplitWorkspace: React.FC<ListsSplitWorkspaceProps> = ({
     setQuickAddText("");
   }, [currentList?.id, scopeLabel]);
 
-  // Reset selected secondary bucket when Then By changes
+  // Reset secondary selection when grouping dimensions change
   useEffect(() => {
     setSelectedSecondaryKey(null);
   }, [thenBy, groupBy]);
@@ -328,6 +371,28 @@ export const ListsSplitWorkspace: React.FC<ListsSplitWorkspaceProps> = ({
     } catch {
       // ignore storage errors
     }
+  };
+
+  const handleSetRightGroupBy = (next: ListsSplitRightGroupBy) => {
+    setRightGroupBy(next);
+    setCollapsedRightGroups({});
+    try {
+      localStorage.setItem(SPLIT_RIGHT_GROUP_BY_KEY, next);
+    } catch {
+      // ignore storage errors
+    }
+  };
+
+  const toggleRowCollapsed = (rowId: string) => {
+    setCollapsedRows((prev) => {
+      const next = { ...prev, [rowId]: !prev[rowId] };
+      try {
+        localStorage.setItem(SPLIT_COLLAPSED_ROWS_KEY, JSON.stringify(next));
+      } catch {
+        // ignore storage errors
+      }
+      return next;
+    });
   };
 
   const startResize = (e: React.PointerEvent) => {
@@ -396,19 +461,33 @@ export const ListsSplitWorkspace: React.FC<ListsSplitWorkspaceProps> = ({
 
   const query = inlineQuery.trim().toLowerCase();
 
+  // Direct Root Items (items sitting directly inside currentList, NOT nested sublists)
+  const directRootItems = useMemo(() => {
+    if (!currentList) return [];
+    return items.filter((i) => i.listId === currentList.id);
+  }, [currentList, items]);
+
+  const directRootKey = currentList
+    ? `direct_root:${currentList.id}`
+    : "direct_root";
+
   const filteredSublists = useMemo(() => {
     if (!query) return directSublists;
     return directSublists.filter((s) => s.title.toLowerCase().includes(query));
   }, [directSublists, query]);
 
+  // First-tier buckets (exclude Direct Root here because it always sits right after All Items!)
   const primaryBuckets = useMemo(() => {
     const raw = buildBuckets(items, groupBy, {
-      currentList,
+      baseList: currentList,
       directSublists,
       listTreeById,
       statusOrder,
       statusMeta,
-    });
+      includeEmptyDirect: false,
+      hideEmptySublists: false,
+    }).filter((b) => !(groupBy === "sublist" && b.isDirect));
+
     if (!query) return raw;
     return raw.filter(
       (b) =>
@@ -426,46 +505,82 @@ export const ListsSplitWorkspace: React.FC<ListsSplitWorkspaceProps> = ({
     query,
   ]);
 
-  const activePrimaryBucket = useMemo(() => {
-    if (selectedPrimaryKey === "all") return null;
-    return primaryBuckets.find((b) => b.key === selectedPrimaryKey) ?? null;
-  }, [primaryBuckets, selectedPrimaryKey]);
+  // Compute secondary ("Then By") buckets for ANY primary bucket row
+  const secondaryBucketsByPrimaryKey = useMemo(() => {
+    const map = new Map<string, BucketEntry[]>();
+    if (thenBy === "none") return map;
 
-  const primaryScopedItems = useMemo(() => {
-    if (activePrimaryBucket) return activePrimaryBucket.items;
-    return items;
-  }, [activePrimaryBucket, items]);
+    for (const pb of primaryBuckets) {
+      let baseListForSub: ListCollection | null = currentList;
+      let childrenForSub: ListCollection[] = directSublists;
 
-  const secondaryBuckets = useMemo(() => {
-    if (thenBy === "none") return [];
-    const raw = buildBuckets(primaryScopedItems, thenBy, {
-      currentList,
-      directSublists,
-      listTreeById,
-      statusOrder,
-      statusMeta,
-    });
-    // Hide empty secondary rows except statuses/sublists when user wants drop targets
-    return raw.filter((b) => b.items.length > 0);
+      if (thenBy === "sublist" && pb.listId) {
+        const subList = listTreeById.get(pb.listId) || null;
+        if (subList) {
+          baseListForSub = subList;
+          childrenForSub = listTreeChildrenMap.get(subList.id) || [];
+        }
+      }
+
+      const raw = buildBuckets(pb.items, thenBy, {
+        baseList: baseListForSub,
+        directSublists: childrenForSub,
+        listTreeById,
+        statusOrder,
+        statusMeta,
+        includeEmptyDirect: false,
+        directLabel:
+          thenBy === "sublist" && baseListForSub
+            ? `Direct · ${baseListForSub.title}`
+            : undefined,
+        hideEmptySublists: false,
+      });
+
+      // Keep nested children when grouping Sublist -> Sublist (even if empty, so nested structure & drop targets show),
+      // otherwise hide empty secondary buckets.
+      const filtered =
+        thenBy === "sublist" && pb.listId
+          ? raw
+          : raw.filter((sb) => sb.items.length > 0);
+      map.set(pb.key, filtered);
+    }
+
+    return map;
   }, [
-    primaryScopedItems,
     thenBy,
+    primaryBuckets,
     currentList,
     directSublists,
     listTreeById,
+    listTreeChildrenMap,
     statusOrder,
     statusMeta,
   ]);
 
+  const activePrimaryBucket = useMemo(() => {
+    if (selectedPrimaryKey === "all" || selectedPrimaryKey === directRootKey) {
+      return null;
+    }
+    return primaryBuckets.find((b) => b.key === selectedPrimaryKey) ?? null;
+  }, [primaryBuckets, selectedPrimaryKey, directRootKey]);
+
   const activeSecondaryBucket = useMemo(() => {
-    if (!selectedSecondaryKey) return null;
-    return secondaryBuckets.find((b) => b.key === selectedSecondaryKey) ?? null;
-  }, [secondaryBuckets, selectedSecondaryKey]);
+    if (!selectedSecondaryKey || !activePrimaryBucket) return null;
+    const list = secondaryBucketsByPrimaryKey.get(activePrimaryBucket.key) || [];
+    return list.find((b) => b.key === selectedSecondaryKey) ?? null;
+  }, [selectedSecondaryKey, activePrimaryBucket, secondaryBucketsByPrimaryKey]);
 
   const rightVisibleItems = useMemo(() => {
-    const base = activeSecondaryBucket
-      ? activeSecondaryBucket.items
-      : primaryScopedItems;
+    let base: ListItem[];
+    if (selectedPrimaryKey === directRootKey) {
+      base = directRootItems;
+    } else if (activeSecondaryBucket) {
+      base = activeSecondaryBucket.items;
+    } else if (activePrimaryBucket) {
+      base = activePrimaryBucket.items;
+    } else {
+      base = items;
+    }
     if (!query) return base;
     return base.filter(
       (i) =>
@@ -473,50 +588,46 @@ export const ListsSplitWorkspace: React.FC<ListsSplitWorkspaceProps> = ({
         (i.tags || []).some((t) => t.toLowerCase().includes(query)) ||
         (i.provider || "").toLowerCase().includes(query),
     );
-  }, [activeSecondaryBucket, primaryScopedItems, query]);
-
-  const rightDisplayGroups = useMemo(() => {
-    if (thenBy !== "none" && !activeSecondaryBucket) {
-      const grouped = buildBuckets(rightVisibleItems, thenBy, {
-        currentList,
-        directSublists,
-        listTreeById,
-        statusOrder,
-        statusMeta,
-      }).filter((b) => b.items.length > 0);
-      if (grouped.length > 0) return grouped;
-    }
-    return [
-      {
-        key: "flat",
-        label: "",
-        items: rightVisibleItems,
-      } as BucketEntry,
-    ];
   }, [
-    thenBy,
+    selectedPrimaryKey,
+    directRootKey,
+    directRootItems,
     activeSecondaryBucket,
-    rightVisibleItems,
-    currentList,
-    directSublists,
-    listTreeById,
-    statusOrder,
-    statusMeta,
+    activePrimaryBucket,
+    items,
+    query,
   ]);
 
-  // Flat navigable row keys for ArrowUp / ArrowDown
+  // 3rd-tier Right-Pane-only grouping (independent of Display Popover!)
+  const rightDisplayGroups = useMemo(() => {
+    if (rightGroupBy === "none") {
+      return [{ key: "flat", label: "", items: rightVisibleItems } as BucketEntry];
+    }
+    const grouped = buildBuckets(rightVisibleItems, rightGroupBy, {
+      baseList: null,
+      directSublists: [],
+      listTreeById,
+      statusOrder,
+      statusMeta,
+    }).filter((b) => b.items.length > 0);
+    return grouped.length > 0
+      ? grouped
+      : [{ key: "flat", label: "", items: rightVisibleItems } as BucketEntry];
+  }, [rightGroupBy, rightVisibleItems, listTreeById, statusOrder, statusMeta]);
+
+  // Flat navigable row list respecting collapsed rows (ArrowUp / ArrowDown)
   const navigableRows = useMemo(() => {
-    const out: Array<{ id: string; primaryKey: string; secondaryKey: string | null }> = [
-      { id: "primary:all", primaryKey: "all", secondaryKey: null },
-    ];
-    if (selectedPrimaryKey === "all" && thenBy !== "none") {
-      for (const sb of secondaryBuckets) {
-        out.push({
-          id: `sec:all:${sb.key}`,
-          primaryKey: "all",
-          secondaryKey: sb.key,
-        });
-      }
+    const out: Array<{
+      id: string;
+      primaryKey: string;
+      secondaryKey: string | null;
+    }> = [{ id: "primary:all", primaryKey: "all", secondaryKey: null }];
+    if (hasSublists) {
+      out.push({
+        id: `primary:${directRootKey}`,
+        primaryKey: directRootKey,
+        secondaryKey: null,
+      });
     }
     for (const pb of primaryBuckets) {
       out.push({
@@ -524,8 +635,10 @@ export const ListsSplitWorkspace: React.FC<ListsSplitWorkspaceProps> = ({
         primaryKey: pb.key,
         secondaryKey: null,
       });
-      if (selectedPrimaryKey === pb.key && thenBy !== "none") {
-        for (const sb of secondaryBuckets) {
+      const children = secondaryBucketsByPrimaryKey.get(pb.key) || [];
+      const isExpanded = !collapsedRows[pb.key];
+      if (isExpanded && children.length > 0) {
+        for (const sb of children) {
           out.push({
             id: `sec:${pb.key}:${sb.key}`,
             primaryKey: pb.key,
@@ -535,7 +648,13 @@ export const ListsSplitWorkspace: React.FC<ListsSplitWorkspaceProps> = ({
       }
     }
     return out;
-  }, [primaryBuckets, secondaryBuckets, selectedPrimaryKey, thenBy]);
+  }, [
+    hasSublists,
+    directRootKey,
+    primaryBuckets,
+    secondaryBucketsByPrimaryKey,
+    collapsedRows,
+  ]);
 
   const handleLeftPaneKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
     const tag = (e.target as HTMLElement)?.tagName;
@@ -586,14 +705,21 @@ export const ListsSplitWorkspace: React.FC<ListsSplitWorkspaceProps> = ({
       tag?: string | null;
       dateKey?: string;
     } = {};
+    if (selectedPrimaryKey === directRootKey && currentList) {
+      hints.listId = currentList.id;
+    }
     if (activePrimaryBucket?.listId) hints.listId = activePrimaryBucket.listId;
     if (activePrimaryBucket?.status) hints.status = activePrimaryBucket.status;
     if (activePrimaryBucket?.tag) hints.tag = activePrimaryBucket.tag;
     if (activePrimaryBucket?.key.startsWith("date:")) {
       hints.dateKey = activePrimaryBucket.key.slice("date:".length);
     }
-    if (activeSecondaryBucket?.listId) hints.listId = activeSecondaryBucket.listId;
-    if (activeSecondaryBucket?.status) hints.status = activeSecondaryBucket.status;
+    if (activeSecondaryBucket?.listId) {
+      hints.listId = activeSecondaryBucket.listId;
+    }
+    if (activeSecondaryBucket?.status) {
+      hints.status = activeSecondaryBucket.status;
+    }
     if (activeSecondaryBucket?.tag) hints.tag = activeSecondaryBucket.tag;
     if (activeSecondaryBucket?.key.startsWith("date:")) {
       hints.dateKey = activeSecondaryBucket.key.slice("date:".length);
@@ -603,165 +729,14 @@ export const ListsSplitWorkspace: React.FC<ListsSplitWorkspaceProps> = ({
     setQuickAddOpen(false);
   };
 
-  const renderThenByExpansion = (parentPrimaryKey: string) => (
-    <div
-      className="ml-3 pl-2.5 my-1 border-l space-y-1.5"
-      style={{ borderColor: "var(--border-subtle)" }}
-    >
-      <div className="space-y-1 pr-1.5">
-        <div
-          className="text-[10px] font-semibold uppercase tracking-[0.06em] px-1.5 pt-0.5"
-          style={{ color: "var(--text-muted)" }}
-        >
-          Then By
-        </div>
-        <div className="flex flex-wrap gap-1 px-1">
-          {availableThenByOptions.map((opt) => {
-            const active = thenBy === opt.id;
-            return (
-              <button
-                key={opt.id}
-                type="button"
-                onClick={(e) => {
-                  e.stopPropagation();
-                  onChangeThenBy(opt.id);
-                  setSelectedSecondaryKey(null);
-                }}
-                aria-pressed={active}
-                className="h-6 px-2 rounded-md border text-[10.5px] font-medium cursor-pointer transition-colors"
-                style={{
-                  backgroundColor: active
-                    ? "var(--accent-soft)"
-                    : "var(--bg-surface)",
-                  borderColor: active
-                    ? "var(--accent)"
-                    : "var(--border-subtle)",
-                  color: active ? "var(--accent)" : "var(--text-muted)",
-                }}
-              >
-                {opt.shortLabel}
-              </button>
-            );
-          })}
-        </div>
-      </div>
-
-      {thenBy !== "none" && secondaryBuckets.length > 0 && (
-        <div className="space-y-0.5 pr-1 pb-0.5">
-          {secondaryBuckets.map((sb) => {
-            const isSubSelected = selectedSecondaryKey === sb.key;
-            const rowKey = `sec:${parentPrimaryKey}:${sb.key}`;
-            const isDropTarget = dragHoverTarget === `drop:${sb.key}`;
-            const canDrop =
-              Boolean(sb.listId) ||
-              Boolean(sb.status) ||
-              sb.tag !== undefined;
-            const StatusIcon = sb.status ? statusMeta[sb.status].icon : null;
-            return (
-              <button
-                key={sb.key}
-                ref={(el) => {
-                  rowRefs.current[rowKey] = el;
-                }}
-                type="button"
-                onClick={() => {
-                  setSelectedSecondaryKey((prev) =>
-                    prev === sb.key ? null : sb.key,
-                  );
-                  if (!isDesktop) setMobilePane("items");
-                }}
-                onDragOver={
-                  canDrop
-                    ? (e) => {
-                        if (!hasListItemMime(e)) return;
-                        e.preventDefault();
-                        e.dataTransfer.dropEffect = "move";
-                        setDragHoverTarget(`drop:${sb.key}`);
-                      }
-                    : undefined
-                }
-                onDragLeave={
-                  canDrop
-                    ? () =>
-                        setDragHoverTarget((prev) =>
-                          prev === `drop:${sb.key}` ? null : prev,
-                        )
-                    : undefined
-                }
-                onDrop={
-                  canDrop
-                    ? (e) => {
-                        const itemId = getDraggedItemId(e);
-                        setDragHoverTarget(null);
-                        onClearDragStates();
-                        if (!itemId) return;
-                        e.preventDefault();
-                        if (sb.listId) onDropItemOnSublist(itemId, sb.listId);
-                        else if (sb.status) onDropItemOnStatus(itemId, sb.status);
-                        else if (sb.tag !== undefined) {
-                          onDropItemOnTag(itemId, sb.tag);
-                        }
-                      }
-                    : undefined
-                }
-                className={`w-full px-2 py-1 rounded-lg flex items-center justify-between gap-2 text-left text-[11.5px] cursor-pointer transition-colors hover:bg-[var(--bg-surface-hover)] ${
-                  isDropTarget ? "ring-2 ring-[var(--accent)]" : ""
-                }`}
-                style={{
-                  backgroundColor: isDropTarget
-                    ? "var(--accent-soft)"
-                    : isSubSelected
-                      ? "var(--accent-soft)"
-                      : "transparent",
-                  color: isSubSelected
-                    ? "var(--accent)"
-                    : "var(--text-secondary)",
-                }}
-              >
-                <span className="flex items-center gap-1.5 min-w-0 truncate">
-                  {StatusIcon ? (
-                    <StatusIcon
-                      className="w-3 h-3 shrink-0"
-                      style={{ color: sb.color }}
-                    />
-                  ) : sb.listId ? (
-                    <DynamicIcon
-                      name={sb.iconName || "ListChecks"}
-                      className="w-3 h-3 shrink-0"
-                      style={{ color: sb.color }}
-                    />
-                  ) : sb.tag !== undefined ? (
-                    <Hash
-                      className="w-3 h-3 shrink-0 opacity-70"
-                      style={{ color: "var(--text-muted)" }}
-                    />
-                  ) : (
-                    <Calendar
-                      className="w-3 h-3 shrink-0 opacity-70"
-                      style={{ color: "var(--text-muted)" }}
-                    />
-                  )}
-                  <span className="truncate">{sb.label}</span>
-                </span>
-                <span
-                  className="text-[10.5px] font-mono tabular-nums shrink-0"
-                  style={{ color: "var(--text-muted)" }}
-                >
-                  {sb.items.length}
-                </span>
-              </button>
-            );
-          })}
-        </div>
-      )}
-    </div>
-  );
-
-  const rightHeaderLabel = activeSecondaryBucket
-    ? `${activePrimaryBucket ? activePrimaryBucket.label : "All Items"} → ${activeSecondaryBucket.label}`
-    : activePrimaryBucket
-      ? activePrimaryBucket.label
-      : "All Items";
+  const rightHeaderLabel =
+    selectedPrimaryKey === directRootKey
+      ? "Direct Root Items"
+      : activeSecondaryBucket
+        ? `${activePrimaryBucket ? activePrimaryBucket.label : "All Items"} → ${activeSecondaryBucket.label}`
+        : activePrimaryBucket
+          ? activePrimaryBucket.label
+          : "All Items";
 
   return (
     <div className="flex-1 min-h-0 flex overflow-hidden p-2.5 sm:p-4">
@@ -785,7 +760,7 @@ export const ListsSplitWorkspace: React.FC<ListsSplitWorkspaceProps> = ({
             width: isDesktop ? `${paneWidth}px` : undefined,
           }}
         >
-          {/* Sticky Left Header: Inline Search + Quick Add + Direct/All + Group By */}
+          {/* Sticky Left Header: Search/Add + 2 clean Group/Then rows */}
           <div
             className="sticky top-0 z-20 shrink-0 px-2.5 py-2 border-b space-y-2"
             style={{
@@ -793,6 +768,7 @@ export const ListsSplitWorkspace: React.FC<ListsSplitWorkspaceProps> = ({
               borderColor: "var(--border-subtle)",
             }}
           >
+            {/* Row 1: Inline search + Quick Add */}
             <div className="flex items-center gap-1.5">
               <div
                 className="flex-1 min-w-0 h-8 px-2 rounded-lg border flex items-center gap-1.5"
@@ -879,8 +855,8 @@ export const ListsSplitWorkspace: React.FC<ListsSplitWorkspaceProps> = ({
               </form>
             )}
 
-            {/* Direct vs All Nested + Group By Switcher */}
-            <div className="flex items-center gap-1.5 flex-wrap">
+            {/* Row 2: Direct/All + Group By dropdown */}
+            <div className="flex items-center gap-1.5">
               {hasSublists && (
                 <div
                   className="inline-grid grid-cols-2 p-0.5 rounded-lg border shrink-0"
@@ -895,7 +871,7 @@ export const ListsSplitWorkspace: React.FC<ListsSplitWorkspaceProps> = ({
                     type="button"
                     onClick={() => onToggleIncludeNested(false)}
                     aria-pressed={!includeNested}
-                    className="h-5 px-1.5 rounded text-[10px] font-medium cursor-pointer transition-colors"
+                    className="h-6 px-2 rounded text-[10.5px] font-medium cursor-pointer transition-colors"
                     style={{
                       backgroundColor: !includeNested
                         ? "var(--accent-soft)"
@@ -911,7 +887,7 @@ export const ListsSplitWorkspace: React.FC<ListsSplitWorkspaceProps> = ({
                     type="button"
                     onClick={() => onToggleIncludeNested(true)}
                     aria-pressed={includeNested}
-                    className="h-5 px-1.5 rounded text-[10px] font-medium cursor-pointer transition-colors"
+                    className="h-6 px-2 rounded text-[10.5px] font-medium cursor-pointer transition-colors"
                     style={{
                       backgroundColor: includeNested
                         ? "var(--accent-soft)"
@@ -926,39 +902,72 @@ export const ListsSplitWorkspace: React.FC<ListsSplitWorkspaceProps> = ({
                 </div>
               )}
 
-              <div className="flex-1 min-w-0 flex items-center gap-0.5 overflow-x-auto no-scrollbar">
-                {availablePrimaryOptions.map((opt) => {
-                  const active = groupBy === opt.id;
-                  return (
-                    <button
-                      key={opt.id}
-                      type="button"
-                      onClick={() => {
-                        onChangeGroupBy(opt.id);
-                        setSelectedPrimaryKey("all");
-                        setSelectedSecondaryKey(null);
-                      }}
-                      aria-pressed={active}
-                      className="h-6 px-2 rounded-md text-[10.5px] font-medium shrink-0 cursor-pointer transition-colors hover:bg-[var(--bg-surface-hover)]"
-                      style={{
-                        backgroundColor: active
-                          ? "var(--accent-soft)"
-                          : "transparent",
-                        color: active ? "var(--accent)" : "var(--text-muted)",
-                      }}
-                    >
-                      {opt.shortLabel}
-                    </button>
-                  );
-                })}
-              </div>
+              <label className="flex-1 min-w-0 flex items-center gap-1.5">
+                <span
+                  className="text-[10.5px] font-medium shrink-0"
+                  style={{ color: "var(--text-muted)" }}
+                >
+                  Group
+                </span>
+                <select
+                  value={groupBy}
+                  onChange={(e) => {
+                    onChangeGroupBy(e.target.value as ListsGroupBy);
+                    setSelectedPrimaryKey("all");
+                    setSelectedSecondaryKey(null);
+                  }}
+                  aria-label="Group by"
+                  className="flex-1 min-w-0 h-7 px-2 rounded-lg border text-[11.5px] font-medium outline-none cursor-pointer"
+                  style={{
+                    backgroundColor: "var(--bg-surface)",
+                    borderColor: "var(--border-subtle)",
+                    color: "var(--text-primary)",
+                  }}
+                >
+                  {availablePrimaryOptions.map((opt) => (
+                    <option key={opt.id} value={opt.id}>
+                      {opt.label}
+                    </option>
+                  ))}
+                </select>
+              </label>
             </div>
+
+            {/* Row 3: Then By dropdown */}
+            <label className="flex items-center gap-1.5">
+              <span
+                className="text-[10.5px] font-medium shrink-0"
+                style={{ color: "var(--text-muted)" }}
+              >
+                Then By
+              </span>
+              <select
+                value={thenBy}
+                onChange={(e) => {
+                  onChangeThenBy(e.target.value as ListsGroupBy);
+                  setSelectedSecondaryKey(null);
+                }}
+                aria-label="Then by"
+                className="flex-1 min-w-0 h-7 px-2 rounded-lg border text-[11.5px] font-medium outline-none cursor-pointer"
+                style={{
+                  backgroundColor: "var(--bg-surface)",
+                  borderColor: "var(--border-subtle)",
+                  color: "var(--text-primary)",
+                }}
+              >
+                {availableThenByOptions.map((opt) => (
+                  <option key={opt.id} value={opt.id}>
+                    {opt.label}
+                  </option>
+                ))}
+              </select>
+            </label>
           </div>
 
           {/* Scrollable Body */}
           <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain">
-            {/* Collapsible Sublists Section (click navigates to full sublist view) */}
-            {hasSublists && (
+            {/* Collapsible SUBLISTS section — hidden when Group By === "sublist" */}
+            {hasSublists && groupBy !== "sublist" && (
               <div
                 className="border-b"
                 style={{ borderColor: "var(--border-subtle)" }}
@@ -999,7 +1008,8 @@ export const ListsSplitWorkspace: React.FC<ListsSplitWorkspaceProps> = ({
                   <div className="px-1.5 pb-1.5 space-y-0.5">
                     {filteredSublists.map((sub) => {
                       const stats = sublistStatsMap.get(sub.id);
-                      const isDropTarget = dragHoverTarget === `sublist:${sub.id}`;
+                      const isDropTarget =
+                        dragHoverTarget === `sublist:${sub.id}`;
                       return (
                         <button
                           key={sub.id}
@@ -1069,30 +1079,99 @@ export const ListsSplitWorkspace: React.FC<ListsSplitWorkspaceProps> = ({
             {/* Groups Section */}
             <div className="p-1.5 space-y-0.5">
               {/* All Items row */}
-              <div>
+              <button
+                ref={(el) => {
+                  rowRefs.current["primary:all"] = el;
+                }}
+                type="button"
+                onClick={() => {
+                  setSelectedPrimaryKey("all");
+                  setSelectedSecondaryKey(null);
+                  if (!isDesktop) setMobilePane("items");
+                }}
+                className="group relative w-full px-2.5 py-2 rounded-lg flex items-center justify-between gap-2 text-left cursor-pointer transition-colors hover:bg-[var(--bg-surface-hover)]"
+                style={{
+                  backgroundColor:
+                    selectedPrimaryKey === "all" && !selectedSecondaryKey
+                      ? "var(--accent-soft)"
+                      : "transparent",
+                  color:
+                    selectedPrimaryKey === "all" && !selectedSecondaryKey
+                      ? "var(--accent)"
+                      : "var(--text-primary)",
+                }}
+              >
+                {selectedPrimaryKey === "all" && !selectedSecondaryKey && (
+                  <span
+                    aria-hidden="true"
+                    className="absolute left-0 top-1.5 bottom-1.5 w-[3px] rounded-r-full"
+                    style={{ backgroundColor: "var(--accent)" }}
+                  />
+                )}
+                <span className="flex items-center gap-2 min-w-0">
+                  <Layers className="w-3.5 h-3.5 shrink-0 opacity-85" />
+                  <span className="text-xs font-semibold truncate">
+                    All Items
+                  </span>
+                </span>
+                <span
+                  className="text-[11px] font-mono tabular-nums shrink-0"
+                  style={{ color: "var(--text-muted)" }}
+                >
+                  {items.length}
+                </span>
+              </button>
+
+              {/* Direct Root Items row — always shown right after All Items when list has sublists */}
+              {hasSublists && currentList && (
                 <button
                   ref={(el) => {
-                    rowRefs.current["primary:all"] = el;
+                    rowRefs.current[`primary:${directRootKey}`] = el;
                   }}
                   type="button"
                   onClick={() => {
-                    setSelectedPrimaryKey("all");
+                    setSelectedPrimaryKey(directRootKey);
                     setSelectedSecondaryKey(null);
-                    if (!isDesktop && thenBy === "none") setMobilePane("items");
+                    if (!isDesktop) setMobilePane("items");
                   }}
-                  className="group relative w-full px-2.5 py-2 rounded-lg flex items-center justify-between gap-2 text-left cursor-pointer transition-colors hover:bg-[var(--bg-surface-hover)]"
+                  onDragOver={(e) => {
+                    if (!hasListItemMime(e)) return;
+                    e.preventDefault();
+                    e.dataTransfer.dropEffect = "move";
+                    setDragHoverTarget(`direct_root:${currentList.id}`);
+                  }}
+                  onDragLeave={() =>
+                    setDragHoverTarget((prev) =>
+                      prev === `direct_root:${currentList.id}` ? null : prev,
+                    )
+                  }
+                  onDrop={(e) => {
+                    const itemId = getDraggedItemId(e);
+                    setDragHoverTarget(null);
+                    onClearDragStates();
+                    if (!itemId) return;
+                    e.preventDefault();
+                    onDropItemOnSublist(itemId, currentList.id);
+                  }}
+                  className={`group relative w-full px-2.5 py-1.5 rounded-lg flex items-center justify-between gap-2 text-left cursor-pointer transition-colors hover:bg-[var(--bg-surface-hover)] ${
+                    dragHoverTarget === `direct_root:${currentList.id}`
+                      ? "ring-2 ring-[var(--accent)]"
+                      : ""
+                  }`}
                   style={{
                     backgroundColor:
-                      selectedPrimaryKey === "all" && !selectedSecondaryKey
+                      dragHoverTarget === `direct_root:${currentList.id}`
                         ? "var(--accent-soft)"
-                        : "transparent",
+                        : selectedPrimaryKey === directRootKey
+                          ? "var(--accent-soft)"
+                          : "transparent",
                     color:
-                      selectedPrimaryKey === "all" && !selectedSecondaryKey
+                      selectedPrimaryKey === directRootKey
                         ? "var(--accent)"
                         : "var(--text-primary)",
                   }}
                 >
-                  {selectedPrimaryKey === "all" && !selectedSecondaryKey && (
+                  {selectedPrimaryKey === directRootKey && (
                     <span
                       aria-hidden="true"
                       className="absolute left-0 top-1.5 bottom-1.5 w-[3px] rounded-r-full"
@@ -1100,30 +1179,51 @@ export const ListsSplitWorkspace: React.FC<ListsSplitWorkspaceProps> = ({
                     />
                   )}
                   <span className="flex items-center gap-2 min-w-0">
-                    <Layers className="w-3.5 h-3.5 shrink-0 opacity-85" />
-                    <span className="text-xs font-semibold truncate">
-                      All Items
+                    <FolderOpen
+                      className="w-3.5 h-3.5 shrink-0 opacity-80"
+                      style={{
+                        color:
+                          selectedPrimaryKey === directRootKey
+                            ? "var(--accent)"
+                            : "var(--text-muted)",
+                      }}
+                    />
+                    <span className="text-xs font-medium truncate">
+                      Direct Root Items
                     </span>
                   </span>
                   <span
                     className="text-[11px] font-mono tabular-nums shrink-0"
                     style={{ color: "var(--text-muted)" }}
                   >
-                    {items.length}
+                    {directRootItems.length}
                   </span>
                 </button>
-                {selectedPrimaryKey === "all" && renderThenByExpansion("all")}
-              </div>
+              )}
 
               {/* First-tier Group By buckets */}
               {groupBy !== "none" && (
-                <div className="pt-1 space-y-0.5">
-                  <div
-                    className="px-2.5 py-1 text-[10.5px] font-semibold uppercase tracking-[0.06em]"
-                    style={{ color: "var(--text-muted)" }}
-                  >
-                    {GROUP_OPTIONS.find((g) => g.id === groupBy)?.label ||
-                      "Groups"}
+                <div className="pt-1.5 space-y-0.5">
+                  <div className="px-2.5 py-1 flex items-center justify-between gap-2">
+                    <span
+                      className="text-[10.5px] font-semibold uppercase tracking-[0.06em]"
+                      style={{ color: "var(--text-muted)" }}
+                    >
+                      {GROUP_OPTIONS.find((g) => g.id === groupBy)?.label ||
+                        "Groups"}
+                    </span>
+                    {groupBy === "sublist" && onCreateSublist && (
+                      <button
+                        type="button"
+                        onClick={onCreateSublist}
+                        title="New sublist"
+                        aria-label="New sublist"
+                        className="h-5 w-5 rounded flex items-center justify-center hover:bg-[var(--bg-surface-hover)] cursor-pointer"
+                        style={{ color: "var(--text-muted)" }}
+                      >
+                        <FolderPlus className="w-3 h-3" />
+                      </button>
+                    )}
                   </div>
 
                   {primaryBuckets.length === 0 ? (
@@ -1136,6 +1236,11 @@ export const ListsSplitWorkspace: React.FC<ListsSplitWorkspaceProps> = ({
                   ) : (
                     primaryBuckets.map((bucket) => {
                       const isSelected = selectedPrimaryKey === bucket.key;
+                      const children =
+                        secondaryBucketsByPrimaryKey.get(bucket.key) || [];
+                      const hasExpandableChildren = children.length > 0;
+                      const isExpanded =
+                        hasExpandableChildren && !collapsedRows[bucket.key];
                       const isDropTarget =
                         dragHoverTarget === `bucket:${bucket.key}`;
                       const canDrop =
@@ -1148,16 +1253,23 @@ export const ListsSplitWorkspace: React.FC<ListsSplitWorkspaceProps> = ({
 
                       return (
                         <div key={bucket.key}>
-                          <button
+                          <div
                             ref={(el) => {
                               rowRefs.current[`primary:${bucket.key}`] = el;
                             }}
-                            type="button"
+                            role="button"
+                            tabIndex={0}
                             onClick={() => {
                               setSelectedPrimaryKey(bucket.key);
                               setSelectedSecondaryKey(null);
-                              if (!isDesktop && thenBy === "none") {
-                                setMobilePane("items");
+                              if (!isDesktop) setMobilePane("items");
+                            }}
+                            onKeyDown={(e) => {
+                              if (e.key === "Enter" || e.key === " ") {
+                                e.preventDefault();
+                                setSelectedPrimaryKey(bucket.key);
+                                setSelectedSecondaryKey(null);
+                                if (!isDesktop) setMobilePane("items");
                               }
                             }}
                             onDragOver={
@@ -1189,7 +1301,10 @@ export const ListsSplitWorkspace: React.FC<ListsSplitWorkspaceProps> = ({
                                     if (!itemId) return;
                                     e.preventDefault();
                                     if (bucket.listId) {
-                                      onDropItemOnSublist(itemId, bucket.listId);
+                                      onDropItemOnSublist(
+                                        itemId,
+                                        bucket.listId,
+                                      );
                                     } else if (bucket.status) {
                                       onDropItemOnStatus(itemId, bucket.status);
                                     } else if (bucket.tag !== undefined) {
@@ -1221,7 +1336,7 @@ export const ListsSplitWorkspace: React.FC<ListsSplitWorkspaceProps> = ({
                                 style={{ backgroundColor: "var(--accent)" }}
                               />
                             )}
-                            <span className="flex items-center gap-2 min-w-0">
+                            <span className="flex items-center gap-2 min-w-0 flex-1">
                               {StatusIcon ? (
                                 <StatusIcon
                                   className="w-3.5 h-3.5 shrink-0"
@@ -1248,15 +1363,183 @@ export const ListsSplitWorkspace: React.FC<ListsSplitWorkspaceProps> = ({
                                 {bucket.label}
                               </span>
                             </span>
-                            <span
-                              className="text-[11px] font-mono tabular-nums shrink-0"
-                              style={{ color: "var(--text-muted)" }}
-                            >
-                              {bucket.items.length}
-                            </span>
-                          </button>
 
-                          {isSelected && renderThenByExpansion(bucket.key)}
+                            {/* Chevron replaces count on expandable rows; leaf rows keep count */}
+                            {hasExpandableChildren ? (
+                              <button
+                                type="button"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  toggleRowCollapsed(bucket.key);
+                                }}
+                                aria-expanded={isExpanded}
+                                aria-label={
+                                  isExpanded
+                                    ? `Collapse ${bucket.label}`
+                                    : `Expand ${bucket.label}`
+                                }
+                                title={
+                                  isExpanded ? "Collapse nested" : "Expand nested"
+                                }
+                                className="h-5 w-5 rounded flex items-center justify-center shrink-0 hover:bg-[var(--bg-surface)] cursor-pointer"
+                                style={{ color: "var(--text-muted)" }}
+                              >
+                                {isExpanded ? (
+                                  <ChevronDown className="w-3.5 h-3.5" />
+                                ) : (
+                                  <ChevronRight className="w-3.5 h-3.5" />
+                                )}
+                              </button>
+                            ) : (
+                              <span
+                                className="text-[11px] font-mono tabular-nums shrink-0"
+                                style={{ color: "var(--text-muted)" }}
+                              >
+                                {bucket.items.length}
+                              </span>
+                            )}
+                          </div>
+
+                          {/* Nested Then By sub-rows (expanded by default, toggled strictly by chevron) */}
+                          {isExpanded && (
+                            <div
+                              className="ml-3.5 pl-2 my-0.5 border-l space-y-0.5"
+                              style={{ borderColor: "var(--border-subtle)" }}
+                            >
+                              {children.map((sb) => {
+                                const isSubSelected =
+                                  selectedPrimaryKey === bucket.key &&
+                                  selectedSecondaryKey === sb.key;
+                                const rowKey = `sec:${bucket.key}:${sb.key}`;
+                                const isSubDropTarget =
+                                  dragHoverTarget === `drop:${rowKey}`;
+                                const subCanDrop =
+                                  Boolean(sb.listId) ||
+                                  Boolean(sb.status) ||
+                                  sb.tag !== undefined;
+                                const SubStatusIcon = sb.status
+                                  ? statusMeta[sb.status].icon
+                                  : null;
+
+                                return (
+                                  <button
+                                    key={sb.key}
+                                    ref={(el) => {
+                                      rowRefs.current[rowKey] = el;
+                                    }}
+                                    type="button"
+                                    onClick={() => {
+                                      setSelectedPrimaryKey(bucket.key);
+                                      setSelectedSecondaryKey(sb.key);
+                                      if (!isDesktop) setMobilePane("items");
+                                    }}
+                                    onDragOver={
+                                      subCanDrop
+                                        ? (e) => {
+                                            if (!hasListItemMime(e)) return;
+                                            e.preventDefault();
+                                            e.dataTransfer.dropEffect = "move";
+                                            setDragHoverTarget(`drop:${rowKey}`);
+                                          }
+                                        : undefined
+                                    }
+                                    onDragLeave={
+                                      subCanDrop
+                                        ? () =>
+                                            setDragHoverTarget((prev) =>
+                                              prev === `drop:${rowKey}`
+                                                ? null
+                                                : prev,
+                                            )
+                                        : undefined
+                                    }
+                                    onDrop={
+                                      subCanDrop
+                                        ? (e) => {
+                                            const itemId = getDraggedItemId(e);
+                                            setDragHoverTarget(null);
+                                            onClearDragStates();
+                                            if (!itemId) return;
+                                            e.preventDefault();
+                                            if (sb.listId) {
+                                              onDropItemOnSublist(
+                                                itemId,
+                                                sb.listId,
+                                              );
+                                            } else if (sb.status) {
+                                              onDropItemOnStatus(
+                                                itemId,
+                                                sb.status,
+                                              );
+                                            } else if (sb.tag !== undefined) {
+                                              onDropItemOnTag(itemId, sb.tag);
+                                            }
+                                          }
+                                        : undefined
+                                    }
+                                    className={`relative w-full px-2 py-1 rounded-lg flex items-center justify-between gap-2 text-left text-[11.5px] cursor-pointer transition-colors hover:bg-[var(--bg-surface-hover)] ${
+                                      isSubDropTarget
+                                        ? "ring-2 ring-[var(--accent)]"
+                                        : ""
+                                    }`}
+                                    style={{
+                                      backgroundColor: isSubDropTarget
+                                        ? "var(--accent-soft)"
+                                        : isSubSelected
+                                          ? "var(--accent-soft)"
+                                          : "transparent",
+                                      color: isSubSelected
+                                        ? "var(--accent)"
+                                        : "var(--text-secondary)",
+                                    }}
+                                  >
+                                    {isSubSelected && (
+                                      <span
+                                        aria-hidden="true"
+                                        className="absolute left-0 top-1 bottom-1 w-[2px] rounded-r-full"
+                                        style={{
+                                          backgroundColor: "var(--accent)",
+                                        }}
+                                      />
+                                    )}
+                                    <span className="flex items-center gap-1.5 min-w-0 truncate">
+                                      {SubStatusIcon ? (
+                                        <SubStatusIcon
+                                          className="w-3 h-3 shrink-0"
+                                          style={{ color: sb.color }}
+                                        />
+                                      ) : sb.listId ? (
+                                        <DynamicIcon
+                                          name={sb.iconName || "ListChecks"}
+                                          className="w-3 h-3 shrink-0"
+                                          style={{ color: sb.color }}
+                                        />
+                                      ) : sb.tag !== undefined ? (
+                                        <Hash
+                                          className="w-3 h-3 shrink-0 opacity-70"
+                                          style={{ color: "var(--text-muted)" }}
+                                        />
+                                      ) : (
+                                        <Calendar
+                                          className="w-3 h-3 shrink-0 opacity-70"
+                                          style={{ color: "var(--text-muted)" }}
+                                        />
+                                      )}
+                                      <span className="truncate">
+                                        {sb.label}
+                                      </span>
+                                    </span>
+                                    <span
+                                      className="text-[10.5px] font-mono tabular-nums shrink-0"
+                                      style={{ color: "var(--text-muted)" }}
+                                    >
+                                      {sb.items.length}
+                                    </span>
+                                  </button>
+                                );
+                              })}
+                            </div>
+                          )}
                         </div>
                       );
                     })
@@ -1303,9 +1586,9 @@ export const ListsSplitWorkspace: React.FC<ListsSplitWorkspaceProps> = ({
           } md:flex flex-1 min-w-0 min-h-0 flex-col overflow-hidden`}
           style={{ backgroundColor: "var(--bg-canvas)" }}
         >
-          {/* Sticky Right Pane Header */}
+          {/* Sticky Right Pane Header with local-only 3rd-tier Group selector + Grid/Table toggle */}
           <div
-            className="shrink-0 px-3 sm:px-4 py-2 border-b flex items-center justify-between gap-2"
+            className="shrink-0 px-3 sm:px-4 py-2 border-b flex items-center justify-between gap-2 flex-wrap"
             style={{
               backgroundColor: "var(--bg-surface)",
               borderColor: "var(--border-subtle)",
@@ -1335,7 +1618,37 @@ export const ListsSplitWorkspace: React.FC<ListsSplitWorkspaceProps> = ({
               </span>
             </div>
 
-            <div className="flex items-center gap-1.5 shrink-0">
+            <div className="flex items-center gap-2 shrink-0">
+              {/* 2-Pane-only 3rd-tier Right-Pane Group selector */}
+              <label className="flex items-center gap-1.5">
+                <span
+                  className="text-[10.5px] font-medium hidden sm:inline"
+                  style={{ color: "var(--text-muted)" }}
+                >
+                  Group
+                </span>
+                <select
+                  value={rightGroupBy}
+                  onChange={(e) =>
+                    handleSetRightGroupBy(
+                      e.target.value as ListsSplitRightGroupBy,
+                    )
+                  }
+                  aria-label="Group right pane items"
+                  className="h-7 px-2 rounded-lg border text-[11px] font-medium outline-none cursor-pointer"
+                  style={{
+                    backgroundColor: "var(--bg-canvas)",
+                    borderColor: "var(--border-subtle)",
+                    color: "var(--text-primary)",
+                  }}
+                >
+                  <option value="none">None</option>
+                  {!isResourcesScope && <option value="status">Status</option>}
+                  <option value="tag">Tag</option>
+                  <option value="date">Due / Updated</option>
+                </select>
+              </label>
+
               {/* Grid | Table Toggle */}
               <div
                 className="inline-grid grid-cols-2 p-0.5 rounded-lg border"
