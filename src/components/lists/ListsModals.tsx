@@ -23,7 +23,7 @@ import {
 } from "./ListsCardStylePicker";
 import { formatCompactDayHeading, getEntryDayKey, toLocalDateKey } from "../../utils/date";
 
-export type ListsViewMode = "grid" | "table" | "board";
+export type ListsViewMode = "grid" | "table" | "board" | "split";
 export type ListsGroupBy = "tag" | "status" | "sublist" | "date" | "none";
 export type ListsSortMode =
   | "custom"

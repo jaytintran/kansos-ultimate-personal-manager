@@ -14,6 +14,7 @@ import {
   ChevronsUpDown,
   Circle,
   Clock,
+  Columns2,
   Columns3,
   ExternalLink,
   Eye,
@@ -125,6 +126,7 @@ import {
   KanbanColumnDef,
   ListKanbanBoard,
 } from "../components/lists/ListKanbanBoard";
+import { ListsSplitWorkspace } from "../components/lists/ListsSplitWorkspace";
 import {
   buildListTreeIndex,
   computeRecursiveListCounts,
@@ -322,7 +324,7 @@ function getScopeStorageKey(scope: ListsScope): string {
 }
 
 function normalizeListsViewMode(mode: unknown): ListsViewMode {
-  if (mode === "grid" || mode === "board") return mode;
+  if (mode === "grid" || mode === "board" || mode === "split") return mode;
   if (mode === "compact" || mode === "table") return "table";
   return "grid";
 }
@@ -2204,6 +2206,26 @@ export const ListsView: React.FC<ListsViewProps> = ({
     [workspace.listItems, updateListItem, pushToast],
   );
 
+  const handleChangeItemTag = useCallback(
+    (itemId: string, targetTag: string | null) => {
+      const item = workspace.listItems.find((i) => i.id === itemId);
+      if (!item) return;
+      if (targetTag === null) {
+        if (!item.tags || item.tags.length === 0) return;
+        updateListItem(itemId, { tags: [] });
+        pushToast("Cleared tags", "success");
+        return;
+      }
+      const existing = item.tags || [];
+      if (existing.some((t) => t.toLowerCase() === targetTag.toLowerCase())) {
+        return;
+      }
+      updateListItem(itemId, { tags: [targetTag, ...existing] });
+      pushToast(`Tagged #${targetTag}`, "success");
+    },
+    [workspace.listItems, updateListItem, pushToast],
+  );
+
   const handleDropItemOnItem = useCallback(
     (draggedId: string, targetItemId: string, position: "before" | "after") => {
       if (!draggedId || !targetItemId || draggedId === targetItemId) return;
@@ -3718,8 +3740,8 @@ export const ListsView: React.FC<ListsViewProps> = ({
   };
 
   // Grid / Table Row Renderer
-  const renderItemRow = (item: ListItem) => {
-    if (activeLayout.viewMode !== "table") {
+  const renderItemRowImpl = (item: ListItem, forceTable = false) => {
+    if (!forceTable && activeLayout.viewMode !== "table") {
       return renderCard(item, false);
     }
 
@@ -3799,6 +3821,7 @@ export const ListsView: React.FC<ListsViewProps> = ({
       />
     );
   };
+  const renderItemRow = (item: ListItem) => renderItemRowImpl(item, false);
 
   const handleInlineAddInGroup = useCallback(
     (
@@ -6364,7 +6387,7 @@ export const ListsView: React.FC<ListsViewProps> = ({
                       <div
                         role="dialog"
                         aria-label="Display options"
-                        className="absolute right-0 top-9 z-40 w-72 rounded-2xl border p-3 space-y-3 max-h-[75dvh] overflow-y-auto"
+                        className="absolute right-0 top-9 z-40 w-[300px] rounded-2xl border p-3 space-y-3 max-h-[75dvh] overflow-y-auto"
                         style={{
                           backgroundColor: "var(--bg-elevated)",
                           borderColor: "var(--border-strong)",
@@ -6379,12 +6402,13 @@ export const ListsView: React.FC<ListsViewProps> = ({
                           >
                             Layout
                           </span>
-                          <div className="grid grid-cols-3 gap-1">
+                          <div className="grid grid-cols-4 gap-1">
                             {(
                               [
                                 { id: "grid", icon: LayoutGrid, label: "Grid" },
                                 { id: "table", icon: Table2, label: "Table" },
                                 { id: "board", icon: Columns3, label: "Kanban" },
+                                { id: "split", icon: Columns2, label: "2-Pane" },
                               ] as {
                                 id: ListsViewMode;
                                 icon: React.ComponentType<{
@@ -6453,7 +6477,8 @@ export const ListsView: React.FC<ListsViewProps> = ({
 
                         {!isResourcesScope &&
                           (activeLayout.viewMode === "grid" ||
-                            activeLayout.viewMode === "board") && (
+                            activeLayout.viewMode === "board" ||
+                            activeLayout.viewMode === "split") && (
                             <div
                               className="pt-2.5 border-t"
                               style={{ borderColor: "var(--border-subtle)" }}
@@ -7469,6 +7494,93 @@ export const ListsView: React.FC<ListsViewProps> = ({
           ) : (
             <div className="flex-1 min-w-0 min-h-0 flex flex-col overflow-hidden relative">
             {localState.subTab === "items" &&
+            activeLayout.viewMode === "split" ? (
+              <ListsSplitWorkspace
+                scopeLabel={
+                  currentList?.title ||
+                  activeSmartMeta?.label ||
+                  currentSpace?.name ||
+                  "Items"
+                }
+                currentList={currentList}
+                directSublists={effectiveBaseDirectSublists}
+                sublistStatsMap={sublistStatsMap}
+                listTreeById={listTreeIndex.byId}
+                listTreeChildrenMap={listTreeIndex.childrenMap}
+                items={filteredItems}
+                groupBy={effectiveGroupBy}
+                thenBy={effectiveThenBy}
+                includeNested={includeNested}
+                isResourcesScope={isResourcesScope}
+                isSmartScope={isSmartScope}
+                statusOrder={STATUS_ORDER}
+                statusMeta={STATUS_META}
+                draggingItemId={draggingItemId}
+                activeDragItemIdRef={activeDragItemIdRef}
+                gridClassName={
+                  activeCardStyle === "bento"
+                    ? "grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-3"
+                    : "grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-3.5"
+                }
+                onChangeGroupBy={(nextGroup) =>
+                  updateActiveLayout({ groupBy: nextGroup })
+                }
+                onChangeThenBy={(nextThen) =>
+                  updateActiveLayout({ thenBy: nextThen })
+                }
+                onToggleIncludeNested={setIncludeNestedForScope}
+                onNavigateToSublist={(listId) =>
+                  handleSelectScope({ kind: "list", listId })
+                }
+                onCreateSublist={
+                  currentList
+                    ? () => openCreateSublistModal(currentList)
+                    : undefined
+                }
+                onQuickAddItem={(rawText, hints) => {
+                  const targetListId =
+                    hints.listId ||
+                    currentList?.id ||
+                    smartAddTargetListId ||
+                    activeLists[0]?.id;
+                  if (!targetListId) return;
+                  const targetList = listById.get(targetListId);
+                  let targetStatus: ListItemStatus = isReferenceList(targetList)
+                    ? "evergreen"
+                    : hints.status ||
+                      (scope.kind === "smart"
+                        ? scope.status
+                        : localState.statusFilter === "all"
+                          ? "inbox"
+                          : localState.statusFilter);
+                  let finalRaw = rawText.trim();
+                  if (hints.tag) {
+                    const tagLower = hints.tag.toLowerCase();
+                    if (!finalRaw.toLowerCase().includes(`#${tagLower}`)) {
+                      finalRaw = `${finalRaw} #${hints.tag}`;
+                    }
+                  }
+                  const created = handleQuickAddListItem(
+                    targetListId,
+                    finalRaw,
+                    targetStatus,
+                  );
+                  if (created && hints.dateKey && !created.scheduledAt) {
+                    updateListItem(created.id, {
+                      scheduledAt: new Date(
+                        `${hints.dateKey}T12:00:00`,
+                      ).toISOString(),
+                    });
+                  }
+                }}
+                onDropItemOnSublist={handleMoveItemToList}
+                onDropItemOnStatus={handleChangeItemStatus}
+                onDropItemOnTag={handleChangeItemTag}
+                onClearDragStates={clearAllDragStates}
+                renderCard={(item) => renderCard(item, false)}
+                renderTableRow={(item) => renderItemRowImpl(item, true)}
+              />
+            ) : localState.subTab === "items" &&
             activeLayout.viewMode === "board" ? (
               <div className="flex-1 min-h-0 flex flex-col overflow-hidden px-4 sm:px-6 pt-3 pb-2 gap-3">
                 {/* Inline Sublist Links (Notion sub-pages style) */}
