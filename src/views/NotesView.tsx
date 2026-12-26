@@ -120,6 +120,7 @@ import {
 } from "../components/notes/NoteListRow";
 import { NoteTabEditor } from "../components/notes/NoteTabEditor";
 import { SplitNoteEditorPane } from "../components/notes/SplitNoteEditorPane";
+import { NotebookSplitWorkspace } from "../components/notes/NotebookSplitWorkspace";
 import { NotesGlobalDisplayModal } from "../components/notes/NotesGlobalDisplayModal";
 import { NotesMobileActionSheet } from "../components/notes/NotesMobileActionSheet";
 import { NoteMoveDestinationModal } from "../components/notes/NoteMoveDestinationModal";
@@ -229,10 +230,14 @@ const LEGACY_PROPS_BY_SCOPE_STORAGE_KEY = "kanso_notes_props_by_scope_v1";
 const GROUP_BY_BY_SCOPE_STORAGE_KEY = "kanso_notes_group_by_scope_v1";
 const ALL_NOTES_SHELF_COLLAPSED_KEY = "kanso_notes_all_shelf_collapsed_v1";
 const NOTEBOOK_INCLUDE_NESTED_KEY = "kanso_notes_include_nested_v1";
+const SUB_NB_CARD_SIZE_KEY = "kanso_notes_sub_nb_card_size_v1";
+const SUB_NB_WRAP_TITLE_KEY = "kanso_notes_sub_nb_wrap_title_v1";
 const SIDEBAR_WIDTH_KEY = "kanso_notes_sidebar_width_v1";
 const SIDEBAR_COLLAPSED_KEY = "kanso_notes_sidebar_collapsed_v1";
 const CONN_OPEN_KEY = "kanso_notes_conn_open_v1";
 const CONN_MODE_KEY = "kanso_notes_conn_mode_v1";
+
+type SubNotebookCardSize = "default" | "large" | "xl";
 const INSPECTOR_TAB_KEY = "kanso_notes_inspector_tab_v1";
 const WORKSPACE_STATE_STORAGE_KEY = "kanso_notes_workspace_state_v1";
 const SINGLE_TABS_STORAGE_KEY = "kanso_notes_single_tabs_v2";
@@ -716,6 +721,44 @@ export const NotesView: React.FC<NotesViewProps> = ({
     }
     return { ...DEFAULT_VISIBLE_PROPS };
   });
+  const [subNotebookCardSize, setSubNotebookCardSize] =
+    useState<SubNotebookCardSize>(() => {
+      try {
+        const raw = localStorage.getItem(SUB_NB_CARD_SIZE_KEY);
+        if (raw === "large" || raw === "xl" || raw === "default") return raw;
+      } catch {
+        // Ignore
+      }
+      return "default";
+    });
+  const [subNotebookWrapTitle, setSubNotebookWrapTitle] = useState<boolean>(
+    () => {
+      try {
+        return localStorage.getItem(SUB_NB_WRAP_TITLE_KEY) === "1";
+      } catch {
+        return false;
+      }
+    },
+  );
+  const updateSubNotebookCardSize = useCallback((next: SubNotebookCardSize) => {
+    setSubNotebookCardSize(next);
+    try {
+      localStorage.setItem(SUB_NB_CARD_SIZE_KEY, next);
+    } catch {
+      // Ignore
+    }
+  }, []);
+  const toggleSubNotebookWrapTitle = useCallback(() => {
+    setSubNotebookWrapTitle((prev) => {
+      const next = !prev;
+      try {
+        localStorage.setItem(SUB_NB_WRAP_TITLE_KEY, next ? "1" : "0");
+      } catch {
+        // Ignore
+      }
+      return next;
+    });
+  }, []);
   const [groupByByScope, setGroupByByScope] = useState<
     Record<string, NoteGroupBy>
   >(() => {
@@ -1758,7 +1801,9 @@ export const NotesView: React.FC<NotesViewProps> = ({
     effectiveScope.kind !== "notebooks" &&
     effectiveScope.kind !== "space" &&
     effectiveScope.kind !== "timeline" &&
-    filteredNotes.length > 0;
+    (filteredNotes.length > 0 ||
+      effectiveScope.kind === "notebook" ||
+      effectiveScope.kind === "all");
 
   const effectiveSplitPreviewNote = useMemo(() => {
     if (!isSplitNotesViewActive || filteredNotes.length === 0) return null;
@@ -6318,6 +6363,99 @@ export const NotesView: React.FC<NotesViewProps> = ({
                         </div>
                       </div>
 
+                      {/* Sub-notebooks Shelf Controls */}
+                      <div
+                        className="pt-2 border-t space-y-2"
+                        style={{ borderColor: "var(--border-subtle)" }}
+                      >
+                        <div
+                          className="text-[11px] font-medium"
+                          style={{ color: "var(--text-muted)" }}
+                        >
+                          Sub-notebooks
+                        </div>
+                        <div
+                          className="grid grid-cols-3 gap-1 p-0.5 rounded-lg border"
+                          style={{
+                            backgroundColor: "var(--bg-canvas)",
+                            borderColor: "var(--border-subtle)",
+                          }}
+                          role="group"
+                          aria-label="Sub-notebook card size"
+                        >
+                          {(
+                            [
+                              { value: "default", label: "Default" },
+                              { value: "large", label: "Large" },
+                              { value: "xl", label: "XL" },
+                            ] as Array<{
+                              value: SubNotebookCardSize;
+                              label: string;
+                            }>
+                          ).map((opt) => {
+                            const active = subNotebookCardSize === opt.value;
+                            return (
+                              <button
+                                key={opt.value}
+                                type="button"
+                                onClick={() =>
+                                  updateSubNotebookCardSize(opt.value)
+                                }
+                                aria-pressed={active}
+                                className="h-7 rounded-md text-[11px] font-medium cursor-pointer transition-colors"
+                                style={{
+                                  backgroundColor: active
+                                    ? "var(--accent-soft)"
+                                    : "transparent",
+                                  color: active
+                                    ? "var(--accent)"
+                                    : "var(--text-muted)",
+                                }}
+                              >
+                                {opt.label}
+                              </button>
+                            );
+                          })}
+                        </div>
+                        <button
+                          type="button"
+                          onClick={toggleSubNotebookWrapTitle}
+                          aria-pressed={subNotebookWrapTitle}
+                          className="w-full h-7 px-2 rounded-md flex items-center justify-between gap-2 text-xs transition-colors hover:bg-[var(--bg-surface-hover)] cursor-pointer"
+                          style={{
+                            color: subNotebookWrapTitle
+                              ? "var(--text-primary)"
+                              : "var(--text-muted)",
+                          }}
+                        >
+                          <span className="inline-flex items-center gap-2 min-w-0">
+                            <WrapText className="w-3.5 h-3.5 shrink-0" />
+                            <span className="truncate">Wrap title</span>
+                          </span>
+                          <span
+                            aria-hidden="true"
+                            className="w-7 h-4 rounded-full p-0.5 inline-flex items-center transition-colors shrink-0"
+                            style={{
+                              backgroundColor: subNotebookWrapTitle
+                                ? "var(--accent)"
+                                : "var(--border-strong)",
+                              justifyContent: subNotebookWrapTitle
+                                ? "flex-end"
+                                : "flex-start",
+                            }}
+                          >
+                            <span
+                              className="w-3 h-3 rounded-full"
+                              style={{
+                                backgroundColor: subNotebookWrapTitle
+                                  ? "var(--accent-fg)"
+                                  : "var(--bg-canvas)",
+                              }}
+                            />
+                          </span>
+                        </button>
+                      </div>
+
                       {/* Quick View Toggles (Collapse All, Multi-select, Mobile Template) */}
                       <div
                         className="pt-2 border-t flex flex-wrap items-center gap-1.5"
@@ -6480,7 +6618,7 @@ export const NotesView: React.FC<NotesViewProps> = ({
             onScroll={isSplitNotesViewActive ? undefined : handleMainScroll}
             className={
               isSplitNotesViewActive
-                ? "flex-1 min-h-0 flex overflow-hidden"
+                ? "flex-1 min-h-0 flex overflow-hidden p-2.5 sm:p-4"
                 : "flex-1 min-h-0 overflow-y-auto px-4 sm:px-6 lg:px-8 pt-4 pb-20 space-y-4"
             }
           >
@@ -6947,6 +7085,99 @@ export const NotesView: React.FC<NotesViewProps> = ({
                             );
                           })}
                         </div>
+
+                        {/* Sub-notebooks Shelf Controls */}
+                        <div
+                          className="pt-2 border-t space-y-2"
+                          style={{ borderColor: "var(--border-subtle)" }}
+                        >
+                          <div
+                            className="text-[11px] font-medium"
+                            style={{ color: "var(--text-muted)" }}
+                          >
+                            Sub-notebooks
+                          </div>
+                          <div
+                            className="grid grid-cols-3 gap-1 p-0.5 rounded-lg border"
+                            style={{
+                              backgroundColor: "var(--bg-canvas)",
+                              borderColor: "var(--border-subtle)",
+                            }}
+                            role="group"
+                            aria-label="Sub-notebook card size"
+                          >
+                            {(
+                              [
+                                { value: "default", label: "Default" },
+                                { value: "large", label: "Large" },
+                                { value: "xl", label: "XL" },
+                              ] as Array<{
+                                value: SubNotebookCardSize;
+                                label: string;
+                              }>
+                            ).map((opt) => {
+                              const active = subNotebookCardSize === opt.value;
+                              return (
+                                <button
+                                  key={opt.value}
+                                  type="button"
+                                  onClick={() =>
+                                    updateSubNotebookCardSize(opt.value)
+                                  }
+                                  aria-pressed={active}
+                                  className="h-7 rounded-md text-[11px] font-medium cursor-pointer transition-colors"
+                                  style={{
+                                    backgroundColor: active
+                                      ? "var(--accent-soft)"
+                                      : "transparent",
+                                    color: active
+                                      ? "var(--accent)"
+                                      : "var(--text-muted)",
+                                  }}
+                                >
+                                  {opt.label}
+                                </button>
+                              );
+                            })}
+                          </div>
+                          <button
+                            type="button"
+                            onClick={toggleSubNotebookWrapTitle}
+                            aria-pressed={subNotebookWrapTitle}
+                            className="w-full h-7 px-2 rounded-md flex items-center justify-between gap-2 text-xs transition-colors hover:bg-[var(--bg-surface-hover)] cursor-pointer"
+                            style={{
+                              color: subNotebookWrapTitle
+                                ? "var(--text-primary)"
+                                : "var(--text-muted)",
+                            }}
+                          >
+                            <span className="inline-flex items-center gap-2 min-w-0">
+                              <WrapText className="w-3.5 h-3.5 shrink-0" />
+                              <span className="truncate">Wrap title</span>
+                            </span>
+                            <span
+                              aria-hidden="true"
+                              className="w-7 h-4 rounded-full p-0.5 inline-flex items-center transition-colors shrink-0"
+                              style={{
+                                backgroundColor: subNotebookWrapTitle
+                                  ? "var(--accent)"
+                                  : "var(--border-strong)",
+                                justifyContent: subNotebookWrapTitle
+                                  ? "flex-end"
+                                  : "flex-start",
+                              }}
+                            >
+                              <span
+                                className="w-3 h-3 rounded-full"
+                                style={{
+                                  backgroundColor: subNotebookWrapTitle
+                                    ? "var(--accent-fg)"
+                                    : "var(--bg-canvas)",
+                                }}
+                              />
+                            </span>
+                          </button>
+                        </div>
                       </div>
                     )}
                   </div>
@@ -7326,7 +7557,13 @@ export const NotesView: React.FC<NotesViewProps> = ({
                                 reorderNoteNotebooks(draggedNbId, nb.id, position);
                               }
                             }}
-                            className={`group relative w-[228px] shrink-0 snap-start rounded-xl border p-3 flex flex-col justify-between gap-2.5 transition-colors cursor-grab active:cursor-grabbing select-none hover:border-[var(--border-strong)] hover:bg-[var(--bg-surface-subtle)] ${
+                            className={`group relative shrink-0 snap-start rounded-xl border flex flex-col justify-between transition-colors cursor-grab active:cursor-grabbing select-none hover:border-[var(--border-strong)] hover:bg-[var(--bg-surface-subtle)] ${
+                              subNotebookCardSize === "xl"
+                                ? "w-[340px] min-h-[154px] p-5 gap-4"
+                                : subNotebookCardSize === "large"
+                                  ? "w-[280px] min-h-[126px] p-4 gap-3.5"
+                                  : "w-[228px] p-3 gap-2.5"
+                            } ${
                               isNbBeingDragged ? "opacity-45" : ""
                             } ${isDropHover ? "ring-2 ring-[var(--accent)]" : ""}`}
                             style={{
@@ -7348,16 +7585,45 @@ export const NotesView: React.FC<NotesViewProps> = ({
                                 }`}
                               />
                             )}
-                            <div className="space-y-1.5 min-w-0">
+                            <div
+                              className={`min-w-0 ${
+                                subNotebookCardSize === "default"
+                                  ? "space-y-1.5"
+                                  : "space-y-2.5"
+                              }`}
+                            >
                               <div className="flex items-center justify-between gap-2">
-                                <div className="flex items-center gap-1.5 min-w-0">
-                                  <DynamicIcon
-                                    name={iconName}
-                                    className="w-4 h-4 shrink-0"
-                                    style={{ color: "var(--accent)" }}
-                                  />
+                                <div className="flex items-center gap-2 min-w-0">
+                                  {subNotebookCardSize === "xl" ? (
+                                    <span
+                                      className="w-9 h-9 rounded-lg flex items-center justify-center shrink-0"
+                                      style={{
+                                        backgroundColor: "var(--accent-soft)",
+                                      }}
+                                    >
+                                      <DynamicIcon
+                                        name={iconName}
+                                        className="w-5 h-5"
+                                        style={{ color: "var(--accent)" }}
+                                      />
+                                    </span>
+                                  ) : (
+                                    <DynamicIcon
+                                      name={iconName}
+                                      className={
+                                        subNotebookCardSize === "large"
+                                          ? "w-5 h-5 shrink-0"
+                                          : "w-4 h-4 shrink-0"
+                                      }
+                                      style={{ color: "var(--accent)" }}
+                                    />
+                                  )}
                                   <span
-                                    className="text-[11px] truncate"
+                                    className={`truncate ${
+                                      subNotebookCardSize === "xl"
+                                        ? "text-xs"
+                                        : "text-[11px]"
+                                    }`}
                                     style={{ color: "var(--text-muted)" }}
                                   >
                                     {parentPath ||
@@ -7371,7 +7637,17 @@ export const NotesView: React.FC<NotesViewProps> = ({
                               </div>
 
                               <div
-                                className="font-display text-[13.5px] font-semibold truncate leading-snug"
+                                className={`font-display font-semibold leading-snug ${
+                                  subNotebookCardSize === "xl"
+                                    ? "text-[17px]"
+                                    : subNotebookCardSize === "large"
+                                      ? "text-[15px]"
+                                      : "text-[13.5px]"
+                                } ${
+                                  subNotebookWrapTitle
+                                    ? "whitespace-normal break-words"
+                                    : "truncate"
+                                }`}
                                 style={{ color: "var(--text-primary)" }}
                               >
                                 {nb.name}
@@ -7379,7 +7655,13 @@ export const NotesView: React.FC<NotesViewProps> = ({
                             </div>
 
                             <div
-                              className="pt-2 border-t flex items-center justify-between gap-2 text-[11px] font-mono tabular-nums"
+                              className={`border-t flex items-center justify-between gap-2 font-mono tabular-nums ${
+                                subNotebookCardSize === "xl"
+                                  ? "pt-3 text-xs"
+                                  : subNotebookCardSize === "large"
+                                    ? "pt-2.5 text-[11.5px]"
+                                    : "pt-2 text-[11px]"
+                              }`}
                               style={{
                                 borderColor: "var(--border-subtle)",
                                 color: "var(--text-muted)",
@@ -7501,6 +7783,92 @@ export const NotesView: React.FC<NotesViewProps> = ({
 
             const shelfSection = renderNotebooksShelf();
 
+            if (isSplitNotesViewActive) {
+              return (
+                <NotebookSplitWorkspace
+                  scopeKind={effectiveScope.kind}
+                  activeNotebookId={activeNotebook?.id ?? null}
+                  activeNotebook={activeNotebook ?? null}
+                  notebooks={notebooks}
+                  notebookMap={notebookMap}
+                  notebookChildrenMap={notebookChildrenMap}
+                  notebookStatsMap={notebookStatsMap}
+                  notes={filteredNotes}
+                  allActiveNotes={allNotes}
+                  noteBodiesMap={noteBodiesMap}
+                  selectedNoteId={
+                    effectiveSplitPreviewNote?.id ?? splitPreviewNoteId
+                  }
+                  includeNested={notebookIncludeNested}
+                  onToggleIncludeNested={setNotebookIncludeNested}
+                  showIcon={visibleProps.icon}
+                  wrapTitle={visibleProps.wrapTitle}
+                  subNotebookWrapTitle={subNotebookWrapTitle}
+                  connectionsOpen={connOpenDesktop}
+                  onSelectNote={(id) => {
+                    setSplitPreviewNoteId(id);
+                    setFocusedNoteId(id);
+                  }}
+                  onOpenNote={handleOpenNoteById}
+                  onSwitchNotebookScope={(nbId) =>
+                    handleSelectScope(
+                      nbId
+                        ? { kind: "notebook", notebookId: nbId }
+                        : { kind: "all" },
+                    )
+                  }
+                  onCreateNote={(options) => {
+                    const created = addNotePage({
+                      title: "",
+                      content: "",
+                      notebookId:
+                        options?.notebookId ?? activeNotebook?.id ?? null,
+                      parentId: options?.parentId ?? null,
+                      syncToTimeline:
+                        workspace.settings.defaultNoteTimelineSync ?? false,
+                    });
+                    setSplitPreviewNoteId(created.id);
+                    setFocusedNoteId(created.id);
+                  }}
+                  onCreateSubNotebook={(parentId) => {
+                    setNotebookColorHexDraft("");
+                    setNotebookModal({
+                      mode: "create",
+                      name: "",
+                      icon: "BookOpen",
+                      color: undefined,
+                      parentId,
+                    });
+                  }}
+                  onNoteContextMenu={handleItemContextMenu}
+                  onOpenMobileNoteSheet={handleOpenMobileNoteSheet}
+                  onTogglePin={(targetNote) => {
+                    updateEntry(targetNote.id, {
+                      pinned: !targetNote.pinned,
+                    });
+                    pushToast(
+                      targetNote.pinned ? "Note unpinned" : "Note pinned",
+                      "success",
+                    );
+                  }}
+                  onRequestMoveNote={(targetNote) =>
+                    setMoveModalNoteIds([targetNote.id])
+                  }
+                  onToggleConnections={(noteId) => {
+                    setFocusedNoteId(noteId);
+                    setConnOpenDesktop((v) => !v);
+                  }}
+                  onNotebookContextMenu={(nb, e) =>
+                    setNotebookCardMenu({
+                      notebook: nb,
+                      x: e.clientX,
+                      y: e.clientY,
+                    })
+                  }
+                />
+              );
+            }
+
             if (filteredNotes.length === 0) {
               return (
                 <div className="space-y-6">
@@ -7580,208 +7948,6 @@ export const NotesView: React.FC<NotesViewProps> = ({
                       </div>
                     )}
                   </div>
-                </div>
-              );
-            }
-
-            if (viewMode === "split") {
-              const previewSubPages = effectiveSplitPreviewNote
-                ? allNotes.filter(
-                    (n) =>
-                      !n.archived &&
-                      n.parentId === effectiveSplitPreviewNote.id,
-                  )
-                : [];
-              const previewNotebookChain =
-                effectiveSplitPreviewNote?.notebookId
-                  ? getNotebookAncestorChain(
-                      effectiveSplitPreviewNote.notebookId,
-                      notebookMap,
-                    )
-                  : [];
-
-              return (
-                <div className="flex-1 min-h-0 flex overflow-hidden">
-                  {/* Left Note List */}
-                  <div
-                    className="w-full md:w-[320px] xl:w-[360px] shrink-0 border-r overflow-y-auto divide-y divide-[var(--border-subtle)]"
-                    style={{
-                      backgroundColor: "var(--bg-canvas)",
-                      borderColor: "var(--border-subtle)",
-                    }}
-                  >
-                    {filteredNotes.map((note) => {
-                      const meta = getNoteEffectiveMeta(note, noteBodiesMap);
-                      const noteNb = note.notebookId
-                        ? notebookMap.get(note.notebookId)
-                        : null;
-                      const isSelected =
-                        effectiveSplitPreviewNote?.id === note.id;
-
-                      return (
-                        <div
-                          key={note.id}
-                          data-no-preview-promote="true"
-                          onClick={() => {
-                            setSplitPreviewNoteId(note.id);
-                            setFocusedNoteId(note.id);
-                          }}
-                          onDoubleClick={() =>
-                            handleOpenNoteById(note.id, { preview: false })
-                          }
-                          onContextMenu={(e) => handleItemContextMenu(note, e)}
-                          className="group px-4 py-3 cursor-pointer transition-colors hover:bg-[var(--bg-surface-hover)] select-none"
-                          style={{
-                            backgroundColor: isSelected
-                              ? "var(--bg-surface)"
-                              : "transparent",
-                          }}
-                        >
-                          <div
-                            className="flex items-center justify-between gap-2 text-[11px] mb-1"
-                            style={{ color: "var(--text-muted)" }}
-                          >
-                            <span className="inline-flex items-center gap-1.5 truncate">
-                              {noteNb ? (
-                                <>
-                                  <DynamicIcon
-                                    name={resolveNotebookIconName(noteNb.icon)}
-                                    className="w-3 h-3 shrink-0 opacity-80"
-                                  />
-                                  <span className="truncate font-medium">
-                                    {noteNb.name}
-                                  </span>
-                                </>
-                              ) : (
-                                <span className="truncate font-medium">
-                                  Unfiled
-                                </span>
-                              )}
-                            </span>
-                            <span className="font-mono tabular-nums shrink-0">
-                              {meta.wordCount}w · {meta.updatedDay}
-                            </span>
-                          </div>
-
-                          <div className="flex items-start justify-between gap-2">
-                            <div className="flex items-center gap-1.5 min-w-0 flex-1">
-                              {note.pinned && (
-                                <Pin
-                                  className="w-3 h-3 shrink-0"
-                                  style={{ color: "var(--accent)" }}
-                                />
-                              )}
-                              {visibleProps.icon && (
-                                <NotePageIcon
-                                  icon={note.icon}
-                                  className="w-3.5 h-3.5 shrink-0 opacity-85"
-                                  style={{
-                                    color: isSelected
-                                      ? "var(--accent)"
-                                      : "var(--text-muted)",
-                                  }}
-                                />
-                              )}
-                              <TruncatedNoteTitle
-                                as="h3"
-                                title={note.title || "Untitled Note"}
-                                className="text-xs font-semibold leading-snug"
-                                style={{
-                                  color: isSelected
-                                    ? "var(--accent)"
-                                    : "var(--text-primary)",
-                                }}
-                              />
-                            </div>
-                            <div className="flex items-center gap-1 shrink-0">
-                              <button
-                                type="button"
-                                onClick={(e) => {
-                                  e.stopPropagation();
-                                  if (
-                                    typeof window !== "undefined" &&
-                                    window.innerWidth < 1024
-                                  ) {
-                                    handleOpenMobileNoteSheet(note);
-                                    return;
-                                  }
-                                  handleItemContextMenu(note, e);
-                                }}
-                                aria-label="Note actions"
-                                title="More actions"
-                                className="h-5 w-5 flex items-center justify-center rounded opacity-70 sm:opacity-0 sm:group-hover:opacity-100 hover:bg-[var(--bg-surface)] cursor-pointer"
-                                style={{ color: "var(--text-muted)" }}
-                              >
-                                <MoreHorizontal className="w-3.5 h-3.5" />
-                              </button>
-                              <button
-                                type="button"
-                                onClick={(e) => {
-                                  e.stopPropagation();
-                                  handleOpenNoteById(note.id, {
-                                    newTab: e.ctrlKey || e.metaKey,
-                                    preview: false,
-                                  });
-                                }}
-                                className="md:hidden text-[11px] font-medium shrink-0"
-                                style={{ color: "var(--accent)" }}
-                              >
-                                Open
-                              </button>
-                            </div>
-                          </div>
-
-                          {visibleProps.preview && meta.previewText && (
-                            <p
-                              className="mt-1 text-[11.5px] leading-relaxed line-clamp-2"
-                              style={{ color: "var(--text-secondary)" }}
-                            >
-                              {meta.previewText}
-                            </p>
-                          )}
-                        </div>
-                      );
-                    })}
-                  </div>
-
-                  {/* Right Live Markdown-Editable Note Pane */}
-                  {effectiveSplitPreviewNote && (
-                    <div className="hidden md:flex flex-1 min-w-0 flex-col overflow-hidden">
-                      <SplitNoteEditorPane
-                        key={effectiveSplitPreviewNote.id}
-                        note={effectiveSplitPreviewNote}
-                        allActiveNotes={allNotes}
-                        noteBodiesMap={noteBodiesMap}
-                        subPages={previewSubPages}
-                        notebookChain={previewNotebookChain}
-                        onContextMenu={(e) =>
-                          handleItemContextMenu(effectiveSplitPreviewNote, e)
-                        }
-                        onTogglePin={(targetNote) => {
-                          updateEntry(targetNote.id, {
-                            pinned: !targetNote.pinned,
-                          });
-                          pushToast(
-                            targetNote.pinned
-                              ? "Note unpinned"
-                              : "Note pinned",
-                            "success",
-                          );
-                        }}
-                        onRequestMoveNote={(targetNote) =>
-                          setMoveModalNoteIds([targetNote.id])
-                        }
-                        connectionsOpen={connOpenDesktop}
-                        onToggleConnections={(noteId) => {
-                          setFocusedNoteId(noteId);
-                          setConnOpenDesktop((v) => !v);
-                        }}
-                        onOpenNote={(noteId, opts) =>
-                          handleOpenNoteById(noteId, opts)
-                        }
-                      />
-                    </div>
-                  )}
                 </div>
               );
             }
