@@ -1,7 +1,7 @@
 import React, { useState } from "react";
-import { FolderKanban, Headphones, LayoutGrid, Loader2, Plus } from "lucide-react";
+import { FolderKanban, Headphones, History, LayoutGrid, Loader2, Plus } from "lucide-react";
 
-export type StreamerSubView = "grid" | "vault";
+export type StreamerSubView = "grid" | "vault" | "history";
 
 interface StreamerTopBarProps {
   subView: StreamerSubView;
@@ -43,9 +43,9 @@ export const StreamerTopBar: React.FC<StreamerTopBarProps> = ({
         borderColor: "var(--border-subtle)",
       }}
     >
-      {/* Mobile-only Full-Width Segmented Pill Switcher: Streamer | Vault */}
+      {/* Mobile-only Full-Width Segmented Pill Switcher: Streamer | Vault | History */}
       <div
-        className="md:hidden grid grid-cols-2 p-0.5 rounded-lg border gap-0.5 w-full"
+        className="md:hidden grid grid-cols-3 p-0.5 rounded-lg border gap-0.5 w-full"
         style={{
           backgroundColor: "var(--bg-surface)",
           borderColor: "var(--border-subtle)",
@@ -85,6 +85,23 @@ export const StreamerTopBar: React.FC<StreamerTopBarProps> = ({
         >
           <FolderKanban className="w-3.5 h-3.5 shrink-0" />
           <span>Vault</span>
+        </button>
+
+        <button
+          type="button"
+          role="tab"
+          aria-selected={subView === "history"}
+          onClick={() => onChangeSubView("history")}
+          className="h-8 px-2 rounded-md text-xs font-semibold inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
+          style={{
+            backgroundColor:
+              subView === "history" ? "var(--accent-soft)" : "transparent",
+            color:
+              subView === "history" ? "var(--accent)" : "var(--text-secondary)",
+          }}
+        >
+          <History className="w-3.5 h-3.5 shrink-0" />
+          <span>History</span>
         </button>
       </div>
 
@@ -150,6 +167,40 @@ export const StreamerTopBar: React.FC<StreamerTopBarProps> = ({
           }}
         >
           Vault
+        </button>
+
+        <span
+          aria-hidden="true"
+          className="mx-2 sm:mx-2.5 shrink-0"
+          style={{
+            width: 1,
+            height: "1.1em",
+            backgroundColor: "var(--border-strong)",
+          }}
+        />
+
+        <button
+          type="button"
+          role="tab"
+          aria-selected={subView === "history"}
+          onClick={() => onChangeSubView("history")}
+          className="font-display text-base sm:text-lg md:text-[20px] font-semibold tracking-tight leading-tight whitespace-nowrap transition-colors cursor-pointer"
+          style={{
+            color:
+              subView === "history" ? "var(--text-primary)" : "var(--text-muted)",
+          }}
+          onMouseEnter={(e) => {
+            if (subView !== "history") {
+              e.currentTarget.style.color = "var(--text-secondary)";
+            }
+          }}
+          onMouseLeave={(e) => {
+            if (subView !== "history") {
+              e.currentTarget.style.color = "var(--text-muted)";
+            }
+          }}
+        >
+          History
         </button>
       </div>
 

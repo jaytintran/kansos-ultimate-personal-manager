@@ -50,6 +50,7 @@ import {
   UnwrapSingleItemQueueModal,
 } from "../components/streamer/StreamQueueModals";
 import { pruneOrphanedStreamThumbs } from "../utils/streamThumbCache";
+import { StreamHistoryView } from "../components/streamer/StreamHistoryView";
 import { StreamVaultView } from "../components/streamer/StreamVaultView";
 import { useAudioSync } from "../context/AudioSyncContext";
 import { useWorkspace } from "../context/WorkspaceContext";
@@ -2362,6 +2363,7 @@ export const StreamerView = forwardRef<
                   }
                 }}
                 onUpdateStream={updateStream}
+                onIncrementListen={incrementStreamListen}
                 onUpdateSlot={(slotId, patch) =>
                   updateStreamSlot(slotId, patch, tab.tabKey)
                 }
@@ -2815,6 +2817,29 @@ export const StreamerView = forwardRef<
             onOpenAudioPicker={() => {
               setAudioPickerDefaultAddToGrid(false);
               setAudioPickerOpen(true);
+            }}
+            onNotify={pushToast}
+          />
+        )}
+
+        {/* Full-Canvas Listening History Subview (tab strip & sidebar hidden) */}
+        {subView === "history" && (
+          <StreamHistoryView
+            streams={streams}
+            onPlayStream={(streamId) => {
+              handleSidebarStackStream(streamId);
+              setSubView("grid");
+            }}
+            onEditStream={(stream) => setEditingStreamId(stream.id)}
+            onResetAllListenStats={() => {
+              streams.forEach((s) => {
+                if ((s.listenCount ?? 0) > 0 || s.lastListenedAt) {
+                  updateStream(s.id, {
+                    listenCount: 0,
+                    lastListenedAt: null,
+                  });
+                }
+              });
             }}
             onNotify={pushToast}
           />

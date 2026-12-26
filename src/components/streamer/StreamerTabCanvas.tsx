@@ -39,6 +39,10 @@ import {
 } from "../../utils/streamerAudio";
 import type { StreamSortMode } from "../../utils/streamerLocalLayout";
 import {
+  recordStreamHistorySession,
+  updateLatestStreamHistoryProgress,
+} from "../../utils/streamerHistory";
+import {
   formatMediaTimestamp,
   getYouTubeWatchUrl,
   parseYouTubeMessage,
@@ -141,6 +145,7 @@ interface StreamerTabCanvasProps {
   onQuickAddUrl?: (rawUrl: string) => Promise<boolean>;
   onStackStreamToTab?: (streamId: string) => void;
   onUpdateStream?: (id: string, patch: Partial<StreamItem>) => void;
+  onIncrementListen?: (streamId: string) => void;
   onUpdateSlot: (slotId: string, patch: Partial<StackSlot>) => void;
   onUpdateAllSlots: (updater: (slot: StackSlot) => StackSlot) => void;
   onRemoveSlot: (slotId: string) => void;
@@ -275,6 +280,7 @@ export const StreamerTabCanvas: React.FC<StreamerTabCanvasProps> = ({
   onQuickAddUrl,
   onStackStreamToTab,
   onUpdateStream,
+  onIncrementListen,
   onUpdateSlot,
   onUpdateAllSlots,
   onRemoveSlot,
@@ -447,8 +453,16 @@ export const StreamerTabCanvas: React.FC<StreamerTabCanvasProps> = ({
   streamByIdRef.current = streamById;
   const onUpdateStreamRef = useRef(onUpdateStream);
   onUpdateStreamRef.current = onUpdateStream;
+  const onIncrementListenRef = useRef(onIncrementListen);
+  onIncrementListenRef.current = onIncrementListen;
   const onNotifyRef = useRef(onNotify);
   onNotifyRef.current = onNotify;
+  const historyTrackRef = useRef<
+    Record<
+      string,
+      { streamId: string; recordedAtMs: number; lastPctWriteAtMs: number }
+    >
+  >({});
   const pendingProgressRef = useRef<
     Record<string, { currentTime: number; duration: number }>
   >({});
@@ -459,6 +473,63 @@ export const StreamerTabCanvas: React.FC<StreamerTabCanvasProps> = ({
   const lastSavedResumeRef = useRef<
     Record<string, { atMs: number; sec: number }>
   >({});
+
+  const trackSlotHistory = useCallback(
+    (
+      slot: StackSlot,
+      currentTime: number,
+      duration: number,
+      opts?: { completed?: boolean; forcePct?: boolean },
+    ) => {
+      const activeStreamId = isQueueSlot(slot)
+        ? getSlotQueueStreamIds(slot)[clampQueueIndex(slot)] || slot.streamId
+        : slot.streamId;
+      if (!activeStreamId) return;
+
+      const completed = Boolean(opts?.completed);
+      const forcePct = Boolean(opts?.forcePct);
+      if (!completed && (!Number.isFinite(currentTime) || currentTime < 15)) {
+        return;
+      }
+
+      const now = Date.now();
+      const prev = historyTrackRef.current[slot.slotId];
+      const sameStream = prev && prev.streamId === activeStreamId;
+      const withinWindow = sameStream && now - prev.recordedAtMs <= 20 * 60 * 1000;
+
+      if (!withinWindow) {
+        const result = recordStreamHistorySession({
+          streamId: activeStreamId,
+          currentTime,
+          duration,
+          completed,
+        });
+        historyTrackRef.current[slot.slotId] = {
+          streamId: activeStreamId,
+          recordedAtMs: now,
+          lastPctWriteAtMs: now,
+        };
+        if (result.isNewSession) {
+          onIncrementListenRef.current?.(activeStreamId);
+        }
+        return;
+      }
+
+      if (completed || forcePct || now - prev.lastPctWriteAtMs >= 30_000) {
+        updateLatestStreamHistoryProgress({
+          streamId: activeStreamId,
+          currentTime,
+          duration,
+          completed,
+        });
+        historyTrackRef.current[slot.slotId] = {
+          ...prev,
+          lastPctWriteAtMs: now,
+        };
+      }
+    },
+    [],
+  );
 
   const persistResumeIfLongVideo = useCallback(
     (slot: StackSlot, currentTime: number, duration: number, force = false) => {
@@ -1173,9 +1244,19 @@ export const StreamerTabCanvas: React.FC<StreamerTabCanvasProps> = ({
             const prog = latestProgressRef.current[matchedSlotId];
             if (prog) {
               persistResumeIfLongVideo(slot, prog.currentTime, prog.duration, true);
+              trackSlotHistory(slot, prog.currentTime, prog.duration, {
+                forcePct: true,
+              });
             }
           }
         } else if (nextState === 0 && slot) {
+          const endProg = latestProgressRef.current[matchedSlotId];
+          trackSlotHistory(
+            slot,
+            endProg?.currentTime ?? 0,
+            endProg?.duration ?? 0,
+            { completed: true, forcePct: true },
+          );
           const queueIds = getSlotQueueStreamIds(slot);
           if (isQueueSlot(slot) && queueIds.length > 1) {
             const { nextIndex, wrappedLoop } = resolveNextQueueIndex(slot);
@@ -1287,13 +1368,16 @@ export const StreamerTabCanvas: React.FC<StreamerTabCanvasProps> = ({
 
         // Auto-save resume position for YouTube videos longer than 45 minutes (> 2700s)
         const matchedSlot = activeSlotByIdMapRef.current.get(matchedSlotId);
-        if (matchedSlot && nextBufferedDur > 2700) {
-          persistResumeIfLongVideo(
-            matchedSlot,
-            nextBufferedTime,
-            nextBufferedDur,
-            false,
-          );
+        if (matchedSlot) {
+          trackSlotHistory(matchedSlot, nextBufferedTime, nextBufferedDur);
+          if (nextBufferedDur > 2700) {
+            persistResumeIfLongVideo(
+              matchedSlot,
+              nextBufferedTime,
+              nextBufferedDur,
+              false,
+            );
+          }
         }
 
         const now = Date.now();
@@ -1388,6 +1472,7 @@ export const StreamerTabCanvas: React.FC<StreamerTabCanvasProps> = ({
       const dur = Number.isFinite(el.duration) ? el.duration : 0;
       pendingProgressRef.current[slot.slotId] = { currentTime: cur, duration: dur };
       latestProgressRef.current[slot.slotId] = { currentTime: cur, duration: dur };
+      trackSlotHistory(slot, cur, dur);
 
       if (dur > 2700) {
         const nowMs = Date.now();
@@ -1454,26 +1539,39 @@ export const StreamerTabCanvas: React.FC<StreamerTabCanvasProps> = ({
     [applySlotAudio],
   );
 
-  const handleAudioPauseEvent = useCallback((slot: StackSlot, el: HTMLAudioElement) => {
-    if (el.ended) return;
-    playingIntentsRef.current.delete(slot.slotId);
-    const prog = latestProgressRef.current[slot.slotId];
-    if (prog && prog.duration > 2700 && prog.currentTime > 15) {
-      const sec =
-        prog.duration - prog.currentTime <= 15 ? 0 : Math.floor(prog.currentTime);
-      lastSavedResumeRef.current[slot.slotId] = { atMs: Date.now(), sec };
-      onUpdateStreamRef.current?.(slot.streamId, {
-        resumeSeconds: sec,
-        durationSeconds: Math.floor(prog.duration),
-      });
-    }
-    setPlayerStates((prev) =>
-      prev[slot.slotId] === 2 ? prev : { ...prev, [slot.slotId]: 2 },
-    );
-  }, []);
+  const handleAudioPauseEvent = useCallback(
+    (slot: StackSlot, el: HTMLAudioElement) => {
+      if (el.ended) return;
+      playingIntentsRef.current.delete(slot.slotId);
+      const prog = latestProgressRef.current[slot.slotId];
+      if (prog) {
+        trackSlotHistory(slot, prog.currentTime, prog.duration, { forcePct: true });
+      }
+      if (prog && prog.duration > 2700 && prog.currentTime > 15) {
+        const sec =
+          prog.duration - prog.currentTime <= 15 ? 0 : Math.floor(prog.currentTime);
+        lastSavedResumeRef.current[slot.slotId] = { atMs: Date.now(), sec };
+        onUpdateStreamRef.current?.(slot.streamId, {
+          resumeSeconds: sec,
+          durationSeconds: Math.floor(prog.duration),
+        });
+      }
+      setPlayerStates((prev) =>
+        prev[slot.slotId] === 2 ? prev : { ...prev, [slot.slotId]: 2 },
+      );
+    },
+    [trackSlotHistory],
+  );
 
   const handleAudioEndedEvent = useCallback(
     (slot: StackSlot, el: HTMLAudioElement) => {
+      const endProg = latestProgressRef.current[slot.slotId];
+      trackSlotHistory(
+        slot,
+        endProg?.currentTime ?? el.duration ?? 0,
+        endProg?.duration ?? el.duration ?? 0,
+        { completed: true, forcePct: true },
+      );
       const queueIds = getSlotQueueStreamIds(slot);
       if (isQueueSlot(slot) && queueIds.length > 1) {
         const { nextIndex, wrappedLoop } = resolveNextQueueIndex(slot);
