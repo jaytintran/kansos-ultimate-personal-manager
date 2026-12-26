@@ -784,3 +784,360 @@ export function getTaskSubtaskCounts(
   }
   return { total: list.length, done, dismissed, open };
 }
+
+export type AutofocusSortMode =
+  | "seq_asc"
+  | "seq_desc"
+  | "created_desc"
+  | "created_asc"
+  | "status"
+  | "updated_desc"
+  | "scheduled_asc"
+  | "duration_asc";
+
+export type AutofocusSortApplyMode = "one_time" | "persist";
+
+export type AutofocusGroupByMode =
+  | "none"
+  | "type"
+  | "status"
+  | "scheduled"
+  | "tag"
+  | "duration";
+
+export interface AutofocusBucketSortPref {
+  applyMode: AutofocusSortApplyMode;
+  sortMode: AutofocusSortMode;
+  groupBy: AutofocusGroupByMode;
+}
+
+export type AutofocusSortPrefsMap = Record<
+  AutofocusBucket,
+  AutofocusBucketSortPref
+>;
+
+export const AUTOFOCUS_SORT_OPTIONS: ReadonlyArray<{
+  id: AutofocusSortMode;
+  label: string;
+  shortLabel: string;
+}> = [
+  { id: "seq_asc", label: "Sequence (01 → N)", shortLabel: "Seq 01→N" },
+  { id: "seq_desc", label: "Reverse Sequence (N → 01)", shortLabel: "Seq N→01" },
+  { id: "created_desc", label: "Newest Added", shortLabel: "Newest" },
+  { id: "created_asc", label: "Oldest Added", shortLabel: "Oldest" },
+  { id: "status", label: "Status (Active → Crossed → Dismissed)", shortLabel: "Status" },
+  { id: "updated_desc", label: "Recently Updated / Logged", shortLabel: "Updated" },
+  { id: "scheduled_asc", label: "Scheduled Date", shortLabel: "Scheduled" },
+  { id: "duration_asc", label: "Duration (Shortest first)", shortLabel: "Duration" },
+];
+
+export const AUTOFOCUS_GROUP_OPTIONS: ReadonlyArray<{
+  id: AutofocusGroupByMode;
+  label: string;
+}> = [
+  { id: "none", label: "None" },
+  { id: "type", label: "Type" },
+  { id: "status", label: "Status" },
+  { id: "scheduled", label: "Scheduled Date" },
+  { id: "tag", label: "Tag" },
+  { id: "duration", label: "Duration" },
+];
+
+const AUTOFOCUS_SORT_PREFS_KEY = "kanso:autofocus-sort-prefs-v1";
+
+const DEFAULT_BUCKET_SORT_PREF: AutofocusBucketSortPref = {
+  applyMode: "one_time",
+  sortMode: "seq_asc",
+  groupBy: "none",
+};
+
+const VALID_SORT_MODES = new Set<AutofocusSortMode>(
+  AUTOFOCUS_SORT_OPTIONS.map((o) => o.id),
+);
+const VALID_GROUP_MODES = new Set<AutofocusGroupByMode>(
+  AUTOFOCUS_GROUP_OPTIONS.map((o) => o.id),
+);
+
+function sanitizeBucketSortPref(raw: unknown): AutofocusBucketSortPref {
+  if (!raw || typeof raw !== "object") {
+    return { ...DEFAULT_BUCKET_SORT_PREF };
+  }
+  const obj = raw as Partial<AutofocusBucketSortPref>;
+  return {
+    applyMode: obj.applyMode === "persist" ? "persist" : "one_time",
+    sortMode:
+      obj.sortMode && VALID_SORT_MODES.has(obj.sortMode)
+        ? obj.sortMode
+        : "seq_asc",
+    groupBy:
+      obj.groupBy && VALID_GROUP_MODES.has(obj.groupBy) ? obj.groupBy : "none",
+  };
+}
+
+export function readAutofocusSortPrefs(): AutofocusSortPrefsMap {
+  const fallback: AutofocusSortPrefsMap = {
+    main: { ...DEFAULT_BUCKET_SORT_PREF },
+    crossed: { ...DEFAULT_BUCKET_SORT_PREF },
+    dismissed: { ...DEFAULT_BUCKET_SORT_PREF },
+  };
+  if (typeof localStorage === "undefined") return fallback;
+  try {
+    const raw = localStorage.getItem(AUTOFOCUS_SORT_PREFS_KEY);
+    if (!raw) return fallback;
+    const parsed = JSON.parse(raw) as Partial<Record<AutofocusBucket, unknown>>;
+    return {
+      main: sanitizeBucketSortPref(parsed.main),
+      crossed: sanitizeBucketSortPref(parsed.crossed),
+      dismissed: sanitizeBucketSortPref(parsed.dismissed),
+    };
+  } catch {
+    return fallback;
+  }
+}
+
+export function saveAutofocusSortPrefs(prefs: AutofocusSortPrefsMap): void {
+  if (typeof localStorage === "undefined") return;
+  try {
+    localStorage.setItem(AUTOFOCUS_SORT_PREFS_KEY, JSON.stringify(prefs));
+  } catch {
+    // ignore quota errors
+  }
+}
+
+function getAutofocusStatusRank(entry: Entry): number {
+  if (entry.completed && entry.autofocusResolution === "dismissed") return 2;
+  if (entry.completed) return 1;
+  return 0;
+}
+
+function getLatestEntryActivityMs(entry: Entry): number {
+  let maxMs = 0;
+  const check = (iso?: string | null) => {
+    if (!iso) return;
+    const ms = new Date(iso).getTime();
+    if (Number.isFinite(ms) && ms > maxMs) maxMs = ms;
+  };
+  check(entry.updatedAt);
+  check(entry.completedAt);
+  check(entry.createdAt);
+  if (entry.autofocusLogs?.length) {
+    for (const log of entry.autofocusLogs) {
+      check(log.loggedAt);
+    }
+  }
+  return maxMs;
+}
+
+function compareSeqAsc(a: Entry, b: Entry): number {
+  const seqA =
+    typeof a.autofocusSeq === "number" && Number.isFinite(a.autofocusSeq)
+      ? a.autofocusSeq
+      : null;
+  const seqB =
+    typeof b.autofocusSeq === "number" && Number.isFinite(b.autofocusSeq)
+      ? b.autofocusSeq
+      : null;
+  if (seqA !== null && seqB !== null && seqA !== seqB) return seqA - seqB;
+  if (seqA !== null && seqB === null) return -1;
+  if (seqA === null && seqB !== null) return 1;
+  const timeDiff =
+    new Date(a.createdAt).getTime() - new Date(b.createdAt).getTime();
+  if (timeDiff !== 0) return timeDiff;
+  return a.id.localeCompare(b.id);
+}
+
+export function compareAutofocusEntries(
+  a: Entry,
+  b: Entry,
+  mode: AutofocusSortMode,
+): number {
+  if (mode === "seq_asc") return compareSeqAsc(a, b);
+  if (mode === "seq_desc") return compareSeqAsc(b, a);
+  if (mode === "created_desc") {
+    const diff =
+      new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime();
+    return diff !== 0 ? diff : compareSeqAsc(a, b);
+  }
+  if (mode === "created_asc") {
+    const diff =
+      new Date(a.createdAt).getTime() - new Date(b.createdAt).getTime();
+    return diff !== 0 ? diff : compareSeqAsc(a, b);
+  }
+  if (mode === "status") {
+    const diff = getAutofocusStatusRank(a) - getAutofocusStatusRank(b);
+    return diff !== 0 ? diff : compareSeqAsc(a, b);
+  }
+  if (mode === "updated_desc") {
+    const diff = getLatestEntryActivityMs(b) - getLatestEntryActivityMs(a);
+    return diff !== 0 ? diff : compareSeqAsc(a, b);
+  }
+  if (mode === "scheduled_asc") {
+    const msA = a.scheduledAt ? new Date(a.scheduledAt).getTime() : NaN;
+    const msB = b.scheduledAt ? new Date(b.scheduledAt).getTime() : NaN;
+    const validA = Number.isFinite(msA);
+    const validB = Number.isFinite(msB);
+    if (validA && validB && msA !== msB) return msA - msB;
+    if (validA && !validB) return -1;
+    if (!validA && validB) return 1;
+    return compareSeqAsc(a, b);
+  }
+  if (mode === "duration_asc") {
+    const dA =
+      typeof a.durationMinutes === "number" && a.durationMinutes > 0
+        ? a.durationMinutes
+        : null;
+    const dB =
+      typeof b.durationMinutes === "number" && b.durationMinutes > 0
+        ? b.durationMinutes
+        : null;
+    if (dA !== null && dB !== null && dA !== dB) return dA - dB;
+    if (dA !== null && dB === null) return -1;
+    if (dA === null && dB !== null) return 1;
+    return compareSeqAsc(a, b);
+  }
+  return compareSeqAsc(a, b);
+}
+
+export function sortAutofocusEntriesByMode(
+  entries: Entry[],
+  mode: AutofocusSortMode,
+): Entry[] {
+  return entries.slice().sort((a, b) => compareAutofocusEntries(a, b, mode));
+}
+
+export interface AutofocusGroupDescriptor {
+  key: string;
+  label: string;
+  rank: number;
+  accentCss?: string;
+}
+
+function getLocalDayStamp(date: Date): number {
+  return new Date(date.getFullYear(), date.getMonth(), date.getDate()).getTime();
+}
+
+export function getAutofocusGroupDescriptor(
+  entry: Entry,
+  groupBy: AutofocusGroupByMode,
+): AutofocusGroupDescriptor {
+  if (groupBy === "type") {
+    const afType = getAutofocusEntryType(entry);
+    const meta = AUTOFOCUS_TYPE_META[afType];
+    return {
+      key: `type:${afType}`,
+      label: meta.label,
+      rank: AUTOFOCUS_TYPE_ORDER.indexOf(afType),
+      accentCss: meta.accentCss,
+    };
+  }
+  if (groupBy === "status") {
+    const rank = getAutofocusStatusRank(entry);
+    if (rank === 1) {
+      return {
+        key: "status:crossed",
+        label: "Crossed",
+        rank: 1,
+        accentCss: "var(--success)",
+      };
+    }
+    if (rank === 2) {
+      return {
+        key: "status:dismissed",
+        label: "Dismissed",
+        rank: 2,
+        accentCss: "var(--text-muted)",
+      };
+    }
+    return {
+      key: "status:active",
+      label: "Active",
+      rank: 0,
+      accentCss: "var(--accent)",
+    };
+  }
+  if (groupBy === "scheduled") {
+    if (!entry.scheduledAt) {
+      return { key: "sched:none", label: "Unscheduled", rank: 3 };
+    }
+    const dt = new Date(entry.scheduledAt);
+    if (!Number.isFinite(dt.getTime())) {
+      return { key: "sched:none", label: "Unscheduled", rank: 3 };
+    }
+    const todayStamp = getLocalDayStamp(new Date());
+    const entryStamp = getLocalDayStamp(dt);
+    if (entryStamp < todayStamp) {
+      return {
+        key: "sched:overdue",
+        label: "Overdue",
+        rank: 0,
+        accentCss: "var(--danger)",
+      };
+    }
+    if (entryStamp === todayStamp) {
+      return {
+        key: "sched:today",
+        label: "Today",
+        rank: 1,
+        accentCss: "var(--accent)",
+      };
+    }
+    return { key: "sched:upcoming", label: "Upcoming", rank: 2 };
+  }
+  if (groupBy === "tag") {
+    const firstTag = (entry.tags ?? []).map((t) => t.trim()).find(Boolean);
+    if (!firstTag) {
+      return { key: "tag:__none__", label: "Untagged", rank: 1 };
+    }
+    return {
+      key: `tag:${firstTag.toLowerCase()}`,
+      label: `#${firstTag}`,
+      rank: 0,
+    };
+  }
+  if (groupBy === "duration") {
+    const mins =
+      typeof entry.durationMinutes === "number" && entry.durationMinutes > 0
+        ? entry.durationMinutes
+        : null;
+    if (mins === null) {
+      return { key: "dur:unset", label: "No duration", rank: 3 };
+    }
+    if (mins <= 15) {
+      return { key: "dur:short", label: "Short (≤ 15m)", rank: 0 };
+    }
+    if (mins <= 45) {
+      return { key: "dur:medium", label: "Medium (16–45m)", rank: 1 };
+    }
+    return { key: "dur:long", label: "Long (> 45m)", rank: 2 };
+  }
+  return { key: "all", label: "All", rank: 0 };
+}
+
+export function groupAutofocusEntriesForPagination(
+  entries: Entry[],
+  groupBy: AutofocusGroupByMode,
+): Entry[] {
+  if (groupBy === "none") return entries;
+  const buckets = new Map<
+    string,
+    { desc: AutofocusGroupDescriptor; items: Entry[] }
+  >();
+  for (const entry of entries) {
+    const desc = getAutofocusGroupDescriptor(entry, groupBy);
+    const existing = buckets.get(desc.key);
+    if (existing) {
+      existing.items.push(entry);
+    } else {
+      buckets.set(desc.key, { desc, items: [entry] });
+    }
+  }
+  const ordered = Array.from(buckets.values()).sort((a, b) => {
+    if (a.desc.rank !== b.desc.rank) return a.desc.rank - b.desc.rank;
+    return a.desc.label.localeCompare(b.desc.label);
+  });
+  const result: Entry[] = [];
+  for (const bucket of ordered) {
+    result.push(...bucket.items);
+  }
+  return result;
+}

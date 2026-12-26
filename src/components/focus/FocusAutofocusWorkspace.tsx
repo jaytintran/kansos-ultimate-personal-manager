@@ -4,6 +4,7 @@ import {
   Archive,
   ArrowDownToLine,
   ArrowRight,
+  ArrowUpDown,
   ArrowUpToLine,
   Calendar,
   Check,
@@ -35,9 +36,15 @@ import {
 } from "lucide-react";
 import { useWorkspace } from "../../context/WorkspaceContext";
 import {
+  AUTOFOCUS_GROUP_OPTIONS,
+  AUTOFOCUS_SORT_OPTIONS,
   AUTOFOCUS_TYPE_META,
   AUTOFOCUS_TYPE_ORDER,
   AutofocusDisplaySettings,
+  AutofocusGroupByMode,
+  AutofocusSortApplyMode,
+  AutofocusSortMode,
+  AutofocusSortPrefsMap,
   canAbsorbIntoAutofocusTask,
   canHoldTaskChecklist,
   clampAutofocusPageSize,
@@ -45,13 +52,18 @@ import {
   detectAutofocusPrefix,
   formatDurationMinutesCompact,
   getAutofocusEntryType,
+  getAutofocusGroupDescriptor,
   getSortedAutofocusEntries,
   getTaskSubtaskCounts,
+  groupAutofocusEntriesForPagination,
   isAutofocusDurationEligibleType,
   parseDurationTextInput,
   readAutofocusDisplaySettings,
+  readAutofocusSortPrefs,
   resolveAutofocusCompletedAt,
   saveAutofocusDisplaySettings,
+  saveAutofocusSortPrefs,
+  sortAutofocusEntriesByMode,
   textToAutofocusHtml,
 } from "../../lib/autofocusUtils";
 import {
@@ -637,6 +649,7 @@ export const FocusAutofocusWorkspace: React.FC<FocusAutofocusWorkspaceProps> = (
     deleteAutofocusLog,
     promoteAutofocusItem,
     reorderAutofocusItem,
+    applyAutofocusBucketOrder,
     moveAutofocusItemToTarget,
     nestAutofocusItemsIntoTask,
     addTaskSubtask,
@@ -648,6 +661,7 @@ export const FocusAutofocusWorkspace: React.FC<FocusAutofocusWorkspaceProps> = (
     toggleEntryAchievement,
     addList,
     updateSettings,
+    pushToast,
   } = useWorkspace();
 
   const isMainBucket = bucket === "main";
@@ -699,6 +713,10 @@ export const FocusAutofocusWorkspace: React.FC<FocusAutofocusWorkspaceProps> = (
 
   const [desktopStatusDropdownOpen, setDesktopStatusDropdownOpen] =
     useState(false);
+  const [desktopSortOpen, setDesktopSortOpen] = useState(false);
+  const [sortPrefs, setSortPrefs] = useState<AutofocusSortPrefsMap>(() =>
+    readAutofocusSortPrefs(),
+  );
   const [mobileFiltersOpen, setMobileFiltersOpen] = useState(false);
   const [pageActionsOpen, setPageActionsOpen] = useState(false);
   const [dismissPageModalOpen, setDismissPageModalOpen] = useState(false);
@@ -707,6 +725,7 @@ export const FocusAutofocusWorkspace: React.FC<FocusAutofocusWorkspaceProps> = (
   );
 
   const desktopStatusDropdownRef = useRef<HTMLDivElement | null>(null);
+  const desktopSortRef = useRef<HTMLDivElement | null>(null);
   const mobileFiltersRef = useRef<HTMLDivElement | null>(null);
   const lastNumericPageRef = useRef<number>(
     typeof selectedPage === "number" ? selectedPage : 1,
@@ -832,9 +851,13 @@ export const FocusAutofocusWorkspace: React.FC<FocusAutofocusWorkspaceProps> = (
     saveAutofocusDisplaySettings(displaySettings);
   }, [displaySettings]);
 
-  // Close filter popovers on outside click / Escape
   useEffect(() => {
-    if (!desktopStatusDropdownOpen && !mobileFiltersOpen) {
+    saveAutofocusSortPrefs(sortPrefs);
+  }, [sortPrefs]);
+
+  // Close filter & sort popovers on outside click / Escape
+  useEffect(() => {
+    if (!desktopStatusDropdownOpen && !desktopSortOpen && !mobileFiltersOpen) {
       return;
     }
     const onPointerDown = (ev: PointerEvent) => {
@@ -848,6 +871,14 @@ export const FocusAutofocusWorkspace: React.FC<FocusAutofocusWorkspaceProps> = (
         setDesktopStatusDropdownOpen(false);
       }
       if (
+        desktopSortOpen &&
+        desktopSortRef.current &&
+        target &&
+        !desktopSortRef.current.contains(target)
+      ) {
+        setDesktopSortOpen(false);
+      }
+      if (
         mobileFiltersOpen &&
         mobileFiltersRef.current &&
         target &&
@@ -859,6 +890,7 @@ export const FocusAutofocusWorkspace: React.FC<FocusAutofocusWorkspaceProps> = (
     const onKeyDown = (ev: KeyboardEvent) => {
       if (ev.key === "Escape") {
         setDesktopStatusDropdownOpen(false);
+        setDesktopSortOpen(false);
         setMobileFiltersOpen(false);
       }
     };
@@ -868,7 +900,7 @@ export const FocusAutofocusWorkspace: React.FC<FocusAutofocusWorkspaceProps> = (
       window.removeEventListener("pointerdown", onPointerDown);
       window.removeEventListener("keydown", onKeyDown);
     };
-  }, [desktopStatusDropdownOpen, mobileFiltersOpen]);
+  }, [desktopStatusDropdownOpen, desktopSortOpen, mobileFiltersOpen]);
 
   const clearSelection = () => {
     setSelectionMode(false);
@@ -958,10 +990,74 @@ export const FocusAutofocusWorkspace: React.FC<FocusAutofocusWorkspaceProps> = (
     setMediaPromoteEntry(null);
   });
 
-  const sortedEntries = useMemo(
+  const activeSortPref = sortPrefs[bucket];
+  const isPersistSortActive =
+    activeSortPref.applyMode === "persist" &&
+    activeSortPref.sortMode !== "seq_asc";
+  const isGroupedArchive =
+    !isMainBucket && displaySettings.groupArchiveByDate;
+  const effectiveGroupBy: AutofocusGroupByMode =
+    typeFilter === "all" && !isGroupedArchive ? activeSortPref.groupBy : "none";
+
+  const baseSortedEntries = useMemo(
     () => getSortedAutofocusEntries(workspace.entries, bucket),
     [workspace.entries, bucket],
   );
+
+  const sortedEntries = useMemo(
+    () =>
+      isPersistSortActive
+        ? sortAutofocusEntriesByMode(baseSortedEntries, activeSortPref.sortMode)
+        : baseSortedEntries,
+    [baseSortedEntries, isPersistSortActive, activeSortPref.sortMode],
+  );
+
+  const handleSetSortApplyMode = (nextMode: AutofocusSortApplyMode) => {
+    setSortPrefs((prev) => ({
+      ...prev,
+      [bucket]: {
+        ...prev[bucket],
+        applyMode: nextMode,
+        ...(nextMode === "one_time" ? { sortMode: "seq_asc" } : {}),
+      },
+    }));
+  };
+
+  const handlePickSortMode = (mode: AutofocusSortMode) => {
+    if (activeSortPref.applyMode === "one_time") {
+      const reordered = sortAutofocusEntriesByMode(baseSortedEntries, mode);
+      applyAutofocusBucketOrder(
+        bucket,
+        reordered.map((e) => e.id),
+      );
+      const opt = AUTOFOCUS_SORT_OPTIONS.find((o) => o.id === mode);
+      pushToast?.(
+        `Sorted once by ${opt?.shortLabel ?? mode}`,
+        "success",
+      );
+      setDesktopSortOpen(false);
+      return;
+    }
+    setSortPrefs((prev) => ({
+      ...prev,
+      [bucket]: {
+        ...prev[bucket],
+        applyMode: "persist",
+        sortMode: mode,
+      },
+    }));
+    setDesktopSortOpen(false);
+  };
+
+  const handlePickGroupBy = (groupBy: AutofocusGroupByMode) => {
+    setSortPrefs((prev) => ({
+      ...prev,
+      [bucket]: {
+        ...prev[bucket],
+        groupBy,
+      },
+    }));
+  };
 
   const statusFilteredEntries = useMemo(() => {
     if (!isMainBucket) return sortedEntries;
@@ -980,12 +1076,23 @@ export const FocusAutofocusWorkspace: React.FC<FocusAutofocusWorkspaceProps> = (
     });
   }, [sortedEntries, isMainBucket, statusFilter, hideCrossed, hideDismissed]);
 
-  const filteredEntries = useMemo(() => {
+  const typeFilteredEntries = useMemo(() => {
     if (typeFilter === "all") return statusFilteredEntries;
     return statusFilteredEntries.filter(
       (entry) => getAutofocusEntryType(entry) === typeFilter,
     );
   }, [statusFilteredEntries, typeFilter]);
+
+  const filteredEntries = useMemo(
+    () =>
+      effectiveGroupBy !== "none"
+        ? groupAutofocusEntriesForPagination(
+            typeFilteredEntries,
+            effectiveGroupBy,
+          )
+        : typeFilteredEntries,
+    [typeFilteredEntries, effectiveGroupBy],
+  );
 
   const filteredIds = useMemo(
     () => filteredEntries.map((e) => e.id),
@@ -1070,8 +1177,7 @@ export const FocusAutofocusWorkspace: React.FC<FocusAutofocusWorkspaceProps> = (
     return { crossed, dismissed };
   }, [isMainBucket, sortedEntries]);
 
-  const isGroupedArchive =
-    !isMainBucket && displaySettings.groupArchiveByDate;
+  // isGroupedArchive is computed above for effectiveGroupBy pagination
 
   const currentPageObj = useMemo(() => {
     if (selectedPage === "all" || isGroupedArchive) return null;
@@ -1800,7 +1906,11 @@ export const FocusAutofocusWorkspace: React.FC<FocusAutofocusWorkspaceProps> = (
     </div>
   ) : null;
 
-  const hasActiveMobileFilter = statusFilter !== "all" || typeFilter !== "all";
+  const hasActiveMobileFilter =
+    statusFilter !== "all" ||
+    typeFilter !== "all" ||
+    isPersistSortActive ||
+    effectiveGroupBy !== "none";
   const mobileFilterDotColor =
     activeTypeMeta?.accentCss ??
     (statusFilter === "crossed"
@@ -1920,10 +2030,225 @@ export const FocusAutofocusWorkspace: React.FC<FocusAutofocusWorkspaceProps> = (
       />
 
       {/* Filters Zone:
-          - Desktop: Status Dropdown | Horizontal Type Pills on the right
-          - Mobile Main: Single "Filters" Popover button (with Status segmented bar + Type list) before Actions on the right
-          - Mobile Crossed/Dismissed: Compact Type Dropdown on the right */}
+          - Desktop: Sort/Group Popover | Status Dropdown | Horizontal Type Pills on the right
+          - Mobile Main: Single "Filters" Popover button (with Status segmented bar + Sort/Group + Type list) before Actions on the right
+          - Mobile Crossed/Dismissed: Compact Type & Sort Dropdown on the right */}
       <div className="order-2 sm:order-3 ml-auto min-w-0 flex items-center justify-end gap-2">
+        {/* Desktop Sort & Group Popover */}
+        <div ref={desktopSortRef} className="relative hidden sm:block shrink-0">
+          <button
+            type="button"
+            aria-haspopup="dialog"
+            aria-expanded={desktopSortOpen}
+            onClick={() => setDesktopSortOpen((o) => !o)}
+            className="h-8 px-2.5 rounded-xl border text-xs font-medium inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer transition-colors hover:bg-[var(--bg-surface-subtle)]"
+            style={{
+              backgroundColor:
+                isPersistSortActive || effectiveGroupBy !== "none"
+                  ? "var(--bg-elevated)"
+                  : "var(--bg-surface)",
+              borderColor: desktopSortOpen
+                ? "var(--accent)"
+                : isPersistSortActive || effectiveGroupBy !== "none"
+                  ? "color-mix(in srgb, var(--accent) 45%, var(--border-subtle))"
+                  : "var(--border-subtle)",
+              color: "var(--text-primary)",
+            }}
+            title="Sort items (One-Time or Persist) and group All view"
+          >
+            <ArrowUpDown
+              className="w-3.5 h-3.5 shrink-0"
+              style={{
+                color:
+                  isPersistSortActive || effectiveGroupBy !== "none"
+                    ? "var(--accent)"
+                    : "var(--text-muted)",
+              }}
+            />
+            <span>
+              {isPersistSortActive
+                ? AUTOFOCUS_SORT_OPTIONS.find(
+                    (o) => o.id === activeSortPref.sortMode,
+                  )?.shortLabel ?? "Sort"
+                : effectiveGroupBy !== "none"
+                  ? `Group: ${
+                      AUTOFOCUS_GROUP_OPTIONS.find(
+                        (o) => o.id === effectiveGroupBy,
+                      )?.label ?? effectiveGroupBy
+                    }`
+                  : "Sort"}
+            </span>
+            {(isPersistSortActive || effectiveGroupBy !== "none") && (
+              <span
+                className="w-1.5 h-1.5 rounded-full shrink-0"
+                style={{ backgroundColor: "var(--accent)" }}
+                aria-hidden="true"
+              />
+            )}
+            <ChevronDown
+              className={`w-3.5 h-3.5 transition-transform duration-150 ${
+                desktopSortOpen ? "rotate-180" : ""
+              }`}
+              style={{ color: "var(--text-muted)" }}
+            />
+          </button>
+
+          {desktopSortOpen && (
+            <div
+              role="dialog"
+              aria-label="Sort and group Autofocus items"
+              className="absolute right-0 top-full mt-1.5 w-64 rounded-xl border p-2 z-40 space-y-2.5 animate-in fade-in zoom-in-95 duration-150"
+              style={{
+                backgroundColor: "var(--bg-elevated)",
+                borderColor: "var(--border-strong)",
+                boxShadow: "var(--shadow-popover)",
+              }}
+            >
+              {/* One-Time vs Persist Sort Toggle */}
+              <div className="space-y-1">
+                <div className="px-1 flex items-center justify-between gap-2">
+                  <span
+                    className="text-[10px] font-mono uppercase tracking-wider"
+                    style={{ color: "var(--text-muted)" }}
+                  >
+                    Sort Mode
+                  </span>
+                  <span
+                    className="text-[10px]"
+                    style={{ color: "var(--text-muted)" }}
+                  >
+                    {activeSortPref.applyMode === "one_time"
+                      ? "Rewrites seq once"
+                      : "Saved per bucket"}
+                  </span>
+                </div>
+                <div
+                  className="grid grid-cols-2 p-0.5 rounded-lg border"
+                  style={{
+                    backgroundColor: "var(--bg-surface-subtle)",
+                    borderColor: "var(--border-subtle)",
+                  }}
+                  role="tablist"
+                  aria-label="Sort apply mode"
+                >
+                  {(
+                    [
+                      { id: "one_time", label: "One-Time" },
+                      { id: "persist", label: "Persist Sort" },
+                    ] as const
+                  ).map((modeOpt) => {
+                    const active = activeSortPref.applyMode === modeOpt.id;
+                    return (
+                      <button
+                        key={modeOpt.id}
+                        type="button"
+                        role="tab"
+                        aria-selected={active}
+                        onClick={() => handleSetSortApplyMode(modeOpt.id)}
+                        className="h-7 px-1.5 rounded-md text-xs font-medium whitespace-nowrap transition-colors cursor-pointer"
+                        style={{
+                          backgroundColor: active
+                            ? "var(--bg-surface)"
+                            : "transparent",
+                          color: active
+                            ? "var(--text-primary)"
+                            : "var(--text-muted)",
+                          fontWeight: active ? 600 : 500,
+                          boxShadow: active
+                            ? "0 1px 2px rgba(0,0,0,0.06)"
+                            : "none",
+                        }}
+                      >
+                        {modeOpt.label}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              {/* Sort Options */}
+              <div className="space-y-0.5">
+                <div
+                  className="px-1 pb-0.5 text-[10px] font-mono uppercase tracking-wider"
+                  style={{ color: "var(--text-muted)" }}
+                >
+                  {activeSortPref.applyMode === "one_time"
+                    ? "Apply Sort Once"
+                    : "Sort Order"}
+                </div>
+                {AUTOFOCUS_SORT_OPTIONS.map((opt) => {
+                  const selected =
+                    activeSortPref.applyMode === "persist" &&
+                    activeSortPref.sortMode === opt.id;
+                  return (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      onClick={() => handlePickSortMode(opt.id)}
+                      className="w-full h-7 px-2 rounded-lg flex items-center justify-between gap-2 text-xs font-medium cursor-pointer hover:bg-[var(--bg-surface-subtle)] transition-colors"
+                      style={{
+                        backgroundColor: selected
+                          ? "var(--accent-soft)"
+                          : "transparent",
+                        color: selected
+                          ? "var(--accent)"
+                          : "var(--text-primary)",
+                      }}
+                    >
+                      <span className="truncate">{opt.label}</span>
+                      {selected && <Check className="w-3.5 h-3.5 shrink-0" />}
+                    </button>
+                  );
+                })}
+              </div>
+
+              {/* Group By section — visible ONLY when type filter is "All" */}
+              {typeFilter === "all" && !isGroupedArchive && (
+                <>
+                  <div
+                    className="border-t"
+                    style={{ borderColor: "var(--border-subtle)" }}
+                  />
+                  <div className="space-y-1">
+                    <div
+                      className="px-1 text-[10px] font-mono uppercase tracking-wider"
+                      style={{ color: "var(--text-muted)" }}
+                    >
+                      Group In All View
+                    </div>
+                    <div className="grid grid-cols-2 gap-1">
+                      {AUTOFOCUS_GROUP_OPTIONS.map((gOpt) => {
+                        const active = activeSortPref.groupBy === gOpt.id;
+                        return (
+                          <button
+                            key={gOpt.id}
+                            type="button"
+                            onClick={() => handlePickGroupBy(gOpt.id)}
+                            className="h-7 px-2 rounded-lg border text-[11px] font-medium truncate cursor-pointer transition-colors hover:bg-[var(--bg-surface-subtle)]"
+                            style={{
+                              backgroundColor: active
+                                ? "var(--accent-soft)"
+                                : "transparent",
+                              borderColor: active
+                                ? "var(--accent)"
+                                : "var(--border-subtle)",
+                              color: active
+                                ? "var(--accent)"
+                                : "var(--text-secondary)",
+                            }}
+                          >
+                            {gOpt.label}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                </>
+              )}
+            </div>
+          )}
+        </div>
+
         {/* Desktop Status Dropdown + Vertical Divider */}
         {isMainBucket && (
           <>
@@ -2336,6 +2661,120 @@ export const FocusAutofocusWorkspace: React.FC<FocusAutofocusWorkspaceProps> = (
                       );
                     })}
                   </div>
+
+                  <div
+                    className="border-t"
+                    style={{ borderColor: "var(--border-subtle)" }}
+                  />
+
+                  {/* Sort & Group Section on Mobile Main */}
+                  <div className="space-y-1.5">
+                    <div className="px-1 flex items-center justify-between gap-2">
+                      <span
+                        className="text-[10px] font-mono uppercase tracking-wider"
+                        style={{ color: "var(--text-muted)" }}
+                      >
+                        Sort
+                      </span>
+                      <div
+                        className="inline-flex p-0.5 rounded-md border"
+                        style={{
+                          backgroundColor: "var(--bg-surface-subtle)",
+                          borderColor: "var(--border-subtle)",
+                        }}
+                      >
+                        {(
+                          [
+                            { id: "one_time", label: "Once" },
+                            { id: "persist", label: "Persist" },
+                          ] as const
+                        ).map((modeOpt) => {
+                          const active = activeSortPref.applyMode === modeOpt.id;
+                          return (
+                            <button
+                              key={modeOpt.id}
+                              type="button"
+                              onClick={() => handleSetSortApplyMode(modeOpt.id)}
+                              className="h-5 px-1.5 rounded text-[10px] font-medium cursor-pointer"
+                              style={{
+                                backgroundColor: active
+                                  ? "var(--bg-surface)"
+                                  : "transparent",
+                                color: active
+                                  ? "var(--text-primary)"
+                                  : "var(--text-muted)",
+                              }}
+                            >
+                              {modeOpt.label}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+                    <select
+                      aria-label="Sort Autofocus items"
+                      value={
+                        activeSortPref.applyMode === "persist"
+                          ? activeSortPref.sortMode
+                          : ""
+                      }
+                      onChange={(e) => {
+                        const val = e.target.value as AutofocusSortMode;
+                        if (!val) return;
+                        handlePickSortMode(val);
+                        if (activeSortPref.applyMode === "one_time") {
+                          setMobileFiltersOpen(false);
+                        }
+                      }}
+                      className="w-full h-8 px-2 rounded-lg border text-xs font-medium outline-none cursor-pointer"
+                      style={{
+                        backgroundColor: "var(--bg-surface)",
+                        borderColor: "var(--border-subtle)",
+                        color: "var(--text-primary)",
+                      }}
+                    >
+                      {activeSortPref.applyMode === "one_time" && (
+                        <option value="">Apply sort once…</option>
+                      )}
+                      {AUTOFOCUS_SORT_OPTIONS.map((opt) => (
+                        <option key={opt.id} value={opt.id}>
+                          {opt.label}
+                        </option>
+                      ))}
+                    </select>
+
+                    {typeFilter === "all" && !isGroupedArchive && (
+                      <div className="space-y-1 pt-0.5">
+                        <div
+                          className="px-1 text-[10px] font-mono uppercase tracking-wider"
+                          style={{ color: "var(--text-muted)" }}
+                        >
+                          Group In All View
+                        </div>
+                        <select
+                          aria-label="Group All view items"
+                          value={activeSortPref.groupBy}
+                          onChange={(e) =>
+                            handlePickGroupBy(
+                              e.target.value as AutofocusGroupByMode,
+                            )
+                          }
+                          className="w-full h-8 px-2 rounded-lg border text-xs font-medium outline-none cursor-pointer"
+                          style={{
+                            backgroundColor: "var(--bg-surface)",
+                            borderColor: "var(--border-subtle)",
+                            color: "var(--text-primary)",
+                          }}
+                        >
+                          {AUTOFOCUS_GROUP_OPTIONS.map((gOpt) => (
+                            <option key={gOpt.id} value={gOpt.id}>
+                              {gOpt.label}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+                    )}
+                  </div>
                 </div>
               )}
             </>
@@ -2454,6 +2893,109 @@ export const FocusAutofocusWorkspace: React.FC<FocusAutofocusWorkspaceProps> = (
                       </button>
                     );
                   })}
+
+                  <div
+                    className="my-1 border-t"
+                    style={{ borderColor: "var(--border-subtle)" }}
+                  />
+                  <div className="px-1.5 py-1 space-y-1.5">
+                    <div className="flex items-center justify-between gap-1.5">
+                      <span
+                        className="text-[10px] font-mono uppercase tracking-wider"
+                        style={{ color: "var(--text-muted)" }}
+                      >
+                        Sort
+                      </span>
+                      <div
+                        className="inline-flex p-0.5 rounded-md border"
+                        style={{
+                          backgroundColor: "var(--bg-surface-subtle)",
+                          borderColor: "var(--border-subtle)",
+                        }}
+                      >
+                        {(
+                          [
+                            { id: "one_time", label: "Once" },
+                            { id: "persist", label: "Persist" },
+                          ] as const
+                        ).map((modeOpt) => {
+                          const active = activeSortPref.applyMode === modeOpt.id;
+                          return (
+                            <button
+                              key={modeOpt.id}
+                              type="button"
+                              onClick={() => handleSetSortApplyMode(modeOpt.id)}
+                              className="h-5 px-1.5 rounded text-[10px] font-medium cursor-pointer"
+                              style={{
+                                backgroundColor: active
+                                  ? "var(--bg-surface)"
+                                  : "transparent",
+                                color: active
+                                  ? "var(--text-primary)"
+                                  : "var(--text-muted)",
+                              }}
+                            >
+                              {modeOpt.label}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+                    <select
+                      aria-label="Sort Autofocus items"
+                      value={
+                        activeSortPref.applyMode === "persist"
+                          ? activeSortPref.sortMode
+                          : ""
+                      }
+                      onChange={(e) => {
+                        const val = e.target.value as AutofocusSortMode;
+                        if (!val) return;
+                        handlePickSortMode(val);
+                        if (activeSortPref.applyMode === "one_time") {
+                          setMobileFiltersOpen(false);
+                        }
+                      }}
+                      className="w-full h-7 px-2 rounded-lg border text-[11px] font-medium outline-none cursor-pointer"
+                      style={{
+                        backgroundColor: "var(--bg-surface)",
+                        borderColor: "var(--border-subtle)",
+                        color: "var(--text-primary)",
+                      }}
+                    >
+                      {activeSortPref.applyMode === "one_time" && (
+                        <option value="">Apply sort once…</option>
+                      )}
+                      {AUTOFOCUS_SORT_OPTIONS.map((opt) => (
+                        <option key={opt.id} value={opt.id}>
+                          {opt.label}
+                        </option>
+                      ))}
+                    </select>
+                    {typeFilter === "all" && !isGroupedArchive && (
+                      <select
+                        aria-label="Group All view items"
+                        value={activeSortPref.groupBy}
+                        onChange={(e) =>
+                          handlePickGroupBy(
+                            e.target.value as AutofocusGroupByMode,
+                          )
+                        }
+                        className="w-full h-7 px-2 rounded-lg border text-[11px] font-medium outline-none cursor-pointer"
+                        style={{
+                          backgroundColor: "var(--bg-surface)",
+                          borderColor: "var(--border-subtle)",
+                          color: "var(--text-primary)",
+                        }}
+                      >
+                        {AUTOFOCUS_GROUP_OPTIONS.map((gOpt) => (
+                          <option key={gOpt.id} value={gOpt.id}>
+                            Group: {gOpt.label}
+                          </option>
+                        ))}
+                      </select>
+                    )}
+                  </div>
                 </div>
               )}
             </>
@@ -2799,19 +3341,28 @@ export const FocusAutofocusWorkspace: React.FC<FocusAutofocusWorkspaceProps> = (
                     </span>
                   </span>
                 ) : activeDisplayProfile.leftHandleMode !== "hidden" ? (
-                  /* Draggable Slot # or Vertical Handgrip (Mobile + Desktop) */
+                  /* Draggable Slot # or Vertical Handgrip (disabled only when Persist Sort is active) */
                   <span
-                    role="button"
-                    tabIndex={0}
-                    data-af-drag-handle="true"
-                    aria-label={`Drag to reorder slot ${slotIndex}`}
-                    title="Drag to reorder or move to another page"
+                    role={isPersistSortActive ? undefined : "button"}
+                    tabIndex={isPersistSortActive ? undefined : 0}
+                    data-af-drag-handle={isPersistSortActive ? undefined : "true"}
+                    aria-label={
+                      isPersistSortActive
+                        ? `Slot ${slotIndex} (drag disabled while Persist Sort is active)`
+                        : `Drag to reorder slot ${slotIndex}`
+                    }
+                    title={
+                      isPersistSortActive
+                        ? "Drag reorder disabled while Persist Sort is active"
+                        : "Drag to reorder or move to another page"
+                    }
                     onClick={(e) => e.stopPropagation()}
                     onContextMenu={(e) => {
                       e.preventDefault();
                       e.stopPropagation();
                     }}
                     onPointerDown={(e) => {
+                      if (isPersistSortActive) return;
                       e.stopPropagation();
                       rowLongPress.onPointerCancel();
                       try {
@@ -2827,6 +3378,7 @@ export const FocusAutofocusWorkspace: React.FC<FocusAutofocusWorkspaceProps> = (
                       };
                     }}
                     onPointerMove={(e) => {
+                      if (isPersistSortActive) return;
                       const pending = pendingDragRef.current;
                       if (!pending || pending.entryId !== entry.id) return;
                       if (!pending.activated) {
@@ -2850,6 +3402,7 @@ export const FocusAutofocusWorkspace: React.FC<FocusAutofocusWorkspaceProps> = (
                       );
                     }}
                     onPointerUp={(e) => {
+                      if (isPersistSortActive) return;
                       const pending = pendingDragRef.current;
                       if (!pending || pending.entryId !== entry.id) return;
                       e.stopPropagation();
@@ -2883,6 +3436,68 @@ export const FocusAutofocusWorkspace: React.FC<FocusAutofocusWorkspaceProps> = (
                           finalDrop?.kind === "row" &&
                           finalDrop.entryId !== entry.id
                         ) {
+                          // When grouped in All view, dropping across groups moves the item into the target group
+                          if (effectiveGroupBy !== "none") {
+                            const targetEntry = filteredEntries.find(
+                              (item) => item.id === finalDrop.entryId,
+                            );
+                            if (targetEntry) {
+                              if (effectiveGroupBy === "type") {
+                                const srcType = getAutofocusEntryType(entry);
+                                const dstType = getAutofocusEntryType(targetEntry);
+                                if (srcType !== dstType) {
+                                  updateEntry(entry.id, { autofocusType: dstType });
+                                }
+                              } else if (effectiveGroupBy === "status") {
+                                const dstDismissed = Boolean(
+                                  targetEntry.completed &&
+                                    targetEntry.autofocusResolution === "dismissed",
+                                );
+                                const dstCrossed = Boolean(
+                                  targetEntry.completed && !dstDismissed,
+                                );
+                                const srcDismissed = Boolean(
+                                  entry.completed &&
+                                    entry.autofocusResolution === "dismissed",
+                                );
+                                const srcCrossed = Boolean(
+                                  entry.completed && !srcDismissed,
+                                );
+                                if (dstDismissed && !srcDismissed) {
+                                  dismissAutofocusItem(entry.id);
+                                } else if (dstCrossed && !srcCrossed) {
+                                  completeAutofocusItem(entry.id);
+                                } else if (!dstDismissed && !dstCrossed && (srcDismissed || srcCrossed)) {
+                                  restoreAutofocusItem(entry.id);
+                                }
+                              } else if (effectiveGroupBy === "tag") {
+                                const srcFirst =
+                                  (entry.tags ?? [])
+                                    .map((t) => t.trim())
+                                    .find(Boolean) ?? "";
+                                const dstFirst =
+                                  (targetEntry.tags ?? [])
+                                    .map((t) => t.trim())
+                                    .find(Boolean) ?? "";
+                                if (srcFirst.toLowerCase() !== dstFirst.toLowerCase()) {
+                                  if (!dstFirst) {
+                                    updateEntry(entry.id, { tags: [] });
+                                  } else {
+                                    const rest = (entry.tags ?? []).filter(
+                                      (t) =>
+                                        t.trim().toLowerCase() !==
+                                          dstFirst.toLowerCase() &&
+                                        t.trim().toLowerCase() !==
+                                          srcFirst.toLowerCase(),
+                                    );
+                                    updateEntry(entry.id, {
+                                      tags: [dstFirst, ...rest],
+                                    });
+                                  }
+                                }
+                              }
+                            }
+                          }
                           reorderAutofocusItem(
                             entry.id,
                             finalDrop.entryId,
@@ -2901,7 +3516,11 @@ export const FocusAutofocusWorkspace: React.FC<FocusAutofocusWorkspaceProps> = (
                       clearDragState();
                       suppressDragClickRef.current = false;
                     }}
-                    className={`relative before:content-[''] before:absolute before:-inset-2.5 before:-inset-x-2 sm:before:inset-0 inline-flex items-center justify-end shrink-0 select-none touch-none cursor-grab active:cursor-grabbing opacity-65 hover:opacity-100 ${
+                    className={`relative before:content-[''] before:absolute before:-inset-2.5 before:-inset-x-2 sm:before:inset-0 inline-flex items-center justify-end shrink-0 select-none ${
+                      isPersistSortActive
+                        ? "cursor-default opacity-45"
+                        : "touch-none cursor-grab active:cursor-grabbing opacity-65 hover:opacity-100"
+                    } ${
                       activeDisplayProfile.leftHandleMode === "grip"
                         ? "w-4 sm:w-5 pt-0.5 sm:pt-0 justify-center"
                         : "w-4 sm:w-6 pt-0.5 sm:pt-0 font-mono tabular-nums text-[11px]"
@@ -3452,6 +4071,75 @@ export const FocusAutofocusWorkspace: React.FC<FocusAutofocusWorkspaceProps> = (
                   </section>
                 );
               })}
+            </div>
+          );
+        }
+
+        if (effectiveGroupBy !== "none") {
+          const pageGroups: Array<{
+            key: string;
+            label: string;
+            accentCss?: string;
+            items: typeof visibleRows;
+          }> = [];
+          for (const row of visibleRows) {
+            const desc = getAutofocusGroupDescriptor(
+              row.entry,
+              effectiveGroupBy,
+            );
+            const last = pageGroups[pageGroups.length - 1];
+            if (last && last.key === desc.key) {
+              last.items.push(row);
+            } else {
+              pageGroups.push({
+                key: desc.key,
+                label: desc.label,
+                accentCss: desc.accentCss,
+                items: [row],
+              });
+            }
+          }
+          return (
+            <div className="space-y-4">
+              {pageGroups.map((group) => (
+                <section key={group.key} className="space-y-1.5">
+                  <div className="flex items-center justify-between gap-2 px-1">
+                    <span className="inline-flex items-center gap-1.5 text-xs font-semibold">
+                      {group.accentCss && (
+                        <span
+                          className="w-2 h-2 rounded-full shrink-0"
+                          style={{ backgroundColor: group.accentCss }}
+                          aria-hidden="true"
+                        />
+                      )}
+                      <span style={{ color: "var(--text-primary)" }}>
+                        {group.label}
+                      </span>
+                    </span>
+                    <span
+                      className="font-mono tabular-nums text-[11px] px-1.5 py-0.5 rounded-md"
+                      style={{
+                        backgroundColor: "var(--bg-surface-subtle)",
+                        color: "var(--text-muted)",
+                      }}
+                    >
+                      {group.items.length}
+                    </span>
+                  </div>
+
+                  <div
+                    className="rounded-2xl border divide-y overflow-hidden"
+                    style={{
+                      backgroundColor: "var(--bg-surface)",
+                      borderColor: "var(--border-subtle)",
+                    }}
+                  >
+                    {group.items.map((row) =>
+                      renderAutofocusRow(row, selectedPage === "all"),
+                    )}
+                  </div>
+                </section>
+              ))}
             </div>
           );
         }

@@ -1912,6 +1912,10 @@ interface WorkspaceContextValue {
     position: "before" | "after",
     filteredIds?: string[],
   ) => void;
+  applyAutofocusBucketOrder: (
+    bucket: AutofocusBucket,
+    orderedIds: string[],
+  ) => void;
   moveAutofocusItemToTarget: (
     entryId: string,
     destination:
@@ -5687,6 +5691,51 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
             };
           }),
         };
+      });
+    },
+    [mutateWorkspace],
+  );
+
+  const applyAutofocusBucketOrder = useCallback(
+    (bucket: AutofocusBucket, orderedIds: string[]) => {
+      if (orderedIds.length <= 1) return;
+      mutateWorkspace((prev) => {
+        const allSorted = getSortedAutofocusEntries(prev.entries);
+        const byId = new Map(allSorted.map((e) => [e.id, e]));
+        const orderSet = new Set<string>();
+        const orderedEntries: Entry[] = [];
+        for (const id of orderedIds) {
+          const found = byId.get(id);
+          if (found && getAutofocusBucket(found) === bucket && !orderSet.has(id)) {
+            orderSet.add(id);
+            orderedEntries.push(found);
+          }
+        }
+        if (orderedEntries.length <= 1) return prev;
+
+        const slotIndices: number[] = [];
+        allSorted.forEach((entry, idx) => {
+          if (orderSet.has(entry.id)) {
+            slotIndices.push(idx);
+          }
+        });
+        if (slotIndices.length !== orderedEntries.length) return prev;
+
+        const nextMaster = [...allSorted];
+        slotIndices.forEach((slotIdx, j) => {
+          nextMaster[slotIdx] = orderedEntries[j];
+        });
+
+        let changed = false;
+        const seqMap = new Map<string, number>();
+        nextMaster.forEach((e, idx) => seqMap.set(e.id, idx + 1));
+        const nextEntries = prev.entries.map((e) => {
+          const nextSeq = seqMap.get(e.id);
+          if (nextSeq === undefined || nextSeq === e.autofocusSeq) return e;
+          changed = true;
+          return { ...e, autofocusSeq: nextSeq };
+        });
+        return changed ? { ...prev, entries: nextEntries } : prev;
       });
     },
     [mutateWorkspace],
@@ -16863,6 +16912,7 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
       popOutTaskSubtask,
       promoteAutofocusItem,
       reorderAutofocusItem,
+      applyAutofocusBucketOrder,
       moveAutofocusItemToTarget,
       bulkMoveAutofocusItemsToTarget,
       deleteAutofocusItemWithUndo,
@@ -17157,6 +17207,7 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
       popOutTaskSubtask,
       promoteAutofocusItem,
       reorderAutofocusItem,
+      applyAutofocusBucketOrder,
       moveAutofocusItemToTarget,
       bulkMoveAutofocusItemsToTarget,
       deleteAutofocusItemWithUndo,
