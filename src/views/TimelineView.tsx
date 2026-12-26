@@ -830,6 +830,16 @@ export const TimelineView: React.FC<TimelineViewProps> = ({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [visibleEntries, selectedDateKey, typeFilter, logCreatedOnly]);
 
+  // Split selected day entries into All Day | Anytime vs timed entries
+  const allDayEntries = useMemo(
+    () => dayEntries.filter((e) => Boolean(e.scheduledAt && e.scheduledAllDay)),
+    [dayEntries],
+  );
+  const timedDayEntries = useMemo(
+    () => dayEntries.filter((e) => !(e.scheduledAt && e.scheduledAllDay)),
+    [dayEntries],
+  );
+
   // Unfinished carry-over tasks from earlier days (shown on Today only in Day subview)
   const carryOverTasks = useMemo(() => {
     if (
@@ -932,8 +942,8 @@ export const TimelineView: React.FC<TimelineViewProps> = ({
 
   // Structure day entries so Time Blocks wrap entries occurring inside their [start, end] range
   const structuredDayItems = useMemo(
-    () => buildStructuredDayItems(dayEntries, logCreatedOnly),
-    [dayEntries, logCreatedOnly],
+    () => buildStructuredDayItems(timedDayEntries, logCreatedOnly),
+    [timedDayEntries, logCreatedOnly],
   );
 
   const openEntryModal = (entry: Entry) => {
@@ -3064,21 +3074,111 @@ export const TimelineView: React.FC<TimelineViewProps> = ({
         </div>
       ) : (
         /* Restored Quiet Chronological Day Spine */
-        <section className="relative">
-          {structuredDayItems.topLevel.length === 0 ? (
+        <section className="relative space-y-4">
+          {allDayEntries.length > 0 && (
             <div
-              className="rounded-2xl border border-dashed py-14 px-4 text-center space-y-1.5"
+              className="rounded-2xl border overflow-hidden"
               style={{
+                backgroundColor: "var(--bg-surface)",
                 borderColor: "var(--border-subtle)",
-                color: "var(--text-muted)",
               }}
             >
-              <p className="text-sm font-medium">Quiet day on the spine</p>
-              <p className="text-xs">
-                Use the NLP bar below to log work, schedule a task, or block
-                time.
-              </p>
+              <div
+                className="px-3.5 py-2 border-b flex items-center justify-between gap-2"
+                style={{
+                  backgroundColor: "var(--bg-surface-subtle)",
+                  borderColor: "var(--border-subtle)",
+                }}
+              >
+                <span
+                  className="inline-flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-[0.06em]"
+                  style={{ color: "var(--text-secondary)" }}
+                >
+                  <Calendar className="w-3.5 h-3.5" style={{ color: "var(--accent)" }} />
+                  <span>All Day | Anytime</span>
+                </span>
+                <span
+                  className="text-[11px] font-mono tabular-nums"
+                  style={{ color: "var(--text-muted)" }}
+                >
+                  {allDayEntries.length}
+                </span>
+              </div>
+              <div className="divide-y" style={{ borderColor: "var(--border-subtle)" }}>
+                {allDayEntries.map((entry) => (
+                  <div
+                    key={entry.id}
+                    className="group px-3.5 py-2.5 flex items-center gap-2.5 hover:bg-[var(--bg-surface-hover)] transition-colors"
+                  >
+                    <button
+                      type="button"
+                      onClick={() => toggleEntryCompleted(entry.id)}
+                      aria-label={entry.completed ? "Mark incomplete" : "Mark complete"}
+                      className="shrink-0 cursor-pointer"
+                      style={{ color: entry.completed ? "var(--success)" : "var(--text-muted)" }}
+                    >
+                      {entry.completed ? (
+                        <CheckCircle2 className="w-4 h-4" />
+                      ) : (
+                        <Circle className="w-4 h-4" />
+                      )}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => openEntryDetail(entry)}
+                      className={`flex-1 min-w-0 text-left text-xs sm:text-[13px] font-medium truncate cursor-pointer ${
+                        entry.completed ? "line-through opacity-55" : ""
+                      }`}
+                      style={{ color: "var(--text-primary)" }}
+                    >
+                      {entry.title || "Untitled"}
+                    </button>
+                    {entry.source === "autofocus" && (
+                      <span
+                        className="text-[10px] font-mono font-semibold shrink-0"
+                        style={{ color: "var(--accent)" }}
+                      >
+                        [t]
+                      </span>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() =>
+                        updateEntry(entry.id, {
+                          scheduledAt: null,
+                          scheduledAllDay: false,
+                          endAt: null,
+                        })
+                      }
+                      title="Unschedule from this day"
+                      aria-label="Unschedule"
+                      className="opacity-0 group-hover:opacity-100 p-1 rounded hover:bg-[var(--bg-canvas)] cursor-pointer shrink-0 transition-opacity"
+                      style={{ color: "var(--text-muted)" }}
+                    >
+                      <X className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                ))}
+              </div>
             </div>
+          )}
+
+          {structuredDayItems.topLevel.length === 0 ? (
+            allDayEntries.length === 0 && (
+              <div
+                className="rounded-2xl border border-dashed py-14 px-4 text-center space-y-1.5"
+                style={{
+                  borderColor: "var(--border-subtle)",
+                  color: "var(--text-muted)",
+                }}
+              >
+                <p className="text-sm font-medium">Quiet day on the spine</p>
+                <p className="text-xs">
+                  Use the NLP bar below to log work, schedule a task, or block
+                  time.
+                </p>
+              </div>
+            )
           ) : (
             renderTimelineItemsList(
               structuredDayItems.topLevel,

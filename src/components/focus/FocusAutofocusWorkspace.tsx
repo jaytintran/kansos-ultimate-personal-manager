@@ -67,6 +67,27 @@ import {
   textToAutofocusHtml,
 } from "../../lib/autofocusUtils";
 import {
+  AutofocusPlannerPrefs,
+  formatMinutesLabel,
+  formatPlannerDayHeading,
+  getEntryDurationMinutes,
+  getEntryScheduledDayKey,
+  isEntryAllDayScheduled,
+  makeAllDayDateIso,
+  makeLocalDateTimeIso,
+  PLANNER_MINUTE_PX,
+  PLANNER_TOTAL_MINUTES,
+  readAutofocusPlannerPrefs,
+  saveAutofocusPlannerPrefs,
+  snapMinutes,
+} from "../../lib/autofocusPlannerUtils";
+import {
+  FocusAutofocusPlannerDrawer,
+  FocusAutofocusPlannerMobileSheet,
+  PendingDayDropPrompt,
+  PlannerExternalDropHover,
+} from "./FocusAutofocusPlannerDrawer";
+import {
   getEffectiveEntryContent,
   resolveEntryContent,
 } from "../../lib/bodyStore";
@@ -611,6 +632,11 @@ interface FocusAutofocusWorkspaceProps {
   onSelectedPageChange: (next: number | "all") => void;
   bulkDockContainer?: HTMLDivElement | null;
   stickyToolbarContainer?: HTMLDivElement | null;
+  plannerDockContainer?: HTMLDivElement | null;
+  plannerOpen?: boolean;
+  onSetPlannerOpen?: (open: boolean) => void;
+  mobilePlannerOpen?: boolean;
+  onCloseMobilePlanner?: () => void;
   onSelectionModeChange?: (active: boolean) => void;
 }
 
@@ -627,6 +653,11 @@ export const FocusAutofocusWorkspace: React.FC<FocusAutofocusWorkspaceProps> = (
   onSelectedPageChange,
   bulkDockContainer,
   stickyToolbarContainer,
+  plannerDockContainer,
+  plannerOpen: controlledPlannerOpen,
+  onSetPlannerOpen,
+  mobilePlannerOpen: controlledMobilePlannerOpen,
+  onCloseMobilePlanner,
   onSelectionModeChange,
 }) => {
   const {
@@ -658,6 +689,8 @@ export const FocusAutofocusWorkspace: React.FC<FocusAutofocusWorkspaceProps> = (
     deleteTaskSubtask,
     popOutTaskSubtask,
     deleteAutofocusItemWithUndo,
+    toggleEntryCompleted,
+    deleteEntry,
     toggleEntryAchievement,
     addList,
     updateSettings,
@@ -717,6 +750,31 @@ export const FocusAutofocusWorkspace: React.FC<FocusAutofocusWorkspaceProps> = (
   const [sortPrefs, setSortPrefs] = useState<AutofocusSortPrefsMap>(() =>
     readAutofocusSortPrefs(),
   );
+  const [plannerPrefs, setPlannerPrefs] = useState<AutofocusPlannerPrefs>(() =>
+    readAutofocusPlannerPrefs(),
+  );
+  const [plannerSelectedDateKey, setPlannerSelectedDateKey] = useState<string>(
+    () => getTodayKey(),
+  );
+  const [internalMobilePlannerOpen, setInternalMobilePlannerOpen] =
+    useState(false);
+  const [pendingDayPrompt, setPendingDayPrompt] =
+    useState<PendingDayDropPrompt | null>(null);
+  const [peekDismissedForDragId, setPeekDismissedForDragId] = useState<
+    string | null
+  >(null);
+
+  const effectivePlannerOpen = controlledPlannerOpen ?? plannerPrefs.open;
+  const setEffectivePlannerOpen = (next: boolean) => {
+    setPlannerPrefs((prev) => ({ ...prev, open: next }));
+    onSetPlannerOpen?.(next);
+  };
+  const effectiveMobilePlannerOpen =
+    controlledMobilePlannerOpen ?? internalMobilePlannerOpen;
+  const closeEffectiveMobilePlanner = () => {
+    setInternalMobilePlannerOpen(false);
+    onCloseMobilePlanner?.();
+  };
   const [mobileFiltersOpen, setMobileFiltersOpen] = useState(false);
   const [pageActionsOpen, setPageActionsOpen] = useState(false);
   const [dismissPageModalOpen, setDismissPageModalOpen] = useState(false);
@@ -792,6 +850,7 @@ export const FocusAutofocusWorkspace: React.FC<FocusAutofocusWorkspaceProps> = (
     | { kind: "row"; entryId: string; position: "before" | "after" }
     | { kind: "nest"; entryId: string }
     | { kind: "page"; pageNumber: number }
+    | PlannerExternalDropHover
     | null
   >(null);
   const pendingDragRef = useRef<{
@@ -854,6 +913,19 @@ export const FocusAutofocusWorkspace: React.FC<FocusAutofocusWorkspaceProps> = (
   useEffect(() => {
     saveAutofocusSortPrefs(sortPrefs);
   }, [sortPrefs]);
+
+  useEffect(() => {
+    saveAutofocusPlannerPrefs({
+      ...plannerPrefs,
+      open: effectivePlannerOpen,
+    });
+  }, [plannerPrefs, effectivePlannerOpen]);
+
+  useEffect(() => {
+    if (!draggingEntryId && peekDismissedForDragId !== null) {
+      setPeekDismissedForDragId(null);
+    }
+  }, [draggingEntryId, peekDismissedForDragId]);
 
   // Close filter & sort popovers on outside click / Escape
   useEffect(() => {
@@ -1527,11 +1599,105 @@ export const FocusAutofocusWorkspace: React.FC<FocusAutofocusWorkspaceProps> = (
     clientY: number,
     dragId: string,
     dragOffsetX = 0,
+    plannerOnly = false,
   ):
     | { kind: "row"; entryId: string; position: "before" | "after" }
     | { kind: "nest"; entryId: string }
     | { kind: "page"; pageNumber: number }
+    | PlannerExternalDropHover
     | null => {
+    const draggedEntry =
+      workspace.entries.find((item) => item.id === dragId) ?? null;
+
+    // Hit-test Planner sidebar or auto-peek overlay FIRST so it takes priority over row/page/nest drops
+    const isEligibleForAutoPeek = Boolean(
+      isMainBucket &&
+        draggedEntry &&
+        !draggedEntry.completed &&
+        getAutofocusEntryType(draggedEntry) === "t",
+    );
+    if (isMainBucket && (effectivePlannerOpen || isEligibleForAutoPeek)) {
+      const drawerEl = document.querySelector<HTMLElement>(
+        '[data-af-planner-drawer="true"]',
+      );
+      if (drawerEl) {
+        const dRect = drawerEl.getBoundingClientRect();
+        if (
+          clientX >= dRect.left &&
+          clientX <= dRect.right &&
+          clientY >= dRect.top &&
+          clientY <= dRect.bottom
+        ) {
+          const isEligibleTask = Boolean(
+            draggedEntry &&
+              !draggedEntry.completed &&
+              getAutofocusEntryType(draggedEntry) === "t",
+          );
+          if (!isEligibleTask) {
+            return { kind: "planner-blocked" };
+          }
+          const allDayEl = drawerEl.querySelector<HTMLElement>(
+            "[data-af-planner-allday]",
+          );
+          if (allDayEl) {
+            const rect = allDayEl.getBoundingClientRect();
+            if (
+              clientX >= rect.left &&
+              clientX <= rect.right &&
+              clientY >= rect.top &&
+              clientY <= rect.bottom
+            ) {
+              return {
+                kind: "planner-allday",
+                dateKey:
+                  allDayEl.dataset.afPlannerAllday || plannerSelectedDateKey,
+              };
+            }
+          }
+          const railEl = drawerEl.querySelector<HTMLElement>(
+            "[data-af-planner-rail]",
+          );
+          if (railEl) {
+            const rect = railEl.getBoundingClientRect();
+            if (
+              clientX >= rect.left &&
+              clientX <= rect.right &&
+              clientY >= rect.top &&
+              clientY <= rect.bottom
+            ) {
+              const rawMins = (clientY - rect.top) / PLANNER_MINUTE_PX;
+              return {
+                kind: "planner-slot",
+                dateKey:
+                  railEl.dataset.afPlannerRail || plannerSelectedDateKey,
+                minutes: snapMinutes(rawMins),
+              };
+            }
+          }
+          const dayCards = drawerEl.querySelectorAll<HTMLElement>(
+            "[data-af-planner-day]",
+          );
+          for (const card of Array.from(dayCards)) {
+            const rect = card.getBoundingClientRect();
+            if (
+              clientX >= rect.left &&
+              clientX <= rect.right &&
+              clientY >= rect.top &&
+              clientY <= rect.bottom
+            ) {
+              return {
+                kind: "planner-day",
+                dateKey: card.dataset.afPlannerDay || plannerSelectedDateKey,
+              };
+            }
+          }
+          return null;
+        }
+      }
+    }
+
+    if (plannerOnly) return null;
+
     if (filteredVirtualPages.length > 1) {
       for (const [pageNum, btn] of pageDropRefs.current.entries()) {
         const rect = btn.getBoundingClientRect();
@@ -1546,8 +1712,6 @@ export const FocusAutofocusWorkspace: React.FC<FocusAutofocusWorkspaceProps> = (
       }
     }
 
-    const draggedEntry =
-      workspace.entries.find((item) => item.id === dragId) ?? null;
     const canNestDragged = Boolean(
       draggedEntry && canAbsorbIntoAutofocusTask(draggedEntry),
     );
@@ -3059,6 +3223,7 @@ export const FocusAutofocusWorkspace: React.FC<FocusAutofocusWorkspaceProps> = (
       )}
 
       {/* Main Single-Surface Hairline Ledger or Continuous Date-Grouped Archive */}
+      <div className="min-w-0">
       {(() => {
         const activeDisplayProfile = isMainBucket
           ? displaySettings.main
@@ -3106,7 +3271,9 @@ export const FocusAutofocusWorkspace: React.FC<FocusAutofocusWorkspaceProps> = (
             ? formatRowTimestampLabel(entry.createdAt)
             : null;
           const scheduledLabel = entry.scheduledAt
-            ? formatRowTimestampLabel(entry.scheduledAt)
+            ? isEntryAllDayScheduled(entry)
+              ? `${formatPlannerDayHeading(getEntryScheduledDayKey(entry) ?? getTodayKey())} · All Day`
+              : formatRowTimestampLabel(entry.scheduledAt)
             : null;
           const crossedLabel =
             isCrossed && entry.completedAt
@@ -3340,21 +3507,36 @@ export const FocusAutofocusWorkspace: React.FC<FocusAutofocusWorkspaceProps> = (
                       {isSelected && <Check className="w-3 h-3 stroke-[2.75]" />}
                     </span>
                   </span>
-                ) : activeDisplayProfile.leftHandleMode !== "hidden" ? (
-                  /* Draggable Slot # or Vertical Handgrip (disabled only when Persist Sort is active) */
+                ) : activeDisplayProfile.leftHandleMode !== "hidden" ? (() => {
+                  const canDragToPlannerOnly =
+                    isPersistSortActive &&
+                    isMainBucket &&
+                    !entry.completed &&
+                    afType === "t";
+                  const dragDisabled = isPersistSortActive && !canDragToPlannerOnly;
+                  return (
+                  /* Draggable Slot # or Vertical Handgrip (Persist Sort locks row reorder but still lets open [t] drag to Planner) */
                   <span
-                    role={isPersistSortActive ? undefined : "button"}
-                    tabIndex={isPersistSortActive ? undefined : 0}
-                    data-af-drag-handle={isPersistSortActive ? undefined : "true"}
+                    role={dragDisabled ? undefined : "button"}
+                    tabIndex={dragDisabled ? undefined : 0}
+                    data-af-drag-handle={dragDisabled ? undefined : "true"}
                     aria-label={
-                      isPersistSortActive
+                      dragDisabled
                         ? `Slot ${slotIndex} (drag disabled while Persist Sort is active)`
-                        : `Drag to reorder slot ${slotIndex}`
+                        : canDragToPlannerOnly
+                          ? effectivePlannerOpen
+                            ? "Drag task to Planner sidebar"
+                            : "Drag task to reveal Planner and schedule"
+                          : `Drag to reorder slot ${slotIndex}`
                     }
                     title={
-                      isPersistSortActive
+                      dragDisabled
                         ? "Drag reorder disabled while Persist Sort is active"
-                        : "Drag to reorder or move to another page"
+                        : canDragToPlannerOnly
+                          ? effectivePlannerOpen
+                            ? "Row reorder locked by Persist Sort — drag onto Planner sidebar to schedule"
+                            : "Row reorder locked by Persist Sort — drag to auto-open Planner and schedule"
+                          : "Drag to reorder, move to another page, or drop onto Planner"
                     }
                     onClick={(e) => e.stopPropagation()}
                     onContextMenu={(e) => {
@@ -3362,7 +3544,7 @@ export const FocusAutofocusWorkspace: React.FC<FocusAutofocusWorkspaceProps> = (
                       e.stopPropagation();
                     }}
                     onPointerDown={(e) => {
-                      if (isPersistSortActive) return;
+                      if (dragDisabled) return;
                       e.stopPropagation();
                       rowLongPress.onPointerCancel();
                       try {
@@ -3378,7 +3560,7 @@ export const FocusAutofocusWorkspace: React.FC<FocusAutofocusWorkspaceProps> = (
                       };
                     }}
                     onPointerMove={(e) => {
-                      if (isPersistSortActive) return;
+                      if (dragDisabled) return;
                       const pending = pendingDragRef.current;
                       if (!pending || pending.entryId !== entry.id) return;
                       if (!pending.activated) {
@@ -3398,11 +3580,12 @@ export const FocusAutofocusWorkspace: React.FC<FocusAutofocusWorkspaceProps> = (
                           e.clientY,
                           entry.id,
                           e.clientX - pending.startX,
+                          canDragToPlannerOnly,
                         ),
                       );
                     }}
                     onPointerUp={(e) => {
-                      if (isPersistSortActive) return;
+                      if (dragDisabled) return;
                       const pending = pendingDragRef.current;
                       if (!pending || pending.entryId !== entry.id) return;
                       e.stopPropagation();
@@ -3413,9 +3596,49 @@ export const FocusAutofocusWorkspace: React.FC<FocusAutofocusWorkspaceProps> = (
                             e.clientY,
                             entry.id,
                             e.clientX - pending.startX,
+                            canDragToPlannerOnly,
                           ) ?? dropTarget;
                         clearDragState();
-                        if (finalDrop?.kind === "page") {
+                        if (finalDrop?.kind === "planner-blocked") {
+                          // Overlay already explained Tasks-only eligibility
+                        } else if (finalDrop?.kind === "planner-allday") {
+                          updateEntry(entry.id, {
+                            scheduledAt: makeAllDayDateIso(finalDrop.dateKey),
+                            scheduledAllDay: true,
+                            endAt: null,
+                          });
+                          pushToast?.(
+                            `Scheduled for ${formatPlannerDayHeading(finalDrop.dateKey)} (All Day | Anytime)`,
+                            "success",
+                          );
+                        } else if (finalDrop?.kind === "planner-slot") {
+                          const dur = getEntryDurationMinutes(entry);
+                          updateEntry(entry.id, {
+                            scheduledAt: makeLocalDateTimeIso(
+                              finalDrop.dateKey,
+                              finalDrop.minutes,
+                            ),
+                            scheduledAllDay: false,
+                            endAt: dur
+                              ? makeLocalDateTimeIso(
+                                  finalDrop.dateKey,
+                                  Math.min(
+                                    PLANNER_TOTAL_MINUTES - 1,
+                                    finalDrop.minutes + dur,
+                                  ),
+                                )
+                              : null,
+                          });
+                          pushToast?.(
+                            `Scheduled at ${formatMinutesLabel(finalDrop.minutes, timeFormat)}`,
+                            "success",
+                          );
+                        } else if (finalDrop?.kind === "planner-day") {
+                          setPendingDayPrompt({
+                            entryId: entry.id,
+                            dateKey: finalDrop.dateKey,
+                          });
+                        } else if (!canDragToPlannerOnly && finalDrop?.kind === "page") {
                           moveAutofocusItemToTarget(
                             entry.id,
                             {
@@ -3425,6 +3648,7 @@ export const FocusAutofocusWorkspace: React.FC<FocusAutofocusWorkspaceProps> = (
                             filteredIds,
                           );
                         } else if (
+                          !canDragToPlannerOnly &&
                           finalDrop?.kind === "nest" &&
                           finalDrop.entryId !== entry.id
                         ) {
@@ -3433,6 +3657,7 @@ export const FocusAutofocusWorkspace: React.FC<FocusAutofocusWorkspaceProps> = (
                             finalDrop.entryId,
                           );
                         } else if (
+                          !canDragToPlannerOnly &&
                           finalDrop?.kind === "row" &&
                           finalDrop.entryId !== entry.id
                         ) {
@@ -3517,7 +3742,7 @@ export const FocusAutofocusWorkspace: React.FC<FocusAutofocusWorkspaceProps> = (
                       suppressDragClickRef.current = false;
                     }}
                     className={`relative before:content-[''] before:absolute before:-inset-2.5 before:-inset-x-2 sm:before:inset-0 inline-flex items-center justify-end shrink-0 select-none ${
-                      isPersistSortActive
+                      dragDisabled
                         ? "cursor-default opacity-45"
                         : "touch-none cursor-grab active:cursor-grabbing opacity-65 hover:opacity-100"
                     } ${
@@ -3537,7 +3762,8 @@ export const FocusAutofocusWorkspace: React.FC<FocusAutofocusWorkspaceProps> = (
                       String(slotIndex).padStart(2, "0")
                     )}
                   </span>
-                ) : null}
+                  );
+                })() : null}
 
                 {/* Monospaced unboxed type marker (toggleable) */}
                 {activeDisplayProfile.showTypeTags && (
@@ -4157,6 +4383,160 @@ export const FocusAutofocusWorkspace: React.FC<FocusAutofocusWorkspaceProps> = (
             )}
           </div>
         );
+      })()}
+      </div>
+      {isMainBucket && (() => {
+        const draggingEntryObj = draggingEntryId
+          ? workspace.entries.find((e) => e.id === draggingEntryId) ?? null
+          : null;
+        const draggingEligible = Boolean(
+          draggingEntryObj &&
+            !draggingEntryObj.completed &&
+            getAutofocusEntryType(draggingEntryObj) === "t",
+        );
+        const showPeekDrawer =
+          !effectivePlannerOpen &&
+          ((draggingEligible && peekDismissedForDragId !== draggingEntryId) ||
+            Boolean(pendingDayPrompt));
+        const shouldRenderDocked = effectivePlannerOpen && Boolean(plannerDockContainer);
+        if (!shouldRenderDocked && !showPeekDrawer) return null;
+
+        const plannerHover: PlannerExternalDropHover =
+          dropTarget &&
+          (dropTarget.kind === "planner-slot" ||
+            dropTarget.kind === "planner-allday" ||
+            dropTarget.kind === "planner-day" ||
+            dropTarget.kind === "planner-blocked")
+            ? dropTarget
+            : null;
+
+        const drawerNode = (
+          <FocusAutofocusPlannerDrawer
+            variant={shouldRenderDocked ? "docked" : "peek"}
+            onPinOpen={
+              shouldRenderDocked
+                ? undefined
+                : () => setEffectivePlannerOpen(true)
+            }
+            entries={workspace.entries}
+            timeFormat={timeFormat}
+            width={plannerPrefs.width}
+            activeTab={plannerPrefs.tab}
+            blockStyle={plannerPrefs.blockStyle}
+            noDurationStyle={plannerPrefs.noDurationStyle}
+            showCompleted={plannerPrefs.showCompleted}
+            onChangeWidth={(width) =>
+              setPlannerPrefs((prev) => ({ ...prev, width }))
+            }
+            onChangeTab={(tab) =>
+              setPlannerPrefs((prev) => ({ ...prev, tab }))
+            }
+            onChangeBlockStyle={(blockStyle) =>
+              setPlannerPrefs((prev) => ({ ...prev, blockStyle }))
+            }
+            onChangeNoDurationStyle={(noDurationStyle) =>
+              setPlannerPrefs((prev) => ({ ...prev, noDurationStyle }))
+            }
+            onChangeShowCompleted={(showCompleted) =>
+              setPlannerPrefs((prev) => ({ ...prev, showCompleted }))
+            }
+            onToggleCompleteEntry={(targetEntry) => {
+              if (targetEntry.source === "autofocus") {
+                if (targetEntry.completed) {
+                  restoreAutofocusItem(targetEntry.id);
+                } else {
+                  completeAutofocusItem(targetEntry.id);
+                }
+              } else {
+                toggleEntryCompleted(targetEntry.id);
+              }
+            }}
+            onReenterEntry={(targetEntry) => {
+              if (targetEntry.source === "autofocus") {
+                openReentryPrompt(targetEntry.id);
+              }
+            }}
+            onDeleteEntry={(targetEntry) => {
+              if (targetEntry.source === "autofocus") {
+                deleteAutofocusItemWithUndo(targetEntry.id);
+              } else {
+                deleteEntry(targetEntry.id);
+              }
+            }}
+            onClose={() => {
+              if (shouldRenderDocked) {
+                setEffectivePlannerOpen(false);
+              } else {
+                setPendingDayPrompt(null);
+                if (draggingEntryId) {
+                  setPeekDismissedForDragId(draggingEntryId);
+                }
+              }
+            }}
+            onUpdateEntry={updateEntry}
+            onOpenEntry={(targetEntry) =>
+              onOpenDetail({
+                mode:
+                  targetEntry.type === "note"
+                    ? "note"
+                    : targetEntry.type === "event"
+                      ? "event"
+                      : targetEntry.type === "log"
+                        ? "log"
+                        : "task",
+                id: targetEntry.id,
+              })
+            }
+            onJumpToTimelineDate={() => onNavigateView?.("timeline")}
+            draggingEntry={draggingEntryObj}
+            draggingEligible={draggingEligible}
+            externalDropHover={plannerHover}
+            pendingDayPrompt={pendingDayPrompt}
+            onCancelDayPrompt={() => setPendingDayPrompt(null)}
+            onCommitDayPrompt={(entryId, dateKey, timeMinutes, durationMinutes) => {
+              if (timeMinutes === null) {
+                updateEntry(entryId, {
+                  scheduledAt: makeAllDayDateIso(dateKey),
+                  scheduledAllDay: true,
+                  endAt: null,
+                });
+                pushToast?.(
+                  `Scheduled for ${formatPlannerDayHeading(dateKey)} (All Day | Anytime)`,
+                  "success",
+                );
+              } else {
+                updateEntry(entryId, {
+                  scheduledAt: makeLocalDateTimeIso(dateKey, timeMinutes),
+                  scheduledAllDay: false,
+                  durationMinutes: durationMinutes ?? null,
+                  endAt: durationMinutes
+                    ? makeLocalDateTimeIso(
+                        dateKey,
+                        Math.min(
+                          PLANNER_TOTAL_MINUTES - 1,
+                          timeMinutes + durationMinutes,
+                        ),
+                      )
+                    : null,
+                });
+                pushToast?.(
+                  `Scheduled for ${formatPlannerDayHeading(dateKey)} at ${formatMinutesLabel(timeMinutes, timeFormat)}`,
+                  "success",
+                );
+              }
+              setPendingDayPrompt(null);
+            }}
+            selectedDateKey={plannerSelectedDateKey}
+            onChangeDateKey={setPlannerSelectedDateKey}
+          />
+        );
+
+        if (shouldRenderDocked && plannerDockContainer) {
+          return createPortal(drawerNode, plannerDockContainer);
+        }
+        return typeof document !== "undefined"
+          ? createPortal(drawerNode, document.body)
+          : null;
       })()}
 
       {/* Media -> Lists Picker Modal / Sheet */}
@@ -5333,7 +5713,7 @@ export const FocusAutofocusWorkspace: React.FC<FocusAutofocusWorkspaceProps> = (
           setBulkScheduleEntries(null);
         }}
         onSaveSchedule={(targetEntry, patch) => {
-          updateEntry(targetEntry.id, patch);
+          updateEntry(targetEntry.id, { ...patch, scheduledAllDay: false });
         }}
         onSaveBulkSchedule={(entries, patch) => {
           bulkScheduleAutofocusItems(
@@ -5341,6 +5721,46 @@ export const FocusAutofocusWorkspace: React.FC<FocusAutofocusWorkspaceProps> = (
             patch,
           );
           clearSelection();
+        }}
+      />
+
+      {/* Mobile Quick Planner Bottom Sheet */}
+      <FocusAutofocusPlannerMobileSheet
+        open={effectiveMobilePlannerOpen}
+        onClose={closeEffectiveMobilePlanner}
+        entries={workspace.entries}
+        timeFormat={timeFormat}
+        onCommitSchedule={(entryId, dateKey, timeMinutes, durationMinutes) => {
+          if (timeMinutes === null) {
+            updateEntry(entryId, {
+              scheduledAt: makeAllDayDateIso(dateKey),
+              scheduledAllDay: true,
+              endAt: null,
+            });
+            pushToast?.(
+              `Scheduled for ${formatPlannerDayHeading(dateKey)} (All Day | Anytime)`,
+              "success",
+            );
+          } else {
+            updateEntry(entryId, {
+              scheduledAt: makeLocalDateTimeIso(dateKey, timeMinutes),
+              scheduledAllDay: false,
+              durationMinutes: durationMinutes ?? null,
+              endAt: durationMinutes
+                ? makeLocalDateTimeIso(
+                    dateKey,
+                    Math.min(
+                      PLANNER_TOTAL_MINUTES - 1,
+                      timeMinutes + durationMinutes,
+                    ),
+                  )
+                : null,
+            });
+            pushToast?.(
+              `Scheduled for ${formatPlannerDayHeading(dateKey)} at ${formatMinutesLabel(timeMinutes, timeFormat)}`,
+              "success",
+            );
+          }
         }}
       />
 

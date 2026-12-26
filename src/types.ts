@@ -197,6 +197,7 @@ export interface Entry {
   content: string; // Tiptap HTML / markdown-compatible rich text
   createdAt: string; // ISO string
   scheduledAt: string | null; // ISO string
+  scheduledAllDay?: boolean; // true when scheduled for a date without a specific time ("All Day | Anytime")
   completedAt: string | null; // ISO string
   endAt: string | null; // ISO string (for timeblocks / events)
   completed: boolean;

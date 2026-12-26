@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   ArrowUpRight,
+  Calendar,
   Check,
   CheckCircle2,
   Circle,
@@ -8,6 +9,7 @@ import {
   GripVertical,
   HelpCircle,
   MoreVertical,
+  PanelRight,
   Play,
   Plus,
   StickyNote,
@@ -70,6 +72,10 @@ import {
   clampAutofocusPageSize,
   getAutofocusBucket,
 } from "../lib/autofocusUtils";
+import {
+  readAutofocusPlannerPrefs,
+  saveAutofocusPlannerPrefs,
+} from "../lib/autofocusPlannerUtils";
 import { focusAndPulseSearchTarget } from "../lib/searchDomHighlight";
 import type { AudioPlaybackSummary } from "./AudioView";
 import type { StreamerPlaybackSummary } from "./StreamerView";
@@ -230,8 +236,21 @@ export const FocusView: React.FC<FocusViewProps> = ({
     useState<HTMLDivElement | null>(null);
   const [autofocusToolbarHostEl, setAutofocusToolbarHostEl] =
     useState<HTMLDivElement | null>(null);
+  const [plannerDockHostEl, setPlannerDockHostEl] =
+    useState<HTMLDivElement | null>(null);
+  const [plannerOpen, setPlannerOpen] = useState<boolean>(
+    () => readAutofocusPlannerPrefs().open,
+  );
+  const [mobilePlannerOpen, setMobilePlannerOpen] = useState(false);
   const [autofocusSelectionActive, setAutofocusSelectionActive] =
     useState(false);
+
+  useEffect(() => {
+    saveAutofocusPlannerPrefs({
+      ...readAutofocusPlannerPrefs(),
+      open: plannerOpen,
+    });
+  }, [plannerOpen]);
 
   useBackHandler(Boolean(tabModal), BACK_PRIORITY.MODAL, () => {
     setTabModal(null);
@@ -846,8 +865,12 @@ export const FocusView: React.FC<FocusViewProps> = ({
       activeTab === "af-crossed" ||
       activeTab === "af-dismissed");
 
+  const showPlannerSidebar =
+    isAutofocusMode && activeTab === "today" && plannerOpen;
+
   return (
-    <div className="h-full flex-1 min-h-0 flex flex-col overflow-hidden overscroll-none lg:min-h-dvh lg:h-auto lg:overflow-visible">
+    <div className="h-full flex-1 min-h-0 flex flex-col lg:flex-row lg:items-stretch overflow-hidden overscroll-none lg:min-h-dvh lg:h-auto lg:overflow-visible">
+      <div className="h-full flex-1 min-w-0 min-h-0 flex flex-col overflow-hidden overscroll-none lg:min-h-dvh lg:h-auto lg:overflow-visible">
       <div className="flex-1 min-h-0 overflow-y-auto overscroll-none lg:overflow-visible">
         <div className="max-w-6xl mx-auto px-4 sm:px-6 lg:px-8 pt-0 pb-20 lg:pb-12">
           {/* Pinned Header + Shelf Tab Bar + Docked Sticky Autofocus Toolbar */}
@@ -857,7 +880,7 @@ export const FocusView: React.FC<FocusViewProps> = ({
               style={{ borderColor: "var(--border-subtle)" }}
             >
             <header className="px-4 sm:px-6 lg:px-8 pt-3 sm:pt-4 pb-2 bg-[var(--bg-canvas)]">
-              <div className="flex flex-wrap items-baseline justify-between gap-2">
+              <div className="flex flex-wrap items-center justify-between gap-2">
                 <div className="flex items-baseline gap-2 min-w-0">
                   <h1 className="font-display text-lg sm:text-[20px] font-semibold tracking-tight leading-tight">
                     Focus
@@ -886,30 +909,76 @@ export const FocusView: React.FC<FocusViewProps> = ({
                   </span>
                 </div>
 
-                <div
-                  className="hidden sm:flex items-center gap-2 text-xs font-mono tabular-nums"
-                  style={{ color: "var(--text-muted)" }}
-                >
-                  {isAutofocusMode ? (
+                <div className="flex items-center gap-3 shrink-0">
+                  <div
+                    className="hidden sm:flex items-center gap-2 text-xs font-mono tabular-nums"
+                    style={{ color: "var(--text-muted)" }}
+                  >
+                    {isAutofocusMode ? (
+                      <>
+                        <span>{autofocusStats.openCount} open</span>
+                        <span aria-hidden="true">·</span>
+                        <span>
+                          {autofocusStats.pageCount}{" "}
+                          {autofocusStats.pageCount === 1 ? "page" : "pages"}
+                        </span>
+                        <span aria-hidden="true">·</span>
+                        <span>{autofocusStats.crossedCount} crossed</span>
+                      </>
+                    ) : (
+                      <>
+                        <span>
+                          {xActiveTasks.length}/{xLimit} active
+                        </span>
+                        <span aria-hidden="true">·</span>
+                        <span>{anchors.length} anchors</span>
+                        <span aria-hidden="true">·</span>
+                        <span>{totalCompletedCount} done</span>
+                      </>
+                    )}
+                  </div>
+
+                  {isAutofocusMode && activeTab === "today" && (
                     <>
-                      <span>{autofocusStats.openCount} open</span>
-                      <span aria-hidden="true">·</span>
-                      <span>
-                        {autofocusStats.pageCount}{" "}
-                        {autofocusStats.pageCount === 1 ? "page" : "pages"}
-                      </span>
-                      <span aria-hidden="true">·</span>
-                      <span>{autofocusStats.crossedCount} crossed</span>
-                    </>
-                  ) : (
-                    <>
-                      <span>
-                        {xActiveTasks.length}/{xLimit} active
-                      </span>
-                      <span aria-hidden="true">·</span>
-                      <span>{anchors.length} anchors</span>
-                      <span aria-hidden="true">·</span>
-                      <span>{totalCompletedCount} done</span>
+                      <button
+                        type="button"
+                        onClick={() => setPlannerOpen((prev) => !prev)}
+                        aria-pressed={plannerOpen}
+                        title={
+                          plannerOpen
+                            ? "Hide Planner sidebar"
+                            : "Open Planner sidebar (or drag a task to auto-peek)"
+                        }
+                        className="hidden lg:inline-flex h-7 px-2.5 rounded-lg border text-xs font-medium items-center gap-1.5 whitespace-nowrap cursor-pointer transition-colors hover:bg-[var(--bg-surface-hover)]"
+                        style={{
+                          backgroundColor: plannerOpen
+                            ? "var(--accent-soft)"
+                            : "var(--bg-surface)",
+                          borderColor: plannerOpen
+                            ? "var(--accent)"
+                            : "var(--border-subtle)",
+                          color: plannerOpen
+                            ? "var(--accent)"
+                            : "var(--text-secondary)",
+                        }}
+                      >
+                        <PanelRight className="w-3.5 h-3.5 shrink-0" />
+                        <span>Planner</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setMobilePlannerOpen(true)}
+                        aria-label="Open Quick Planner"
+                        title="Quick schedule a task"
+                        className="lg:hidden inline-flex h-7 w-7 rounded-lg border items-center justify-center shrink-0 cursor-pointer transition-colors hover:bg-[var(--bg-surface-hover)]"
+                        style={{
+                          backgroundColor: "var(--bg-surface)",
+                          borderColor: "var(--border-subtle)",
+                          color: "var(--accent)",
+                        }}
+                      >
+                        <Calendar className="w-3.5 h-3.5" />
+                      </button>
                     </>
                   )}
                 </div>
@@ -1124,6 +1193,11 @@ export const FocusView: React.FC<FocusViewProps> = ({
                 onSelectedPageChange={setAutofocusPage}
                 bulkDockContainer={autofocusBulkDockEl}
                 stickyToolbarContainer={autofocusToolbarHostEl}
+                plannerDockContainer={plannerDockHostEl}
+                plannerOpen={plannerOpen}
+                onSetPlannerOpen={setPlannerOpen}
+                mobilePlannerOpen={mobilePlannerOpen}
+                onCloseMobilePlanner={() => setMobilePlannerOpen(false)}
                 onSelectionModeChange={setAutofocusSelectionActive}
               />
             </div>
@@ -2205,6 +2279,15 @@ export const FocusView: React.FC<FocusViewProps> = ({
         isOpen={isAutofocusMode && autofocusGuideOpen}
         onClose={() => setAutofocusGuideOpen(false)}
       />
+      </div>
+
+      {/* Full-Height Right-Edge Autofocus Planner Sidebar Portal Host */}
+      {showPlannerSidebar && (
+        <div
+          ref={setPlannerDockHostEl}
+          className="hidden lg:flex shrink-0"
+        />
+      )}
     </div>
   );
 };
