@@ -7805,6 +7805,8 @@ export const NotesView: React.FC<NotesViewProps> = ({
                   wrapTitle={visibleProps.wrapTitle}
                   subNotebookWrapTitle={subNotebookWrapTitle}
                   connectionsOpen={connOpenDesktop}
+                  draggingNoteId={draggingNoteId}
+                  activeDragNoteIdRef={activeDragNoteIdRef}
                   onSelectNote={(id) => {
                     setSplitPreviewNoteId(id);
                     setFocusedNoteId(id);
@@ -7864,6 +7866,44 @@ export const NotesView: React.FC<NotesViewProps> = ({
                       x: e.clientX,
                       y: e.clientY,
                     })
+                  }
+                  onDropNotesOnNotebook={(ids, targetNbId) => {
+                    handleMoveNoteToNotebook(ids, targetNbId);
+                  }}
+                  onDropNotesOnTag={(ids, tag) => {
+                    ids.forEach((id) => {
+                      const n = anyNoteById.get(id);
+                      if (!n) return;
+                      if (tag === null) {
+                        if (!n.tags || n.tags.length === 0) return;
+                        updateEntry(id, { tags: [] });
+                        return;
+                      }
+                      const existing = n.tags || [];
+                      if (
+                        existing.some(
+                          (t) => t.toLowerCase() === tag.toLowerCase(),
+                        )
+                      ) {
+                        return;
+                      }
+                      updateEntry(id, { tags: [tag, ...existing] });
+                    });
+                    pushToast(
+                      tag === null ? "Cleared tags" : `Tagged #${tag}`,
+                      "success",
+                    );
+                  }}
+                  onDropNotesOnPinned={(ids, pinned) => {
+                    ids.forEach((id) => updateEntry(id, { pinned }));
+                    pushToast(
+                      pinned ? "Note pinned" : "Note unpinned",
+                      "success",
+                    );
+                  }}
+                  onClearDragStates={clearAllDragStates}
+                  renderNoteCard={(note) =>
+                    renderGridCard(note, false, undefined, "splitgrid")
                   }
                 />
               );
