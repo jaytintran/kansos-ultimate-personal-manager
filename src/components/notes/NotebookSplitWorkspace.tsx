@@ -2482,12 +2482,12 @@ export const NotebookSplitWorkspace: React.FC<NotebookSplitWorkspaceProps> = ({
                       )}
 
                       {!collapsed && (
-                        <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-3">
+                        <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 auto-rows-fr gap-3">
                           {sec.items.map((note) =>
                             renderNoteCard ? (
                               <div
                                 key={note.id}
-                                className="relative group"
+                                className="relative group h-full"
                                 onClickCapture={(e) => {
                                   if (
                                     (e.target as HTMLElement)?.closest("button, a, input")
@@ -2507,7 +2507,7 @@ export const NotebookSplitWorkspace: React.FC<NotebookSplitWorkspaceProps> = ({
                                 key={note.id}
                                 onClick={() => handleOpenInlineEditor(note.id)}
                                 onContextMenu={(e) => onNoteContextMenu(note, e)}
-                                className="relative group p-3 rounded-xl border text-left space-y-1 hover:border-[var(--border-strong)] cursor-pointer"
+                                className="relative group h-full p-3 rounded-xl border text-left space-y-1 hover:border-[var(--border-strong)] cursor-pointer"
                                 style={{
                                   backgroundColor: "var(--bg-surface)",
                                   borderColor: "var(--border-subtle)",

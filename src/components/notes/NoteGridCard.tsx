@@ -233,7 +233,7 @@ export const NoteGridCard = React.memo<NoteGridCardProps>(
           }
           onContextMenuNote(note, e);
         }}
-        className={`group relative rounded-xl border flex flex-col cursor-pointer select-none lg:select-text transition-all duration-150 hover:border-[var(--border-strong)] ${
+        className={`group relative h-full rounded-xl border flex flex-col cursor-pointer select-none lg:select-text transition-all duration-150 hover:border-[var(--border-strong)] ${
           visibleProps.preview ? "min-h-[164px]" : ""
         } ${
           !note.archived ? "cursor-grab active:cursor-grabbing" : ""
