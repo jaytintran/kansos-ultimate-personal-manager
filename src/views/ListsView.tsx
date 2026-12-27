@@ -132,6 +132,7 @@ import {
   DisplayDotButton,
   ExpandableRowSearch,
   ModeSegmentedSwitcher,
+  UnifiedHeaderBreadcrumbRow,
   UnifiedViewHeaderBlock,
 } from "../components/workspace/UnifiedWorkspaceChrome";
 import {
@@ -5421,7 +5422,7 @@ export const ListsView: React.FC<ListsViewProps> = ({
       {!showEmptyPicker && !activeTabItem && (
         <UnifiedViewHeaderBlock>
           {/* Row 1: Title + Mode Switcher | Display | Filter | Inspector | Overflow | Primary CTA */}
-          <header className="flex flex-wrap items-center justify-between gap-2">
+          <header className="flex flex-wrap items-center justify-between gap-2 py-2.5">
             {currentSpace && currentSpaceResolved ? (
               <>
                 <div className="flex items-start gap-2.5 min-w-0 flex-1">
@@ -5578,42 +5579,6 @@ export const ListsView: React.FC<ListsViewProps> = ({
                   </div>
 
                   <div className="min-w-0 flex-1">
-                    {currentAncestors.length > 1 && (
-                      <nav
-                        aria-label="List hierarchy breadcrumb"
-                        className="flex items-center gap-1 text-[11px] min-w-0 mb-0.5 overflow-x-auto no-scrollbar touch-pan-x whitespace-nowrap"
-                        style={{ color: "var(--text-muted)" }}
-                      >
-                        <button
-                          type="button"
-                          onClick={() =>
-                            handleSelectScope({ kind: "smart", status: "inbox" })
-                          }
-                          className="hover:underline cursor-pointer shrink-0 whitespace-nowrap"
-                        >
-                          Lists
-                        </button>
-                        {currentAncestors.slice(0, -1).map((anc) => (
-                          <React.Fragment key={anc.id}>
-                            <ChevronRight className="w-3 h-3 shrink-0 opacity-60" />
-                            <button
-                              type="button"
-                              onClick={() =>
-                                handleSelectScope({
-                                  kind: "list",
-                                  listId: anc.id,
-                                })
-                              }
-                              className="hover:underline cursor-pointer shrink-0 whitespace-nowrap"
-                              style={{ color: "var(--text-secondary)" }}
-                              title={`Open ${anc.title}`}
-                            >
-                              {anc.title}
-                            </button>
-                          </React.Fragment>
-                        ))}
-                      </nav>
-                    )}
 
                     <div className="flex items-center gap-2 min-w-0">
                       {editingHeaderListId === currentList.id ? (
@@ -5979,103 +5944,127 @@ export const ListsView: React.FC<ListsViewProps> = ({
             )}
           </header>
 
-          {/* Row 2: Breadcrumb Trail (left) + Expandable Search (right) directly on --bg-sidebar */}
+          {/* Row 2: Unified Breadcrumb Trail (left) + Compact Search (right) */}
           {(currentList || isSmartScope || currentSpace) && (
-            <div className="flex items-center justify-between gap-3 min-w-0">
-              <nav
-                aria-label="Current location"
-                className="flex items-center gap-1.5 text-xs min-w-0 flex-1 overflow-x-auto no-scrollbar whitespace-nowrap"
-                style={{ color: "var(--text-muted)" }}
-              >
-                {currentSpace ? (
-                  <>
-                    <span>Spaces</span>
-                    <ChevronRight className="w-3 h-3 shrink-0 opacity-60" />
-                    <span
-                      className="font-medium truncate max-w-[320px] sm:max-w-[460px]"
-                      style={{ color: "var(--text-primary)" }}
-                    >
-                      {currentSpace.name}
-                    </span>
-                  </>
-                ) : currentList ? (
-                  <>
-                    <button
-                      type="button"
-                      onClick={() =>
-                        handleSelectScope({ kind: "smart", status: "inbox" })
-                      }
-                      className="hover:text-[var(--text-primary)] cursor-pointer shrink-0"
-                    >
-                      Lists
-                    </button>
-                    {currentAncestors.map((anc, idx) => {
-                      const isLast = idx === currentAncestors.length - 1;
-                      return (
-                        <React.Fragment key={anc.id}>
-                          <ChevronRight className="w-3 h-3 shrink-0 opacity-60" />
-                          {isLast ? (
-                            <span
-                              className="font-medium truncate max-w-[260px] sm:max-w-[420px]"
-                              style={{ color: "var(--text-primary)" }}
-                              title={anc.title}
-                            >
-                              {anc.title}
-                            </span>
-                          ) : (
-                            <button
-                              type="button"
-                              onClick={() =>
-                                handleSelectScope({
-                                  kind: "list",
-                                  listId: anc.id,
-                                })
-                              }
-                              className="hover:text-[var(--text-primary)] cursor-pointer truncate max-w-[200px] sm:max-w-[280px]"
-                              title={anc.title}
-                            >
-                              {anc.title}
-                            </button>
-                          )}
-                        </React.Fragment>
-                      );
-                    })}
-                    {localState.subTab !== "items" && (
-                      <>
-                        <ChevronRight className="w-3 h-3 shrink-0 opacity-60" />
-                        <span
-                          className="font-medium capitalize"
-                          style={{ color: "var(--accent)" }}
-                        >
-                          {localState.subTab}
-                        </span>
-                      </>
-                    )}
-                  </>
-                ) : activeSmartMeta ? (
-                  <>
-                    <span>Smart Views</span>
-                    <ChevronRight className="w-3 h-3 shrink-0 opacity-60" />
-                    <span
-                      className="font-medium truncate max-w-[280px] sm:max-w-[420px]"
-                      style={{ color: "var(--text-primary)" }}
-                    >
-                      {activeSmartMeta.label}
-                    </span>
-                  </>
-                ) : null}
-              </nav>
-
-              {(currentList || isSmartScope) && (
-                <ExpandableRowSearch
-                  value={search}
-                  onChange={setSearch}
-                  placeholder="Search Here"
-                  ariaLabel="Search items in view"
-                />
-              )}
-            </div>
+            <UnifiedHeaderBreadcrumbRow
+              ariaLabel="Lists Breadcrumb"
+              search={
+                currentList || isSmartScope ? (
+                  <ExpandableRowSearch
+                    value={search}
+                    onChange={setSearch}
+                    placeholder="Search Here"
+                    ariaLabel="Search items in view"
+                  />
+                ) : undefined
+              }
+            >
+              {currentSpace ? (
+                <>
+                  <span
+                    className="font-medium shrink-0"
+                    style={{ color: "var(--text-secondary)" }}
+                  >
+                    Spaces
+                  </span>
+                  <ChevronRight
+                    className="w-3.5 h-3.5 shrink-0 opacity-60"
+                    style={{ color: "var(--text-muted)" }}
+                  />
+                  <span
+                    className="font-semibold truncate max-w-[320px] sm:max-w-[460px]"
+                    style={{ color: "var(--text-primary)" }}
+                  >
+                    {currentSpace.name}
+                  </span>
+                </>
+              ) : currentList ? (
+                <>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      handleSelectScope({ kind: "smart", status: "inbox" })
+                    }
+                    className="font-medium hover:underline cursor-pointer shrink-0"
+                    style={{ color: "var(--text-secondary)" }}
+                  >
+                    Lists
+                  </button>
+                  {currentAncestors.map((anc, idx) => {
+                    const isLast =
+                      idx === currentAncestors.length - 1 &&
+                      localState.subTab === "items";
+                    return (
+                      <React.Fragment key={anc.id}>
+                        <ChevronRight
+                          className="w-3.5 h-3.5 shrink-0 opacity-60"
+                          style={{ color: "var(--text-muted)" }}
+                        />
+                        {isLast ? (
+                          <span
+                            className="font-semibold truncate max-w-[260px] sm:max-w-[420px]"
+                            style={{ color: "var(--text-primary)" }}
+                            title={anc.title}
+                          >
+                            {anc.title}
+                          </span>
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              handleSelectScope({
+                                kind: "list",
+                                listId: anc.id,
+                              })
+                            }
+                            className="hover:underline cursor-pointer truncate max-w-[200px] sm:max-w-[280px]"
+                            style={{ color: "var(--text-secondary)" }}
+                            title={anc.title}
+                          >
+                            {anc.title}
+                          </button>
+                        )}
+                      </React.Fragment>
+                    );
+                  })}
+                  {localState.subTab !== "items" && (
+                    <>
+                      <ChevronRight
+                        className="w-3.5 h-3.5 shrink-0 opacity-60"
+                        style={{ color: "var(--text-muted)" }}
+                      />
+                      <span
+                        className="font-semibold capitalize"
+                        style={{ color: "var(--text-primary)" }}
+                      >
+                        {localState.subTab}
+                      </span>
+                    </>
+                  )}
+                </>
+              ) : activeSmartMeta ? (
+                <>
+                  <span
+                    className="font-medium shrink-0"
+                    style={{ color: "var(--text-secondary)" }}
+                  >
+                    Smart Views
+                  </span>
+                  <ChevronRight
+                    className="w-3.5 h-3.5 shrink-0 opacity-60"
+                    style={{ color: "var(--text-muted)" }}
+                  />
+                  <span
+                    className="font-semibold truncate max-w-[280px] sm:max-w-[420px]"
+                    style={{ color: "var(--text-primary)" }}
+                  >
+                    {activeSmartMeta.label}
+                  </span>
+                </>
+              ) : null}
+            </UnifiedHeaderBreadcrumbRow>
           )}
+
 
           {/* Anchored Popovers (Filter + Display) */}
           {(currentList || isSmartScope) && (

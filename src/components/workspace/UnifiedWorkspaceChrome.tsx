@@ -315,13 +315,44 @@ export const UnifiedViewHeaderBlock: React.FC<UnifiedViewHeaderBlockProps> = ({
 }) => {
   return (
     <div
-      className={`shrink-0 relative z-20 px-4 sm:px-5 lg:px-6 pt-3 pb-2.5 border-b space-y-2 ${className}`}
+      className={`shrink-0 relative z-20 px-4 sm:px-5 lg:px-6 border-b ${className}`}
       style={{
         backgroundColor: "var(--bg-sidebar)",
         borderColor: "var(--border-subtle)",
       }}
     >
       {children}
+    </div>
+  );
+};
+
+export interface UnifiedHeaderBreadcrumbRowProps {
+  children: React.ReactNode;
+  search?: React.ReactNode;
+  ariaLabel?: string;
+  className?: string;
+}
+
+/**
+ * Compact unified Row 2 breadcrumb & search strip merged into --bg-sidebar
+ * with an edge-to-edge 1px horizontal divider separating it from Row 1.
+ */
+export const UnifiedHeaderBreadcrumbRow: React.FC<
+  UnifiedHeaderBreadcrumbRowProps
+> = ({ children, search, ariaLabel = "Current location", className = "" }) => {
+  return (
+    <div
+      className={`-mx-4 sm:-mx-5 lg:-mx-6 px-4 sm:px-5 lg:px-6 border-t flex items-center justify-between gap-3 min-h-[38px] py-1.5 text-xs ${className}`}
+      style={{ borderColor: "var(--border-subtle)" }}
+    >
+      <nav
+        aria-label={ariaLabel}
+        className="flex items-center gap-1 flex-nowrap min-w-0 flex-1 overflow-x-auto no-scrollbar whitespace-nowrap"
+        style={{ color: "var(--text-muted)" }}
+      >
+        {children}
+      </nav>
+      {search && <div className="shrink-0 flex items-center">{search}</div>}
     </div>
   );
 };
@@ -458,12 +489,13 @@ export interface ExpandableRowSearchProps {
   ariaLabel?: string;
   scopeSlot?: React.ReactNode;
   inputRef?: React.RefObject<HTMLInputElement | null>;
+  alwaysOpen?: boolean;
   className?: string;
 }
 
 /**
- * Compact expandable search control for Row 2 across Notes, AI Vault, and Lists.
- * Rests as a crisp 32x32 icon button and smoothly expands into a Title-Case search bar.
+ * Compact search control for Row 2 across Notes, AI Vault, and Lists.
+ * Always displays as a sleek compact input field inside the unified header strip.
  */
 export const ExpandableRowSearch: React.FC<ExpandableRowSearchProps> = ({
   value,
@@ -472,21 +504,25 @@ export const ExpandableRowSearch: React.FC<ExpandableRowSearchProps> = ({
   ariaLabel,
   scopeSlot,
   inputRef: externalRef,
+  alwaysOpen = true,
   className = "",
 }) => {
   const internalRef = useRef<HTMLInputElement | null>(null);
   const inputRef = externalRef ?? internalRef;
   const containerRef = useRef<HTMLDivElement | null>(null);
-  const [expanded, setExpanded] = useState(() => Boolean(value.trim()));
+  const [expanded, setExpanded] = useState(
+    () => alwaysOpen || Boolean(value.trim()),
+  );
+  const [focused, setFocused] = useState(false);
 
   useEffect(() => {
-    if (value.trim() && !expanded) {
+    if ((alwaysOpen || value.trim()) && !expanded) {
       setExpanded(true);
     }
-  }, [value, expanded]);
+  }, [alwaysOpen, value, expanded]);
 
   useEffect(() => {
-    if (!expanded) return;
+    if (alwaysOpen || !expanded) return;
     const onOutside = (e: MouseEvent) => {
       if (value.trim()) return;
       if (
@@ -498,14 +534,14 @@ export const ExpandableRowSearch: React.FC<ExpandableRowSearchProps> = ({
     };
     document.addEventListener("mousedown", onOutside);
     return () => document.removeEventListener("mousedown", onOutside);
-  }, [expanded, value]);
+  }, [alwaysOpen, expanded, value]);
 
   const handleOpen = () => {
     setExpanded(true);
     window.setTimeout(() => inputRef.current?.focus(), 20);
   };
 
-  if (!expanded) {
+  if (!alwaysOpen && !expanded) {
     return (
       <div ref={containerRef} className={`shrink-0 ${className}`}>
         <button
@@ -526,34 +562,39 @@ export const ExpandableRowSearch: React.FC<ExpandableRowSearchProps> = ({
     );
   }
 
+  const hasValue = Boolean(value.trim());
+
   return (
     <div
       ref={containerRef}
-      className={`h-7 pl-2.5 pr-1 rounded-lg border flex items-center gap-1.5 transition-all shrink-0 max-w-full ${
-        scopeSlot
-          ? "w-[240px] sm:w-[320px] md:w-[360px]"
-          : "w-[190px] sm:w-[240px] md:w-[270px]"
-      } ${className}`}
+      className={`h-7 pl-2.5 pr-1 rounded-lg border flex items-center gap-1.5 transition-colors shrink-0 max-w-full w-[155px] sm:w-[205px] md:w-[230px] ${className}`}
       style={{
         backgroundColor: "var(--bg-surface)",
-        borderColor: value.trim() ? "var(--accent)" : "var(--border-strong)",
+        borderColor:
+          hasValue || focused ? "var(--accent)" : "var(--border-subtle)",
       }}
     >
       <Search
         className="w-3.5 h-3.5 shrink-0"
-        style={{ color: value.trim() ? "var(--accent)" : "var(--text-muted)" }}
+        style={{
+          color: hasValue || focused ? "var(--accent)" : "var(--text-muted)",
+        }}
       />
       <input
         ref={inputRef}
         type="text"
         value={value}
+        onFocus={() => setFocused(true)}
+        onBlur={() => setFocused(false)}
         onChange={(e) => onChange(e.target.value)}
         onKeyDown={(e) => {
           if (e.key === "Escape") {
             if (value) {
               onChange("");
-            } else {
+            } else if (!alwaysOpen) {
               setExpanded(false);
+            } else {
+              inputRef.current?.blur();
             }
           }
         }}
@@ -571,23 +612,25 @@ export const ExpandableRowSearch: React.FC<ExpandableRowSearchProps> = ({
           <div className="shrink-0 flex items-center">{scopeSlot}</div>
         </>
       )}
-      <button
-        type="button"
-        onClick={() => {
-          if (value) {
-            onChange("");
-            inputRef.current?.focus();
-          } else {
-            setExpanded(false);
-          }
-        }}
-        title={value ? "Clear Search" : "Close Search"}
-        aria-label={value ? "Clear Search" : "Close Search"}
-        className="h-5 w-5 flex items-center justify-center rounded hover:bg-[var(--bg-surface-hover)] cursor-pointer shrink-0"
-        style={{ color: "var(--text-muted)" }}
-      >
-        <X className="w-3 h-3" />
-      </button>
+      {(value || !alwaysOpen) && (
+        <button
+          type="button"
+          onClick={() => {
+            if (value) {
+              onChange("");
+              inputRef.current?.focus();
+            } else if (!alwaysOpen) {
+              setExpanded(false);
+            }
+          }}
+          title={value ? "Clear Search" : "Close Search"}
+          aria-label={value ? "Clear Search" : "Close Search"}
+          className="h-5 w-5 flex items-center justify-center rounded hover:bg-[var(--bg-surface-hover)] cursor-pointer shrink-0"
+          style={{ color: "var(--text-muted)" }}
+        >
+          <X className="w-3 h-3" />
+        </button>
+      )}
     </div>
   );
 };

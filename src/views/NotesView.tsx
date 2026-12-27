@@ -129,6 +129,7 @@ import {
   DisplayDotButton,
   ExpandableRowSearch,
   ModeSegmentedSwitcher,
+  UnifiedHeaderBreadcrumbRow,
   UnifiedViewHeaderBlock,
 } from "../components/workspace/UnifiedWorkspaceChrome";
 import type { TimestampFieldFocus } from "../components/TimestampsModal";
@@ -4935,10 +4936,9 @@ export const NotesView: React.FC<NotesViewProps> = ({
           <UnifiedViewHeaderBlock>
             {/* Header */}
             <header
-              className={`flex flex-wrap justify-between gap-3 ${
+              className={`flex flex-wrap justify-between gap-3 py-2.5 ${
                 activeSpace ? "items-start sm:items-center" : "items-center"
               }`}
-              style={{ borderColor: "var(--border-subtle)" }}
             >
             <div
               className={`flex gap-2 min-w-0 ${
@@ -6240,8 +6240,17 @@ export const NotesView: React.FC<NotesViewProps> = ({
           {!isSplitNotesViewActive &&
             effectiveScope.kind !== "notebooks" &&
             effectiveScope.kind !== "space" && (
-              <div className="flex items-center justify-between gap-3 pt-0.5 text-xs min-h-[28px]">
-                <div className="flex items-center gap-1 flex-nowrap min-w-0 flex-1 overflow-x-auto no-scrollbar">
+              <UnifiedHeaderBreadcrumbRow
+                ariaLabel="Notes Breadcrumb"
+                search={
+                  <ExpandableRowSearch
+                    value={search}
+                    onChange={setSearch}
+                    placeholder="Search Here"
+                    ariaLabel="Search Current View"
+                  />
+                }
+              >
                   <button
                     type="button"
                     data-no-preview-promote="true"
@@ -6397,16 +6406,7 @@ export const NotesView: React.FC<NotesViewProps> = ({
                       <X className="w-2.5 h-2.5" />
                     </button>
                   )}
-                </div>
-
-                {/* Expandable Row 2 Search (Title-Case Placeholder) */}
-                <ExpandableRowSearch
-                  value={search}
-                  onChange={setSearch}
-                  placeholder="Search Here"
-                  ariaLabel="Search Current View"
-                />
-              </div>
+              </UnifiedHeaderBreadcrumbRow>
             )}
           </UnifiedViewHeaderBlock>
 

@@ -104,6 +104,7 @@ import {
   DisplayDotButton,
   ExpandableRowSearch,
   ModeSegmentedSwitcher,
+  UnifiedHeaderBreadcrumbRow,
   UnifiedViewHeaderBlock,
 } from "../components/workspace/UnifiedWorkspaceChrome";
 import type { VaultTagOption } from "../components/ai-vault/AiVaultPropertiesCard";
@@ -180,10 +181,6 @@ function sanitizeGroupBy(raw: unknown): AiVaultGroupBy {
   return typeof raw === "string" && VALID_GROUP_BY.has(raw as AiVaultGroupBy)
     ? (raw as AiVaultGroupBy)
     : "none";
-}
-
-function getGroupByLabel(field: AiVaultGroupBy): string {
-  return AI_VAULT_GROUP_OPTIONS.find((o) => o.value === field)?.label || field;
 }
 
 export type AiVaultVisiblePropKey =
@@ -608,6 +605,107 @@ interface AiVaultViewProps {
   onOpenContextMenu: (record: ContextMenuRecord, e: React.MouseEvent) => void;
   contextHandlersRef?: React.MutableRefObject<AiVaultContextHandlers | null>;
 }
+
+const AI_VAULT_SEARCH_SCOPE_OPTIONS: ReadonlyArray<{
+  value: AiVaultSearchScope;
+  label: string;
+}> = [
+  { value: "all", label: "All Text" },
+  { value: "prompts", label: "Prompts" },
+  { value: "replies", label: "Replies" },
+];
+
+const AiVaultSearchScopeDropdown: React.FC<{
+  value: AiVaultSearchScope;
+  onChange: (next: AiVaultSearchScope) => void;
+}> = ({ value, onChange }) => {
+  const [open, setOpen] = useState(false);
+  const rootRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    if (!open) return;
+    const handleOutside = (e: MouseEvent) => {
+      if (rootRef.current && !rootRef.current.contains(e.target as Node)) {
+        setOpen(false);
+      }
+    };
+    const handleKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setOpen(false);
+    };
+    document.addEventListener("mousedown", handleOutside);
+    document.addEventListener("keydown", handleKey);
+    return () => {
+      document.removeEventListener("mousedown", handleOutside);
+      document.removeEventListener("keydown", handleKey);
+    };
+  }, [open]);
+
+  const activeOption =
+    AI_VAULT_SEARCH_SCOPE_OPTIONS.find((opt) => opt.value === value) ||
+    AI_VAULT_SEARCH_SCOPE_OPTIONS[0];
+  const isFiltered = value !== "all";
+
+  return (
+    <div ref={rootRef} className="relative shrink-0">
+      <button
+        type="button"
+        onClick={() => setOpen((prev) => !prev)}
+        aria-haspopup="listbox"
+        aria-expanded={open}
+        aria-label="Search Scope"
+        title="Change search scope"
+        className="h-5 px-1.5 rounded-md inline-flex items-center gap-0.5 text-[10.5px] font-medium whitespace-nowrap cursor-pointer transition-colors hover:bg-[var(--bg-surface-hover)]"
+        style={{
+          color: isFiltered ? "var(--accent)" : "var(--text-secondary)",
+          backgroundColor: open ? "var(--bg-surface-hover)" : "transparent",
+        }}
+      >
+        <span>{activeOption.label}</span>
+        <ChevronDown
+          className={`w-3 h-3 shrink-0 opacity-75 transition-transform ${
+            open ? "rotate-180" : ""
+          }`}
+        />
+      </button>
+      {open && (
+        <div
+          role="listbox"
+          aria-label="Search Scope"
+          className="absolute right-0 top-full mt-2 w-32 rounded-xl border p-1 z-50 space-y-0.5"
+          style={{
+            backgroundColor: "var(--bg-elevated)",
+            borderColor: "var(--border-strong)",
+            boxShadow: "var(--shadow-popover)",
+          }}
+        >
+          {AI_VAULT_SEARCH_SCOPE_OPTIONS.map((opt) => {
+            const active = opt.value === value;
+            return (
+              <button
+                key={opt.value}
+                type="button"
+                role="option"
+                aria-selected={active}
+                onClick={() => {
+                  onChange(opt.value);
+                  setOpen(false);
+                }}
+                className="w-full h-7 px-2 rounded-lg text-[11.5px] font-medium flex items-center justify-between gap-2 cursor-pointer transition-colors hover:bg-[var(--bg-surface-hover)]"
+                style={{
+                  backgroundColor: active ? "var(--accent-soft)" : undefined,
+                  color: active ? "var(--accent)" : "var(--text-secondary)",
+                }}
+              >
+                <span>{opt.label}</span>
+                {active && <Check className="w-3 h-3 shrink-0" />}
+              </button>
+            );
+          })}
+        </div>
+      )}
+    </div>
+  );
+};
 
 export const AiVaultView: React.FC<AiVaultViewProps> = ({
   onJumpToNote,
@@ -3816,14 +3914,12 @@ export const AiVaultView: React.FC<AiVaultViewProps> = ({
         title={snippet ? `${chat.title}\n${snippet}` : chat.title || "Untitled AI Chat"}
         className={`relative group ${
           vp.wrapTitle ? "min-h-[38px] py-2" : "h-[38px]"
-        } px-3 flex items-center justify-between gap-3 transition-colors hover:bg-[var(--bg-surface-hover)] cursor-pointer select-none`}
+        } px-3 flex items-center justify-between gap-3 transition-colors hover:bg-[var(--bg-surface-subtle)] cursor-pointer select-none ${
+          isKeyboardFocused ? "ring-1 ring-inset ring-[var(--accent)]/60" : ""
+        }`}
         style={{
-          backgroundColor: isSelected
-            ? "color-mix(in srgb, var(--accent-soft) 65%, transparent)"
-            : isKeyboardFocused
-              ? "var(--bg-surface-subtle)"
-              : "transparent",
-          outline: isKeyboardFocused ? "1px solid var(--accent)" : undefined,
+          backgroundColor:
+            isSelected || isKeyboardFocused ? "var(--accent-soft)" : undefined,
           opacity: isDraggingThis ? 0.5 : 1,
         }}
       >
@@ -5000,7 +5096,7 @@ export const AiVaultView: React.FC<AiVaultViewProps> = ({
 
             {/* Top Elevated Header Block (single 1px bottom border) */}
             <UnifiedViewHeaderBlock>
-              <header className="flex flex-wrap items-center justify-between gap-3">
+              <header className="flex flex-wrap items-center justify-between gap-3 py-2.5">
                 <div className="flex items-center gap-2 min-w-0">
                   {(() => {
                     const HeaderIcon =
@@ -5056,12 +5152,6 @@ export const AiVaultView: React.FC<AiVaultViewProps> = ({
                         : `All ${scopeTitle}`
                       : scopeTitle}
                   </h1>
-                  <span
-                    className="text-xs font-mono tabular-nums shrink-0"
-                    style={{ color: "var(--text-muted)" }}
-                  >
-                    {filteredChats.length}
-                  </span>
                 </div>
 
                 {/* Row 1 Right Controls: Mode Switcher | Display• | Select | ... | + New AI Chat */}
@@ -5377,6 +5467,39 @@ export const AiVaultView: React.FC<AiVaultViewProps> = ({
                             </span>
                             {onlyAnnotated && <Check className="w-3.5 h-3.5" />}
                           </button>
+                          {displayScope.kind === "folder" && (
+                            <button
+                              type="button"
+                              role="switch"
+                              aria-checked={prefs.folderIncludeNested}
+                              onClick={() =>
+                                updatePrefs((prev) => ({
+                                  ...prev,
+                                  folderIncludeNested: !prev.folderIncludeNested,
+                                }))
+                              }
+                              className="w-full h-8 px-2.5 rounded-lg border text-xs font-medium flex items-center justify-between cursor-pointer"
+                              style={{
+                                backgroundColor: prefs.folderIncludeNested
+                                  ? "var(--accent-soft)"
+                                  : "var(--bg-canvas)",
+                                borderColor: prefs.folderIncludeNested
+                                  ? "var(--accent)"
+                                  : "var(--border-subtle)",
+                                color: prefs.folderIncludeNested
+                                  ? "var(--accent)"
+                                  : "var(--text-secondary)",
+                              }}
+                            >
+                              <span className="inline-flex items-center gap-1.5">
+                                <FolderPlus className="w-3.5 h-3.5" />
+                                <span>Include nested subfolders</span>
+                              </span>
+                              {prefs.folderIncludeNested && (
+                                <Check className="w-3.5 h-3.5" />
+                              )}
+                            </button>
+                          )}
                         </div>
                       </div>
 
@@ -5521,200 +5644,86 @@ export const AiVaultView: React.FC<AiVaultViewProps> = ({
                 </div>
               </header>
 
-              {/* Row 2: Breadcrumb Left + Expandable Title-Case Search Right */}
-              <div className="flex items-center justify-between gap-3 pt-0.5 text-xs min-h-[28px]">
-                <nav
-                  aria-label="Scope Breadcrumb"
-                  className="flex items-center gap-1 flex-nowrap min-w-0 flex-1 overflow-x-auto no-scrollbar whitespace-nowrap"
-                  style={{ color: "var(--text-muted)" }}
+              {/* Row 2: Unified Breadcrumb Left + Compact Search Right */}
+              <UnifiedHeaderBreadcrumbRow
+                ariaLabel="Scope Breadcrumb"
+                search={
+                  <ExpandableRowSearch
+                    value={searchQuery}
+                    onChange={setSearchQuery}
+                    placeholder="Search Here"
+                    ariaLabel="Search AI Vault"
+                    scopeSlot={
+                      <AiVaultSearchScopeDropdown
+                        value={searchScope}
+                        onChange={setSearchScope}
+                      />
+                    }
+                  />
+                }
+              >
+                <button
+                  type="button"
+                  onClick={() => handleSelectScope({ kind: "all" })}
+                  className={`hover:underline cursor-pointer shrink-0 ${
+                    displayScope.kind === "all" ? "font-semibold" : "font-medium"
+                  }`}
+                  style={{
+                    color:
+                      displayScope.kind === "all"
+                        ? "var(--text-primary)"
+                        : "var(--text-secondary)",
+                  }}
                 >
-                  <button
-                    type="button"
-                    onClick={() => handleSelectScope({ kind: "all" })}
-                    className={`hover:underline cursor-pointer shrink-0 ${
-                      displayScope.kind === "all" ? "font-semibold" : "font-medium"
-                    }`}
-                    style={{
-                      color:
-                        displayScope.kind === "all"
-                          ? "var(--text-primary)"
-                          : "var(--text-secondary)",
-                    }}
-                  >
-                    All AI Chats
-                  </button>
-                  {displayScope.kind === "folder" &&
-                    scopeFolderBreadcrumb.map((f, idx) => {
-                      const isLast = idx === scopeFolderBreadcrumb.length - 1;
-                      return (
-                        <React.Fragment key={f.id}>
-                          <ChevronRight className="w-3.5 h-3.5 shrink-0 opacity-60" />
-                          <button
-                            type="button"
-                            onClick={() =>
-                              handleSelectScope({
-                                kind: "folder",
-                                folderId: f.id,
-                              })
-                            }
-                            title={f.name}
-                            className={`truncate max-w-[260px] md:max-w-[340px] lg:max-w-[420px] hover:underline cursor-pointer ${
-                              isLast ? "font-semibold" : ""
-                            }`}
-                            style={{
-                              color: isLast
-                                ? "var(--text-primary)"
-                                : "var(--text-secondary)",
-                            }}
-                          >
-                            {f.name}
-                          </button>
-                        </React.Fragment>
-                      );
-                    })}
-                  {displayScope.kind !== "all" && displayScope.kind !== "folder" && (
-                    <>
-                      <ChevronRight className="w-3.5 h-3.5 shrink-0 opacity-60" />
-                      <span
-                        className="font-semibold truncate max-w-[260px] md:max-w-[340px]"
-                        style={{ color: "var(--text-primary)" }}
-                      >
-                        {scopeTitle}
-                      </span>
-                    </>
-                  )}
-                  {displayScope.kind === "folder" && (
-                    <button
-                      type="button"
-                      role="switch"
-                      aria-checked={prefs.folderIncludeNested}
-                      onClick={() =>
-                        updatePrefs((prev) => ({
-                          ...prev,
-                          folderIncludeNested: !prev.folderIncludeNested,
-                        }))
-                      }
-                      className="ml-2 h-5 px-1.5 rounded border text-[10.5px] font-medium inline-flex items-center hover:bg-[var(--bg-surface-hover)] cursor-pointer shrink-0 whitespace-nowrap"
-                      style={{
-                        backgroundColor: prefs.folderIncludeNested
-                          ? "var(--accent-soft)"
-                          : "var(--bg-surface)",
-                        borderColor: prefs.folderIncludeNested
-                          ? "var(--accent)"
-                          : "var(--border-subtle)",
-                        color: prefs.folderIncludeNested
-                          ? "var(--accent)"
-                          : "var(--text-muted)",
-                      }}
+                  All AI Chats
+                </button>
+                {displayScope.kind === "folder" &&
+                  scopeFolderBreadcrumb.map((f, idx) => {
+                    const isLast = idx === scopeFolderBreadcrumb.length - 1;
+                    return (
+                      <React.Fragment key={f.id}>
+                        <ChevronRight
+                          className="w-3.5 h-3.5 shrink-0 opacity-60"
+                          style={{ color: "var(--text-muted)" }}
+                        />
+                        <button
+                          type="button"
+                          onClick={() =>
+                            handleSelectScope({
+                              kind: "folder",
+                              folderId: f.id,
+                            })
+                          }
+                          title={f.name}
+                          className={`truncate max-w-[260px] md:max-w-[340px] lg:max-w-[420px] hover:underline cursor-pointer ${
+                            isLast ? "font-semibold" : ""
+                          }`}
+                          style={{
+                            color: isLast
+                              ? "var(--text-primary)"
+                              : "var(--text-secondary)",
+                          }}
+                        >
+                          {f.name}
+                        </button>
+                      </React.Fragment>
+                    );
+                  })}
+                {displayScope.kind !== "all" && displayScope.kind !== "folder" && (
+                  <>
+                    <ChevronRight
+                      className="w-3.5 h-3.5 shrink-0 opacity-60"
+                      style={{ color: "var(--text-muted)" }}
+                    />
+                    <span
+                      className="font-semibold truncate max-w-[260px] md:max-w-[340px]"
+                      style={{ color: "var(--text-primary)" }}
                     >
-                      Include Nested
-                    </button>
-                  )}
-                </nav>
-
-                <ExpandableRowSearch
-                  value={searchQuery}
-                  onChange={setSearchQuery}
-                  placeholder="Search Here"
-                  ariaLabel="Search AI Vault"
-                  scopeSlot={
-                    <select
-                      value={searchScope}
-                      onChange={(e) =>
-                        setSearchScope(e.target.value as AiVaultSearchScope)
-                      }
-                      aria-label="Search Scope"
-                      className="h-5 px-1 rounded text-[11px] font-medium bg-transparent outline-none cursor-pointer"
-                      style={{ color: "var(--text-secondary)" }}
-                    >
-                      <option value="all">All Text</option>
-                      <option value="prompts">Prompts</option>
-                      <option value="replies">Replies</option>
-                    </select>
-                  }
-                />
-              </div>
-
-              {/* Active Filter Indicators (only shown when actively filtered) */}
-              {activeFilterCount > 0 && (
-                <div className="flex flex-wrap items-center gap-2 text-[11px]">
-                  <span style={{ color: "var(--text-muted)" }}>Active:</span>
-                  {platformFilter !== "all" && (
-                    <button
-                      type="button"
-                      onClick={() => setPlatformFilter("all")}
-                      className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md border hover:bg-[var(--bg-surface-hover)] cursor-pointer"
-                      style={{
-                        borderColor: "var(--border-subtle)",
-                        color: "var(--text-secondary)",
-                      }}
-                    >
-                      <span>{AI_PLATFORM_META[platformFilter].label}</span>
-                      <X className="w-3 h-3" />
-                    </button>
-                  )}
-                  {onlyWithCode && (
-                    <button
-                      type="button"
-                      onClick={() => setOnlyWithCode(false)}
-                      className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md border hover:bg-[var(--bg-surface-hover)] cursor-pointer"
-                      style={{
-                        borderColor: "var(--border-subtle)",
-                        color: "var(--text-secondary)",
-                      }}
-                    >
-                      <span>Code</span>
-                      <X className="w-3 h-3" />
-                    </button>
-                  )}
-                  {onlyAnnotated && (
-                    <button
-                      type="button"
-                      onClick={() => setOnlyAnnotated(false)}
-                      className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md border hover:bg-[var(--bg-surface-hover)] cursor-pointer"
-                      style={{
-                        borderColor: "var(--border-subtle)",
-                        color: "var(--text-secondary)",
-                      }}
-                    >
-                      <span>Highlights</span>
-                      <X className="w-3 h-3" />
-                    </button>
-                  )}
-                  {prefs.groupBy !== "none" && (
-                    <button
-                      type="button"
-                      onClick={() => updatePrefs({ groupBy: "none", thenBy: "none" })}
-                      className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md border hover:bg-[var(--bg-surface-hover)] cursor-pointer"
-                      style={{
-                        borderColor: "var(--border-subtle)",
-                        color: "var(--text-secondary)",
-                      }}
-                    >
-                      <span>
-                        Group: {getGroupByLabel(prefs.groupBy)}
-                        {prefs.thenBy !== "none" && prefs.thenBy !== prefs.groupBy
-                          ? ` → ${getGroupByLabel(prefs.thenBy)}`
-                          : ""}
-                      </span>
-                      <X className="w-3 h-3" />
-                    </button>
-                  )}
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setPlatformFilter("all");
-                      setOnlyWithCode(false);
-                      setOnlyAnnotated(false);
-                      updatePrefs({ groupBy: "none", thenBy: "none" });
-                    }}
-                    className="text-[11px] hover:underline cursor-pointer"
-                    style={{ color: "var(--text-muted)" }}
-                  >
-                    Clear all
-                  </button>
-                </div>
-              )}
+                      {scopeTitle}
+                    </span>
+                  </>
+                )}
+              </UnifiedHeaderBreadcrumbRow>
             </UnifiedViewHeaderBlock>
 
             {/* Body: Split Preview vs Scrollable Cards/Quiet Ledger */}
@@ -6067,8 +6076,11 @@ export const AiVaultView: React.FC<AiVaultViewProps> = ({
                               <div className="p-2.5 space-y-2.5">
                                 {group.directItems.length > 0 && (
                                   <div
-                                    className="rounded-lg overflow-hidden"
-                                    style={{ backgroundColor: "var(--bg-canvas)" }}
+                                    className="rounded-xl border overflow-hidden"
+                                    style={{
+                                      backgroundColor: "var(--bg-surface)",
+                                      borderColor: "var(--border-subtle)",
+                                    }}
                                   >
                                     {renderLedgerTableHeader()}
                                     <div className="divide-y divide-[var(--border-subtle)]">
@@ -6187,7 +6199,7 @@ export const AiVaultView: React.FC<AiVaultViewProps> = ({
                             className="border rounded-xl overflow-hidden"
                             style={{
                               borderColor: "var(--border-subtle)",
-                              backgroundColor: "var(--bg-canvas)",
+                              backgroundColor: "var(--bg-surface)",
                             }}
                           >
                             {renderLedgerTableHeader()}
