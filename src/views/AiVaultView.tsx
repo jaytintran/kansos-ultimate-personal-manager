@@ -5822,6 +5822,7 @@ export const AiVaultView: React.FC<AiVaultViewProps> = ({
                   <AiVaultReader
                     key={`home-split-${chat.id}`}
                     chat={chat}
+                    isEmbeddedSplit
                     folders={folders}
                     allVaultTags={allVaultTags}
                     allNotes={allNotes}

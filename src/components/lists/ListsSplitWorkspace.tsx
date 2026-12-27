@@ -2,16 +2,17 @@ import React, { useEffect, useMemo, useRef, useState } from "react";
 import {
   ArrowLeft,
   Calendar,
+  Check,
   ChevronDown,
   ChevronRight,
   FolderOpen,
   FolderPlus,
   Hash,
-  Layers,
   LayoutGrid,
   List as ListIcon,
   Plus,
   Search,
+  SlidersHorizontal,
   Table2,
   Tag,
   UserRound,
@@ -672,11 +673,11 @@ export const ListsSplitWorkspace: React.FC<ListsSplitWorkspaceProps> = ({
           {
             "--lists-split-w": `${paneWidth}px`,
             borderColor: isResizing ? "var(--accent)" : "var(--border-subtle)",
-            backgroundColor: "var(--bg-canvas)",
+            backgroundColor: "var(--bg-sidebar)",
           } as React.CSSProperties
         }
       >
-        {/* Rail Header: Lens Dropdown + Density Toggle + Quick Add */}
+        {/* Unified Two-Row Toolbar: Actions Row + Filter Input */}
         <div
           className="shrink-0 px-2.5 pt-2.5 pb-2 border-b space-y-2"
           style={{
@@ -685,118 +686,200 @@ export const ListsSplitWorkspace: React.FC<ListsSplitWorkspaceProps> = ({
           }}
         >
           <div className="flex items-center justify-between gap-1.5">
-            <div ref={lensRef} className="relative min-w-0 flex-1">
+            {/* Compact View Mode / Lens + Density Popover */}
+            <div ref={lensRef} className="relative">
               <button
                 type="button"
                 onClick={() => setLensMenuOpen((v) => !v)}
-                className="h-7 px-2 rounded-md border text-xs font-medium inline-flex items-center gap-1.5 hover:bg-[var(--bg-surface-hover)] cursor-pointer max-w-full"
+                aria-haspopup="dialog"
+                aria-expanded={lensMenuOpen}
+                title="Split view options & grouping lens"
+                aria-label="Split display options"
+                className="h-7 w-7 rounded-md border inline-flex items-center justify-center shrink-0 cursor-pointer transition-colors hover:bg-[var(--bg-surface-hover)]"
                 style={{
-                  backgroundColor: "var(--bg-surface)",
-                  borderColor: "var(--border-subtle)",
-                  color: "var(--text-primary)",
+                  backgroundColor:
+                    lensMenuOpen || lens !== "auto" || density === "compact"
+                      ? "var(--accent-soft)"
+                      : "var(--bg-surface)",
+                  borderColor:
+                    lensMenuOpen || lens !== "auto" || density === "compact"
+                      ? "var(--accent)"
+                      : "var(--border-subtle)",
+                  color:
+                    lensMenuOpen || lens !== "auto" || density === "compact"
+                      ? "var(--accent)"
+                      : "var(--text-secondary)",
                 }}
               >
-                <Layers
-                  className="w-3.5 h-3.5 shrink-0"
-                  style={{ color: "var(--accent)" }}
-                />
-                <span className="truncate">{activeLensMeta.label}</span>
-                <ChevronDown className="w-3 h-3 opacity-65 shrink-0" />
+                <SlidersHorizontal className="w-3.5 h-3.5" />
               </button>
-
               {lensMenuOpen && (
                 <div
-                  className="absolute left-0 top-8 z-40 w-56 rounded-xl border p-1 space-y-0.5"
+                  role="dialog"
+                  aria-label="Split view display options"
+                  className="absolute left-0 top-[calc(100%+6px)] z-50 w-[236px] max-w-[calc(100vw-32px)] max-h-[70dvh] overflow-y-auto rounded-xl border p-2 space-y-2.5"
                   style={{
                     backgroundColor: "var(--bg-elevated)",
                     borderColor: "var(--border-strong)",
                     boxShadow: "var(--shadow-popover)",
                   }}
                 >
-                  {effectiveLensOptions.map((opt) => {
-                    const active = activeLens === opt.id;
-                    return (
-                      <button
-                        key={opt.id}
-                        type="button"
-                        onClick={() => {
-                          setLens(opt.id);
-                          setLensMenuOpen(false);
-                        }}
-                        className="w-full px-2.5 py-1.5 rounded-lg text-left transition-colors hover:bg-[var(--bg-surface-hover)] cursor-pointer"
-                        style={{
-                          backgroundColor: active
-                            ? "var(--accent-soft)"
-                            : "transparent",
-                        }}
-                      >
+                  <div className="space-y-1">
+                    <div
+                      className="px-1.5 text-[10px] font-mono uppercase tracking-wider"
+                      style={{ color: "var(--text-muted)" }}
+                    >
+                      Left Pane Lens
+                    </div>
+                    <div className="space-y-0.5">
+                      {LENS_OPTIONS.map((opt) => {
+                        const active = lens === opt.id;
+                        return (
+                          <button
+                            key={opt.id}
+                            type="button"
+                            onClick={() => {
+                              setLens(opt.id);
+                              setLensMenuOpen(false);
+                            }}
+                            className="w-full px-2 py-1.5 rounded-lg text-left hover:bg-[var(--bg-surface-subtle)] cursor-pointer flex items-center justify-between gap-2"
+                            style={{
+                              backgroundColor: active
+                                ? "var(--accent-soft)"
+                                : "transparent",
+                            }}
+                          >
+                            <div className="min-w-0">
+                              <div
+                                className="text-[11px] font-medium truncate leading-tight"
+                                style={{
+                                  color: active
+                                    ? "var(--accent)"
+                                    : "var(--text-primary)",
+                                }}
+                              >
+                                {opt.label}
+                              </div>
+                              <div
+                                className="text-[10px] truncate leading-tight"
+                                style={{ color: "var(--text-muted)" }}
+                              >
+                                {opt.hint}
+                              </div>
+                            </div>
+                            {active && (
+                              <Check
+                                className="w-3.5 h-3.5 shrink-0"
+                                style={{ color: "var(--accent)" }}
+                              />
+                            )}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                  <div
+                    className="h-px"
+                    style={{ backgroundColor: "var(--border-subtle)" }}
+                  />
+                  <div className="space-y-1">
+                    <div
+                      className="px-1.5 text-[10px] font-mono uppercase tracking-wider"
+                      style={{ color: "var(--text-muted)" }}
+                    >
+                      Density
+                    </div>
+                    <div
+                      className="grid grid-cols-2 p-0.5 rounded-lg border"
+                      style={{
+                        backgroundColor: "var(--bg-canvas)",
+                        borderColor: "var(--border-subtle)",
+                      }}
+                    >
+                      {(["default", "compact"] as const).map((d) => {
+                        const active = density === d;
+                        return (
+                          <button
+                            key={d}
+                            type="button"
+                            onClick={() => setDensity(d)}
+                            aria-pressed={active}
+                            className="h-6 rounded-md text-[11px] font-medium capitalize cursor-pointer transition-colors"
+                            style={{
+                              backgroundColor: active
+                                ? "var(--bg-surface)"
+                                : "transparent",
+                              color: active
+                                ? "var(--text-primary)"
+                                : "var(--text-muted)",
+                            }}
+                          >
+                            {d}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                  {hasSublists && (
+                    <>
+                      <div
+                        className="h-px"
+                        style={{ backgroundColor: "var(--border-subtle)" }}
+                      />
+                      <div className="space-y-1">
                         <div
-                          className="text-xs font-medium"
-                          style={{
-                            color: active
-                              ? "var(--accent)"
-                              : "var(--text-primary)",
-                          }}
-                        >
-                          {opt.label}
-                        </div>
-                        <div
-                          className="text-[11px]"
+                          className="px-1.5 text-[10px] font-mono uppercase tracking-wider"
                           style={{ color: "var(--text-muted)" }}
                         >
-                          {opt.hint}
+                          Sublist Scope
                         </div>
-                      </button>
-                    );
-                  })}
+                        <div
+                          className="grid grid-cols-2 p-0.5 rounded-lg border"
+                          style={{
+                            backgroundColor: "var(--bg-canvas)",
+                            borderColor: "var(--border-subtle)",
+                          }}
+                          role="group"
+                          aria-label="Nested sublist scope"
+                        >
+                          <button
+                            type="button"
+                            onClick={() => onToggleIncludeNested(false)}
+                            aria-pressed={!includeNested}
+                            className="h-6 rounded-md text-[11px] font-medium cursor-pointer transition-colors"
+                            style={{
+                              backgroundColor: !includeNested
+                                ? "var(--bg-surface)"
+                                : "transparent",
+                              color: !includeNested
+                                ? "var(--text-primary)"
+                                : "var(--text-muted)",
+                            }}
+                          >
+                            Direct
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => onToggleIncludeNested(true)}
+                            aria-pressed={includeNested}
+                            className="h-6 rounded-md text-[11px] font-medium cursor-pointer transition-colors"
+                            style={{
+                              backgroundColor: includeNested
+                                ? "var(--bg-surface)"
+                                : "transparent",
+                              color: includeNested
+                                ? "var(--text-primary)"
+                                : "var(--text-muted)",
+                            }}
+                          >
+                            All
+                          </button>
+                        </div>
+                      </div>
+                    </>
+                  )}
                 </div>
               )}
-            </div>
-
-            {/* Density Toggle: Default / Compact */}
-            <div
-              role="group"
-              aria-label="Rail Density"
-              className="inline-flex items-center h-7 p-0.5 rounded-md border shrink-0"
-              style={{
-                backgroundColor: "var(--bg-surface)",
-                borderColor: "var(--border-subtle)",
-              }}
-            >
-              <button
-                type="button"
-                onClick={() => setDensity("default")}
-                title="Default Density"
-                aria-pressed={density === "default"}
-                className="h-5.5 px-1.5 rounded text-[10.5px] font-medium cursor-pointer"
-                style={{
-                  backgroundColor:
-                    density === "default" ? "var(--accent-soft)" : "transparent",
-                  color:
-                    density === "default"
-                      ? "var(--accent)"
-                      : "var(--text-muted)",
-                }}
-              >
-                Def
-              </button>
-              <button
-                type="button"
-                onClick={() => setDensity("compact")}
-                title="Compact Density"
-                aria-pressed={density === "compact"}
-                className="h-5.5 px-1.5 rounded text-[10.5px] font-medium cursor-pointer"
-                style={{
-                  backgroundColor:
-                    density === "compact" ? "var(--accent-soft)" : "transparent",
-                  color:
-                    density === "compact"
-                      ? "var(--accent)"
-                      : "var(--text-muted)",
-                }}
-              >
-                Cmp
-              </button>
             </div>
 
             <button
@@ -804,17 +887,10 @@ export const ListsSplitWorkspace: React.FC<ListsSplitWorkspaceProps> = ({
               onClick={() => setQuickAddOpen((v) => !v)}
               title="Quick Add Item"
               aria-label="Quick add item"
-              className="h-7 w-7 rounded-md border inline-flex items-center justify-center shrink-0 cursor-pointer hover:bg-[var(--bg-surface-hover)]"
+              className="h-7 w-7 rounded-md inline-flex items-center justify-center shrink-0 cursor-pointer transition-colors"
               style={{
-                backgroundColor: quickAddOpen
-                  ? "var(--accent-soft)"
-                  : "var(--bg-surface)",
-                borderColor: quickAddOpen
-                  ? "var(--accent)"
-                  : "var(--border-subtle)",
-                color: quickAddOpen
-                  ? "var(--accent)"
-                  : "var(--text-secondary)",
+                backgroundColor: "var(--accent)",
+                color: "var(--accent-fg)",
               }}
             >
               <Plus className="w-3.5 h-3.5" />
@@ -852,83 +928,37 @@ export const ListsSplitWorkspace: React.FC<ListsSplitWorkspaceProps> = ({
             </form>
           )}
 
-          {/* Filter Input + optional Direct/All toggle */}
-          <div className="flex items-center gap-1.5">
-            <div
-              className="flex-1 min-w-0 h-7 px-2 rounded-md border flex items-center gap-1.5"
-              style={{
-                backgroundColor: "var(--bg-surface)",
-                borderColor: "var(--border-subtle)",
-              }}
-            >
-              <Search
-                className="w-3 h-3 shrink-0"
+          {/* Row B: Compact Filter Input */}
+          <div
+            className="h-7 px-2 rounded-md border flex items-center gap-1.5"
+            style={{
+              backgroundColor: "var(--bg-surface)",
+              borderColor: "var(--border-subtle)",
+            }}
+          >
+            <Search
+              className="w-3 h-3 shrink-0"
+              style={{ color: "var(--text-muted)" }}
+            />
+            <input
+              type="text"
+              value={inlineQuery}
+              onChange={(e) => setInlineQuery(e.target.value)}
+              placeholder="Filter Here"
+              aria-label="Filter items and groups"
+              className="flex-1 min-w-0 bg-transparent text-xs outline-none placeholder:opacity-65"
+              style={{ color: "var(--text-primary)" }}
+            />
+            {inlineQuery && (
+              <button
+                type="button"
+                onClick={() => setInlineQuery("")}
+                aria-label="Clear filter"
+                className="p-0.5 rounded hover:bg-[var(--bg-surface-hover)] cursor-pointer"
                 style={{ color: "var(--text-muted)" }}
-              />
-              <input
-                type="text"
-                value={inlineQuery}
-                onChange={(e) => setInlineQuery(e.target.value)}
-                placeholder="Filter Here"
-                aria-label="Filter items and groups"
-                className="flex-1 min-w-0 bg-transparent text-xs outline-none placeholder:opacity-65"
-                style={{ color: "var(--text-primary)" }}
-              />
-              {inlineQuery && (
-                <button
-                  type="button"
-                  onClick={() => setInlineQuery("")}
-                  aria-label="Clear filter"
-                  className="p-0.5 rounded hover:bg-[var(--bg-surface-hover)] cursor-pointer"
-                  style={{ color: "var(--text-muted)" }}
-                >
-                  <X className="w-3 h-3" />
-                </button>
-              )}
-            </div>
-            {hasSublists && (
-              <div
-                className="inline-flex p-0.5 rounded-md border shrink-0"
-                style={{
-                  backgroundColor: "var(--bg-surface)",
-                  borderColor: "var(--border-subtle)",
-                }}
-                role="group"
-                aria-label="Nested sublist scope"
               >
-                <button
-                  type="button"
-                  onClick={() => onToggleIncludeNested(false)}
-                  aria-pressed={!includeNested}
-                  className="h-5.5 px-1.5 rounded text-[10.5px] font-medium cursor-pointer"
-                  style={{
-                    backgroundColor: !includeNested
-                      ? "var(--accent-soft)"
-                      : "transparent",
-                    color: !includeNested
-                      ? "var(--accent)"
-                      : "var(--text-muted)",
-                  }}
-                >
-                  Direct
-                </button>
-                <button
-                  type="button"
-                  onClick={() => onToggleIncludeNested(true)}
-                  aria-pressed={includeNested}
-                  className="h-5.5 px-1.5 rounded text-[10.5px] font-medium cursor-pointer"
-                  style={{
-                    backgroundColor: includeNested
-                      ? "var(--accent-soft)"
-                      : "transparent",
-                    color: includeNested
-                      ? "var(--accent)"
-                      : "var(--text-muted)",
-                  }}
-                >
-                  All
-                </button>
-              </div>
+                <X className="w-3 h-3" />
+              </button>
             )}
           </div>
         </div>

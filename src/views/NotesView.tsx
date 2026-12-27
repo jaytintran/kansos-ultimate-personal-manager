@@ -6236,9 +6236,8 @@ export const NotesView: React.FC<NotesViewProps> = ({
             </div>
           </header>
 
-          {/* Unified Breadcrumb + Compact Search Row (Grid & Table across all views & Smart Views) */}
-          {!isSplitNotesViewActive &&
-            effectiveScope.kind !== "notebooks" &&
+          {/* Unified Breadcrumb + Compact Search Row (Grid, Table & Split across all views & Smart Views) */}
+          {effectiveScope.kind !== "notebooks" &&
             effectiveScope.kind !== "space" && (
               <UnifiedHeaderBreadcrumbRow
                 ariaLabel="Notes Breadcrumb"

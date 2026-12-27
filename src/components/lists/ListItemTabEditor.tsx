@@ -16,6 +16,7 @@ import {
   Link2,
   ListChecks,
   Loader2,
+  MoreHorizontal,
   PanelRight,
   PanelTop,
   Play,
@@ -179,6 +180,7 @@ interface ListItemTabEditorProps {
   linkedPaneOpenDesktop: boolean;
   isSplitView?: boolean;
   isSecondaryPane?: boolean;
+  isEmbeddedSplit?: boolean;
   splitPickerOpenTabs?: SplitPickerCandidate[];
   splitPickerWorkspaceItems?: SplitPickerCandidate[];
   onSelectSplitTarget?: (targetItemId: string) => void;
@@ -198,6 +200,7 @@ export const ListItemTabEditor: React.FC<ListItemTabEditorProps> = ({
   linkedPaneOpenDesktop,
   isSplitView = false,
   isSecondaryPane = false,
+  isEmbeddedSplit = false,
   splitPickerOpenTabs = [],
   splitPickerWorkspaceItems = [],
   onSelectSplitTarget,
@@ -215,6 +218,29 @@ export const ListItemTabEditor: React.FC<ListItemTabEditorProps> = ({
   const { content: resolvedContent, isLoading: isBodyLoading } =
     useListItemContent(item);
   const [deleteConfirmOpen, setDeleteConfirmOpen] = useState(false);
+  const [moreMenuOpen, setMoreMenuOpen] = useState(false);
+  const moreMenuRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    if (!moreMenuOpen) return;
+    const onOutside = (e: MouseEvent) => {
+      if (
+        moreMenuRef.current &&
+        !moreMenuRef.current.contains(e.target as Node)
+      ) {
+        setMoreMenuOpen(false);
+      }
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setMoreMenuOpen(false);
+    };
+    document.addEventListener("mousedown", onOutside);
+    document.addEventListener("keydown", onKey);
+    return () => {
+      document.removeEventListener("mousedown", onOutside);
+      document.removeEventListener("keydown", onKey);
+    };
+  }, [moreMenuOpen]);
 
   const [title, setTitle] = useState(() => item.title ?? "");
   const [provider, setProvider] = useState(() => getListItemProvider(item));
@@ -732,12 +758,19 @@ export const ListItemTabEditor: React.FC<ListItemTabEditorProps> = ({
     >
       {/* Clean Action & Breadcrumb Header */}
       <header
-        className="h-11 px-4 sm:px-6 border-b flex items-center justify-between gap-3 shrink-0"
+        className={`${
+          isEmbeddedSplit ? "h-10 px-3 sm:px-4" : "h-11 px-4 sm:px-6"
+        } border-b flex items-center justify-between gap-3 shrink-0`}
         style={{
-          backgroundColor: "var(--bg-canvas)",
+          backgroundColor: isEmbeddedSplit
+            ? "var(--bg-sidebar)"
+            : "var(--bg-canvas)",
           borderColor: "var(--border-subtle)",
         }}
       >
+        {isEmbeddedSplit ? (
+          <div className="min-w-0 flex-1" />
+        ) : (
         <div className="flex items-center gap-2 min-w-0 flex-1">
           <nav
             aria-label="List item breadcrumb"
@@ -774,15 +807,18 @@ export const ListItemTabEditor: React.FC<ListItemTabEditorProps> = ({
             </span>
           </nav>
         </div>
+        )}
 
         {/* Right Controls */}
-        <div className="flex items-center gap-1 shrink-0">
-          <span
-            className="hidden md:inline text-[11px] font-mono tabular-nums mr-1.5"
-            style={{ color: "var(--text-muted)" }}
-          >
-            {wordCount}w · {saveState === "saving" ? "Saving..." : "Autosaved"}
-          </span>
+        <div className="flex items-center gap-1.5 shrink-0">
+          {!isEmbeddedSplit && (
+            <span
+              className="hidden md:inline text-[11px] font-mono tabular-nums mr-1"
+              style={{ color: "var(--text-muted)" }}
+            >
+              {wordCount}w · {saveState === "saving" ? "Saving..." : "Autosaved"}
+            </span>
+          )}
 
           {ytCourseInfo && (
             <div className="flex items-center gap-1 mr-0.5">
@@ -895,7 +931,7 @@ export const ListItemTabEditor: React.FC<ListItemTabEditorProps> = ({
             </button>
           )}
 
-          {!isSecondaryPane && onOpenQuickSwitcher && (
+          {!isSecondaryPane && !isEmbeddedSplit && onOpenQuickSwitcher && (
             <button
               type="button"
               onClick={onOpenQuickSwitcher}
@@ -942,24 +978,74 @@ export const ListItemTabEditor: React.FC<ListItemTabEditorProps> = ({
             </button>
           )}
 
-          <button
-            type="button"
-            onClick={() => {
-              if (linkedNotesCounts.totalAffectedNotes > 0) {
-                setDeleteConfirmOpen(true);
-                return;
-              }
-              deleteListItem(item.id);
-              pushToast("List item deleted");
-              onItemDeleted(item.id);
-            }}
-            title="Delete item"
-            aria-label="Delete item"
-            className="h-9 w-9 sm:h-7 sm:w-7 flex items-center justify-center rounded-lg transition-colors hover:bg-[var(--bg-surface-hover)] hover:text-[var(--danger)] cursor-pointer"
-            style={{ color: "var(--text-muted)" }}
-          >
-            <Trash2 className="w-4 h-4 sm:w-3.5 sm:h-3.5" />
-          </button>
+          {isEmbeddedSplit ? (
+            <div ref={moreMenuRef} className="relative">
+              <button
+                type="button"
+                onClick={() => setMoreMenuOpen((v) => !v)}
+                aria-label="Item actions"
+                title="More actions"
+                className="h-7 w-7 flex items-center justify-center rounded-lg border hover:bg-[var(--bg-surface-hover)] cursor-pointer transition-colors"
+                style={{
+                  backgroundColor: moreMenuOpen
+                    ? "var(--bg-surface-hover)"
+                    : "var(--bg-surface)",
+                  borderColor: "var(--border-subtle)",
+                  color: "var(--text-secondary)",
+                }}
+              >
+                <MoreHorizontal className="w-4 h-4" />
+              </button>
+              {moreMenuOpen && (
+                <div
+                  className="absolute right-0 top-full mt-1.5 w-44 rounded-xl border p-1 z-40 text-xs space-y-0.5"
+                  style={{
+                    backgroundColor: "var(--bg-elevated)",
+                    borderColor: "var(--border-strong)",
+                    boxShadow: "var(--shadow-popover)",
+                  }}
+                >
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setMoreMenuOpen(false);
+                      if (linkedNotesCounts.totalAffectedNotes > 0) {
+                        setDeleteConfirmOpen(true);
+                        return;
+                      }
+                      deleteListItem(item.id);
+                      pushToast("List item deleted");
+                      onItemDeleted(item.id);
+                    }}
+                    className="w-full px-2.5 py-1.5 rounded-lg flex items-center gap-2 hover:bg-[var(--bg-surface-hover)] cursor-pointer text-left"
+                    style={{ color: "var(--danger)" }}
+                  >
+                    <Trash2 className="w-3.5 h-3.5 shrink-0" />
+                    <span>Delete Item</span>
+                  </button>
+                </div>
+              )}
+            </div>
+          ) : (
+            <button
+              type="button"
+              onClick={() => {
+                if (linkedNotesCounts.totalAffectedNotes > 0) {
+                  setDeleteConfirmOpen(true);
+                  return;
+                }
+                deleteListItem(item.id);
+                pushToast("List item deleted");
+                onItemDeleted(item.id);
+              }}
+              title="Delete item"
+              aria-label="Delete item"
+              className="h-9 w-9 sm:h-7 sm:w-7 flex items-center justify-center rounded-lg transition-colors hover:bg-[var(--bg-surface-hover)] hover:text-[var(--danger)] cursor-pointer"
+              style={{ color: "var(--text-muted)" }}
+            >
+              <Trash2 className="w-4 h-4 sm:w-3.5 sm:h-3.5" />
+            </button>
+          )}
         </div>
       </header>
 
@@ -1073,6 +1159,18 @@ export const ListItemTabEditor: React.FC<ListItemTabEditorProps> = ({
                 />
               </div>
             </div>
+            {isEmbeddedSplit && (
+              <div
+                className="text-[11px] flex flex-wrap items-center gap-x-2 gap-y-0.5 tabular-nums pt-0.5"
+                style={{ color: "var(--text-muted)" }}
+              >
+                <span>{wordCount} words</span>
+                <span>·</span>
+                <span>
+                  {saveState === "saving" ? "Saving…" : "Autosaved"}
+                </span>
+              </div>
+            )}
           </div>
 
           {/* Full-Width Properties Header Grid */}

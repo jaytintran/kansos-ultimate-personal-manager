@@ -1,9 +1,10 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
+  ArrowLeft,
   Check,
   ExternalLink,
   FolderInput,
-  PanelRight,
+  MoreHorizontal,
   Pin,
 } from "lucide-react";
 import { useWorkspace } from "../../context/WorkspaceContext";
@@ -22,6 +23,7 @@ import {
 } from "../../utils/readerDisplayPrefs";
 import type { Entry, NoteBodyRecord, NoteNotebook } from "../../types";
 import { NotePageIcon } from "../IconLibrary";
+
 import {
   normalizeEditorContent,
   TiptapEditor,
@@ -43,6 +45,7 @@ interface SplitNoteEditorPaneProps {
   onToggleConnections?: (noteId: string) => void;
   connectionsOpen?: boolean;
   onContextMenu?: (e: React.MouseEvent) => void;
+  onMobileBack?: () => void;
   compactHeader?: boolean;
 }
 
@@ -51,14 +54,11 @@ export const SplitNoteEditorPane: React.FC<SplitNoteEditorPaneProps> = ({
   allActiveNotes,
   noteBodiesMap,
   subPages = [],
-  notebookChain = [],
   onOpenNote,
   onRequestMoveNote,
   onTogglePin,
-  onToggleConnections,
-  connectionsOpen = false,
   onContextMenu,
-  compactHeader = false,
+  onMobileBack,
 }) => {
   const { updateEntry, addNotePage } = useWorkspace();
   const { content: entryContent, isLoading: isBodyLoading } =
@@ -70,6 +70,29 @@ export const SplitNoteEditorPane: React.FC<SplitNoteEditorPaneProps> = ({
   const [saveStatus, setSaveStatus] = useState<"idle" | "saving" | "saved">(
     "idle",
   );
+  const [moreMenuOpen, setMoreMenuOpen] = useState(false);
+  const moreMenuRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    if (!moreMenuOpen) return;
+    const onOutside = (e: MouseEvent) => {
+      if (
+        moreMenuRef.current &&
+        !moreMenuRef.current.contains(e.target as Node)
+      ) {
+        setMoreMenuOpen(false);
+      }
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setMoreMenuOpen(false);
+    };
+    document.addEventListener("mousedown", onOutside);
+    document.addEventListener("keydown", onKey);
+    return () => {
+      document.removeEventListener("mousedown", onOutside);
+      document.removeEventListener("keydown", onKey);
+    };
+  }, [moreMenuOpen]);
   const savedBadgeTimerRef = useRef<number | null>(null);
 
   const [notesTypoPrefs, setNotesTypoPrefs] = useState<ReaderDisplayPrefs>(
@@ -267,155 +290,116 @@ export const SplitNoteEditorPane: React.FC<SplitNoteEditorPaneProps> = ({
       className="flex-1 min-w-0 flex flex-col overflow-hidden"
       style={{ backgroundColor: "var(--bg-canvas)" }}
     >
-      {/* Compact Sticky Split Pane Header */}
+      {/* Minimal Unified Split Canvas Header Bar */}
       <div
         onContextMenu={onContextMenu}
-        className={`shrink-0 ${
-          compactHeader ? "px-4 py-2.5" : "px-5 lg:px-6 py-3"
-        } border-b flex items-start justify-between gap-3`}
+        className="shrink-0 h-10 px-3 sm:px-4 border-b flex items-center justify-between gap-2"
         style={{
-          backgroundColor: "var(--bg-surface)",
+          backgroundColor: "var(--bg-sidebar)",
           borderColor: "var(--border-subtle)",
         }}
       >
-        <div className="min-w-0 space-y-0.5">
-          <div className="flex items-start gap-2 min-w-0">
-            <NotePageIcon
-              icon={note.icon}
-              className="w-4 h-4 shrink-0 mt-0.5"
-              style={{ color: "var(--accent)" }}
-            />
-            <span className="font-display text-sm font-semibold leading-snug break-words min-w-0">
-              {titleDraft.trim() || "Untitled Note"}
-            </span>
-            {saveStatus === "saving" && (
-              <span
-                className="text-[11px] shrink-0"
-                style={{ color: "var(--text-muted)" }}
-              >
-                Saving…
-              </span>
-            )}
-            {saveStatus === "saved" && (
-              <span
-                className="inline-flex items-center gap-0.5 text-[11px] shrink-0"
-                style={{ color: "var(--accent)" }}
-              >
-                <Check className="w-3 h-3" />
-                Saved
-              </span>
-            )}
-          </div>
-          <div
-            className="text-[11px] flex flex-wrap items-center gap-x-2 gap-y-0.5 tabular-nums"
-            style={{ color: "var(--text-muted)" }}
-          >
-            {notebookChain.length > 0 && (
-              <>
-                <span className="truncate max-w-[200px]">
-                  {notebookChain.map((nb) => nb.name).join(" / ")}
-                </span>
-                <span>·</span>
-              </>
-            )}
-            <span>{liveWordCount} words</span>
-            <span>·</span>
-            <span>Updated {updatedLabel}</span>
-            {subPages.length > 0 && (
-              <>
-                <span>·</span>
-                <span>
-                  {subPages.length} sub-page
-                  {subPages.length === 1 ? "" : "s"}
-                </span>
-              </>
-            )}
-          </div>
-        </div>
-
-        <div className="flex items-center gap-1.5 shrink-0">
-          {onTogglePin && (
+        <div className="flex items-center gap-1.5 min-w-0">
+          {onMobileBack && (
             <button
               type="button"
-              onClick={() => onTogglePin(note)}
-              className={`${
-                compactHeader ? "h-7 px-2 text-[11px]" : "h-8 px-2.5 text-xs"
-              } rounded-lg border font-medium inline-flex items-center gap-1.5 hover:bg-[var(--bg-surface-hover)] cursor-pointer whitespace-nowrap`}
+              onClick={onMobileBack}
+              aria-label="Back to list"
+              className="md:hidden h-7 px-2 rounded-md border text-xs font-medium inline-flex items-center gap-1 cursor-pointer hover:bg-[var(--bg-surface-hover)] shrink-0"
               style={{
-                backgroundColor: note.pinned
-                  ? "var(--accent-soft)"
-                  : "var(--bg-canvas)",
-                borderColor: note.pinned
-                  ? "var(--accent)"
-                  : "var(--border-subtle)",
-                color: note.pinned ? "var(--accent)" : "var(--text-secondary)",
-              }}
-            >
-              <Pin className="w-3.5 h-3.5" />
-              <span>{note.pinned ? "Pinned" : "Pin"}</span>
-            </button>
-          )}
-          {onRequestMoveNote && (
-            <button
-              type="button"
-              onClick={() => onRequestMoveNote(note)}
-              className={`${
-                compactHeader ? "h-7 px-2 text-[11px]" : "h-8 px-2.5 text-xs"
-              } rounded-lg border font-medium inline-flex items-center gap-1.5 hover:bg-[var(--bg-surface-hover)] cursor-pointer whitespace-nowrap`}
-              style={{
-                backgroundColor: "var(--bg-canvas)",
+                backgroundColor: "var(--bg-surface)",
                 borderColor: "var(--border-subtle)",
                 color: "var(--text-secondary)",
               }}
             >
-              <FolderInput className="w-3.5 h-3.5" />
-              <span>Move</span>
+              <ArrowLeft className="w-3.5 h-3.5" />
+              <span>Back</span>
             </button>
           )}
-          {onToggleConnections && (
-            <button
-              type="button"
-              onClick={() => onToggleConnections(note.id)}
-              aria-pressed={connectionsOpen}
-              className={`hidden lg:inline-flex ${
-                compactHeader ? "h-7 px-2 text-[11px]" : "h-8 px-2.5 text-xs"
-              } rounded-lg border font-medium items-center gap-1.5 hover:bg-[var(--bg-surface-hover)] cursor-pointer whitespace-nowrap`}
-              style={{
-                backgroundColor: connectionsOpen
-                  ? "var(--accent-soft)"
-                  : "var(--bg-canvas)",
-                borderColor: connectionsOpen
-                  ? "var(--accent)"
-                  : "var(--border-subtle)",
-                color: connectionsOpen
-                  ? "var(--accent)"
-                  : "var(--text-secondary)",
-              }}
-            >
-              <PanelRight className="w-3.5 h-3.5" />
-              <span>Connections</span>
-            </button>
-          )}
-          {onOpenNote && (
-            <button
-              type="button"
-              onClick={(e) =>
-                onOpenNote(note.id, {
-                  newTab: e.ctrlKey || e.metaKey,
-                  preview: false,
-                })
-              }
-              className={`${
-                compactHeader ? "h-7 px-2.5 text-[11px]" : "h-8 px-3 text-xs"
-              } rounded-lg font-semibold inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap`}
-              style={{
-                backgroundColor: "var(--accent)",
-                color: "var(--accent-fg)",
-              }}
-            >
-              <span>Open in Tab</span>
-              <ExternalLink className="w-3.5 h-3.5" />
-            </button>
+        </div>
+        <div className="flex items-center gap-1.5 shrink-0">
+          {(onTogglePin || onRequestMoveNote || onOpenNote) && (
+            <div ref={moreMenuRef} className="relative">
+              <button
+                type="button"
+                onClick={() => setMoreMenuOpen((v) => !v)}
+                aria-label="Note actions"
+                title="More actions"
+                className="h-7 w-7 flex items-center justify-center rounded-lg border hover:bg-[var(--bg-surface-hover)] cursor-pointer transition-colors"
+                style={{
+                  backgroundColor: moreMenuOpen
+                    ? "var(--bg-surface-hover)"
+                    : "var(--bg-surface)",
+                  borderColor: "var(--border-subtle)",
+                  color: "var(--text-secondary)",
+                }}
+              >
+                <MoreHorizontal className="w-4 h-4" />
+              </button>
+              {moreMenuOpen && (
+                <div
+                  className="absolute right-0 top-full mt-1.5 w-48 rounded-xl border p-1 z-40 text-xs space-y-0.5"
+                  style={{
+                    backgroundColor: "var(--bg-elevated)",
+                    borderColor: "var(--border-strong)",
+                    boxShadow: "var(--shadow-popover)",
+                  }}
+                >
+                  {onOpenNote && (
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        setMoreMenuOpen(false);
+                        onOpenNote(note.id, {
+                          newTab: e.ctrlKey || e.metaKey,
+                          preview: false,
+                        });
+                      }}
+                      className="w-full px-2.5 py-1.5 rounded-lg flex items-center gap-2 hover:bg-[var(--bg-surface-hover)] cursor-pointer text-left"
+                      style={{ color: "var(--text-primary)" }}
+                    >
+                      <ExternalLink
+                        className="w-3.5 h-3.5 shrink-0"
+                        style={{ color: "var(--accent)" }}
+                      />
+                      <span>Open in Tab</span>
+                    </button>
+                  )}
+                  {onTogglePin && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setMoreMenuOpen(false);
+                        onTogglePin(note);
+                      }}
+                      className="w-full px-2.5 py-1.5 rounded-lg flex items-center gap-2 hover:bg-[var(--bg-surface-hover)] cursor-pointer text-left"
+                      style={{
+                        color: note.pinned
+                          ? "var(--accent)"
+                          : "var(--text-secondary)",
+                      }}
+                    >
+                      <Pin className="w-3.5 h-3.5 shrink-0" />
+                      <span>{note.pinned ? "Unpin Note" : "Pin Note"}</span>
+                    </button>
+                  )}
+                  {onRequestMoveNote && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setMoreMenuOpen(false);
+                        onRequestMoveNote(note);
+                      }}
+                      className="w-full px-2.5 py-1.5 rounded-lg flex items-center gap-2 hover:bg-[var(--bg-surface-hover)] cursor-pointer text-left"
+                      style={{ color: "var(--text-secondary)" }}
+                    >
+                      <FolderInput className="w-3.5 h-3.5 shrink-0" />
+                      <span>Move to Notebook…</span>
+                    </button>
+                  )}
+                </div>
+              )}
+            </div>
           )}
         </div>
       </div>
@@ -438,25 +422,62 @@ export const SplitNoteEditorPane: React.FC<SplitNoteEditorPaneProps> = ({
               : ""
           }`}
         >
-          {/* Editable Note Title */}
-          <AutoWrapTitleField
-            entityKey={note.id}
-            inputRef={titleTextareaRef}
-            value={titleDraft}
-            onChange={handleTitleChange}
-            onBlur={() => flushTitleFor(note.id)}
-            onEnter={() => flushTitleFor(note.id)}
-            placeholder="Untitled Note"
-            ariaLabel="Note title"
-            className="font-display text-2xl sm:text-[26px] font-bold tracking-tight leading-snug placeholder:opacity-40"
-            style={{
-              color: "var(--text-primary)",
-              fontFamily:
-                notesTypoPrefs.fontFamily === "mono"
-                  ? resolveReaderFontFamilyCss("mono", "notes")
-                  : undefined,
-            }}
-          />
+          {/* Editable Note Title + Subtle Muted Metadata */}
+          <div className="space-y-1.5">
+            <AutoWrapTitleField
+              entityKey={note.id}
+              inputRef={titleTextareaRef}
+              value={titleDraft}
+              onChange={handleTitleChange}
+              onBlur={() => flushTitleFor(note.id)}
+              onEnter={() => flushTitleFor(note.id)}
+              placeholder="Untitled Note"
+              ariaLabel="Note title"
+              className="font-display text-2xl sm:text-[26px] font-bold tracking-tight leading-snug placeholder:opacity-40"
+              style={{
+                color: "var(--text-primary)",
+                fontFamily:
+                  notesTypoPrefs.fontFamily === "mono"
+                    ? resolveReaderFontFamilyCss("mono", "notes")
+                    : undefined,
+              }}
+            />
+            <div
+              className="text-[11px] flex flex-wrap items-center gap-x-2 gap-y-0.5 tabular-nums"
+              style={{ color: "var(--text-muted)" }}
+            >
+              <span>{liveWordCount} words</span>
+              <span>·</span>
+              <span>Updated {updatedLabel}</span>
+              {subPages.length > 0 && (
+                <>
+                  <span>·</span>
+                  <span>
+                    {subPages.length} sub-page
+                    {subPages.length === 1 ? "" : "s"}
+                  </span>
+                </>
+              )}
+              {saveStatus === "saving" && (
+                <>
+                  <span>·</span>
+                  <span>Saving…</span>
+                </>
+              )}
+              {saveStatus === "saved" && (
+                <>
+                  <span>·</span>
+                  <span
+                    className="inline-flex items-center gap-0.5"
+                    style={{ color: "var(--accent)" }}
+                  >
+                    <Check className="w-3 h-3" />
+                    Saved
+                  </span>
+                </>
+              )}
+            </div>
+          </div>
 
           {/* Tags Strip */}
           {note.tags && note.tags.length > 0 && (

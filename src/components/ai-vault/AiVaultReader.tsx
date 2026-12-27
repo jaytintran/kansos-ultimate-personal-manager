@@ -127,6 +127,7 @@ interface AiVaultReaderProps {
   onNotify: (message: string, tone?: "success" | "error" | "neutral") => void;
   isSplitView?: boolean;
   isSecondaryPane?: boolean;
+  isEmbeddedSplit?: boolean;
   splitPickerOpenTabs?: SplitPickerCandidate[];
   splitPickerWorkspaceChats?: SplitPickerCandidate[];
   onSelectSplitChat?: (chatId: string) => void;
@@ -233,6 +234,7 @@ export const AiVaultReader: React.FC<AiVaultReaderProps> = ({
   onNotify,
   isSplitView = false,
   isSecondaryPane = false,
+  isEmbeddedSplit = false,
   splitPickerOpenTabs = [],
   splitPickerWorkspaceChats = [],
   onSelectSplitChat,
@@ -1249,13 +1251,20 @@ export const AiVaultReader: React.FC<AiVaultReaderProps> = ({
             e.stopPropagation();
             onOpenContextMenu({ kind: "ai_chat", chat }, e);
           }}
-          className="min-h-12 py-1.5 px-3 sm:px-5 border-b flex items-center justify-between gap-2 sm:gap-3 shrink-0"
+          className={`${
+            isEmbeddedSplit ? "h-10 px-3 sm:px-4" : "min-h-12 py-1.5 px-3 sm:px-5"
+          } border-b flex items-center justify-between gap-2 sm:gap-3 shrink-0`}
           style={{
-            backgroundColor: "var(--bg-surface)",
+            backgroundColor: isEmbeddedSplit
+              ? "var(--bg-sidebar)"
+              : "var(--bg-surface)",
             borderColor: "var(--border-subtle)",
           }}
         >
-          {/* Left Zone: Favorite + Clickable Horizontally-Scrollable Full Breadcrumb */}
+          {/* Left Zone: Favorite + Clickable Breadcrumb (hidden in embedded Split View) */}
+          {isEmbeddedSplit ? (
+            <div className="min-w-0 flex-1" />
+          ) : (
           <div className="flex items-center gap-1.5 sm:gap-2 min-w-0 flex-1">
             <button
               type="button"
@@ -1328,10 +1337,11 @@ export const AiVaultReader: React.FC<AiVaultReaderProps> = ({
               </span>
             </nav>
           </div>
+          )}
 
           {/* Right Zone: Quick Switcher, Split Pane Picker, Display Popover, Inspector Toggle, More Menu */}
           <div className="flex items-center gap-1.5 shrink-0">
-            {onOpenQuickSwitcher && !isSecondaryPane && (
+            {onOpenQuickSwitcher && !isSecondaryPane && !isEmbeddedSplit && (
               <button
                 type="button"
                 onClick={onOpenQuickSwitcher}
@@ -1366,7 +1376,7 @@ export const AiVaultReader: React.FC<AiVaultReaderProps> = ({
               onChange={onDisplayPrefsChange}
               onReset={() => onDisplayPrefsChange({ ...DEFAULT_AI_VAULT_DISPLAY_PREFS })}
               showTurnSpacing
-              buttonHeightClass="h-8"
+              buttonHeightClass={isEmbeddedSplit ? "h-7" : "h-8"}
               onOpenChange={(isOpen) => {
                 if (isOpen) setMoreMenuOpen(false);
               }}
@@ -1408,11 +1418,15 @@ export const AiVaultReader: React.FC<AiVaultReaderProps> = ({
                   onToggleInspectorDesktop();
                 }
               }}
-              className="h-8 px-2.5 rounded-lg border text-xs font-medium inline-flex items-center gap-1.5 hover:bg-[var(--bg-surface-hover)] cursor-pointer whitespace-nowrap"
+              className={`${
+                isEmbeddedSplit ? "h-7 px-2" : "h-8 px-2.5"
+              } rounded-lg border text-xs font-medium inline-flex items-center gap-1.5 hover:bg-[var(--bg-surface-hover)] cursor-pointer whitespace-nowrap`}
               style={{
                 backgroundColor: inspectorOpenDesktop
                   ? "var(--accent-soft)"
-                  : "transparent",
+                  : isEmbeddedSplit
+                    ? "var(--bg-surface)"
+                    : "transparent",
                 borderColor: inspectorOpenDesktop
                   ? "var(--accent)"
                   : "var(--border-subtle)",
@@ -1440,8 +1454,13 @@ export const AiVaultReader: React.FC<AiVaultReaderProps> = ({
                 }}
                 aria-label="Conversation actions"
                 title="More actions"
-                className="h-8 w-8 flex items-center justify-center rounded-lg border hover:bg-[var(--bg-surface-hover)] cursor-pointer"
+                className={`${
+                  isEmbeddedSplit ? "h-7 w-7" : "h-8 w-8"
+                } flex items-center justify-center rounded-lg border hover:bg-[var(--bg-surface-hover)] cursor-pointer`}
                 style={{
+                  backgroundColor: isEmbeddedSplit
+                    ? "var(--bg-surface)"
+                    : undefined,
                   borderColor: "var(--border-subtle)",
                   color: "var(--text-secondary)",
                 }}
@@ -1458,6 +1477,28 @@ export const AiVaultReader: React.FC<AiVaultReaderProps> = ({
                     boxShadow: "var(--shadow-popover)",
                   }}
                 >
+                  {isEmbeddedSplit && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setMoreMenuOpen(false);
+                        onUpdateChatMeta(chat.id, { favorite: !chat.favorite });
+                      }}
+                      className="w-full px-2.5 py-1.5 rounded-lg flex items-center gap-2 hover:bg-[var(--bg-surface-hover)] cursor-pointer text-left"
+                    >
+                      <Star
+                        className={`w-3.5 h-3.5 ${
+                          chat.favorite ? "fill-amber-400 text-amber-400" : ""
+                        }`}
+                        style={{
+                          color: chat.favorite ? undefined : "var(--text-muted)",
+                        }}
+                      />
+                      <span>
+                        {chat.favorite ? "Remove Favorite" : "Mark Favorite"}
+                      </span>
+                    </button>
+                  )}
                   {onRequestMoveChat && (
                     <button
                       type="button"

@@ -1086,7 +1086,7 @@ export const NotebookSplitWorkspace: React.FC<NotebookSplitWorkspaceProps> = ({
           mobilePane === "list" ? "flex" : "hidden"
         } md:flex w-full shrink-0 flex-1 md:flex-none min-h-0 flex-col md:border-r focus:outline-none relative`}
         style={{
-          backgroundColor: "var(--bg-surface)",
+          backgroundColor: "var(--bg-sidebar)",
           borderColor: "var(--border-subtle)",
           width: isDesktop ? `${paneWidth}px` : undefined,
         }}
@@ -1160,79 +1160,10 @@ export const NotebookSplitWorkspace: React.FC<NotebookSplitWorkspaceProps> = ({
             </div>
           )}
 
-          {/* Compact Filter + Actions Row */}
-          <div className="flex items-center gap-1.5">
-            <div
-              className="flex-1 min-w-0 h-7 px-2 rounded-lg border flex items-center gap-1.5"
-              style={{
-                backgroundColor: "var(--bg-canvas)",
-                borderColor: "var(--border-subtle)",
-              }}
-            >
-              <Search
-                className="w-3 h-3 shrink-0"
-                style={{ color: "var(--text-muted)" }}
-              />
-              <input
-                type="text"
-                value={inlineQuery}
-                onChange={(e) => setInlineQuery(e.target.value)}
-                placeholder={
-                  isLeafMode ? "Filter notes..." : "Filter notebooks & notes..."
-                }
-                className="flex-1 min-w-0 bg-transparent text-xs outline-none"
-                style={{ color: "var(--text-primary)" }}
-              />
-              {inlineQuery && (
-                <button
-                  type="button"
-                  onClick={() => setInlineQuery("")}
-                  aria-label="Clear filter"
-                  className="opacity-70 hover:opacity-100 cursor-pointer"
-                >
-                  <X className="w-3 h-3" />
-                </button>
-              )}
-            </div>
-
-            {effectiveLens === "subnotebook" && scopeKind !== "archive" && (
-              <button
-                type="button"
-                onClick={() => onCreateSubNotebook(currentNotebookId)}
-                title="New sub-notebook here"
-                aria-label="New sub-notebook"
-                className="h-7 w-7 rounded-lg border inline-flex items-center justify-center shrink-0 cursor-pointer hover:bg-[var(--bg-surface-subtle)] transition-colors"
-                style={{
-                  backgroundColor: "var(--bg-canvas)",
-                  borderColor: "var(--border-subtle)",
-                  color: "var(--text-secondary)",
-                }}
-              >
-                <FolderPlus className="w-3.5 h-3.5" />
-              </button>
-            )}
-
-            {scopeKind !== "archive" && (
-              <button
-                type="button"
-                onClick={() =>
-                  onCreateNote({ notebookId: currentNotebookId, parentId: null })
-                }
-                title="New note here"
-                aria-label="New note"
-                className="h-7 w-7 rounded-lg border inline-flex items-center justify-center shrink-0 cursor-pointer hover:bg-[var(--bg-surface-subtle)] transition-colors"
-                style={{
-                  backgroundColor: "var(--bg-canvas)",
-                  borderColor: "var(--border-subtle)",
-                  color: "var(--text-secondary)",
-                }}
-              >
-                <Plus className="w-3.5 h-3.5" />
-              </button>
-            )}
-
-            {/* Compact Display / Optional Lens Popover */}
-            <div ref={displayRef}>
+          {/* Unified Two-Row Toolbar: Actions Row + Filter Input */}
+          <div className="flex items-center justify-between gap-1.5">
+            {/* Compact Display / Lens / View Mode Popover */}
+            <div ref={displayRef} className="relative">
               <button
                 type="button"
                 onClick={() => setDisplayOpen((o) => !o)}
@@ -1240,12 +1171,12 @@ export const NotebookSplitWorkspace: React.FC<NotebookSplitWorkspaceProps> = ({
                 aria-expanded={displayOpen}
                 title="Split view options & grouping lens"
                 aria-label="Split display options"
-                className="h-7 w-7 rounded-lg border inline-flex items-center justify-center shrink-0 cursor-pointer transition-colors hover:bg-[var(--bg-surface-subtle)]"
+                className="h-7 w-7 rounded-md border inline-flex items-center justify-center shrink-0 cursor-pointer transition-colors hover:bg-[var(--bg-surface-hover)]"
                 style={{
                   backgroundColor:
                     displayOpen || lens !== "auto"
                       ? "var(--accent-soft)"
-                      : "var(--bg-canvas)",
+                      : "var(--bg-surface)",
                   borderColor:
                     displayOpen || lens !== "auto"
                       ? "var(--accent)"
@@ -1263,7 +1194,7 @@ export const NotebookSplitWorkspace: React.FC<NotebookSplitWorkspaceProps> = ({
                 <div
                   role="dialog"
                   aria-label="Split view display options"
-                  className="absolute right-2.5 top-[calc(100%+4px)] z-50 w-[236px] max-w-[calc(100%-20px)] max-h-[70dvh] overflow-y-auto rounded-xl border p-2 space-y-2.5"
+                  className="absolute left-0 top-[calc(100%+6px)] z-50 w-[236px] max-w-[calc(100vw-32px)] max-h-[70dvh] overflow-y-auto rounded-xl border p-2 space-y-2.5"
                   style={{
                     backgroundColor: "var(--bg-elevated)",
                     borderColor: "var(--border-strong)",
@@ -1364,9 +1295,145 @@ export const NotebookSplitWorkspace: React.FC<NotebookSplitWorkspaceProps> = ({
                       })}
                     </div>
                   </div>
+                  {showRightViewToggle && (
+                    <>
+                      <div
+                        className="h-px"
+                        style={{ backgroundColor: "var(--border-subtle)" }}
+                      />
+                      <div className="space-y-1">
+                        <div
+                          className="px-1.5 text-[10px] font-mono uppercase tracking-wider"
+                          style={{ color: "var(--text-muted)" }}
+                        >
+                          Folder Preview View
+                        </div>
+                        <div
+                          className="grid grid-cols-3 p-0.5 rounded-lg border"
+                          style={{
+                            backgroundColor: "var(--bg-canvas)",
+                            borderColor: "var(--border-subtle)",
+                          }}
+                        >
+                          {(
+                            [
+                              { id: "grid", label: "Grid" },
+                              { id: "table", label: "Table" },
+                              { id: "editor", label: "Editor" },
+                            ] as const
+                          ).map((mode) => {
+                            const active = effectiveRightMode === mode.id;
+                            return (
+                              <button
+                                key={mode.id}
+                                type="button"
+                                onClick={() => {
+                                  if (
+                                    mode.id === "editor" &&
+                                    !activeNote &&
+                                    rightPaneNotes.length > 0
+                                  ) {
+                                    onSelectNote(rightPaneNotes[0].id);
+                                  }
+                                  setRightOverride(mode.id);
+                                }}
+                                aria-pressed={active}
+                                className="h-6 rounded-md text-[11px] font-medium cursor-pointer transition-colors"
+                                style={{
+                                  backgroundColor: active
+                                    ? "var(--bg-surface)"
+                                    : "transparent",
+                                  color: active
+                                    ? "var(--text-primary)"
+                                    : "var(--text-muted)",
+                                }}
+                              >
+                                {mode.label}
+                              </button>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    </>
+                  )}
                 </div>
               )}
             </div>
+
+            <div className="flex items-center gap-1 shrink-0">
+              {effectiveLens === "subnotebook" && scopeKind !== "archive" && (
+                <button
+                  type="button"
+                  onClick={() => onCreateSubNotebook(currentNotebookId)}
+                  title="New sub-notebook here"
+                  aria-label="New sub-notebook"
+                  className="h-7 w-7 rounded-md border inline-flex items-center justify-center shrink-0 cursor-pointer hover:bg-[var(--bg-surface-hover)] transition-colors"
+                  style={{
+                    backgroundColor: "var(--bg-surface)",
+                    borderColor: "var(--border-subtle)",
+                    color: "var(--text-secondary)",
+                  }}
+                >
+                  <FolderPlus className="w-3.5 h-3.5" />
+                </button>
+              )}
+
+              {scopeKind !== "archive" && (
+                <button
+                  type="button"
+                  onClick={() =>
+                    onCreateNote({
+                      notebookId: currentNotebookId,
+                      parentId: null,
+                    })
+                  }
+                  title="New note here"
+                  aria-label="New note"
+                  className="h-7 w-7 rounded-md inline-flex items-center justify-center shrink-0 cursor-pointer transition-colors"
+                  style={{
+                    backgroundColor: "var(--accent)",
+                    color: "var(--accent-fg)",
+                  }}
+                >
+                  <Plus className="w-3.5 h-3.5" />
+                </button>
+              )}
+            </div>
+          </div>
+
+          {/* Row B: Compact Filter Input */}
+          <div
+            className="h-7 px-2 rounded-md border flex items-center gap-1.5"
+            style={{
+              backgroundColor: "var(--bg-surface)",
+              borderColor: "var(--border-subtle)",
+            }}
+          >
+            <Search
+              className="w-3 h-3 shrink-0"
+              style={{ color: "var(--text-muted)" }}
+            />
+            <input
+              type="text"
+              value={inlineQuery}
+              onChange={(e) => setInlineQuery(e.target.value)}
+              placeholder="Filter Here"
+              aria-label={
+                isLeafMode ? "Filter notes" : "Filter notebooks and notes"
+              }
+              className="flex-1 min-w-0 bg-transparent text-xs outline-none placeholder:opacity-65"
+              style={{ color: "var(--text-primary)" }}
+            />
+            {inlineQuery && (
+              <button
+                type="button"
+                onClick={() => setInlineQuery("")}
+                aria-label="Clear filter"
+                className="opacity-70 hover:opacity-100 cursor-pointer"
+              >
+                <X className="w-3 h-3" />
+              </button>
+            )}
           </div>
         </div>
 
@@ -1752,12 +1819,12 @@ export const NotebookSplitWorkspace: React.FC<NotebookSplitWorkspaceProps> = ({
         } md:flex flex-1 min-w-0 min-h-0 flex-col overflow-hidden`}
         style={{ backgroundColor: "var(--bg-canvas)" }}
       >
-        {/* Right Pane Header (Shown when browsing Grid/Table or when user can toggle views) */}
-        {(effectiveRightMode !== "editor" || showRightViewToggle) && (
+        {/* Right Pane Header (Shown when browsing Grid/Table folder overview) */}
+        {effectiveRightMode !== "editor" && (
           <div
             className="shrink-0 h-10 px-3 sm:px-4 border-b flex items-center justify-between gap-2"
             style={{
-              backgroundColor: "var(--bg-canvas)",
+              backgroundColor: "var(--bg-sidebar)",
               borderColor: "var(--border-subtle)",
             }}
           >
@@ -1771,29 +1838,18 @@ export const NotebookSplitWorkspace: React.FC<NotebookSplitWorkspaceProps> = ({
               >
                 <ArrowLeft className="w-3.5 h-3.5" />
               </button>
-              {effectiveRightMode === "editor" && activeNote ? (
-                <span
-                  className="text-xs font-medium truncate"
-                  style={{ color: "var(--text-secondary)" }}
-                >
-                  {activeNote.title || "Untitled Note"}
-                </span>
-              ) : (
-                <>
-                  <span
-                    className="text-xs font-semibold truncate"
-                    style={{ color: "var(--text-primary)" }}
-                  >
-                    {rightHeaderTitle}
-                  </span>
-                  <span
-                    className="text-[11px] font-mono tabular-nums shrink-0"
-                    style={{ color: "var(--text-muted)" }}
-                  >
-                    {rightPaneNotes.length}
-                  </span>
-                </>
-              )}
+              <span
+                className="text-xs font-semibold truncate"
+                style={{ color: "var(--text-primary)" }}
+              >
+                {rightHeaderTitle}
+              </span>
+              <span
+                className="text-[11px] font-mono tabular-nums shrink-0"
+                style={{ color: "var(--text-muted)" }}
+              >
+                {rightPaneNotes.length}
+              </span>
             </div>
 
             {showRightViewToggle && (
@@ -1864,6 +1920,7 @@ export const NotebookSplitWorkspace: React.FC<NotebookSplitWorkspaceProps> = ({
               connectionsOpen={connectionsOpen}
               onToggleConnections={onToggleConnections}
               onOpenNote={onOpenNote}
+              onMobileBack={() => setMobilePane("list")}
               compactHeader={isDesktop && paneWidth > 380}
             />
           ) : (

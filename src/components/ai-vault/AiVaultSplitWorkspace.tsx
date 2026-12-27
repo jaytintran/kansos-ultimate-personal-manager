@@ -2,17 +2,17 @@ import React, { useEffect, useMemo, useRef, useState } from "react";
 import {
   ArrowLeft,
   Calendar,
+  Check,
   ChevronDown,
   ChevronRight,
   Cpu,
   FolderOpen,
   FolderPlus,
-  Layers,
   LayoutGrid,
-  List,
   MessageSquare,
   Plus,
   Search,
+  SlidersHorizontal,
   Star,
   Table2,
   Tag,
@@ -402,12 +402,12 @@ export const AiVaultSplitWorkspace: React.FC<AiVaultSplitWorkspaceProps> = ({
           {
             "--ai-split-w": `${paneWidth}px`,
             borderColor: "var(--border-subtle)",
-            backgroundColor: "var(--bg-canvas)",
+            backgroundColor: "var(--bg-sidebar)",
           } as React.CSSProperties
         }
       >
         <div className="flex-1 min-h-0 flex flex-col w-full">
-          {/* Rail Header: Lens Dropdown + Density Toggle + New Chat */}
+          {/* Unified Two-Row Toolbar: Actions Row + Filter Input */}
           <div
             className="shrink-0 px-2.5 pt-2.5 pb-2 border-b space-y-2"
             style={{
@@ -416,103 +416,151 @@ export const AiVaultSplitWorkspace: React.FC<AiVaultSplitWorkspaceProps> = ({
             }}
           >
             <div className="flex items-center justify-between gap-1.5">
-              <div ref={lensRef} className="relative min-w-0 flex-1">
+              {/* Compact View Mode / Lens + Density Popover */}
+              <div ref={lensRef} className="relative">
                 <button
                   type="button"
                   onClick={() => setLensMenuOpen((v) => !v)}
-                  className="h-7 px-2 rounded-md border text-xs font-medium inline-flex items-center gap-1.5 hover:bg-[var(--bg-surface-hover)] cursor-pointer max-w-full"
+                  aria-haspopup="dialog"
+                  aria-expanded={lensMenuOpen}
+                  title="Split view options & grouping lens"
+                  aria-label="Split display options"
+                  className="h-7 w-7 rounded-md border inline-flex items-center justify-center shrink-0 cursor-pointer transition-colors hover:bg-[var(--bg-surface-hover)]"
                   style={{
-                    backgroundColor: "var(--bg-surface)",
-                    borderColor: "var(--border-subtle)",
-                    color: "var(--text-primary)",
+                    backgroundColor:
+                      lensMenuOpen || lens !== "auto" || isCompact
+                        ? "var(--accent-soft)"
+                        : "var(--bg-surface)",
+                    borderColor:
+                      lensMenuOpen || lens !== "auto" || isCompact
+                        ? "var(--accent)"
+                        : "var(--border-subtle)",
+                    color:
+                      lensMenuOpen || lens !== "auto" || isCompact
+                        ? "var(--accent)"
+                        : "var(--text-secondary)",
                   }}
                 >
-                  <Layers
-                    className="w-3.5 h-3.5 shrink-0"
-                    style={{ color: "var(--accent)" }}
-                  />
-                  <span className="truncate">{activeLensMeta.label}</span>
-                  <ChevronDown className="w-3 h-3 shrink-0 opacity-70" />
+                  <SlidersHorizontal className="w-3.5 h-3.5" />
                 </button>
                 {lensMenuOpen && (
                   <div
-                    className="absolute left-0 top-full mt-1 z-40 w-52 rounded-xl border p-1 space-y-0.5"
+                    role="dialog"
+                    aria-label="Split view display options"
+                    className="absolute left-0 top-[calc(100%+6px)] z-50 w-[236px] max-w-[calc(100vw-32px)] max-h-[70dvh] overflow-y-auto rounded-xl border p-2 space-y-2.5"
                     style={{
                       backgroundColor: "var(--bg-elevated)",
                       borderColor: "var(--border-strong)",
                       boxShadow: "var(--shadow-popover)",
                     }}
                   >
-                    {LENS_OPTIONS.map((opt) => {
-                      const active = opt.id === lens;
-                      return (
-                        <button
-                          key={opt.id}
-                          type="button"
-                          onClick={() => {
-                            setLens(opt.id);
-                            setLensMenuOpen(false);
-                          }}
-                          className="w-full px-2.5 py-1.5 rounded-lg text-left hover:bg-[var(--bg-surface-hover)] cursor-pointer flex items-center justify-between gap-2"
-                          style={{
-                            backgroundColor: active
-                              ? "var(--accent-soft)"
-                              : "transparent",
-                            color: active
-                              ? "var(--accent)"
-                              : "var(--text-primary)",
-                          }}
-                        >
-                          <div className="min-w-0">
-                            <div className="text-xs font-medium truncate">
-                              {opt.label}
-                            </div>
-                            <div
-                              className="text-[10.5px] truncate"
-                              style={{ color: "var(--text-muted)" }}
+                    <div className="space-y-1">
+                      <div
+                        className="px-1.5 text-[10px] font-mono uppercase tracking-wider"
+                        style={{ color: "var(--text-muted)" }}
+                      >
+                        Left Pane Lens
+                      </div>
+                      <div className="space-y-0.5">
+                        {LENS_OPTIONS.map((opt) => {
+                          const active = opt.id === lens;
+                          return (
+                            <button
+                              key={opt.id}
+                              type="button"
+                              onClick={() => {
+                                setLens(opt.id);
+                                setLensMenuOpen(false);
+                              }}
+                              className="w-full px-2 py-1.5 rounded-lg text-left hover:bg-[var(--bg-surface-subtle)] cursor-pointer flex items-center justify-between gap-2"
+                              style={{
+                                backgroundColor: active
+                                  ? "var(--accent-soft)"
+                                  : "transparent",
+                              }}
                             >
-                              {opt.hint}
-                            </div>
-                          </div>
-                        </button>
-                      );
-                    })}
+                              <div className="min-w-0">
+                                <div
+                                  className="text-[11px] font-medium truncate leading-tight"
+                                  style={{
+                                    color: active
+                                      ? "var(--accent)"
+                                      : "var(--text-primary)",
+                                  }}
+                                >
+                                  {opt.label}
+                                </div>
+                                <div
+                                  className="text-[10px] truncate leading-tight"
+                                  style={{ color: "var(--text-muted)" }}
+                                >
+                                  {opt.hint}
+                                </div>
+                              </div>
+                              {active && (
+                                <Check
+                                  className="w-3.5 h-3.5 shrink-0"
+                                  style={{ color: "var(--accent)" }}
+                                />
+                              )}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+                    <div
+                      className="h-px"
+                      style={{ backgroundColor: "var(--border-subtle)" }}
+                    />
+                    <div className="space-y-1">
+                      <div
+                        className="px-1.5 text-[10px] font-mono uppercase tracking-wider"
+                        style={{ color: "var(--text-muted)" }}
+                      >
+                        Density
+                      </div>
+                      <div
+                        className="grid grid-cols-2 p-0.5 rounded-lg border"
+                        style={{
+                          backgroundColor: "var(--bg-canvas)",
+                          borderColor: "var(--border-subtle)",
+                        }}
+                      >
+                        {(["default", "compact"] as const).map((d) => {
+                          const active = density === d;
+                          return (
+                            <button
+                              key={d}
+                              type="button"
+                              onClick={() => setDensity(d)}
+                              aria-pressed={active}
+                              className="h-6 rounded-md text-[11px] font-medium capitalize cursor-pointer transition-colors"
+                              style={{
+                                backgroundColor: active
+                                  ? "var(--bg-surface)"
+                                  : "transparent",
+                                color: active
+                                  ? "var(--text-primary)"
+                                  : "var(--text-muted)",
+                              }}
+                            >
+                              {d}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
                   </div>
                 )}
               </div>
-
-              <div className="flex items-center gap-0.5 shrink-0">
-                <button
-                  type="button"
-                  onClick={() =>
-                    setDensity((d) => (d === "compact" ? "default" : "compact"))
-                  }
-                  title={
-                    isCompact
-                      ? "Switch to Default Density"
-                      : "Switch to Compact Density"
-                  }
-                  aria-label="Toggle Split Rail Density"
-                  className="h-7 w-7 rounded-md border flex items-center justify-center hover:bg-[var(--bg-surface-hover)] cursor-pointer"
-                  style={{
-                    backgroundColor: isCompact
-                      ? "var(--accent-soft)"
-                      : "var(--bg-surface)",
-                    borderColor: isCompact
-                      ? "var(--accent)"
-                      : "var(--border-subtle)",
-                    color: isCompact ? "var(--accent)" : "var(--text-secondary)",
-                  }}
-                >
-                  <List className="w-3.5 h-3.5" />
-                </button>
+              <div className="flex items-center gap-1 shrink-0">
                 {onCreateFolder && (
                   <button
                     type="button"
                     onClick={() => onCreateFolder(currentFolder?.id ?? null)}
                     title="New Subfolder"
                     aria-label="New Subfolder"
-                    className="h-7 w-7 rounded-md border flex items-center justify-center hover:bg-[var(--bg-surface-hover)] cursor-pointer"
+                    className="h-7 w-7 rounded-md border flex items-center justify-center hover:bg-[var(--bg-surface-hover)] cursor-pointer transition-colors"
                     style={{
                       backgroundColor: "var(--bg-surface)",
                       borderColor: "var(--border-subtle)",
@@ -527,7 +575,7 @@ export const AiVaultSplitWorkspace: React.FC<AiVaultSplitWorkspaceProps> = ({
                   onClick={() => onCreateChat(currentFolder?.id ?? null)}
                   title="New AI Chat"
                   aria-label="New AI Chat"
-                  className="h-7 w-7 rounded-md flex items-center justify-center cursor-pointer"
+                  className="h-7 w-7 rounded-md flex items-center justify-center cursor-pointer transition-colors"
                   style={{
                     backgroundColor: "var(--accent)",
                     color: "var(--accent-fg)",
@@ -537,12 +585,11 @@ export const AiVaultSplitWorkspace: React.FC<AiVaultSplitWorkspaceProps> = ({
                 </button>
               </div>
             </div>
-
-            {/* Rail Quick Filter */}
+            {/* Row B: Compact Filter Input */}
             <div
               className="h-7 px-2 rounded-md border flex items-center gap-1.5"
               style={{
-                backgroundColor: "var(--bg-canvas)",
+                backgroundColor: "var(--bg-surface)",
                 borderColor: "var(--border-subtle)",
               }}
             >
@@ -556,7 +603,7 @@ export const AiVaultSplitWorkspace: React.FC<AiVaultSplitWorkspaceProps> = ({
                 onChange={(e) => setRailFilter(e.target.value)}
                 placeholder="Filter Here"
                 aria-label="Filter Split Pane Chats"
-                className="flex-1 min-w-0 bg-transparent text-xs outline-none placeholder:opacity-60"
+                className="flex-1 min-w-0 bg-transparent text-xs outline-none placeholder:opacity-65"
                 style={{ color: "var(--text-primary)" }}
               />
               {railFilter && (

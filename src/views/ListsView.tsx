@@ -879,6 +879,7 @@ export const ListsView: React.FC<ListsViewProps> = ({
   const [tagDropdownOpen, setTagDropdownOpen] = useState(false);
   const [tagDropdownQuery, setTagDropdownQuery] = useState("");
   const [filterMenuOpen, setFilterMenuOpen] = useState(false);
+  const [splitModeInspectorOpen, setSplitModeInspectorOpen] = useState(false);
   const [displayMenuOpen, setDisplayMenuOpen] = useState(false);
   const [openTableColMenu, setOpenTableColMenu] = useState<{
     tableKey: string;
@@ -1536,10 +1537,16 @@ export const ListsView: React.FC<ListsViewProps> = ({
     ? "linked"
     : "inspector";
 
+  const isItemsSplitView =
+    !activeTabItem &&
+    localState.subTab === "items" &&
+    activeLayout.viewMode === "split";
   const splitVisible =
     effectiveRightPaneMode === "linked"
       ? isDesktop && prefs.splitOpen
-      : isDesktop && inspectorEnabled && prefs.splitOpen;
+      : isItemsSplitView
+        ? isDesktop && inspectorEnabled && splitModeInspectorOpen
+        : isDesktop && inspectorEnabled && prefs.splitOpen;
 
   const listItemCountsByCollection = listCounts.totalCounts;
   const directListItemCountsByCollection = listCounts.directCounts;
@@ -3381,11 +3388,22 @@ export const ListsView: React.FC<ListsViewProps> = ({
   }, [inspectorEnabled, pushToast]);
 
   const renderInspectorHeaderControl = () => {
-    const isActive = inspectorEnabled && prefs.splitOpen;
+    const isActive =
+      inspectorEnabled &&
+      (isItemsSplitView ? splitModeInspectorOpen : prefs.splitOpen);
     return (
       <button
         type="button"
         onClick={() => {
+          if (isItemsSplitView) {
+            if (!inspectorEnabled) {
+              handleToggleInspectorEnabled();
+              setSplitModeInspectorOpen(true);
+              return;
+            }
+            setSplitModeInspectorOpen((v) => !v);
+            return;
+          }
           if (!inspectorEnabled) {
             handleToggleInspectorEnabled();
             setPrefs((p) => ({ ...p, splitOpen: true }));
@@ -7644,6 +7662,7 @@ export const ListsView: React.FC<ListsViewProps> = ({
                     key={`lists-split-editor:${item.id}`}
                     item={item}
                     lists={activeLists}
+                    isEmbeddedSplit
                     linkedPaneOpenDesktop={prefs.splitOpen}
                     onOpenQuickSwitcher={() => setQuickSwitcherOpen(true)}
                     onToggleDesktopLinkedPane={() =>
@@ -9338,7 +9357,11 @@ export const ListsView: React.FC<ListsViewProps> = ({
                       ...prev,
                       selectedItemId: null,
                     }));
-                    setPrefs((p) => ({ ...p, splitOpen: false }));
+                    if (isItemsSplitView) {
+                      setSplitModeInspectorOpen(false);
+                    } else {
+                      setPrefs((p) => ({ ...p, splitOpen: false }));
+                    }
                   }}
                   onOpenAsTab={handleOpenItemTab}
                   onJumpToBookLocation={onJumpToBookLocation}
