@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Editor } from "@tiptap/react";
 import {
+  ArrowLeft,
   ArrowUpRight,
   Bookmark,
   BookOpen,
@@ -9,6 +10,7 @@ import {
   Clock,
   Columns2,
   ExternalLink,
+  FolderInput,
   FolderKanban,
   Hash,
   Image as ImageIcon,
@@ -186,6 +188,9 @@ interface ListItemTabEditorProps {
   onSelectSplitTarget?: (targetItemId: string) => void;
   onOpenQuickSwitcher?: () => void;
   onCloseSplitPane?: () => void;
+  onOpenItemInTab?: (itemId: string) => void;
+  onRequestMoveItem?: (item: ListItem) => void;
+  onCloseEditor?: () => void;
   onToggleDesktopLinkedPane: () => void;
   onSelectParentListHome: (listId: string) => void;
   playLaunchRequest?: { itemId: string; nonce: number } | null;
@@ -206,6 +211,9 @@ export const ListItemTabEditor: React.FC<ListItemTabEditorProps> = ({
   onSelectSplitTarget,
   onOpenQuickSwitcher,
   onCloseSplitPane,
+  onOpenItemInTab,
+  onRequestMoveItem,
+  onCloseEditor,
   onToggleDesktopLinkedPane,
   onSelectParentListHome,
   playLaunchRequest,
@@ -769,7 +777,25 @@ export const ListItemTabEditor: React.FC<ListItemTabEditorProps> = ({
         }}
       >
         {isEmbeddedSplit ? (
-          <div className="min-w-0 flex-1" />
+          <div className="min-w-0 flex-1 flex items-center">
+            {onCloseEditor && (
+              <button
+                type="button"
+                onClick={onCloseEditor}
+                title="Back to overview (Esc)"
+                aria-label="Back to overview"
+                className="h-7 px-2 rounded-md border text-[11px] font-medium inline-flex items-center gap-1 hover:bg-[var(--bg-surface-hover)] cursor-pointer transition-colors shrink-0"
+                style={{
+                  backgroundColor: "var(--bg-surface)",
+                  borderColor: "var(--border-subtle)",
+                  color: "var(--text-secondary)",
+                }}
+              >
+                <ArrowLeft className="w-3.5 h-3.5" />
+                <span>Overview</span>
+              </button>
+            )}
+          </div>
         ) : (
         <div className="flex items-center gap-2 min-w-0 flex-1">
           <nav
@@ -903,7 +929,7 @@ export const ListItemTabEditor: React.FC<ListItemTabEditorProps> = ({
             </div>
           )}
 
-          {currentListCollection && (
+          {currentListCollection && !isEmbeddedSplit && (
             <button
               type="button"
               onClick={onToggleDesktopLinkedPane}
@@ -979,51 +1005,82 @@ export const ListItemTabEditor: React.FC<ListItemTabEditorProps> = ({
           )}
 
           {isEmbeddedSplit ? (
-            <div ref={moreMenuRef} className="relative">
-              <button
-                type="button"
-                onClick={() => setMoreMenuOpen((v) => !v)}
-                aria-label="Item actions"
-                title="More actions"
-                className="h-7 w-7 flex items-center justify-center rounded-lg border hover:bg-[var(--bg-surface-hover)] cursor-pointer transition-colors"
-                style={{
-                  backgroundColor: moreMenuOpen
-                    ? "var(--bg-surface-hover)"
-                    : "var(--bg-surface)",
-                  borderColor: "var(--border-subtle)",
-                  color: "var(--text-secondary)",
-                }}
-              >
-                <MoreHorizontal className="w-4 h-4" />
-              </button>
-              {moreMenuOpen && (
-                <div
-                  className="absolute right-0 top-full mt-1.5 w-44 rounded-xl border p-1 z-40 text-xs space-y-0.5"
+            <div className="flex items-center gap-1 shrink-0">
+              {onOpenItemInTab && (
+                <button
+                  type="button"
+                  onClick={() => onOpenItemInTab(item.id)}
+                  title="Open item in full tab"
+                  aria-label="Open in tab"
+                  className="h-7 px-2 rounded-md border text-[11px] font-medium inline-flex items-center gap-1 hover:bg-[var(--bg-surface-hover)] cursor-pointer transition-colors whitespace-nowrap shrink-0"
                   style={{
-                    backgroundColor: "var(--bg-elevated)",
-                    borderColor: "var(--border-strong)",
-                    boxShadow: "var(--shadow-popover)",
+                    backgroundColor: "var(--bg-surface)",
+                    borderColor: "var(--border-subtle)",
+                    color: "var(--text-primary)",
                   }}
                 >
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setMoreMenuOpen(false);
-                      if (linkedNotesCounts.totalAffectedNotes > 0) {
-                        setDeleteConfirmOpen(true);
-                        return;
-                      }
-                      deleteListItem(item.id);
-                      pushToast("List item deleted");
-                      onItemDeleted(item.id);
-                    }}
-                    className="w-full px-2.5 py-1.5 rounded-lg flex items-center gap-2 hover:bg-[var(--bg-surface-hover)] cursor-pointer text-left"
-                    style={{ color: "var(--danger)" }}
-                  >
-                    <Trash2 className="w-3.5 h-3.5 shrink-0" />
-                    <span>Delete Item</span>
-                  </button>
-                </div>
+                  <ExternalLink
+                    className="w-3.5 h-3.5 shrink-0"
+                    style={{ color: "var(--accent)" }}
+                  />
+                  <span className="hidden sm:inline">Open Tab</span>
+                </button>
+              )}
+              {onRequestMoveItem && (
+                <button
+                  type="button"
+                  onClick={() => onRequestMoveItem(item)}
+                  title="Move item to another list"
+                  aria-label="Move item"
+                  className="h-7 px-2 rounded-md border text-[11px] font-medium inline-flex items-center gap-1 hover:bg-[var(--bg-surface-hover)] cursor-pointer transition-colors whitespace-nowrap shrink-0"
+                  style={{
+                    backgroundColor: "var(--bg-surface)",
+                    borderColor: "var(--border-subtle)",
+                    color: "var(--text-secondary)",
+                  }}
+                >
+                  <FolderInput className="w-3.5 h-3.5 shrink-0" />
+                  <span className="hidden sm:inline">Move</span>
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => {
+                  if (linkedNotesCounts.totalAffectedNotes > 0) {
+                    setDeleteConfirmOpen(true);
+                    return;
+                  }
+                  deleteListItem(item.id);
+                  pushToast("List item deleted");
+                  onItemDeleted(item.id);
+                }}
+                title="Delete item"
+                aria-label="Delete item"
+                className="h-7 px-2 rounded-md border text-[11px] font-medium inline-flex items-center gap-1 hover:bg-[var(--bg-surface-hover)] cursor-pointer transition-colors whitespace-nowrap shrink-0"
+                style={{
+                  backgroundColor: "var(--bg-surface)",
+                  borderColor: "var(--border-subtle)",
+                  color: "var(--danger)",
+                }}
+              >
+                <Trash2 className="w-3.5 h-3.5 shrink-0" />
+                <span className="hidden sm:inline">Delete</span>
+              </button>
+              {onCloseEditor && (
+                <button
+                  type="button"
+                  onClick={onCloseEditor}
+                  title="Close editor"
+                  aria-label="Close editor"
+                  className="h-7 w-7 rounded-md border inline-flex items-center justify-center hover:bg-[var(--bg-surface-hover)] cursor-pointer transition-colors shrink-0 ml-0.5"
+                  style={{
+                    backgroundColor: "var(--bg-surface)",
+                    borderColor: "var(--border-subtle)",
+                    color: "var(--text-muted)",
+                  }}
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
               )}
             </div>
           ) : (

@@ -8,8 +8,10 @@ import {
   Cpu,
   FolderOpen,
   FolderPlus,
+  Layers,
   LayoutGrid,
   MessageSquare,
+  PanelRightOpen,
   Plus,
   Search,
   SlidersHorizontal,
@@ -25,12 +27,9 @@ import type {
 } from "../../types/aiVault";
 import {
   AI_PLATFORM_META,
-  formatAiChatDate,
   getAiFolderDescendantIds,
 } from "./aiVaultUiUtils";
 import { addDaysToKey, getTodayKey, toLocalDateKey } from "../../utils/date";
-import { NotePageIcon } from "../IconLibrary";
-import { TruncatedNoteTitle } from "../notes/TruncatedNoteTitle";
 
 export type AiVaultSplitLens =
   | "auto"
@@ -41,14 +40,23 @@ export type AiVaultSplitLens =
 
 export type AiVaultSplitDensity = "default" | "compact";
 export type AiVaultSplitBrowserLayout = "grid" | "table";
+export type AiVaultSplitRightGroupBy =
+  | "auto"
+  | "none"
+  | "folder"
+  | "model_platform"
+  | "tag_topic"
+  | "favorites"
+  | "date";
 
-const SPLIT_WIDTH_KEY = "kanso_ai_vault_split_pane_width_v1";
-const SPLIT_DENSITY_KEY = "kanso_ai_vault_split_pane_density_v1";
-const SPLIT_LENS_KEY = "kanso_ai_vault_split_lens_v1";
-const SPLIT_RIGHT_LAYOUT_KEY = "kanso_ai_vault_split_right_layout_v1";
+const SPLIT_WIDTH_KEY = "kanso_ai_vault_split_pane_width_v2";
+const SPLIT_DENSITY_KEY = "kanso_ai_vault_split_pane_density_v2";
+const SPLIT_LENS_KEY = "kanso_ai_vault_split_lens_v2";
+const SPLIT_RIGHT_LAYOUT_KEY = "kanso_ai_vault_split_right_layout_v2";
+const SPLIT_RIGHT_GROUP_KEY = "kanso_ai_vault_split_right_group_v1";
 
-const DEFAULT_SPLIT_WIDTH = 304;
-const MIN_SPLIT_WIDTH = 240;
+const DEFAULT_SPLIT_WIDTH = 288;
+const MIN_SPLIT_WIDTH = 236;
 const MAX_SPLIT_WIDTH = 520;
 
 const LENS_OPTIONS: ReadonlyArray<{
@@ -56,11 +64,24 @@ const LENS_OPTIONS: ReadonlyArray<{
   label: string;
   hint: string;
 }> = [
-  { id: "auto", label: "Auto (Drill)", hint: "Subfolders & Chats" },
+  { id: "auto", label: "Auto (Folders)", hint: "Nested folders tree" },
   { id: "model_platform", label: "Model / Platform", hint: "Group by AI Model" },
   { id: "tag_topic", label: "Tags & Topics", hint: "Group by Tag or Topic" },
   { id: "favorites", label: "Favorites vs All", hint: "Starred First" },
   { id: "date", label: "Date", hint: "Imported or Updated" },
+];
+
+const RIGHT_GROUP_OPTIONS: ReadonlyArray<{
+  id: AiVaultSplitRightGroupBy;
+  label: string;
+}> = [
+  { id: "auto", label: "Smart Auto" },
+  { id: "none", label: "No Grouping" },
+  { id: "folder", label: "Folder" },
+  { id: "model_platform", label: "Model / Platform" },
+  { id: "tag_topic", label: "Tags & Topics" },
+  { id: "favorites", label: "Favorites" },
+  { id: "date", label: "Date" },
 ];
 
 function loadNumber(key: string, fallback: number, min: number, max: number) {
@@ -116,18 +137,46 @@ function loadRightLayout(): AiVaultSplitBrowserLayout {
   }
 }
 
+function loadRightGroupBy(): AiVaultSplitRightGroupBy {
+  if (typeof localStorage === "undefined") return "auto";
+  try {
+    const raw = localStorage.getItem(SPLIT_RIGHT_GROUP_KEY);
+    if (
+      raw === "auto" ||
+      raw === "none" ||
+      raw === "folder" ||
+      raw === "model_platform" ||
+      raw === "tag_topic" ||
+      raw === "favorites" ||
+      raw === "date"
+    ) {
+      return raw;
+    }
+    return "auto";
+  } catch {
+    return "auto";
+  }
+}
+
 interface AiSplitBucket {
   key: string;
   label: string;
   chats: AiChatRecord[];
-  folder?: AiChatFolder;
   platform?: AiPlatform;
-  subtitle?: string;
 }
 
-export type AiSplitSelection =
-  | { kind: "chat"; chatId: string }
-  | { kind: "bucket"; bucketKey: string };
+type LeftNavRow =
+  | { kind: "root"; key: "scope:root"; label: string; count: number }
+  | {
+      kind: "folder";
+      key: string;
+      folder: AiChatFolder;
+      depth: number;
+      hasChildren: boolean;
+      isExpanded: boolean;
+      count: number;
+    }
+  | { kind: "bucket"; key: string; bucket: AiSplitBucket };
 
 export interface AiVaultSplitWorkspaceProps {
   scopeLabel: string;
@@ -139,7 +188,10 @@ export interface AiVaultSplitWorkspaceProps {
   onCreateFolder?: (parentId: string | null) => void;
   onNavigateFolder?: (folderId: string) => void;
   onOpenChatInTab: (chatId: string) => void;
-  renderReader: (chat: AiChatRecord) => React.ReactNode;
+  renderReader: (
+    chat: AiChatRecord,
+    controls: { onCloseEditor: () => void },
+  ) => React.ReactNode;
   renderChatCard: (chat: AiChatRecord) => React.ReactNode;
   renderChatTableRow: (chat: AiChatRecord, idx: number) => React.ReactNode;
 }
@@ -158,22 +210,41 @@ export const AiVaultSplitWorkspace: React.FC<AiVaultSplitWorkspaceProps> = ({
   renderChatTableRow,
 }) => {
   const [paneWidth, setPaneWidth] = useState<number>(() =>
-    loadNumber(SPLIT_WIDTH_KEY, DEFAULT_SPLIT_WIDTH, MIN_SPLIT_WIDTH, MAX_SPLIT_WIDTH),
+    loadNumber(
+      SPLIT_WIDTH_KEY,
+      DEFAULT_SPLIT_WIDTH,
+      MIN_SPLIT_WIDTH,
+      MAX_SPLIT_WIDTH,
+    ),
   );
   const [density, setDensity] = useState<AiVaultSplitDensity>(loadDensity);
   const [lens, setLens] = useState<AiVaultSplitLens>(loadLens);
-  const [lensMenuOpen, setLensMenuOpen] = useState(false);
   const [rightLayout, setRightLayout] =
     useState<AiVaultSplitBrowserLayout>(loadRightLayout);
+  const [rightGroupBy, setRightGroupBy] =
+    useState<AiVaultSplitRightGroupBy>(loadRightGroupBy);
+  const [lensMenuOpen, setLensMenuOpen] = useState(false);
+  const [groupMenuOpen, setGroupMenuOpen] = useState(false);
   const [railFilter, setRailFilter] = useState("");
-  const [collapsedBuckets, setCollapsedBuckets] = useState<
+  const [expandedFolderIds, setExpandedFolderIds] = useState<
     Record<string, boolean>
   >({});
-  const [selection, setSelection] = useState<AiSplitSelection | null>(null);
+  const [collapsedRightSections, setCollapsedRightSections] = useState<
+    Record<string, boolean>
+  >({});
+  const [previewBucketKey, setPreviewBucketKey] = useState<string | null>(null);
+  const [inlineEditorChatId, setInlineEditorChatId] = useState<string | null>(
+    null,
+  );
+  const [focusedRowKey, setFocusedRowKey] = useState<string | null>(null);
   const [isResizing, setIsResizing] = useState(false);
-  const [mobileShowDetail, setMobileShowDetail] = useState(false);
+  const [mobilePane, setMobilePane] = useState<"rail" | "overview" | "editor">(
+    "rail",
+  );
 
   const lensRef = useRef<HTMLDivElement | null>(null);
+  const groupMenuRef = useRef<HTMLDivElement | null>(null);
+  const rowRefs = useRef<Record<string, HTMLElement | null>>({});
 
   useEffect(() => {
     try {
@@ -208,15 +279,53 @@ export const AiVaultSplitWorkspace: React.FC<AiVaultSplitWorkspaceProps> = ({
   }, [rightLayout]);
 
   useEffect(() => {
-    if (!lensMenuOpen) return;
+    try {
+      localStorage.setItem(SPLIT_RIGHT_GROUP_KEY, rightGroupBy);
+    } catch {
+      // ignore
+    }
+  }, [rightGroupBy]);
+
+  useEffect(() => {
+    setPreviewBucketKey(null);
+    setInlineEditorChatId(null);
+    setFocusedRowKey(null);
+    setMobilePane("rail");
+  }, [currentFolder?.id, scopeLabel]);
+
+  useEffect(() => {
+    setPreviewBucketKey(null);
+    setInlineEditorChatId(null);
+  }, [lens]);
+
+  useEffect(() => {
+    if (!lensMenuOpen && !groupMenuOpen) return;
     const onOutside = (e: MouseEvent) => {
-      if (lensRef.current && !lensRef.current.contains(e.target as Node)) {
+      const target = e.target as Node;
+      if (lensMenuOpen && lensRef.current && !lensRef.current.contains(target)) {
         setLensMenuOpen(false);
+      }
+      if (
+        groupMenuOpen &&
+        groupMenuRef.current &&
+        !groupMenuRef.current.contains(target)
+      ) {
+        setGroupMenuOpen(false);
+      }
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        setLensMenuOpen(false);
+        setGroupMenuOpen(false);
       }
     };
     document.addEventListener("mousedown", onOutside);
-    return () => document.removeEventListener("mousedown", onOutside);
-  }, [lensMenuOpen]);
+    document.addEventListener("keydown", onKey);
+    return () => {
+      document.removeEventListener("mousedown", onOutside);
+      document.removeEventListener("keydown", onKey);
+    };
+  }, [lensMenuOpen, groupMenuOpen]);
 
   const handleStartResize = (e: React.PointerEvent) => {
     e.preventDefault();
@@ -240,9 +349,30 @@ export const AiVaultSplitWorkspace: React.FC<AiVaultSplitWorkspaceProps> = ({
     window.addEventListener("pointerup", onUp);
   };
 
-  const filteredRailChats = useMemo(() => {
-    const q = railFilter.trim().toLowerCase();
-    if (!q) return chats;
+  const folderById = useMemo(() => {
+    const map = new Map<string, AiChatFolder>();
+    for (const f of allFolders) map.set(f.id, f);
+    return map;
+  }, [allFolders]);
+
+  const folderChildrenMap = useMemo(() => {
+    const map = new Map<string, AiChatFolder[]>();
+    for (const f of allFolders) {
+      const key = f.parentId ?? "__root__";
+      const arr = map.get(key) || [];
+      arr.push(f);
+      map.set(key, arr);
+    }
+    map.forEach((arr) =>
+      arr.sort((a, b) => (a.sortOrder ?? 0) - (b.sortOrder ?? 0)),
+    );
+    return map;
+  }, [allFolders]);
+
+  const query = railFilter.trim().toLowerCase();
+
+  const filteredChats = useMemo(() => {
+    if (!query) return chats;
     return chats.filter((c) => {
       const hay = [
         c.title,
@@ -253,49 +383,78 @@ export const AiVaultSplitWorkspace: React.FC<AiVaultSplitWorkspaceProps> = ({
       ]
         .join(" ")
         .toLowerCase();
-      return hay.includes(q);
+      return hay.includes(query);
     });
-  }, [chats, railFilter]);
+  }, [chats, query]);
+
+  const getFolderSubtreeChats = useMemo(() => {
+    const cache = new Map<string, AiChatRecord[]>();
+    return (folderId: string): AiChatRecord[] => {
+      const hit = cache.get(folderId);
+      if (hit) return hit;
+      const descIds = getAiFolderDescendantIds(allFolders, folderId);
+      const list = filteredChats.filter(
+        (c) => c.folderId && descIds.has(c.folderId),
+      );
+      cache.set(folderId, list);
+      return list;
+    };
+  }, [allFolders, filteredChats]);
+
+  // Nested folder tree rows inside left rail (Auto lens)
+  const nestedFolderRows = useMemo<LeftNavRow[]>(() => {
+    if (lens !== "auto") return [];
+    const rootKey = currentFolder?.id ?? "__root__";
+    const startNodes = folderChildrenMap.get(rootKey) || [];
+    const out: LeftNavRow[] = [];
+    const seen = new Set<string>();
+
+    const matchesOrDesc = (f: AiChatFolder): boolean => {
+      if (!query) return true;
+      if (f.name.toLowerCase().includes(query)) return true;
+      return (folderChildrenMap.get(f.id) || []).some(matchesOrDesc);
+    };
+
+    const visit = (folder: AiChatFolder, depth: number) => {
+      if (seen.has(folder.id)) return;
+      seen.add(folder.id);
+      if (!matchesOrDesc(folder)) return;
+      const kids = (folderChildrenMap.get(folder.id) || []).filter(
+        matchesOrDesc,
+      );
+      const hasChildren = kids.length > 0;
+      const isExpanded =
+        Boolean(expandedFolderIds[folder.id]) || (Boolean(query) && hasChildren);
+      out.push({
+        kind: "folder",
+        key: `folder:${folder.id}`,
+        folder,
+        depth,
+        hasChildren,
+        isExpanded,
+        count: getFolderSubtreeChats(folder.id).length,
+      });
+      if (hasChildren && isExpanded) {
+        for (const k of kids) visit(k, depth + 1);
+      }
+    };
+
+    for (const node of startNodes) visit(node, 0);
+    return out;
+  }, [
+    lens,
+    currentFolder?.id,
+    folderChildrenMap,
+    query,
+    expandedFolderIds,
+    getFolderSubtreeChats,
+  ]);
 
   const buckets = useMemo<AiSplitBucket[]>(() => {
+    if (lens === "auto") return [];
     const todayKey = getTodayKey();
     const yesterdayKey = addDaysToKey(todayKey, -1);
     const weekAgoKey = addDaysToKey(todayKey, -7);
-
-    if (lens === "auto") {
-      const parentId = currentFolder?.id ?? null;
-      const directSubfolders = allFolders
-        .filter((f) => (f.parentId ?? null) === parentId)
-        .sort((a, b) => (a.sortOrder ?? 0) - (b.sortOrder ?? 0));
-      const result: AiSplitBucket[] = [];
-      for (const sf of directSubfolders) {
-        const descIds = getAiFolderDescendantIds(allFolders, sf.id);
-        const sfChats = filteredRailChats.filter(
-          (c) => c.folderId && descIds.has(c.folderId),
-        );
-        if (railFilter.trim() && sfChats.length === 0 && !sf.name.toLowerCase().includes(railFilter.trim().toLowerCase())) {
-          continue;
-        }
-        result.push({
-          key: `folder:${sf.id}`,
-          label: sf.name,
-          chats: sfChats,
-          folder: sf,
-          subtitle: "Folder",
-        });
-      }
-      const directChats = filteredRailChats.filter(
-        (c) => (c.folderId ?? null) === parentId,
-      );
-      if (directChats.length > 0 || result.length === 0) {
-        result.push({
-          key: "auto:direct",
-          label: currentFolder ? "Direct Chats" : "Chats",
-          chats: directChats,
-        });
-      }
-      return result;
-    }
 
     const map = new Map<string, AiSplitBucket>();
     const add = (
@@ -305,25 +464,24 @@ export const AiVaultSplitWorkspace: React.FC<AiVaultSplitWorkspaceProps> = ({
       extra?: Partial<AiSplitBucket>,
     ) => {
       const existing = map.get(key);
-      if (existing) {
-        existing.chats.push(chat);
-      } else {
-        map.set(key, { key, label, chats: [chat], ...extra });
-      }
+      if (existing) existing.chats.push(chat);
+      else map.set(key, { key, label, chats: [chat], ...extra });
     };
 
-    for (const c of filteredRailChats) {
+    for (const c of filteredChats) {
       if (lens === "model_platform") {
         const label =
-          (c.model || "").trim() || AI_PLATFORM_META[c.platform]?.label || "Other";
+          (c.model || "").trim() ||
+          AI_PLATFORM_META[c.platform]?.label ||
+          "Other";
         add(`model:${c.platform}:${label.toLowerCase()}`, label, c, {
           platform: c.platform,
         });
       } else if (lens === "tag_topic") {
         const topic = (c.topic || "").trim();
         const tag = c.tags?.[0]?.trim();
-        if (topic) add(`topic:${topic.toLowerCase()}`, topic, c, { subtitle: "Topic" });
-        else if (tag) add(`tag:${tag.toLowerCase()}`, `#${tag}`, c, { subtitle: "Tag" });
+        if (topic) add(`topic:${topic.toLowerCase()}`, topic, c);
+        else if (tag) add(`tag:${tag.toLowerCase()}`, `#${tag}`, c);
         else add("tag:__none__", "Untagged", c);
       } else if (lens === "favorites") {
         if (c.favorite) add("fav:yes", "Favorites", c);
@@ -339,7 +497,9 @@ export const AiVaultSplitWorkspace: React.FC<AiVaultSplitWorkspaceProps> = ({
 
     const arr = Array.from(map.values());
     if (lens === "favorites") {
-      arr.sort((a, b) => (a.key === "fav:yes" ? -1 : b.key === "fav:yes" ? 1 : 0));
+      arr.sort((a, b) =>
+        a.key === "fav:yes" ? -1 : b.key === "fav:yes" ? 1 : 0,
+      );
     } else if (lens === "date") {
       const order: Record<string, number> = {
         "date:today": 0,
@@ -350,435 +510,747 @@ export const AiVaultSplitWorkspace: React.FC<AiVaultSplitWorkspaceProps> = ({
       arr.sort((a, b) => (order[a.key] ?? 9) - (order[b.key] ?? 9));
     }
     return arr;
-  }, [lens, currentFolder, allFolders, filteredRailChats, railFilter]);
+  }, [lens, filteredChats]);
 
-  // Auto-open first chat or bucket matching Notes View behavior
-  useEffect(() => {
-    if (selection) {
-      if (
-        selection.kind === "chat" &&
-        chats.some((c) => c.id === selection.chatId)
-      ) {
-        return;
-      }
-      if (
-        selection.kind === "bucket" &&
-        buckets.some((b) => b.key === selection.bucketKey)
-      ) {
-        return;
+  const activePreviewFolder = useMemo(() => {
+    if (!previewBucketKey?.startsWith("folder:")) return null;
+    const id = previewBucketKey.slice("folder:".length);
+    return folderById.get(id) ?? null;
+  }, [previewBucketKey, folderById]);
+
+  const activePreviewBucket = useMemo(() => {
+    if (!previewBucketKey || previewBucketKey.startsWith("folder:"))
+      return null;
+    return buckets.find((b) => b.key === previewBucketKey) ?? null;
+  }, [previewBucketKey, buckets]);
+
+  const rightPaneChats = useMemo<AiChatRecord[]>(() => {
+    if (activePreviewFolder) return getFolderSubtreeChats(activePreviewFolder.id);
+    if (activePreviewBucket) return activePreviewBucket.chats;
+    return filteredChats;
+  }, [
+    activePreviewFolder,
+    activePreviewBucket,
+    getFolderSubtreeChats,
+    filteredChats,
+  ]);
+
+  const rightSections = useMemo(() => {
+    if (rightGroupBy === "none") {
+      return [{ key: "flat", label: "", chats: rightPaneChats }];
+    }
+
+    const groupMode: AiVaultSplitRightGroupBy =
+      rightGroupBy === "auto" ? "model_platform" : rightGroupBy;
+
+    const todayKey = getTodayKey();
+    const yesterdayKey = addDaysToKey(todayKey, -1);
+    const weekAgoKey = addDaysToKey(todayKey, -7);
+
+    const map = new Map<string, { label: string; chats: AiChatRecord[] }>();
+    const add = (key: string, label: string, chat: AiChatRecord) => {
+      const curr = map.get(key) || { label, chats: [] };
+      curr.chats.push(chat);
+      map.set(key, curr);
+    };
+
+    for (const c of rightPaneChats) {
+      if (groupMode === "folder") {
+        const f = c.folderId ? folderById.get(c.folderId) : null;
+        add(f ? f.id : "__unfiled__", f ? f.name : "Unfiled", c);
+      } else if (groupMode === "model_platform") {
+        const label =
+          (c.model || "").trim() ||
+          AI_PLATFORM_META[c.platform]?.label ||
+          "Other";
+        add(`mp:${label.toLowerCase()}`, label, c);
+      } else if (groupMode === "tag_topic") {
+        const topic = (c.topic || "").trim();
+        const tag = c.tags?.[0]?.trim();
+        if (topic) add(`topic:${topic.toLowerCase()}`, topic, c);
+        else if (tag) add(`tag:${tag.toLowerCase()}`, `#${tag}`, c);
+        else add("tag:__none__", "Untagged", c);
+      } else if (groupMode === "favorites") {
+        if (c.favorite) add("fav:yes", "Favorites", c);
+        else add("fav:no", "All Others", c);
+      } else if (groupMode === "date") {
+        const dk = toLocalDateKey(c.chatDate || c.updatedAt || c.createdAt);
+        if (dk >= todayKey) add("date:today", "Today", c);
+        else if (dk >= yesterdayKey) add("date:yesterday", "Yesterday", c);
+        else if (dk >= weekAgoKey) add("date:week", "Last 7 Days", c);
+        else add("date:earlier", "Earlier", c);
       }
     }
-    if (filteredRailChats.length > 0) {
-      setSelection({ kind: "chat", chatId: filteredRailChats[0].id });
-    } else if (buckets.length > 0) {
-      setSelection({ kind: "bucket", bucketKey: buckets[0].key });
+
+    const groups = Array.from(map.entries()).map(([key, val]) => ({
+      key,
+      label: val.label,
+      chats: val.chats,
+    }));
+
+    if (groupMode === "favorites") {
+      groups.sort((a, b) =>
+        a.key === "fav:yes" ? -1 : b.key === "fav:yes" ? 1 : 0,
+      );
+    } else if (groupMode === "date") {
+      const order: Record<string, number> = {
+        "date:today": 0,
+        "date:yesterday": 1,
+        "date:week": 2,
+        "date:earlier": 3,
+      };
+      groups.sort((a, b) => (order[a.key] ?? 9) - (order[b.key] ?? 9));
+    }
+
+    if (rightGroupBy === "auto" && groups.length <= 1) {
+      return [{ key: "flat", label: "", chats: rightPaneChats }];
+    }
+    return groups;
+  }, [rightPaneChats, rightGroupBy, folderById]);
+
+  const activeEditorChat = useMemo(() => {
+    if (!inlineEditorChatId) return null;
+    return (
+      rightPaneChats.find((c) => c.id === inlineEditorChatId) ??
+      chats.find((c) => c.id === inlineEditorChatId) ??
+      null
+    );
+  }, [inlineEditorChatId, rightPaneChats, chats]);
+
+  const folderTrail = useMemo<AiChatFolder[]>(() => {
+    if (!activePreviewFolder) return [];
+    const chain: AiChatFolder[] = [];
+    let curr: AiChatFolder | undefined = activePreviewFolder;
+    const guard = new Set<string>();
+    while (curr && !guard.has(curr.id)) {
+      guard.add(curr.id);
+      if (currentFolder && curr.id === currentFolder.id) break;
+      chain.unshift(curr);
+      curr = curr.parentId ? folderById.get(curr.parentId) : undefined;
+    }
+    return chain;
+  }, [activePreviewFolder, currentFolder, folderById]);
+
+  const isDrilledDeeper = Boolean(activePreviewFolder || activePreviewBucket);
+  const showBreadcrumbBar = isDrilledDeeper || Boolean(activeEditorChat);
+
+  const handleCloseEditor = () => {
+    setInlineEditorChatId(null);
+    setMobilePane("overview");
+  };
+
+  const handleStepBack = () => {
+    if (activeEditorChat) {
+      handleCloseEditor();
+      return;
+    }
+    if (previewBucketKey) {
+      setPreviewBucketKey(null);
+      setFocusedRowKey("scope:root");
+    }
+  };
+
+  const handleOpenInlineEditor = (chatId: string) => {
+    setInlineEditorChatId(chatId);
+    setMobilePane("editor");
+  };
+
+  const leftNavRows = useMemo<LeftNavRow[]>(() => {
+    const rows: LeftNavRow[] = [
+      {
+        kind: "root",
+        key: "scope:root",
+        label: scopeLabel,
+        count: filteredChats.length,
+      },
+    ];
+    if (lens === "auto") {
+      rows.push(...nestedFolderRows);
     } else {
-      setSelection(null);
+      for (const bucket of buckets) {
+        rows.push({ kind: "bucket", key: bucket.key, bucket });
+      }
     }
-  }, [selection, chats, buckets, filteredRailChats]);
+    return rows;
+  }, [scopeLabel, filteredChats.length, lens, nestedFolderRows, buckets]);
 
-  const activeChat = useMemo(() => {
-    if (!selection || selection.kind !== "chat") return null;
-    return chats.find((c) => c.id === selection.chatId) ?? null;
-  }, [selection, chats]);
+  const handleWorkspaceKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
+    const tag = (e.target as HTMLElement)?.tagName;
+    if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return;
+    if ((e.target as HTMLElement)?.isContentEditable) return;
 
-  const activeBucket = useMemo(() => {
-    if (!selection || selection.kind !== "bucket") return null;
-    return buckets.find((b) => b.key === selection.bucketKey) ?? null;
-  }, [selection, buckets]);
+    if (e.key === "Escape") {
+      if (activeEditorChat) {
+        e.preventDefault();
+        handleCloseEditor();
+        return;
+      }
+      if (previewBucketKey) {
+        e.preventDefault();
+        setPreviewBucketKey(null);
+        return;
+      }
+    }
 
-  const activeLensMeta =
-    LENS_OPTIONS.find((o) => o.id === lens) ?? LENS_OPTIONS[0];
+    if (e.key === "Backspace" || e.key === "ArrowLeft") {
+      if (focusedRowKey?.startsWith("folder:")) {
+        const id = focusedRowKey.slice("folder:".length);
+        if (expandedFolderIds[id]) {
+          e.preventDefault();
+          setExpandedFolderIds((prev) => ({ ...prev, [id]: false }));
+          return;
+        }
+      }
+      if (previewBucketKey && !activeEditorChat) {
+        e.preventDefault();
+        handleStepBack();
+        return;
+      }
+    }
+
+    if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+      if (leftNavRows.length === 0) return;
+      e.preventDefault();
+      const idx = focusedRowKey
+        ? leftNavRows.findIndex((r) => r.key === focusedRowKey)
+        : -1;
+      const nextIdx =
+        e.key === "ArrowDown"
+          ? idx < 0
+            ? 0
+            : Math.min(leftNavRows.length - 1, idx + 1)
+          : idx <= 0
+            ? 0
+            : idx - 1;
+      const target = leftNavRows[nextIdx];
+      if (!target) return;
+      setFocusedRowKey(target.key);
+      rowRefs.current[target.key]?.scrollIntoView({ block: "nearest" });
+      setInlineEditorChatId(null);
+      if (target.kind === "root") setPreviewBucketKey(null);
+      else setPreviewBucketKey(target.key);
+      return;
+    }
+
+    if (e.key === "Enter" || e.key === "ArrowRight") {
+      if (!focusedRowKey) return;
+      const target = leftNavRows.find((r) => r.key === focusedRowKey);
+      if (!target) return;
+      e.preventDefault();
+      if (target.kind === "folder") {
+        if (e.key === "ArrowRight" && target.hasChildren && !target.isExpanded) {
+          setExpandedFolderIds((prev) => ({
+            ...prev,
+            [target.folder.id]: true,
+          }));
+        } else if (onNavigateFolder) {
+          onNavigateFolder(target.folder.id);
+        }
+      }
+    }
+  };
+
   const isCompact = density === "compact";
+  const activeGroupMeta =
+    RIGHT_GROUP_OPTIONS.find((g) => g.id === rightGroupBy) ||
+    RIGHT_GROUP_OPTIONS[0];
 
   return (
-    <div className="flex-1 min-h-0 flex overflow-hidden">
-      {/* Left Resizable Rail */}
+    <div
+      tabIndex={-1}
+      onKeyDown={handleWorkspaceKeyDown}
+      className="flex-1 min-h-0 flex overflow-hidden focus:outline-none"
+    >
+      {/* ================= LEFT PANE (Unified Single Row + Clean Folder/Group Rail) ================= */}
       <div
         className={`${
-          mobileShowDetail ? "hidden md:flex" : "flex"
+          mobilePane === "rail" ? "flex" : "hidden md:flex"
         } relative flex-col min-h-0 border-r shrink-0 w-full md:w-[var(--ai-split-w)]`}
         style={
           {
             "--ai-split-w": `${paneWidth}px`,
-            borderColor: "var(--border-subtle)",
+            borderColor: isResizing ? "var(--accent)" : "var(--border-subtle)",
             backgroundColor: "var(--bg-sidebar)",
           } as React.CSSProperties
         }
       >
-        <div className="flex-1 min-h-0 flex flex-col w-full">
-          {/* Unified Two-Row Toolbar: Actions Row + Filter Input */}
+        {/* Unified Single Top Toolbar Row: Options | Search | Folder+ | + */}
+        <div
+          className="shrink-0 h-10 px-2 border-b flex items-center gap-1.5"
+          style={{
+            backgroundColor: "var(--bg-sidebar)",
+            borderColor: "var(--border-subtle)",
+          }}
+        >
+          {/* Options Popover */}
+          <div ref={lensRef} className="relative shrink-0">
+            <button
+              type="button"
+              onClick={() => setLensMenuOpen((v) => !v)}
+              aria-haspopup="dialog"
+              aria-expanded={lensMenuOpen}
+              title="Rail lens & density options"
+              aria-label="Split display options"
+              className="h-7 w-7 rounded-md border inline-flex items-center justify-center cursor-pointer transition-colors hover:bg-[var(--bg-surface-hover)]"
+              style={{
+                backgroundColor:
+                  lensMenuOpen || lens !== "auto" || isCompact
+                    ? "var(--accent-soft)"
+                    : "var(--bg-surface)",
+                borderColor:
+                  lensMenuOpen || lens !== "auto" || isCompact
+                    ? "var(--accent)"
+                    : "var(--border-subtle)",
+                color:
+                  lensMenuOpen || lens !== "auto" || isCompact
+                    ? "var(--accent)"
+                    : "var(--text-secondary)",
+              }}
+            >
+              <SlidersHorizontal className="w-3.5 h-3.5" />
+            </button>
+            {lensMenuOpen && (
+              <div
+                role="dialog"
+                aria-label="Split view display options"
+                className="absolute left-0 top-[calc(100%+6px)] z-50 w-[232px] max-w-[calc(100vw-32px)] max-h-[70dvh] overflow-y-auto rounded-xl border p-2 space-y-2.5"
+                style={{
+                  backgroundColor: "var(--bg-elevated)",
+                  borderColor: "var(--border-strong)",
+                  boxShadow: "var(--shadow-popover)",
+                }}
+              >
+                <div className="space-y-1">
+                  <div
+                    className="px-1.5 text-[10px] font-mono uppercase tracking-wider"
+                    style={{ color: "var(--text-muted)" }}
+                  >
+                    Left Rail Lens
+                  </div>
+                  <div className="space-y-0.5">
+                    {LENS_OPTIONS.map((opt) => {
+                      const active = opt.id === lens;
+                      return (
+                        <button
+                          key={opt.id}
+                          type="button"
+                          onClick={() => {
+                            setLens(opt.id);
+                            setLensMenuOpen(false);
+                          }}
+                          className="w-full px-2 py-1.5 rounded-lg text-left hover:bg-[var(--bg-surface-subtle)] cursor-pointer flex items-center justify-between gap-2"
+                          style={{
+                            backgroundColor: active
+                              ? "var(--accent-soft)"
+                              : "transparent",
+                          }}
+                        >
+                          <div className="min-w-0">
+                            <div
+                              className="text-[11px] font-medium truncate leading-tight"
+                              style={{
+                                color: active
+                                  ? "var(--accent)"
+                                  : "var(--text-primary)",
+                              }}
+                            >
+                              {opt.label}
+                            </div>
+                            <div
+                              className="text-[10px] truncate leading-tight"
+                              style={{ color: "var(--text-muted)" }}
+                            >
+                              {opt.hint}
+                            </div>
+                          </div>
+                          {active && (
+                            <Check
+                              className="w-3.5 h-3.5 shrink-0"
+                              style={{ color: "var(--accent)" }}
+                            />
+                          )}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+                <div
+                  className="h-px"
+                  style={{ backgroundColor: "var(--border-subtle)" }}
+                />
+                <div className="space-y-1">
+                  <div
+                    className="px-1.5 text-[10px] font-mono uppercase tracking-wider"
+                    style={{ color: "var(--text-muted)" }}
+                  >
+                    Row Density
+                  </div>
+                  <div
+                    className="grid grid-cols-2 p-0.5 rounded-lg border"
+                    style={{
+                      backgroundColor: "var(--bg-canvas)",
+                      borderColor: "var(--border-subtle)",
+                    }}
+                  >
+                    {(["default", "compact"] as const).map((d) => {
+                      const active = density === d;
+                      return (
+                        <button
+                          key={d}
+                          type="button"
+                          onClick={() => setDensity(d)}
+                          aria-pressed={active}
+                          className="h-6 rounded-md text-[11px] font-medium capitalize cursor-pointer transition-colors"
+                          style={{
+                            backgroundColor: active
+                              ? "var(--bg-surface)"
+                              : "transparent",
+                            color: active
+                              ? "var(--text-primary)"
+                              : "var(--text-muted)",
+                          }}
+                        >
+                          {d}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              </div>
+            )}
+          </div>
+
+          {/* Flex Search Input */}
           <div
-            className="shrink-0 px-2.5 pt-2.5 pb-2 border-b space-y-2"
+            className="flex-1 min-w-0 h-7 px-2 rounded-md border flex items-center gap-1.5"
             style={{
-              backgroundColor: "var(--bg-sidebar)",
+              backgroundColor: "var(--bg-surface)",
               borderColor: "var(--border-subtle)",
             }}
           >
-            <div className="flex items-center justify-between gap-1.5">
-              {/* Compact View Mode / Lens + Density Popover */}
-              <div ref={lensRef} className="relative">
-                <button
-                  type="button"
-                  onClick={() => setLensMenuOpen((v) => !v)}
-                  aria-haspopup="dialog"
-                  aria-expanded={lensMenuOpen}
-                  title="Split view options & grouping lens"
-                  aria-label="Split display options"
-                  className="h-7 w-7 rounded-md border inline-flex items-center justify-center shrink-0 cursor-pointer transition-colors hover:bg-[var(--bg-surface-hover)]"
-                  style={{
-                    backgroundColor:
-                      lensMenuOpen || lens !== "auto" || isCompact
-                        ? "var(--accent-soft)"
-                        : "var(--bg-surface)",
-                    borderColor:
-                      lensMenuOpen || lens !== "auto" || isCompact
-                        ? "var(--accent)"
-                        : "var(--border-subtle)",
-                    color:
-                      lensMenuOpen || lens !== "auto" || isCompact
-                        ? "var(--accent)"
-                        : "var(--text-secondary)",
-                  }}
-                >
-                  <SlidersHorizontal className="w-3.5 h-3.5" />
-                </button>
-                {lensMenuOpen && (
-                  <div
-                    role="dialog"
-                    aria-label="Split view display options"
-                    className="absolute left-0 top-[calc(100%+6px)] z-50 w-[236px] max-w-[calc(100vw-32px)] max-h-[70dvh] overflow-y-auto rounded-xl border p-2 space-y-2.5"
-                    style={{
-                      backgroundColor: "var(--bg-elevated)",
-                      borderColor: "var(--border-strong)",
-                      boxShadow: "var(--shadow-popover)",
-                    }}
-                  >
-                    <div className="space-y-1">
-                      <div
-                        className="px-1.5 text-[10px] font-mono uppercase tracking-wider"
-                        style={{ color: "var(--text-muted)" }}
-                      >
-                        Left Pane Lens
-                      </div>
-                      <div className="space-y-0.5">
-                        {LENS_OPTIONS.map((opt) => {
-                          const active = opt.id === lens;
-                          return (
-                            <button
-                              key={opt.id}
-                              type="button"
-                              onClick={() => {
-                                setLens(opt.id);
-                                setLensMenuOpen(false);
-                              }}
-                              className="w-full px-2 py-1.5 rounded-lg text-left hover:bg-[var(--bg-surface-subtle)] cursor-pointer flex items-center justify-between gap-2"
-                              style={{
-                                backgroundColor: active
-                                  ? "var(--accent-soft)"
-                                  : "transparent",
-                              }}
-                            >
-                              <div className="min-w-0">
-                                <div
-                                  className="text-[11px] font-medium truncate leading-tight"
-                                  style={{
-                                    color: active
-                                      ? "var(--accent)"
-                                      : "var(--text-primary)",
-                                  }}
-                                >
-                                  {opt.label}
-                                </div>
-                                <div
-                                  className="text-[10px] truncate leading-tight"
-                                  style={{ color: "var(--text-muted)" }}
-                                >
-                                  {opt.hint}
-                                </div>
-                              </div>
-                              {active && (
-                                <Check
-                                  className="w-3.5 h-3.5 shrink-0"
-                                  style={{ color: "var(--accent)" }}
-                                />
-                              )}
-                            </button>
-                          );
-                        })}
-                      </div>
-                    </div>
-                    <div
-                      className="h-px"
-                      style={{ backgroundColor: "var(--border-subtle)" }}
-                    />
-                    <div className="space-y-1">
-                      <div
-                        className="px-1.5 text-[10px] font-mono uppercase tracking-wider"
-                        style={{ color: "var(--text-muted)" }}
-                      >
-                        Density
-                      </div>
-                      <div
-                        className="grid grid-cols-2 p-0.5 rounded-lg border"
-                        style={{
-                          backgroundColor: "var(--bg-canvas)",
-                          borderColor: "var(--border-subtle)",
-                        }}
-                      >
-                        {(["default", "compact"] as const).map((d) => {
-                          const active = density === d;
-                          return (
-                            <button
-                              key={d}
-                              type="button"
-                              onClick={() => setDensity(d)}
-                              aria-pressed={active}
-                              className="h-6 rounded-md text-[11px] font-medium capitalize cursor-pointer transition-colors"
-                              style={{
-                                backgroundColor: active
-                                  ? "var(--bg-surface)"
-                                  : "transparent",
-                                color: active
-                                  ? "var(--text-primary)"
-                                  : "var(--text-muted)",
-                              }}
-                            >
-                              {d}
-                            </button>
-                          );
-                        })}
-                      </div>
-                    </div>
-                  </div>
-                )}
-              </div>
-              <div className="flex items-center gap-1 shrink-0">
-                {onCreateFolder && (
-                  <button
-                    type="button"
-                    onClick={() => onCreateFolder(currentFolder?.id ?? null)}
-                    title="New Subfolder"
-                    aria-label="New Subfolder"
-                    className="h-7 w-7 rounded-md border flex items-center justify-center hover:bg-[var(--bg-surface-hover)] cursor-pointer transition-colors"
-                    style={{
-                      backgroundColor: "var(--bg-surface)",
-                      borderColor: "var(--border-subtle)",
-                      color: "var(--text-secondary)",
-                    }}
-                  >
-                    <FolderPlus className="w-3.5 h-3.5" />
-                  </button>
-                )}
-                <button
-                  type="button"
-                  onClick={() => onCreateChat(currentFolder?.id ?? null)}
-                  title="New AI Chat"
-                  aria-label="New AI Chat"
-                  className="h-7 w-7 rounded-md flex items-center justify-center cursor-pointer transition-colors"
-                  style={{
-                    backgroundColor: "var(--accent)",
-                    color: "var(--accent-fg)",
-                  }}
-                >
-                  <Plus className="w-3.5 h-3.5" />
-                </button>
-              </div>
-            </div>
-            {/* Row B: Compact Filter Input */}
-            <div
-              className="h-7 px-2 rounded-md border flex items-center gap-1.5"
-              style={{
-                backgroundColor: "var(--bg-surface)",
-                borderColor: "var(--border-subtle)",
-              }}
-            >
-              <Search
-                className="w-3 h-3 shrink-0"
-                style={{ color: "var(--text-muted)" }}
-              />
-              <input
-                type="text"
-                value={railFilter}
-                onChange={(e) => setRailFilter(e.target.value)}
-                placeholder="Filter Here"
-                aria-label="Filter Split Pane Chats"
-                className="flex-1 min-w-0 bg-transparent text-xs outline-none placeholder:opacity-65"
-                style={{ color: "var(--text-primary)" }}
-              />
-              {railFilter && (
-                <button
-                  type="button"
-                  onClick={() => setRailFilter("")}
-                  aria-label="Clear Filter"
-                  className="opacity-70 hover:opacity-100 cursor-pointer"
-                >
-                  <X className="w-3 h-3" />
-                </button>
-              )}
-            </div>
-          </div>
-
-          {/* Rail Tree / Buckets */}
-          <div className="flex-1 min-h-0 overflow-y-auto px-2 py-2 space-y-2">
-            {buckets.length === 0 ? (
-              <div
-                className="px-3 py-8 text-center text-xs"
-                style={{ color: "var(--text-muted)" }}
+            <Search
+              className="w-3 h-3 shrink-0"
+              style={{ color: "var(--text-muted)" }}
+            />
+            <input
+              type="text"
+              value={railFilter}
+              onChange={(e) => setRailFilter(e.target.value)}
+              placeholder="Filter..."
+              aria-label="Filter folders and chats"
+              className="flex-1 min-w-0 bg-transparent text-xs outline-none placeholder:opacity-65"
+              style={{ color: "var(--text-primary)" }}
+            />
+            {railFilter && (
+              <button
+                type="button"
+                onClick={() => setRailFilter("")}
+                aria-label="Clear filter"
+                className="opacity-70 hover:opacity-100 cursor-pointer shrink-0"
               >
-                No conversations match this lens.
-              </div>
-            ) : (
-              buckets.map((bucket) => {
-                const isCollapsed = Boolean(collapsedBuckets[bucket.key]);
-                const isBucketSelected =
-                  selection?.kind === "bucket" &&
-                  selection.bucketKey === bucket.key;
-                const BucketIcon = bucket.folder
-                  ? FolderOpen
-                  : lens === "model_platform"
-                    ? Cpu
-                    : lens === "tag_topic"
-                      ? Tag
-                      : lens === "favorites"
-                        ? Star
-                        : lens === "date"
-                          ? Calendar
-                          : MessageSquare;
-
-                return (
-                  <div key={bucket.key} className="space-y-0.5">
-                    <div
-                      className={`group flex items-center gap-1 rounded-md px-1.5 ${
-                        isCompact ? "h-6.5" : "h-7.5"
-                      } transition-colors cursor-pointer`}
-                      style={{
-                        backgroundColor: isBucketSelected
-                          ? "var(--accent-soft)"
-                          : "transparent",
-                        color: isBucketSelected
-                          ? "var(--accent)"
-                          : "var(--text-secondary)",
-                      }}
-                      onClick={() => {
-                        setSelection({ kind: "bucket", bucketKey: bucket.key });
-                        setMobileShowDetail(true);
-                      }}
-                    >
-                      <button
-                        type="button"
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          setCollapsedBuckets((prev) => ({
-                            ...prev,
-                            [bucket.key]: !prev[bucket.key],
-                          }));
-                        }}
-                        aria-label={
-                          isCollapsed ? "Expand section" : "Collapse section"
-                        }
-                        className="h-5 w-5 flex items-center justify-center rounded hover:bg-[var(--bg-surface-hover)] cursor-pointer shrink-0"
-                      >
-                        {isCollapsed ? (
-                          <ChevronRight className="w-3 h-3" />
-                        ) : (
-                          <ChevronDown className="w-3 h-3" />
-                        )}
-                      </button>
-                      <BucketIcon
-                        className="w-3.5 h-3.5 shrink-0 opacity-80"
-                        style={
-                          bucket.platform
-                            ? {
-                                color:
-                                  AI_PLATFORM_META[bucket.platform]?.dotColor,
-                              }
-                            : undefined
-                        }
-                      />
-                      <span className="flex-1 min-w-0 text-[11.5px] font-semibold truncate">
-                        {bucket.label}
-                      </span>
-                      <span
-                        className="text-[10.5px] font-mono tabular-nums px-1 shrink-0 opacity-75"
-                        style={{ color: "var(--text-muted)" }}
-                      >
-                        {bucket.chats.length}
-                      </span>
-                    </div>
-
-                    {!isCollapsed && bucket.chats.length > 0 && (
-                      <div className="pl-3 space-y-0.5">
-                        {bucket.chats.map((chat) => {
-                          const isActive =
-                            selection?.kind === "chat" &&
-                            selection.chatId === chat.id;
-                          const pMeta =
-                            AI_PLATFORM_META[chat.platform] ||
-                            AI_PLATFORM_META.other;
-
-                          return (
-                            <button
-                              key={chat.id}
-                              type="button"
-                              onClick={() => {
-                                setSelection({ kind: "chat", chatId: chat.id });
-                                setMobileShowDetail(true);
-                              }}
-                              onDoubleClick={() => onOpenChatInTab(chat.id)}
-                              className={`w-full text-left rounded-lg px-2 ${
-                                isCompact ? "py-1.5" : "py-2"
-                              } transition-colors hover:bg-[var(--bg-surface-hover)] cursor-pointer`}
-                              style={{
-                                backgroundColor: isActive
-                                  ? "var(--accent-soft)"
-                                  : "transparent",
-                              }}
-                            >
-                              <div className="flex items-start gap-2 min-w-0">
-                                <span
-                                  className="w-1.5 h-1.5 rounded-full mt-1.5 shrink-0"
-                                  style={{ backgroundColor: pMeta.dotColor }}
-                                />
-                                <div className="flex-1 min-w-0 space-y-0.5">
-                                  <div
-                                    className="text-xs font-medium leading-snug"
-                                    style={{
-                                      color: isActive
-                                        ? "var(--accent)"
-                                        : "var(--text-primary)",
-                                    }}
-                                  >
-                                    <TruncatedNoteTitle
-                                      title={chat.title || "Untitled AI Chat"}
-                                    />
-                                  </div>
-                                  {!isCompact && (
-                                    <div
-                                      className="flex items-center gap-1.5 text-[10.5px] font-mono tabular-nums truncate"
-                                      style={{ color: "var(--text-muted)" }}
-                                    >
-                                      <span>{chat.turnCount || 0}t</span>
-                                      <span aria-hidden="true">·</span>
-                                      <span className="truncate">
-                                        {formatAiChatDate(
-                                          chat.chatDate || chat.updatedAt,
-                                        )}
-                                      </span>
-                                    </div>
-                                  )}
-                                </div>
-                              </div>
-                            </button>
-                          );
-                        })}
-                      </div>
-                    )}
-                  </div>
-                );
-              })
+                <X className="w-3 h-3" />
+              </button>
             )}
           </div>
+
+          {/* Side-by-side Folder+ and + buttons */}
+          <div className="flex items-center gap-1 shrink-0">
+            {onCreateFolder && (
+              <button
+                type="button"
+                onClick={() =>
+                  onCreateFolder(
+                    activePreviewFolder?.id ?? currentFolder?.id ?? null,
+                  )
+                }
+                title="New folder"
+                aria-label="New folder"
+                className="h-7 w-7 rounded-md border flex items-center justify-center hover:bg-[var(--bg-surface-hover)] cursor-pointer transition-colors"
+                style={{
+                  backgroundColor: "var(--bg-surface)",
+                  borderColor: "var(--border-subtle)",
+                  color: "var(--text-secondary)",
+                }}
+              >
+                <FolderPlus className="w-3.5 h-3.5" />
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={() =>
+                onCreateChat(
+                  activePreviewFolder?.id ?? currentFolder?.id ?? null,
+                )
+              }
+              title="New AI chat"
+              aria-label="New AI chat"
+              className="h-7 w-7 rounded-md flex items-center justify-center cursor-pointer transition-colors"
+              style={{
+                backgroundColor: "var(--accent)",
+                color: "var(--accent-fg)",
+              }}
+            >
+              <Plus className="w-3.5 h-3.5" />
+            </button>
+          </div>
+        </div>
+
+        {/* Left Rail Body: Clean Nested Folders / Group Rows ONLY */}
+        <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain p-1.5 space-y-0.5">
+          {/* Root / Current Scope Row */}
+          {(() => {
+            const isRootActive = !previewBucketKey;
+            return (
+              <button
+                ref={(el) => {
+                  rowRefs.current["scope:root"] = el;
+                }}
+                type="button"
+                onClick={() => {
+                  setFocusedRowKey("scope:root");
+                  setPreviewBucketKey(null);
+                  setInlineEditorChatId(null);
+                  setMobilePane("overview");
+                }}
+                className={`relative w-full px-2 ${
+                  isCompact ? "py-1.5" : "py-2"
+                } rounded-lg flex items-center justify-between gap-2 text-left transition-colors hover:bg-[var(--bg-surface-hover)] cursor-pointer`}
+                style={{
+                  backgroundColor: isRootActive
+                    ? "var(--accent-soft)"
+                    : "transparent",
+                }}
+              >
+                {isRootActive && (
+                  <span
+                    aria-hidden="true"
+                    className="absolute left-0 top-1.5 bottom-1.5 w-[3px] rounded-r-full"
+                    style={{ backgroundColor: "var(--accent)" }}
+                  />
+                )}
+                <span className="flex items-center gap-2 min-w-0">
+                  <Layers
+                    className="w-3.5 h-3.5 shrink-0"
+                    style={{
+                      color: isRootActive
+                        ? "var(--accent)"
+                        : "var(--text-muted)",
+                    }}
+                  />
+                  <span
+                    className="text-xs font-semibold truncate"
+                    style={{
+                      color: isRootActive
+                        ? "var(--accent)"
+                        : "var(--text-primary)",
+                    }}
+                  >
+                    {scopeLabel}
+                  </span>
+                </span>
+                <span
+                  className="text-[11px] font-mono tabular-nums shrink-0"
+                  style={{ color: "var(--text-muted)" }}
+                >
+                  {filteredChats.length}
+                </span>
+              </button>
+            );
+          })()}
+
+          {/* Nested Folder Rows */}
+          {lens === "auto" &&
+            nestedFolderRows.map((row) => {
+              if (row.kind !== "folder") return null;
+              const { folder, depth, hasChildren, isExpanded, count } = row;
+              const active = previewBucketKey === row.key;
+              const focused = focusedRowKey === row.key;
+              return (
+                <div
+                  key={row.key}
+                  ref={(el) => {
+                    rowRefs.current[row.key] = el;
+                  }}
+                  role="button"
+                  tabIndex={-1}
+                  onClick={() => {
+                    setFocusedRowKey(row.key);
+                    setPreviewBucketKey(row.key);
+                    setInlineEditorChatId(null);
+                    setMobilePane("overview");
+                  }}
+                  onDoubleClick={() => {
+                    if (onNavigateFolder) onNavigateFolder(folder.id);
+                  }}
+                  className={`group relative w-full pr-2 ${
+                    isCompact ? "py-1.5" : "py-2"
+                  } rounded-lg flex items-center justify-between gap-1.5 text-left transition-colors hover:bg-[var(--bg-surface-hover)] cursor-pointer`}
+                  style={{
+                    paddingLeft: `${8 + depth * 14}px`,
+                    backgroundColor: active
+                      ? "var(--accent-soft)"
+                      : focused
+                        ? "var(--bg-surface-subtle)"
+                        : "transparent",
+                  }}
+                >
+                  {active && (
+                    <span
+                      aria-hidden="true"
+                      className="absolute left-0 top-1.5 bottom-1.5 w-[3px] rounded-r-full"
+                      style={{ backgroundColor: "var(--accent)" }}
+                    />
+                  )}
+                  <span className="flex items-center gap-1.5 min-w-0 flex-1">
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        if (hasChildren) {
+                          setExpandedFolderIds((prev) => ({
+                            ...prev,
+                            [folder.id]: !prev[folder.id],
+                          }));
+                        } else if (onNavigateFolder) {
+                          onNavigateFolder(folder.id);
+                        }
+                      }}
+                      aria-label={
+                        hasChildren
+                          ? isExpanded
+                            ? "Collapse folder"
+                            : "Expand folder"
+                          : "Open folder"
+                      }
+                      className={`h-4 w-4 rounded inline-flex items-center justify-center shrink-0 cursor-pointer hover:bg-[var(--bg-surface-hover)] ${
+                        hasChildren
+                          ? "opacity-80"
+                          : "opacity-0 group-hover:opacity-60"
+                      }`}
+                      style={{ color: "var(--text-muted)" }}
+                    >
+                      {hasChildren && isExpanded ? (
+                        <ChevronDown className="w-3 h-3" />
+                      ) : (
+                        <ChevronRight className="w-3 h-3" />
+                      )}
+                    </button>
+                    <FolderOpen
+                      className="w-3.5 h-3.5 shrink-0"
+                      style={{
+                        color: active ? "var(--accent)" : "var(--text-muted)",
+                      }}
+                    />
+                    <span
+                      className="text-xs font-medium truncate"
+                      style={{
+                        color: active ? "var(--accent)" : "var(--text-primary)",
+                      }}
+                    >
+                      {folder.name}
+                    </span>
+                  </span>
+                  <span
+                    className="text-[11px] font-mono tabular-nums shrink-0"
+                    style={{ color: "var(--text-muted)" }}
+                  >
+                    {count}
+                  </span>
+                </div>
+              );
+            })}
+
+          {/* Grouped Facet Rows */}
+          {lens !== "auto" &&
+            buckets.map((bucket) => {
+              const active = previewBucketKey === bucket.key;
+              const focused = focusedRowKey === bucket.key;
+              const BucketIcon =
+                lens === "model_platform"
+                  ? Cpu
+                  : lens === "tag_topic"
+                    ? Tag
+                    : lens === "favorites"
+                      ? Star
+                      : Calendar;
+              return (
+                <button
+                  key={bucket.key}
+                  ref={(el) => {
+                    rowRefs.current[bucket.key] = el;
+                  }}
+                  type="button"
+                  onClick={() => {
+                    setFocusedRowKey(bucket.key);
+                    setPreviewBucketKey(bucket.key);
+                    setInlineEditorChatId(null);
+                    setMobilePane("overview");
+                  }}
+                  className={`relative w-full px-2 ${
+                    isCompact ? "py-1.5" : "py-2"
+                  } rounded-lg flex items-center justify-between gap-2 text-left transition-colors hover:bg-[var(--bg-surface-hover)] cursor-pointer`}
+                  style={{
+                    backgroundColor: active
+                      ? "var(--accent-soft)"
+                      : focused
+                        ? "var(--bg-surface-subtle)"
+                        : "transparent",
+                  }}
+                >
+                  {active && (
+                    <span
+                      aria-hidden="true"
+                      className="absolute left-0 top-1.5 bottom-1.5 w-[3px] rounded-r-full"
+                      style={{ backgroundColor: "var(--accent)" }}
+                    />
+                  )}
+                  <span className="flex items-center gap-2 min-w-0">
+                    <BucketIcon
+                      className="w-3.5 h-3.5 shrink-0 opacity-80"
+                      style={
+                        bucket.platform
+                          ? {
+                              color:
+                                AI_PLATFORM_META[bucket.platform]?.dotColor,
+                            }
+                          : { color: "var(--text-muted)" }
+                      }
+                    />
+                    <span
+                      className="text-xs font-medium truncate"
+                      style={{
+                        color: active ? "var(--accent)" : "var(--text-primary)",
+                      }}
+                    >
+                      {bucket.label}
+                    </span>
+                  </span>
+                  <span
+                    className="text-[11px] font-mono tabular-nums shrink-0"
+                    style={{ color: "var(--text-muted)" }}
+                  >
+                    {bucket.chats.length}
+                  </span>
+                </button>
+              );
+            })}
+
+          {lens === "auto" && nestedFolderRows.length === 0 && (
+            <div
+              className="px-3 py-6 text-center text-[11px]"
+              style={{ color: "var(--text-muted)" }}
+            >
+              {query ? "No matching folders." : "No nested folders here."}
+            </div>
+          )}
+          {lens !== "auto" && buckets.length === 0 && (
+            <div
+              className="px-3 py-6 text-center text-[11px]"
+              style={{ color: "var(--text-muted)" }}
+            >
+              No matching groups.
+            </div>
+          )}
         </div>
 
         {/* Desktop Drag-Resize Divider */}
@@ -786,7 +1258,6 @@ export const AiVaultSplitWorkspace: React.FC<AiVaultSplitWorkspaceProps> = ({
           role="separator"
           aria-orientation="vertical"
           aria-label="Resize AI Vault Split Pane"
-          title="Drag to resize · Double-click to reset"
           onPointerDown={handleStartResize}
           onDoubleClick={() => setPaneWidth(DEFAULT_SPLIT_WIDTH)}
           className={`hidden md:block absolute top-0 right-[-3px] bottom-0 w-1.5 cursor-col-resize z-20 transition-colors ${
@@ -797,77 +1268,145 @@ export const AiVaultSplitWorkspace: React.FC<AiVaultSplitWorkspaceProps> = ({
         />
       </div>
 
-      {/* Right Pane: Full Reader OR Sub-Collection Browser */}
+      {/* ================= RIGHT PANE (Slim Breadcrumb + Overview Grid/Table OR Inline Reader) ================= */}
       <div
         className={`${
-          mobileShowDetail ? "flex" : "hidden md:flex"
+          mobilePane === "rail" ? "hidden md:flex" : "flex"
         } flex-1 min-w-0 min-h-0 flex-col overflow-hidden`}
         style={{ backgroundColor: "var(--bg-canvas)" }}
       >
-        {activeChat ? (
-          <div className="flex-1 min-h-0 flex flex-col overflow-hidden">
-            <div className="md:hidden shrink-0 px-3 py-2 border-b flex items-center gap-2" style={{ borderColor: "var(--border-subtle)", backgroundColor: "var(--bg-sidebar)" }}>
-              <button
-                type="button"
-                onClick={() => setMobileShowDetail(false)}
-                className="h-7 px-2 rounded-md border text-xs font-medium inline-flex items-center gap-1 cursor-pointer"
-                style={{
-                  backgroundColor: "var(--bg-surface)",
-                  borderColor: "var(--border-subtle)",
-                  color: "var(--text-secondary)",
-                }}
-              >
-                <ArrowLeft className="w-3.5 h-3.5" />
-                <span>Back</span>
-              </button>
-            </div>
-            <div className="flex-1 min-h-0 flex flex-col overflow-hidden">
-              {renderReader(activeChat)}
-            </div>
+        {/* Slim Breadcrumb Trail Bar (Shown ONLY when drilled deeper or viewing a chat) */}
+        {showBreadcrumbBar && (
+          <div
+            className="shrink-0 h-8 px-3 sm:px-4 border-b flex items-center gap-1.5 min-w-0 overflow-x-auto no-scrollbar text-[11px]"
+            style={{
+              backgroundColor: "var(--bg-surface)",
+              borderColor: "var(--border-subtle)",
+              color: "var(--text-muted)",
+            }}
+          >
+            <button
+              type="button"
+              onClick={handleStepBack}
+              title="Back one level"
+              aria-label="Back one level"
+              className="h-5 px-1.5 rounded inline-flex items-center gap-1 font-medium shrink-0 cursor-pointer hover:bg-[var(--bg-surface-hover)]"
+              style={{ color: "var(--text-secondary)" }}
+            >
+              <ArrowLeft className="w-3 h-3" />
+              <span>Back</span>
+            </button>
+            <span className="opacity-35">|</span>
+            <button
+              type="button"
+              onClick={() => {
+                setPreviewBucketKey(null);
+                setInlineEditorChatId(null);
+              }}
+              className="hover:underline cursor-pointer shrink-0 whitespace-nowrap"
+            >
+              {scopeLabel}
+            </button>
+            {folderTrail.map((f, idx) => {
+              const isLast =
+                idx === folderTrail.length - 1 && !activeEditorChat;
+              return (
+                <React.Fragment key={f.id}>
+                  <ChevronRight className="w-3 h-3 shrink-0 opacity-50" />
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setPreviewBucketKey(`folder:${f.id}`);
+                      setInlineEditorChatId(null);
+                    }}
+                    className="hover:underline cursor-pointer shrink-0 whitespace-nowrap max-w-[140px] truncate"
+                    style={{
+                      color: isLast
+                        ? "var(--text-primary)"
+                        : "var(--text-muted)",
+                      fontWeight: isLast ? 600 : 400,
+                    }}
+                  >
+                    {f.name}
+                  </button>
+                </React.Fragment>
+              );
+            })}
+            {activePreviewBucket && (
+              <>
+                <ChevronRight className="w-3 h-3 shrink-0 opacity-50" />
+                <span
+                  className="shrink-0 whitespace-nowrap max-w-[140px] truncate"
+                  style={{
+                    color: activeEditorChat
+                      ? "var(--text-muted)"
+                      : "var(--text-primary)",
+                    fontWeight: activeEditorChat ? 400 : 600,
+                  }}
+                >
+                  {activePreviewBucket.label}
+                </span>
+              </>
+            )}
+            {activeEditorChat && (
+              <>
+                <ChevronRight className="w-3 h-3 shrink-0 opacity-50" />
+                <span
+                  className="font-semibold truncate min-w-0"
+                  style={{ color: "var(--text-primary)" }}
+                >
+                  {activeEditorChat.title || "Untitled AI Chat"}
+                </span>
+              </>
+            )}
           </div>
-        ) : activeBucket ? (
+        )}
+
+        {activeEditorChat ? (
           <div className="flex-1 min-h-0 flex flex-col overflow-hidden">
+            {renderReader(activeEditorChat, {
+              onCloseEditor: handleCloseEditor,
+            })}
+          </div>
+        ) : (
+          <>
+            {/* Controls-Only Overview Header */}
             <div
-              className="shrink-0 px-4 sm:px-5 py-2.5 border-b flex items-center justify-between gap-2"
+              className="shrink-0 h-10 px-3 sm:px-4 border-b flex items-center justify-between gap-2"
               style={{
                 backgroundColor: "var(--bg-sidebar)",
                 borderColor: "var(--border-subtle)",
               }}
             >
-              <div className="flex items-center gap-2 min-w-0">
+              <div className="flex items-center gap-1.5 min-w-0">
                 <button
                   type="button"
-                  onClick={() => setMobileShowDetail(false)}
-                  className="md:hidden h-7 w-7 rounded-md border flex items-center justify-center cursor-pointer shrink-0"
+                  onClick={() => setMobilePane("rail")}
+                  className="md:hidden h-7 px-2 rounded-md border text-[11px] font-medium inline-flex items-center gap-1 cursor-pointer shrink-0"
                   style={{
                     backgroundColor: "var(--bg-surface)",
                     borderColor: "var(--border-subtle)",
+                    color: "var(--text-secondary)",
                   }}
                 >
                   <ArrowLeft className="w-3.5 h-3.5" />
+                  <span>Folders</span>
                 </button>
-                <NotePageIcon
-                  icon={activeBucket.folder?.icon || "FolderOpen"}
-                  className="w-4 h-4 shrink-0"
-                  style={{ color: "var(--accent)" }}
-                />
-                <h2 className="font-display text-sm font-semibold truncate">
-                  {activeBucket.label}
-                </h2>
                 <span
-                  className="text-xs font-mono tabular-nums shrink-0"
+                  className="text-[11px] font-mono tabular-nums"
                   style={{ color: "var(--text-muted)" }}
                 >
-                  {activeBucket.chats.length}
+                  {rightPaneChats.length}{" "}
+                  {rightPaneChats.length === 1 ? "chat" : "chats"}
                 </span>
               </div>
 
               <div className="flex items-center gap-1.5 shrink-0">
-                {activeBucket.folder && onNavigateFolder && (
+                {activePreviewFolder && onNavigateFolder && (
                   <button
                     type="button"
-                    onClick={() => onNavigateFolder(activeBucket.folder!.id)}
-                    className="h-7 px-2.5 rounded-md border text-xs font-medium hover:bg-[var(--bg-surface-hover)] cursor-pointer whitespace-nowrap"
+                    onClick={() => onNavigateFolder(activePreviewFolder.id)}
+                    className="h-7 px-2 rounded-md border text-[11px] font-medium hover:bg-[var(--bg-surface-hover)] cursor-pointer whitespace-nowrap"
                     style={{
                       backgroundColor: "var(--bg-surface)",
                       borderColor: "var(--border-subtle)",
@@ -877,9 +1416,80 @@ export const AiVaultSplitWorkspace: React.FC<AiVaultSplitWorkspaceProps> = ({
                     Open Folder
                   </button>
                 )}
+
+                {/* Group-By Dropdown */}
+                <div ref={groupMenuRef} className="relative">
+                  <button
+                    type="button"
+                    onClick={() => setGroupMenuOpen((v) => !v)}
+                    aria-haspopup="menu"
+                    aria-expanded={groupMenuOpen}
+                    title="Group overview chats"
+                    className="h-7 px-2 rounded-md border text-[11px] font-medium inline-flex items-center gap-1 cursor-pointer hover:bg-[var(--bg-surface-hover)] whitespace-nowrap"
+                    style={{
+                      backgroundColor:
+                        rightGroupBy !== "auto"
+                          ? "var(--accent-soft)"
+                          : "var(--bg-surface)",
+                      borderColor:
+                        rightGroupBy !== "auto"
+                          ? "var(--accent)"
+                          : "var(--border-subtle)",
+                      color:
+                        rightGroupBy !== "auto"
+                          ? "var(--accent)"
+                          : "var(--text-secondary)",
+                    }}
+                  >
+                    <Layers className="w-3 h-3 shrink-0" />
+                    <span className="hidden sm:inline">
+                      {activeGroupMeta.label}
+                    </span>
+                    <ChevronDown className="w-3 h-3 opacity-65" />
+                  </button>
+                  {groupMenuOpen && (
+                    <div
+                      role="menu"
+                      className="absolute right-0 top-[calc(100%+6px)] z-50 w-44 rounded-xl border p-1 space-y-0.5"
+                      style={{
+                        backgroundColor: "var(--bg-elevated)",
+                        borderColor: "var(--border-strong)",
+                        boxShadow: "var(--shadow-popover)",
+                      }}
+                    >
+                      {RIGHT_GROUP_OPTIONS.map((opt) => {
+                        const active = rightGroupBy === opt.id;
+                        return (
+                          <button
+                            key={opt.id}
+                            type="button"
+                            onClick={() => {
+                              setRightGroupBy(opt.id);
+                              setGroupMenuOpen(false);
+                            }}
+                            className="w-full px-2 py-1.5 rounded-lg flex items-center justify-between text-xs cursor-pointer hover:bg-[var(--bg-surface-subtle)]"
+                            style={{
+                              backgroundColor: active
+                                ? "var(--accent-soft)"
+                                : "transparent",
+                              color: active
+                                ? "var(--accent)"
+                                : "var(--text-primary)",
+                            }}
+                          >
+                            <span>{opt.label}</span>
+                            {active && <Check className="w-3 h-3" />}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  )}
+                </div>
+
+                {/* Grid / Table Switcher */}
                 <div
                   role="group"
-                  aria-label="Bucket Layout"
+                  aria-label="Overview layout"
                   className="inline-flex items-center h-7 p-0.5 rounded-md border"
                   style={{
                     backgroundColor: "var(--bg-surface)",
@@ -889,7 +1499,6 @@ export const AiVaultSplitWorkspace: React.FC<AiVaultSplitWorkspaceProps> = ({
                   <button
                     type="button"
                     onClick={() => setRightLayout("grid")}
-                    title="Grid View"
                     aria-pressed={rightLayout === "grid"}
                     className="h-6 px-2 rounded text-[11px] font-medium inline-flex items-center gap-1 cursor-pointer"
                     style={{
@@ -904,12 +1513,11 @@ export const AiVaultSplitWorkspace: React.FC<AiVaultSplitWorkspaceProps> = ({
                     }}
                   >
                     <LayoutGrid className="w-3 h-3" />
-                    <span>Grid</span>
+                    <span className="hidden sm:inline">Grid</span>
                   </button>
                   <button
                     type="button"
                     onClick={() => setRightLayout("table")}
-                    title="Table View"
                     aria-pressed={rightLayout === "table"}
                     className="h-6 px-2 rounded text-[11px] font-medium inline-flex items-center gap-1 cursor-pointer"
                     style={{
@@ -924,27 +1532,32 @@ export const AiVaultSplitWorkspace: React.FC<AiVaultSplitWorkspaceProps> = ({
                     }}
                   >
                     <Table2 className="w-3 h-3" />
-                    <span>Table</span>
+                    <span className="hidden sm:inline">Table</span>
                   </button>
                 </div>
               </div>
             </div>
 
-            <div className="flex-1 min-h-0 overflow-y-auto p-4 sm:p-5">
-              {activeBucket.chats.length === 0 ? (
+            <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain p-3 sm:p-4 space-y-4">
+              {rightPaneChats.length === 0 ? (
                 <div
-                  className="rounded-xl border py-12 px-4 text-center space-y-2"
+                  className="rounded-xl border border-dashed py-12 px-4 text-center space-y-2"
                   style={{
                     borderColor: "var(--border-subtle)",
                     color: "var(--text-muted)",
                   }}
                 >
-                  <p className="text-xs">No chats in {activeBucket.label} yet.</p>
+                  <MessageSquare className="w-6 h-6 mx-auto opacity-40" />
+                  <p className="text-xs">
+                    {query
+                      ? "No conversations match your filter."
+                      : "No conversations here yet."}
+                  </p>
                   <button
                     type="button"
                     onClick={() =>
                       onCreateChat(
-                        activeBucket.folder?.id ?? currentFolder?.id ?? null,
+                        activePreviewFolder?.id ?? currentFolder?.id ?? null,
                       )
                     }
                     className="h-7 px-3 rounded-lg text-xs font-medium inline-flex items-center gap-1 cursor-pointer"
@@ -957,41 +1570,144 @@ export const AiVaultSplitWorkspace: React.FC<AiVaultSplitWorkspaceProps> = ({
                     <span>New AI Chat</span>
                   </button>
                 </div>
-              ) : rightLayout === "grid" ? (
-                <div className="grid grid-cols-1 xl:grid-cols-2 gap-3">
-                  {activeBucket.chats.map((chat) => (
-                    <React.Fragment key={chat.id}>
-                      {renderChatCard(chat)}
-                    </React.Fragment>
-                  ))}
-                </div>
               ) : (
-                <div
-                  className="rounded-xl border overflow-hidden divide-y divide-[var(--border-subtle)]"
-                  style={{
-                    backgroundColor: "var(--bg-surface)",
-                    borderColor: "var(--border-subtle)",
-                  }}
-                >
-                  {activeBucket.chats.map((chat, idx) => (
-                    <React.Fragment key={chat.id}>
-                      {renderChatTableRow(chat, idx)}
-                    </React.Fragment>
-                  ))}
-                </div>
+                rightSections.map((sec) => {
+                  const showHeading = Boolean(sec.label);
+                  const collapsed =
+                    showHeading && Boolean(collapsedRightSections[sec.key]);
+                  return (
+                    <div key={sec.key} className="space-y-2">
+                      {showHeading && (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setCollapsedRightSections((prev) => ({
+                              ...prev,
+                              [sec.key]: !prev[sec.key],
+                            }))
+                          }
+                          aria-expanded={!collapsed}
+                          className="w-full flex items-center justify-between gap-2 px-0.5 py-0.5 text-left cursor-pointer hover:text-[var(--text-primary)]"
+                          style={{ color: "var(--text-muted)" }}
+                        >
+                          <span className="inline-flex items-center gap-1.5 text-[10.5px] font-mono uppercase tracking-wider">
+                            {collapsed ? (
+                              <ChevronRight className="w-3.5 h-3.5" />
+                            ) : (
+                              <ChevronDown className="w-3.5 h-3.5" />
+                            )}
+                            <span>{sec.label}</span>
+                          </span>
+                          <span className="text-[11px] font-mono tabular-nums">
+                            {sec.chats.length}
+                          </span>
+                        </button>
+                      )}
+
+                      {!collapsed &&
+                        (rightLayout === "grid" ? (
+                          <div className="grid grid-cols-1 xl:grid-cols-2 gap-3">
+                            {sec.chats.map((chat) => (
+                              <div
+                                key={chat.id}
+                                className="relative group"
+                                onClickCapture={(e) => {
+                                  if (
+                                    (e.target as HTMLElement)?.closest(
+                                      "[data-split-edit-btn], button",
+                                    )
+                                  ) {
+                                    return;
+                                  }
+                                  e.preventDefault();
+                                  e.stopPropagation();
+                                  onOpenChatInTab(chat.id);
+                                }}
+                              >
+                                {renderChatCard(chat)}
+                                <button
+                                  type="button"
+                                  data-split-edit-btn="true"
+                                  onClick={(e) => {
+                                    e.preventDefault();
+                                    e.stopPropagation();
+                                    handleOpenInlineEditor(chat.id);
+                                  }}
+                                  title="Open in right-pane reader"
+                                  aria-label={`Open ${chat.title || "chat"} inline`}
+                                  className="absolute top-2 right-2 z-10 h-6 px-2 rounded-md border text-[10.5px] font-medium inline-flex items-center gap-1 cursor-pointer md:opacity-0 md:group-hover:opacity-100 focus:opacity-100 transition-opacity hover:bg-[var(--accent-soft)] hover:text-[var(--accent)] hover:border-[var(--accent)]"
+                                  style={{
+                                    backgroundColor: "var(--bg-elevated)",
+                                    borderColor: "var(--border-strong)",
+                                    color: "var(--text-secondary)",
+                                    boxShadow: "var(--shadow-card)",
+                                  }}
+                                >
+                                  <PanelRightOpen className="w-3 h-3" />
+                                  <span>Edit</span>
+                                </button>
+                              </div>
+                            ))}
+                          </div>
+                        ) : (
+                          <div
+                            className="rounded-xl border overflow-hidden divide-y divide-[var(--border-subtle)]"
+                            style={{
+                              backgroundColor: "var(--bg-surface)",
+                              borderColor: "var(--border-subtle)",
+                            }}
+                          >
+                            {sec.chats.map((chat, idx) => (
+                              <div
+                                key={chat.id}
+                                className="flex items-stretch gap-1 pr-2 group hover:bg-[var(--bg-surface-subtle)] transition-colors"
+                                onClickCapture={(e) => {
+                                  if (
+                                    (e.target as HTMLElement)?.closest(
+                                      "[data-split-edit-btn], button",
+                                    )
+                                  ) {
+                                    return;
+                                  }
+                                  e.preventDefault();
+                                  e.stopPropagation();
+                                  onOpenChatInTab(chat.id);
+                                }}
+                              >
+                                <div className="flex-1 min-w-0">
+                                  {renderChatTableRow(chat, idx)}
+                                </div>
+                                <div className="flex items-center shrink-0">
+                                  <button
+                                    type="button"
+                                    data-split-edit-btn="true"
+                                    onClick={(e) => {
+                                      e.stopPropagation();
+                                      handleOpenInlineEditor(chat.id);
+                                    }}
+                                    title="Open in right-pane reader"
+                                    aria-label={`Open ${chat.title || "chat"} inline`}
+                                    className="h-6 px-2 rounded-md border text-[10.5px] font-medium inline-flex items-center gap-1 cursor-pointer hover:bg-[var(--accent-soft)] hover:text-[var(--accent)] hover:border-[var(--accent)] transition-colors"
+                                    style={{
+                                      backgroundColor: "var(--bg-canvas)",
+                                      borderColor: "var(--border-subtle)",
+                                      color: "var(--text-secondary)",
+                                    }}
+                                  >
+                                    <PanelRightOpen className="w-3 h-3" />
+                                    <span>Edit</span>
+                                  </button>
+                                </div>
+                              </div>
+                            ))}
+                          </div>
+                        ))}
+                    </div>
+                  );
+                })
               )}
             </div>
-          </div>
-        ) : (
-          <div className="flex-1 flex flex-col items-center justify-center gap-2 px-6 text-center">
-            <MessageSquare
-              className="w-7 h-7 opacity-40"
-              style={{ color: "var(--text-muted)" }}
-            />
-            <p className="text-xs" style={{ color: "var(--text-muted)" }}>
-              Select a conversation or folder in {scopeLabel}.
-            </p>
-          </div>
+          </>
         )}
       </div>
     </div>

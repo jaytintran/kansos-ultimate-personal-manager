@@ -5818,11 +5818,12 @@ export const AiVaultView: React.FC<AiVaultViewProps> = ({
                 renderChatTableRow={(chat, idx) =>
                   renderQuietLedgerRow(chat, idx)
                 }
-                renderReader={(chat) => (
+                renderReader={(chat, controls) => (
                   <AiVaultReader
                     key={`home-split-${chat.id}`}
                     chat={chat}
                     isEmbeddedSplit
+                    onCloseEditor={controls.onCloseEditor}
                     folders={folders}
                     allVaultTags={allVaultTags}
                     allNotes={allNotes}

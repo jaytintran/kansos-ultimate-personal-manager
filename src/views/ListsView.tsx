@@ -7615,6 +7615,9 @@ export const ListsView: React.FC<ListsViewProps> = ({
                     ? () => openCreateSublistModal(currentList)
                     : undefined
                 }
+                onOpenItemInTab={(itemId) =>
+                  handleOpenItemTab(itemId, { activate: true })
+                }
                 onQuickAddItem={(rawText, hints) => {
                   const targetListId =
                     hints.listId ||
@@ -7657,7 +7660,7 @@ export const ListsView: React.FC<ListsViewProps> = ({
                 onClearDragStates={clearAllDragStates}
                 renderCard={(item) => renderCard(item, false)}
                 renderTableRow={(item) => renderItemRowImpl(item, true)}
-                renderItemEditor={(item) => (
+                renderItemEditor={(item, controls) => (
                   <ListItemTabEditor
                     key={`lists-split-editor:${item.id}`}
                     item={item}
@@ -7665,6 +7668,11 @@ export const ListsView: React.FC<ListsViewProps> = ({
                     isEmbeddedSplit
                     linkedPaneOpenDesktop={prefs.splitOpen}
                     onOpenQuickSwitcher={() => setQuickSwitcherOpen(true)}
+                    onOpenItemInTab={(itemId) =>
+                      handleOpenItemTab(itemId, { activate: true })
+                    }
+                    onRequestMoveItem={(target) => setMoveTargetItem(target)}
+                    onCloseEditor={controls.onCloseEditor}
                     onToggleDesktopLinkedPane={() =>
                       setPrefs((p) => ({ ...p, splitOpen: !p.splitOpen }))
                     }
@@ -7674,9 +7682,10 @@ export const ListsView: React.FC<ListsViewProps> = ({
                     playLaunchRequest={studyPlayLaunchRequest}
                     onJumpToBookLocation={onJumpToBookLocation}
                     onJumpToNote={onJumpToNote}
-                    onItemDeleted={(deletedId) =>
-                      setSplitItemId((p) => (p === deletedId ? null : p))
-                    }
+                    onItemDeleted={(deletedId) => {
+                      setSplitItemId((p) => (p === deletedId ? null : p));
+                      controls.onCloseEditor();
+                    }}
                   />
                 )}
               />

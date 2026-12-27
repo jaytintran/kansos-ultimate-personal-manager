@@ -4,8 +4,8 @@ import {
   Check,
   ExternalLink,
   FolderInput,
-  MoreHorizontal,
   Pin,
+  X,
 } from "lucide-react";
 import { useWorkspace } from "../../context/WorkspaceContext";
 import { useBodyDraftSync } from "../../hooks/useBodyDraftSync";
@@ -46,6 +46,7 @@ interface SplitNoteEditorPaneProps {
   connectionsOpen?: boolean;
   onContextMenu?: (e: React.MouseEvent) => void;
   onMobileBack?: () => void;
+  onCloseEditor?: () => void;
   compactHeader?: boolean;
 }
 
@@ -59,6 +60,7 @@ export const SplitNoteEditorPane: React.FC<SplitNoteEditorPaneProps> = ({
   onTogglePin,
   onContextMenu,
   onMobileBack,
+  onCloseEditor,
 }) => {
   const { updateEntry, addNotePage } = useWorkspace();
   const { content: entryContent, isLoading: isBodyLoading } =
@@ -70,29 +72,6 @@ export const SplitNoteEditorPane: React.FC<SplitNoteEditorPaneProps> = ({
   const [saveStatus, setSaveStatus] = useState<"idle" | "saving" | "saved">(
     "idle",
   );
-  const [moreMenuOpen, setMoreMenuOpen] = useState(false);
-  const moreMenuRef = useRef<HTMLDivElement | null>(null);
-
-  useEffect(() => {
-    if (!moreMenuOpen) return;
-    const onOutside = (e: MouseEvent) => {
-      if (
-        moreMenuRef.current &&
-        !moreMenuRef.current.contains(e.target as Node)
-      ) {
-        setMoreMenuOpen(false);
-      }
-    };
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") setMoreMenuOpen(false);
-    };
-    document.addEventListener("mousedown", onOutside);
-    document.addEventListener("keydown", onKey);
-    return () => {
-      document.removeEventListener("mousedown", onOutside);
-      document.removeEventListener("keydown", onKey);
-    };
-  }, [moreMenuOpen]);
   const savedBadgeTimerRef = useRef<number | null>(null);
 
   const [notesTypoPrefs, setNotesTypoPrefs] = useState<ReaderDisplayPrefs>(
@@ -290,7 +269,7 @@ export const SplitNoteEditorPane: React.FC<SplitNoteEditorPaneProps> = ({
       className="flex-1 min-w-0 flex flex-col overflow-hidden"
       style={{ backgroundColor: "var(--bg-canvas)" }}
     >
-      {/* Minimal Unified Split Canvas Header Bar */}
+      {/* Controls-only Split Editor Header */}
       <div
         onContextMenu={onContextMenu}
         className="shrink-0 h-10 px-3 sm:px-4 border-b flex items-center justify-between gap-2"
@@ -300,12 +279,13 @@ export const SplitNoteEditorPane: React.FC<SplitNoteEditorPaneProps> = ({
         }}
       >
         <div className="flex items-center gap-1.5 min-w-0">
-          {onMobileBack && (
+          {onCloseEditor ? (
             <button
               type="button"
-              onClick={onMobileBack}
-              aria-label="Back to list"
-              className="md:hidden h-7 px-2 rounded-md border text-xs font-medium inline-flex items-center gap-1 cursor-pointer hover:bg-[var(--bg-surface-hover)] shrink-0"
+              onClick={onCloseEditor}
+              aria-label="Back to overview"
+              title="Back to overview (Esc)"
+              className="h-7 px-2 rounded-md border text-[11px] font-medium inline-flex items-center gap-1 cursor-pointer hover:bg-[var(--bg-surface-hover)] transition-colors shrink-0"
               style={{
                 backgroundColor: "var(--bg-surface)",
                 borderColor: "var(--border-subtle)",
@@ -313,93 +293,112 @@ export const SplitNoteEditorPane: React.FC<SplitNoteEditorPaneProps> = ({
               }}
             >
               <ArrowLeft className="w-3.5 h-3.5" />
-              <span>Back</span>
+              <span>Overview</span>
             </button>
-          )}
-        </div>
-        <div className="flex items-center gap-1.5 shrink-0">
-          {(onTogglePin || onRequestMoveNote || onOpenNote) && (
-            <div ref={moreMenuRef} className="relative">
+          ) : (
+            onMobileBack && (
               <button
                 type="button"
-                onClick={() => setMoreMenuOpen((v) => !v)}
-                aria-label="Note actions"
-                title="More actions"
-                className="h-7 w-7 flex items-center justify-center rounded-lg border hover:bg-[var(--bg-surface-hover)] cursor-pointer transition-colors"
+                onClick={onMobileBack}
+                aria-label="Back to list"
+                className="md:hidden h-7 px-2 rounded-md border text-[11px] font-medium inline-flex items-center gap-1 cursor-pointer hover:bg-[var(--bg-surface-hover)] shrink-0"
                 style={{
-                  backgroundColor: moreMenuOpen
-                    ? "var(--bg-surface-hover)"
-                    : "var(--bg-surface)",
+                  backgroundColor: "var(--bg-surface)",
                   borderColor: "var(--border-subtle)",
                   color: "var(--text-secondary)",
                 }}
               >
-                <MoreHorizontal className="w-4 h-4" />
+                <ArrowLeft className="w-3.5 h-3.5" />
+                <span>Back</span>
               </button>
-              {moreMenuOpen && (
-                <div
-                  className="absolute right-0 top-full mt-1.5 w-48 rounded-xl border p-1 z-40 text-xs space-y-0.5"
-                  style={{
-                    backgroundColor: "var(--bg-elevated)",
-                    borderColor: "var(--border-strong)",
-                    boxShadow: "var(--shadow-popover)",
-                  }}
-                >
-                  {onOpenNote && (
-                    <button
-                      type="button"
-                      onClick={(e) => {
-                        setMoreMenuOpen(false);
-                        onOpenNote(note.id, {
-                          newTab: e.ctrlKey || e.metaKey,
-                          preview: false,
-                        });
-                      }}
-                      className="w-full px-2.5 py-1.5 rounded-lg flex items-center gap-2 hover:bg-[var(--bg-surface-hover)] cursor-pointer text-left"
-                      style={{ color: "var(--text-primary)" }}
-                    >
-                      <ExternalLink
-                        className="w-3.5 h-3.5 shrink-0"
-                        style={{ color: "var(--accent)" }}
-                      />
-                      <span>Open in Tab</span>
-                    </button>
-                  )}
-                  {onTogglePin && (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setMoreMenuOpen(false);
-                        onTogglePin(note);
-                      }}
-                      className="w-full px-2.5 py-1.5 rounded-lg flex items-center gap-2 hover:bg-[var(--bg-surface-hover)] cursor-pointer text-left"
-                      style={{
-                        color: note.pinned
-                          ? "var(--accent)"
-                          : "var(--text-secondary)",
-                      }}
-                    >
-                      <Pin className="w-3.5 h-3.5 shrink-0" />
-                      <span>{note.pinned ? "Unpin Note" : "Pin Note"}</span>
-                    </button>
-                  )}
-                  {onRequestMoveNote && (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setMoreMenuOpen(false);
-                        onRequestMoveNote(note);
-                      }}
-                      className="w-full px-2.5 py-1.5 rounded-lg flex items-center gap-2 hover:bg-[var(--bg-surface-hover)] cursor-pointer text-left"
-                      style={{ color: "var(--text-secondary)" }}
-                    >
-                      <FolderInput className="w-3.5 h-3.5 shrink-0" />
-                      <span>Move to Notebook…</span>
-                    </button>
-                  )}
-                </div>
-              )}
-            </div>
+            )
+          )}
+        </div>
+
+        <div className="flex items-center gap-1 shrink-0 overflow-x-auto no-scrollbar">
+          {onOpenNote && (
+            <button
+              type="button"
+              onClick={(e) =>
+                onOpenNote(note.id, {
+                  newTab: e.ctrlKey || e.metaKey,
+                  preview: false,
+                })
+              }
+              title="Open note in full tab"
+              aria-label="Open in tab"
+              className="h-7 px-2 rounded-md border text-[11px] font-medium inline-flex items-center gap-1 hover:bg-[var(--bg-surface-hover)] cursor-pointer transition-colors whitespace-nowrap shrink-0"
+              style={{
+                backgroundColor: "var(--bg-surface)",
+                borderColor: "var(--border-subtle)",
+                color: "var(--text-primary)",
+              }}
+            >
+              <ExternalLink
+                className="w-3.5 h-3.5 shrink-0"
+                style={{ color: "var(--accent)" }}
+              />
+              <span className="hidden sm:inline">Open Tab</span>
+            </button>
+          )}
+          {onTogglePin && (
+            <button
+              type="button"
+              onClick={() => onTogglePin(note)}
+              title={note.pinned ? "Unpin note" : "Pin note"}
+              aria-label={note.pinned ? "Unpin note" : "Pin note"}
+              aria-pressed={Boolean(note.pinned)}
+              className="h-7 px-2 rounded-md border text-[11px] font-medium inline-flex items-center gap-1 hover:bg-[var(--bg-surface-hover)] cursor-pointer transition-colors whitespace-nowrap shrink-0"
+              style={{
+                backgroundColor: note.pinned
+                  ? "var(--accent-soft)"
+                  : "var(--bg-surface)",
+                borderColor: note.pinned
+                  ? "var(--accent)"
+                  : "var(--border-subtle)",
+                color: note.pinned
+                  ? "var(--accent)"
+                  : "var(--text-secondary)",
+              }}
+            >
+              <Pin className="w-3.5 h-3.5 shrink-0" />
+              <span className="hidden sm:inline">
+                {note.pinned ? "Pinned" : "Pin"}
+              </span>
+            </button>
+          )}
+          {onRequestMoveNote && (
+            <button
+              type="button"
+              onClick={() => onRequestMoveNote(note)}
+              title="Move note to another notebook"
+              aria-label="Move note"
+              className="h-7 px-2 rounded-md border text-[11px] font-medium inline-flex items-center gap-1 hover:bg-[var(--bg-surface-hover)] cursor-pointer transition-colors whitespace-nowrap shrink-0"
+              style={{
+                backgroundColor: "var(--bg-surface)",
+                borderColor: "var(--border-subtle)",
+                color: "var(--text-secondary)",
+              }}
+            >
+              <FolderInput className="w-3.5 h-3.5 shrink-0" />
+              <span className="hidden sm:inline">Move</span>
+            </button>
+          )}
+          {onCloseEditor && (
+            <button
+              type="button"
+              onClick={onCloseEditor}
+              title="Close editor"
+              aria-label="Close editor"
+              className="h-7 w-7 rounded-md border inline-flex items-center justify-center hover:bg-[var(--bg-surface-hover)] cursor-pointer transition-colors shrink-0 ml-0.5"
+              style={{
+                backgroundColor: "var(--bg-surface)",
+                borderColor: "var(--border-subtle)",
+                color: "var(--text-muted)",
+              }}
+            >
+              <X className="w-3.5 h-3.5" />
+            </button>
           )}
         </div>
       </div>

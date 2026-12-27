@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { Editor } from "@tiptap/react";
 import {
+  ArrowLeft,
   BookMarked,
   Brain,
   Check,
@@ -133,6 +134,7 @@ interface AiVaultReaderProps {
   onSelectSplitChat?: (chatId: string) => void;
   onOpenQuickSwitcher?: () => void;
   onCloseSplitPane?: () => void;
+  onCloseEditor?: () => void;
   onSelectScope?: (scope: AiVaultScope) => void;
 }
 
@@ -240,6 +242,7 @@ export const AiVaultReader: React.FC<AiVaultReaderProps> = ({
   onSelectSplitChat,
   onOpenQuickSwitcher,
   onCloseSplitPane,
+  onCloseEditor,
   onSelectScope,
 }) => {
 
@@ -1261,9 +1264,27 @@ export const AiVaultReader: React.FC<AiVaultReaderProps> = ({
             borderColor: "var(--border-subtle)",
           }}
         >
-          {/* Left Zone: Favorite + Clickable Breadcrumb (hidden in embedded Split View) */}
+          {/* Left Zone: Back to Overview in embedded Split, or Favorite + Breadcrumb */}
           {isEmbeddedSplit ? (
-            <div className="min-w-0 flex-1" />
+            <div className="min-w-0 flex-1 flex items-center">
+              {onCloseEditor && (
+                <button
+                  type="button"
+                  onClick={onCloseEditor}
+                  title="Back to overview (Esc)"
+                  aria-label="Back to overview"
+                  className="h-7 px-2 rounded-md border text-[11px] font-medium inline-flex items-center gap-1 hover:bg-[var(--bg-surface-hover)] cursor-pointer transition-colors shrink-0"
+                  style={{
+                    backgroundColor: "var(--bg-surface)",
+                    borderColor: "var(--border-subtle)",
+                    color: "var(--text-secondary)",
+                  }}
+                >
+                  <ArrowLeft className="w-3.5 h-3.5" />
+                  <span>Overview</span>
+                </button>
+              )}
+            </div>
           ) : (
           <div className="flex items-center gap-1.5 sm:gap-2 min-w-0 flex-1">
             <button
@@ -1339,8 +1360,101 @@ export const AiVaultReader: React.FC<AiVaultReaderProps> = ({
           </div>
           )}
 
-          {/* Right Zone: Quick Switcher, Split Pane Picker, Display Popover, Inspector Toggle, More Menu */}
-          <div className="flex items-center gap-1.5 shrink-0">
+          {/* Right Zone: Unwrapped Split Actions + Display + Inspector + Rare Overflow */}
+          <div className="flex items-center gap-1 shrink-0 overflow-x-auto no-scrollbar">
+            {isEmbeddedSplit && (
+              <>
+                <button
+                  type="button"
+                  onClick={() =>
+                    onUpdateChatMeta(chat.id, { favorite: !chat.favorite })
+                  }
+                  title={chat.favorite ? "Remove favorite" : "Mark favorite"}
+                  aria-label={chat.favorite ? "Remove favorite" : "Mark favorite"}
+                  aria-pressed={Boolean(chat.favorite)}
+                  className="h-7 px-2 rounded-md border text-[11px] font-medium inline-flex items-center gap-1 hover:bg-[var(--bg-surface-hover)] cursor-pointer transition-colors whitespace-nowrap shrink-0"
+                  style={{
+                    backgroundColor: chat.favorite
+                      ? "var(--accent-soft)"
+                      : "var(--bg-surface)",
+                    borderColor: chat.favorite
+                      ? "var(--accent)"
+                      : "var(--border-subtle)",
+                    color: chat.favorite
+                      ? "var(--accent)"
+                      : "var(--text-secondary)",
+                  }}
+                >
+                  <Star
+                    className={`w-3.5 h-3.5 shrink-0 ${
+                      chat.favorite ? "fill-amber-400 text-amber-400" : ""
+                    }`}
+                  />
+                  <span className="hidden sm:inline">Favorite</span>
+                </button>
+                {onRequestMoveChat && (
+                  <button
+                    type="button"
+                    onClick={() => onRequestMoveChat(chat)}
+                    title="Move conversation to another folder"
+                    aria-label="Move conversation"
+                    className="h-7 px-2 rounded-md border text-[11px] font-medium inline-flex items-center gap-1 hover:bg-[var(--bg-surface-hover)] cursor-pointer transition-colors whitespace-nowrap shrink-0"
+                    style={{
+                      backgroundColor: "var(--bg-surface)",
+                      borderColor: "var(--border-subtle)",
+                      color: "var(--text-secondary)",
+                    }}
+                  >
+                    <FolderInput className="w-3.5 h-3.5 shrink-0" />
+                    <span className="hidden sm:inline">Move</span>
+                  </button>
+                )}
+                {turns.length > 0 && (
+                  <>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        onSendToNote(
+                          chat,
+                          turns,
+                          chat.title || "AI Conversation Note",
+                          buildNoteHtmlFromAiTurns(chat, turns),
+                        )
+                      }
+                      title="Send thread to a new note"
+                      aria-label="Send thread to note"
+                      className="h-7 px-2 rounded-md border text-[11px] font-medium inline-flex items-center gap-1 hover:bg-[var(--bg-surface-hover)] cursor-pointer transition-colors whitespace-nowrap shrink-0"
+                      style={{
+                        backgroundColor: "var(--bg-surface)",
+                        borderColor: "var(--border-subtle)",
+                        color: "var(--text-secondary)",
+                      }}
+                    >
+                      <FileText
+                        className="w-3.5 h-3.5 shrink-0"
+                        style={{ color: "var(--accent)" }}
+                      />
+                      <span className="hidden sm:inline">Note</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={handleCopyWholeThread}
+                      title="Copy thread as Markdown"
+                      aria-label="Copy thread"
+                      className="h-7 px-2 rounded-md border text-[11px] font-medium inline-flex items-center gap-1 hover:bg-[var(--bg-surface-hover)] cursor-pointer transition-colors whitespace-nowrap shrink-0"
+                      style={{
+                        backgroundColor: "var(--bg-surface)",
+                        borderColor: "var(--border-subtle)",
+                        color: "var(--text-secondary)",
+                      }}
+                    >
+                      <Copy className="w-3.5 h-3.5 shrink-0" />
+                      <span className="hidden sm:inline">Copy</span>
+                    </button>
+                  </>
+                )}
+              </>
+            )}
             {onOpenQuickSwitcher && !isSecondaryPane && !isEmbeddedSplit && (
               <button
                 type="button"
@@ -1477,29 +1591,7 @@ export const AiVaultReader: React.FC<AiVaultReaderProps> = ({
                     boxShadow: "var(--shadow-popover)",
                   }}
                 >
-                  {isEmbeddedSplit && (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setMoreMenuOpen(false);
-                        onUpdateChatMeta(chat.id, { favorite: !chat.favorite });
-                      }}
-                      className="w-full px-2.5 py-1.5 rounded-lg flex items-center gap-2 hover:bg-[var(--bg-surface-hover)] cursor-pointer text-left"
-                    >
-                      <Star
-                        className={`w-3.5 h-3.5 ${
-                          chat.favorite ? "fill-amber-400 text-amber-400" : ""
-                        }`}
-                        style={{
-                          color: chat.favorite ? undefined : "var(--text-muted)",
-                        }}
-                      />
-                      <span>
-                        {chat.favorite ? "Remove Favorite" : "Mark Favorite"}
-                      </span>
-                    </button>
-                  )}
-                  {onRequestMoveChat && (
+                  {!isEmbeddedSplit && onRequestMoveChat && (
                     <button
                       type="button"
                       onClick={() => {
@@ -1527,34 +1619,38 @@ export const AiVaultReader: React.FC<AiVaultReaderProps> = ({
 
                   {turns.length > 0 && (
                     <>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setMoreMenuOpen(false);
-                          handleCopyWholeThread();
-                        }}
-                        className="w-full px-2.5 py-1.5 rounded-lg flex items-center gap-2 hover:bg-[var(--bg-surface-hover)] cursor-pointer text-left"
-                      >
-                        <Copy className="w-3.5 h-3.5 opacity-75" />
-                        <span>Copy Thread (Markdown)</span>
-                      </button>
+                      {!isEmbeddedSplit && (
+                        <>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setMoreMenuOpen(false);
+                              handleCopyWholeThread();
+                            }}
+                            className="w-full px-2.5 py-1.5 rounded-lg flex items-center gap-2 hover:bg-[var(--bg-surface-hover)] cursor-pointer text-left"
+                          >
+                            <Copy className="w-3.5 h-3.5 opacity-75" />
+                            <span>Copy Thread (Markdown)</span>
+                          </button>
 
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setMoreMenuOpen(false);
-                          onSendToNote(
-                            chat,
-                            turns,
-                            chat.title || "AI Conversation Note",
-                            buildNoteHtmlFromAiTurns(chat, turns),
-                          );
-                        }}
-                        className="w-full px-2.5 py-1.5 rounded-lg flex items-center gap-2 hover:bg-[var(--bg-surface-hover)] cursor-pointer text-left"
-                      >
-                        <FileText className="w-3.5 h-3.5" style={{ color: "var(--accent)" }} />
-                        <span>Send Thread to Note</span>
-                      </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setMoreMenuOpen(false);
+                              onSendToNote(
+                                chat,
+                                turns,
+                                chat.title || "AI Conversation Note",
+                                buildNoteHtmlFromAiTurns(chat, turns),
+                              );
+                            }}
+                            className="w-full px-2.5 py-1.5 rounded-lg flex items-center gap-2 hover:bg-[var(--bg-surface-hover)] cursor-pointer text-left"
+                          >
+                            <FileText className="w-3.5 h-3.5" style={{ color: "var(--accent)" }} />
+                            <span>Send Thread to Note</span>
+                          </button>
+                        </>
+                      )}
 
                       <div
                         className="my-1 border-t"
@@ -1619,6 +1715,22 @@ export const AiVaultReader: React.FC<AiVaultReaderProps> = ({
                 </div>
               )}
             </div>
+
+            {isEmbeddedSplit && onCloseEditor && (
+              <button
+                type="button"
+                onClick={onCloseEditor}
+                title="Close Editor (Esc)"
+                aria-label="Close Editor"
+                className="h-7 w-7 rounded-md border inline-flex items-center justify-center hover:bg-[var(--bg-surface-hover)] cursor-pointer transition-colors shrink-0 ml-0.5"
+                style={{
+                  borderColor: "var(--border-subtle)",
+                  color: "var(--text-secondary)",
+                }}
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
+            )}
 
             {isSecondaryPane && onCloseSplitPane && (
               <button
