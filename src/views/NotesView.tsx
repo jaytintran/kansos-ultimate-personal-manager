@@ -128,7 +128,6 @@ import { NoteTemplateModal } from "../components/notes/NoteTemplateModal";
 import {
   DisplayDotButton,
   ExpandableRowSearch,
-  ModeSegmentedSwitcher,
   UnifiedHeaderBreadcrumbRow,
   UnifiedViewHeaderBlock,
 } from "../components/workspace/UnifiedWorkspaceChrome";
@@ -5171,25 +5170,8 @@ export const NotesView: React.FC<NotesViewProps> = ({
             </div>
 
             <div className="flex flex-wrap sm:flex-nowrap items-center gap-1.5 shrink-0">
+              {/* Unified Display & Filters Popover (All modes including Split) */}
               {effectiveScope.kind !== "notebooks" &&
-                effectiveScope.kind !== "space" && (
-                  <ModeSegmentedSwitcher<NotesViewMode>
-                    value={effectiveViewMode === "split" ? "split" : effectiveViewMode === "list" ? "list" : "grid"}
-                    onChange={(next) => setViewMode(next)}
-                    ariaLabel="View Layout"
-                    options={[
-                      { id: "grid", label: "Grid", title: "Grid View", icon: LayoutGrid },
-                      { id: "list", label: "Table", title: "Table View", icon: Table2 },
-                      ...(isDesktop
-                        ? [{ id: "split" as const, label: "Split", title: "Split View", icon: Columns2 }]
-                        : []),
-                    ]}
-                  />
-                )}
-
-              {/* Unified Display & Filters Popover (Grid & Table modes) */}
-              {!isSplitNotesViewActive &&
-                effectiveScope.kind !== "notebooks" &&
                 effectiveScope.kind !== "space" &&
                 (() => {
                   const defaultGroup =

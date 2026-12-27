@@ -103,7 +103,6 @@ import { AiVaultSplitWorkspace } from "../components/ai-vault/AiVaultSplitWorksp
 import {
   DisplayDotButton,
   ExpandableRowSearch,
-  ModeSegmentedSwitcher,
   UnifiedHeaderBreadcrumbRow,
   UnifiedViewHeaderBlock,
 } from "../components/workspace/UnifiedWorkspaceChrome";
@@ -5158,19 +5157,6 @@ export const AiVaultView: React.FC<AiVaultViewProps> = ({
 
                 {/* Row 1 Right Controls: Mode Switcher | Display• | Select | ... | + New AI Chat */}
                 <div className="flex flex-wrap sm:flex-nowrap items-center gap-1.5 shrink-0">
-                  <ModeSegmentedSwitcher<AiVaultDisplayMode>
-                    value={effectiveDisplayMode}
-                    onChange={setActiveDisplayMode}
-                    ariaLabel="View Layout"
-                    options={[
-                      { id: "grid", label: "Grid", title: "Grid View", icon: LayoutGrid },
-                      { id: "table", label: "Table", title: "Table View", icon: Table2 },
-                      ...(isDesktop
-                        ? [{ id: "split" as const, label: "Split", title: "Split View", icon: Columns2 }]
-                        : []),
-                    ]}
-                  />
-
                   {/* Display Button (accent dot indicator, no count badge) */}
                   <div className="relative shrink-0" ref={viewPopoverRef}>
                     <DisplayDotButton

@@ -131,7 +131,6 @@ import { ListsSplitWorkspace } from "../components/lists/ListsSplitWorkspace";
 import {
   DisplayDotButton,
   ExpandableRowSearch,
-  ModeSegmentedSwitcher,
   UnifiedHeaderBreadcrumbRow,
   UnifiedViewHeaderBlock,
 } from "../components/workspace/UnifiedWorkspaceChrome";
@@ -5663,22 +5662,6 @@ export const ListsView: React.FC<ListsViewProps> = ({
 
                 {/* Right: Mode Switcher + Display + Filter + Inspector + Overflow + + New Item */}
                 <div className="flex items-center gap-1.5 shrink-0 flex-wrap justify-end">
-                  <ModeSegmentedSwitcher<ListsViewMode>
-                    value={effectiveDisplayMode}
-                    onChange={(nextMode) =>
-                      updateActiveLayout({ viewMode: nextMode })
-                    }
-                    ariaLabel="List View Layout"
-                    options={[
-                      { id: "grid", label: "Grid", icon: LayoutGrid },
-                      { id: "table", label: "Table", icon: Table2 },
-                      { id: "board", label: "Board", icon: Columns3 },
-                      ...(isDesktop
-                        ? [{ id: "split" as const, label: "Split", icon: Columns2 }]
-                        : []),
-                    ]}
-                  />
-
                   {/* Mobile Display Trigger */}
                   <DisplayDotButton
                     label="Display"
@@ -5871,21 +5854,6 @@ export const ListsView: React.FC<ListsViewProps> = ({
                 </div>
 
                 <div className="flex items-center gap-1.5 shrink-0 flex-wrap justify-end">
-                  <ModeSegmentedSwitcher<ListsViewMode>
-                    value={effectiveDisplayMode}
-                    onChange={(nextMode) =>
-                      updateActiveLayout({ viewMode: nextMode })
-                    }
-                    ariaLabel="Smart View Layout"
-                    options={[
-                      { id: "grid", label: "Grid", icon: LayoutGrid },
-                      { id: "table", label: "Table", icon: Table2 },
-                      { id: "board", label: "Board", icon: Columns3 },
-                      ...(isDesktop
-                        ? [{ id: "split" as const, label: "Split", icon: Columns2 }]
-                        : []),
-                    ]}
-                  />
                   <DisplayDotButton
                     label="Display"
                     isOpen={mobileFilterOpen}
