@@ -34,6 +34,13 @@ import { resolveSpaceOrNotebookIcon } from "../../lib/noteSpaceUtils";
 import { formatCompactDayHeading, toLocalDateKey } from "../../utils/date";
 import { DynamicIcon, NotePageIcon } from "../IconLibrary";
 import { SplitNoteEditorPane } from "./SplitNoteEditorPane";
+import {
+  loadSplitNavSnapshot,
+  NOTES_SPLIT_NAV_MEMORY_KEY,
+  type NotesSplitNavSnapshot,
+  resolveValidAncestorId,
+  saveSplitNavSnapshot,
+} from "../../utils/splitNavMemory";
 
 const resolveNotebookIconName = (rawIcon?: string): string =>
   resolveSpaceOrNotebookIcon(rawIcon, "BookOpen");
@@ -307,17 +314,59 @@ export const NotebookSplitWorkspace: React.FC<NotebookSplitWorkspaceProps> = ({
   onClearDragStates,
   renderNoteCard,
 }) => {
+  const splitScopeKey = activeNotebookId
+    ? `nb:${activeNotebookId}`
+    : `sv:${scopeKind}`;
+  const initialSnapshotRef = useRef<NotesSplitNavSnapshot | null | undefined>(
+    undefined,
+  );
+  if (initialSnapshotRef.current === undefined) {
+    initialSnapshotRef.current = loadSplitNavSnapshot<NotesSplitNavSnapshot>(
+      NOTES_SPLIT_NAV_MEMORY_KEY,
+      splitScopeKey,
+    );
+  }
+  const initSnap = initialSnapshotRef.current;
+
   const [paneWidth, setPaneWidth] = useState<number>(() => loadSplitWidth());
   const [density, setDensity] = useState<SplitPaneDensity>(() =>
     loadSplitDensity(),
   );
-  const [lens, setLens] = useState<SplitLensMode>(() => loadSplitLens());
-  const [rightLayout, setRightLayout] = useState<SplitRightLayout>(() =>
-    loadRightLayout(),
-  );
-  const [rightGroupBy, setRightGroupBy] = useState<SplitRightGroupBy>(() =>
-    loadRightGroupBy(),
-  );
+  const [lens, setLens] = useState<SplitLensMode>(() => {
+    const saved = initSnap?.lens;
+    if (
+      saved === "auto" ||
+      saved === "space" ||
+      saved === "subnotebook" ||
+      saved === "tag" ||
+      saved === "type" ||
+      saved === "updated" ||
+      saved === "pinned" ||
+      saved === "none"
+    ) {
+      return saved;
+    }
+    return loadSplitLens();
+  });
+  const [rightLayout, setRightLayout] = useState<SplitRightLayout>(() => {
+    const saved = initSnap?.rightLayout;
+    return saved === "grid" || saved === "table" ? saved : loadRightLayout();
+  });
+  const [rightGroupBy, setRightGroupBy] = useState<SplitRightGroupBy>(() => {
+    const saved = initSnap?.rightGroupBy;
+    if (
+      saved === "auto" ||
+      saved === "none" ||
+      saved === "notebook" ||
+      saved === "tag" ||
+      saved === "type" ||
+      saved === "updated" ||
+      saved === "pinned"
+    ) {
+      return saved;
+    }
+    return loadRightGroupBy();
+  });
   const [inlineQuery, setInlineQuery] = useState("");
   const [displayOpen, setDisplayOpen] = useState(false);
   const [groupMenuOpen, setGroupMenuOpen] = useState(false);
@@ -326,22 +375,48 @@ export const NotebookSplitWorkspace: React.FC<NotebookSplitWorkspaceProps> = ({
   );
   const [isResizing, setIsResizing] = useState(false);
   const [mobilePane, setMobilePane] = useState<"rail" | "overview" | "editor">(
-    "rail",
+    () => (initSnap?.inlineEditorNoteId ? "editor" : "rail"),
   );
 
   // Nested expansion inside left tree
   const [expandedNbIds, setExpandedNbIds] = useState<Record<string, boolean>>(
-    {},
+    () =>
+      initSnap?.expandedNbIds && typeof initSnap.expandedNbIds === "object"
+        ? initSnap.expandedNbIds
+        : {},
   );
   // Single-click preview selection vs double-click drill root
-  const [drillNotebookId, setDrillNotebookId] = useState<string | null>(null);
-  const [previewNotebookId, setPreviewNotebookId] = useState<string | null>(
-    null,
+  const [drillNotebookId, setDrillNotebookId] = useState<string | null>(() =>
+    resolveValidAncestorId(
+      initSnap?.drillNotebookId,
+      notebookMap,
+      activeNotebookId,
+    ),
   );
-  const [selectedSpaceId, setSelectedSpaceId] = useState<string | null>(null);
-  const [selectedFacetKey, setSelectedFacetKey] = useState<string | null>(null);
+  const [previewNotebookId, setPreviewNotebookId] = useState<string | null>(
+    () =>
+      resolveValidAncestorId(
+        initSnap?.previewNotebookId,
+        notebookMap,
+        activeNotebookId,
+      ),
+  );
+  const [selectedSpaceId, setSelectedSpaceId] = useState<string | null>(() => {
+    const sid = initSnap?.selectedSpaceId ?? null;
+    if (!sid) return null;
+    return spaces.some((s) => s.id === sid) ? sid : null;
+  });
+  const [selectedFacetKey, setSelectedFacetKey] = useState<string | null>(
+    () => initSnap?.selectedFacetKey ?? null,
+  );
   const [inlineEditorNoteId, setInlineEditorNoteId] = useState<string | null>(
-    null,
+    () => {
+      const nid = initSnap?.inlineEditorNoteId ?? null;
+      if (!nid) return null;
+      return allActiveNotes.some((n) => !n.archived && n.id === nid)
+        ? nid
+        : null;
+    },
   );
   const [focusedRowKey, setFocusedRowKey] = useState<string | null>(null);
   const [collapsedRightSections, setCollapsedRightSections] = useState<
@@ -349,6 +424,8 @@ export const NotebookSplitWorkspace: React.FC<NotebookSplitWorkspaceProps> = ({
   >({});
   const [dragHoverTarget, setDragHoverTarget] = useState<string | null>(null);
 
+  const prevScopeKeyRef = useRef<string>(splitScopeKey);
+  const prevLensRef = useRef<SplitLensMode>(lens);
   const displayRef = useRef<HTMLDivElement | null>(null);
   const groupMenuRef = useRef<HTMLDivElement | null>(null);
   const rowRefs = useRef<Record<string, HTMLElement | null>>({});
@@ -391,8 +468,47 @@ export const NotebookSplitWorkspace: React.FC<NotebookSplitWorkspaceProps> = ({
     };
   }, [displayOpen, groupMenuOpen]);
 
-  // Reset local state on sidebar scope change
+  // Reset drill/preview/editor to root on explicit top-level sidebar scope switch
+  // while preserving restored state on initial mount (tab return, reload, view switch).
   useEffect(() => {
+    if (prevScopeKeyRef.current === splitScopeKey) return;
+    prevScopeKeyRef.current = splitScopeKey;
+    const saved = loadSplitNavSnapshot<NotesSplitNavSnapshot>(
+      NOTES_SPLIT_NAV_MEMORY_KEY,
+      splitScopeKey,
+    );
+    const nextLens: SplitLensMode =
+      saved?.lens === "auto" ||
+      saved?.lens === "space" ||
+      saved?.lens === "subnotebook" ||
+      saved?.lens === "tag" ||
+      saved?.lens === "type" ||
+      saved?.lens === "updated" ||
+      saved?.lens === "pinned" ||
+      saved?.lens === "none"
+        ? saved.lens
+        : loadSplitLens();
+    prevLensRef.current = nextLens;
+    setLens(nextLens);
+    if (saved?.rightLayout === "grid" || saved?.rightLayout === "table") {
+      setRightLayout(saved.rightLayout);
+    }
+    if (
+      saved?.rightGroupBy === "auto" ||
+      saved?.rightGroupBy === "none" ||
+      saved?.rightGroupBy === "notebook" ||
+      saved?.rightGroupBy === "tag" ||
+      saved?.rightGroupBy === "type" ||
+      saved?.rightGroupBy === "updated" ||
+      saved?.rightGroupBy === "pinned"
+    ) {
+      setRightGroupBy(saved.rightGroupBy);
+    }
+    setExpandedNbIds(
+      saved?.expandedNbIds && typeof saved.expandedNbIds === "object"
+        ? saved.expandedNbIds
+        : {},
+    );
     setDrillNotebookId(null);
     setPreviewNotebookId(null);
     setSelectedSpaceId(null);
@@ -401,14 +517,47 @@ export const NotebookSplitWorkspace: React.FC<NotebookSplitWorkspaceProps> = ({
     setInlineQuery("");
     setFocusedRowKey(null);
     setMobilePane("rail");
-  }, [activeNotebookId, scopeKind]);
+  }, [splitScopeKey]);
 
+  // Clear preview/editor only when the user actually changes lens (not on mount)
   useEffect(() => {
+    if (prevLensRef.current === lens) return;
+    prevLensRef.current = lens;
     setSelectedFacetKey(null);
     setSelectedSpaceId(null);
     setPreviewNotebookId(null);
     setInlineEditorNoteId(null);
   }, [lens]);
+
+  // Persist current scope's Split navigation state device-locally
+  useEffect(() => {
+    saveSplitNavSnapshot<NotesSplitNavSnapshot>(
+      NOTES_SPLIT_NAV_MEMORY_KEY,
+      splitScopeKey,
+      {
+        drillNotebookId,
+        previewNotebookId,
+        selectedSpaceId,
+        selectedFacetKey,
+        inlineEditorNoteId,
+        expandedNbIds,
+        lens,
+        rightLayout,
+        rightGroupBy,
+      },
+    );
+  }, [
+    splitScopeKey,
+    drillNotebookId,
+    previewNotebookId,
+    selectedSpaceId,
+    selectedFacetKey,
+    inlineEditorNoteId,
+    expandedNbIds,
+    lens,
+    rightLayout,
+    rightGroupBy,
+  ]);
 
   useEffect(() => {
     if (!draggingNoteId) setDragHoverTarget(null);

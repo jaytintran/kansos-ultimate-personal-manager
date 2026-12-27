@@ -32,6 +32,13 @@ import {
   toLocalDateKey,
 } from "../../utils/date";
 import { DynamicIcon } from "../IconLibrary";
+import {
+  LISTS_SPLIT_NAV_MEMORY_KEY,
+  type ListsSplitNavSnapshot,
+  loadSplitNavSnapshot,
+  resolveValidAncestorId,
+  saveSplitNavSnapshot,
+} from "../../utils/splitNavMemory";
 
 export type ListsSplitLens =
   | "auto"
@@ -278,6 +285,20 @@ export const ListsSplitWorkspace: React.FC<ListsSplitWorkspaceProps> = ({
   renderTableHeader,
   renderItemEditor,
 }) => {
+  const splitScopeKey = currentList?.id
+    ? `list:${currentList.id}`
+    : `sv:${scopeLabel}`;
+  const initialSnapshotRef = useRef<ListsSplitNavSnapshot | null | undefined>(
+    undefined,
+  );
+  if (initialSnapshotRef.current === undefined) {
+    initialSnapshotRef.current = loadSplitNavSnapshot<ListsSplitNavSnapshot>(
+      LISTS_SPLIT_NAV_MEMORY_KEY,
+      splitScopeKey,
+    );
+  }
+  const initSnap = initialSnapshotRef.current;
+
   const [paneWidth, setPaneWidth] = useState<number>(() =>
     loadNumber(
       SPLIT_WIDTH_STORAGE_KEY,
@@ -287,33 +308,88 @@ export const ListsSplitWorkspace: React.FC<ListsSplitWorkspaceProps> = ({
     ),
   );
   const [density, setDensity] = useState<ListsSplitDensity>(loadDensity);
-  const [lens, setLens] = useState<ListsSplitLens>(loadLens);
-  const [rightLayout, setRightLayout] =
-    useState<ListsSplitRightLayout>(loadRightLayout);
-  const [rightGroupBy, setRightGroupBy] =
-    useState<ListsSplitRightGroupBy>(loadRightGroupBy);
+  const [lens, setLens] = useState<ListsSplitLens>(() => {
+    const saved = initSnap?.lens;
+    if (
+      saved === "auto" ||
+      saved === "status" ||
+      saved === "tags_topics" ||
+      saved === "provider" ||
+      saved === "date"
+    ) {
+      return saved;
+    }
+    return loadLens();
+  });
+  const [rightLayout, setRightLayout] = useState<ListsSplitRightLayout>(() => {
+    const saved = initSnap?.rightLayout;
+    return saved === "grid" || saved === "table" ? saved : loadRightLayout();
+  });
+  const [rightGroupBy, setRightGroupBy] = useState<ListsSplitRightGroupBy>(
+    () => {
+      const saved = initSnap?.rightGroupBy;
+      if (
+        saved === "auto" ||
+        saved === "none" ||
+        saved === "status" ||
+        saved === "sublist" ||
+        saved === "tags_topics" ||
+        saved === "provider" ||
+        saved === "date"
+      ) {
+        return saved;
+      }
+      return loadRightGroupBy();
+    },
+  );
   const [lensMenuOpen, setLensMenuOpen] = useState(false);
   const [groupMenuOpen, setGroupMenuOpen] = useState(false);
   const [inlineQuery, setInlineQuery] = useState("");
   const [expandedSublistIds, setExpandedSublistIds] = useState<
     Record<string, boolean>
-  >({});
+  >(() =>
+    initSnap?.expandedSublistIds &&
+    typeof initSnap.expandedSublistIds === "object"
+      ? initSnap.expandedSublistIds
+      : {},
+  );
   const [collapsedRightSections, setCollapsedRightSections] = useState<
     Record<string, boolean>
   >({});
-  const [previewBucketKey, setPreviewBucketKey] = useState<string | null>(null);
+  const [previewBucketKey, setPreviewBucketKey] = useState<string | null>(
+    () => {
+      const raw = initSnap?.previewBucketKey ?? null;
+      if (!raw) return null;
+      if (raw.startsWith("sublist:")) {
+        const sid = raw.slice("sublist:".length);
+        const valid = resolveValidAncestorId(
+          sid,
+          listTreeById,
+          currentList?.id ?? null,
+        );
+        return valid ? `sublist:${valid}` : null;
+      }
+      return raw;
+    },
+  );
   const [inlineEditorItemId, setInlineEditorItemId] = useState<string | null>(
-    null,
+    () => {
+      const iid = initSnap?.inlineEditorItemId ?? null;
+      if (!iid) return null;
+      return items.some((i) => i.id === iid) ? iid : null;
+    },
   );
   const [focusedRowKey, setFocusedRowKey] = useState<string | null>(null);
   const [isResizing, setIsResizing] = useState(false);
   const [mobilePane, setMobilePane] = useState<"rail" | "overview" | "editor">(
-    "rail",
+    () => (initSnap?.inlineEditorItemId ? "editor" : "rail"),
   );
   const [dragHoverTarget, setDragHoverTarget] = useState<string | null>(null);
   const [quickAddOpen, setQuickAddOpen] = useState(false);
   const [quickAddText, setQuickAddText] = useState("");
 
+  const prevScopeKeyRef = useRef<string>(splitScopeKey);
+  const prevLensRef = useRef<ListsSplitLens>(lens);
   const lensRef = useRef<HTMLDivElement | null>(null);
   const groupMenuRef = useRef<HTMLDivElement | null>(null);
   const quickAddInputRef = useRef<HTMLInputElement | null>(null);
@@ -359,17 +435,82 @@ export const ListsSplitWorkspace: React.FC<ListsSplitWorkspaceProps> = ({
     }
   }, [rightGroupBy]);
 
+  // Reset preview/editor to root on explicit top-level sidebar scope switch
+  // while preserving restored state on initial mount (tab return, reload, view switch).
   useEffect(() => {
+    if (prevScopeKeyRef.current === splitScopeKey) return;
+    prevScopeKeyRef.current = splitScopeKey;
+    const saved = loadSplitNavSnapshot<ListsSplitNavSnapshot>(
+      LISTS_SPLIT_NAV_MEMORY_KEY,
+      splitScopeKey,
+    );
+    const nextLens: ListsSplitLens =
+      saved?.lens === "auto" ||
+      saved?.lens === "status" ||
+      saved?.lens === "tags_topics" ||
+      saved?.lens === "provider" ||
+      saved?.lens === "date"
+        ? saved.lens
+        : loadLens();
+    prevLensRef.current = nextLens;
+    setLens(nextLens);
+    if (saved?.rightLayout === "grid" || saved?.rightLayout === "table") {
+      setRightLayout(saved.rightLayout);
+    }
+    if (
+      saved?.rightGroupBy === "auto" ||
+      saved?.rightGroupBy === "none" ||
+      saved?.rightGroupBy === "status" ||
+      saved?.rightGroupBy === "sublist" ||
+      saved?.rightGroupBy === "tags_topics" ||
+      saved?.rightGroupBy === "provider" ||
+      saved?.rightGroupBy === "date"
+    ) {
+      setRightGroupBy(saved.rightGroupBy);
+    }
+    setExpandedSublistIds(
+      saved?.expandedSublistIds &&
+        typeof saved.expandedSublistIds === "object"
+        ? saved.expandedSublistIds
+        : {},
+    );
     setPreviewBucketKey(null);
     setInlineEditorItemId(null);
     setFocusedRowKey(null);
     setMobilePane("rail");
-  }, [currentList?.id, scopeLabel]);
+  }, [splitScopeKey]);
 
+  // Clear preview/editor only when user actually changes lens (not on mount)
   useEffect(() => {
+    if (prevLensRef.current === lens) return;
+    prevLensRef.current = lens;
     setPreviewBucketKey(null);
     setInlineEditorItemId(null);
   }, [lens]);
+
+  // Persist current scope's Split navigation state device-locally
+  useEffect(() => {
+    saveSplitNavSnapshot<ListsSplitNavSnapshot>(
+      LISTS_SPLIT_NAV_MEMORY_KEY,
+      splitScopeKey,
+      {
+        previewBucketKey,
+        inlineEditorItemId,
+        expandedSublistIds,
+        lens,
+        rightLayout,
+        rightGroupBy,
+      },
+    );
+  }, [
+    splitScopeKey,
+    previewBucketKey,
+    inlineEditorItemId,
+    expandedSublistIds,
+    lens,
+    rightLayout,
+    rightGroupBy,
+  ]);
 
   useEffect(() => {
     if (!lensMenuOpen && !groupMenuOpen) return;

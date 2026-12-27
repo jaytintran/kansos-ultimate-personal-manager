@@ -29,6 +29,13 @@ import {
   getAiFolderDescendantIds,
 } from "./aiVaultUiUtils";
 import { addDaysToKey, getTodayKey, toLocalDateKey } from "../../utils/date";
+import {
+  AI_VAULT_SPLIT_NAV_MEMORY_KEY,
+  type AiVaultSplitNavSnapshot,
+  loadSplitNavSnapshot,
+  resolveValidAncestorId,
+  saveSplitNavSnapshot,
+} from "../../utils/splitNavMemory";
 
 export type AiVaultSplitLens =
   | "auto"
@@ -208,6 +215,24 @@ export const AiVaultSplitWorkspace: React.FC<AiVaultSplitWorkspaceProps> = ({
   renderChatCard,
   renderChatTableRow,
 }) => {
+  const splitScopeKey = currentFolder?.id
+    ? `folder:${currentFolder.id}`
+    : `sv:${scopeLabel}`;
+  const folderByIdInitial = useMemo(
+    () => new Map(allFolders.map((f) => [f.id, f])),
+    [allFolders],
+  );
+  const initialSnapshotRef = useRef<AiVaultSplitNavSnapshot | null | undefined>(
+    undefined,
+  );
+  if (initialSnapshotRef.current === undefined) {
+    initialSnapshotRef.current = loadSplitNavSnapshot<AiVaultSplitNavSnapshot>(
+      AI_VAULT_SPLIT_NAV_MEMORY_KEY,
+      splitScopeKey,
+    );
+  }
+  const initSnap = initialSnapshotRef.current;
+
   const [paneWidth, setPaneWidth] = useState<number>(() =>
     loadNumber(
       SPLIT_WIDTH_KEY,
@@ -217,30 +242,86 @@ export const AiVaultSplitWorkspace: React.FC<AiVaultSplitWorkspaceProps> = ({
     ),
   );
   const [density, setDensity] = useState<AiVaultSplitDensity>(loadDensity);
-  const [lens, setLens] = useState<AiVaultSplitLens>(loadLens);
-  const [rightLayout, setRightLayout] =
-    useState<AiVaultSplitBrowserLayout>(loadRightLayout);
-  const [rightGroupBy, setRightGroupBy] =
-    useState<AiVaultSplitRightGroupBy>(loadRightGroupBy);
+  const [lens, setLens] = useState<AiVaultSplitLens>(() => {
+    const saved = initSnap?.lens;
+    if (
+      saved === "auto" ||
+      saved === "model_platform" ||
+      saved === "tag_topic" ||
+      saved === "favorites" ||
+      saved === "date"
+    ) {
+      return saved;
+    }
+    return loadLens();
+  });
+  const [rightLayout, setRightLayout] = useState<AiVaultSplitBrowserLayout>(
+    () => {
+      const saved = initSnap?.rightLayout;
+      return saved === "grid" || saved === "table" ? saved : loadRightLayout();
+    },
+  );
+  const [rightGroupBy, setRightGroupBy] = useState<AiVaultSplitRightGroupBy>(
+    () => {
+      const saved = initSnap?.rightGroupBy;
+      if (
+        saved === "auto" ||
+        saved === "none" ||
+        saved === "folder" ||
+        saved === "model_platform" ||
+        saved === "tag_topic" ||
+        saved === "favorites" ||
+        saved === "date"
+      ) {
+        return saved;
+      }
+      return loadRightGroupBy();
+    },
+  );
   const [lensMenuOpen, setLensMenuOpen] = useState(false);
   const [groupMenuOpen, setGroupMenuOpen] = useState(false);
   const [railFilter, setRailFilter] = useState("");
   const [expandedFolderIds, setExpandedFolderIds] = useState<
     Record<string, boolean>
-  >({});
+  >(() =>
+    initSnap?.expandedFolderIds && typeof initSnap.expandedFolderIds === "object"
+      ? initSnap.expandedFolderIds
+      : {},
+  );
   const [collapsedRightSections, setCollapsedRightSections] = useState<
     Record<string, boolean>
   >({});
-  const [previewBucketKey, setPreviewBucketKey] = useState<string | null>(null);
+  const [previewBucketKey, setPreviewBucketKey] = useState<string | null>(
+    () => {
+      const raw = initSnap?.previewBucketKey ?? null;
+      if (!raw) return null;
+      if (raw.startsWith("folder:")) {
+        const fid = raw.slice("folder:".length);
+        const valid = resolveValidAncestorId(
+          fid,
+          folderByIdInitial,
+          currentFolder?.id ?? null,
+        );
+        return valid ? `folder:${valid}` : null;
+      }
+      return raw;
+    },
+  );
   const [inlineEditorChatId, setInlineEditorChatId] = useState<string | null>(
-    null,
+    () => {
+      const cid = initSnap?.inlineEditorChatId ?? null;
+      if (!cid) return null;
+      return chats.some((c) => c.id === cid) ? cid : null;
+    },
   );
   const [focusedRowKey, setFocusedRowKey] = useState<string | null>(null);
   const [isResizing, setIsResizing] = useState(false);
   const [mobilePane, setMobilePane] = useState<"rail" | "overview" | "editor">(
-    "rail",
+    () => (initSnap?.inlineEditorChatId ? "editor" : "rail"),
   );
 
+  const prevScopeKeyRef = useRef<string>(splitScopeKey);
+  const prevLensRef = useRef<AiVaultSplitLens>(lens);
   const lensRef = useRef<HTMLDivElement | null>(null);
   const groupMenuRef = useRef<HTMLDivElement | null>(null);
   const rowRefs = useRef<Record<string, HTMLElement | null>>({});
@@ -285,17 +366,82 @@ export const AiVaultSplitWorkspace: React.FC<AiVaultSplitWorkspaceProps> = ({
     }
   }, [rightGroupBy]);
 
+  // Reset preview/editor to root on explicit top-level sidebar scope switch
+  // while preserving restored state on initial mount (tab return, reload, view switch).
   useEffect(() => {
+    if (prevScopeKeyRef.current === splitScopeKey) return;
+    prevScopeKeyRef.current = splitScopeKey;
+    const saved = loadSplitNavSnapshot<AiVaultSplitNavSnapshot>(
+      AI_VAULT_SPLIT_NAV_MEMORY_KEY,
+      splitScopeKey,
+    );
+    const nextLens: AiVaultSplitLens =
+      saved?.lens === "auto" ||
+      saved?.lens === "model_platform" ||
+      saved?.lens === "tag_topic" ||
+      saved?.lens === "favorites" ||
+      saved?.lens === "date"
+        ? saved.lens
+        : loadLens();
+    prevLensRef.current = nextLens;
+    setLens(nextLens);
+    if (saved?.rightLayout === "grid" || saved?.rightLayout === "table") {
+      setRightLayout(saved.rightLayout);
+    }
+    if (
+      saved?.rightGroupBy === "auto" ||
+      saved?.rightGroupBy === "none" ||
+      saved?.rightGroupBy === "folder" ||
+      saved?.rightGroupBy === "model_platform" ||
+      saved?.rightGroupBy === "tag_topic" ||
+      saved?.rightGroupBy === "favorites" ||
+      saved?.rightGroupBy === "date"
+    ) {
+      setRightGroupBy(saved.rightGroupBy);
+    }
+    setExpandedFolderIds(
+      saved?.expandedFolderIds &&
+        typeof saved.expandedFolderIds === "object"
+        ? saved.expandedFolderIds
+        : {},
+    );
     setPreviewBucketKey(null);
     setInlineEditorChatId(null);
     setFocusedRowKey(null);
     setMobilePane("rail");
-  }, [currentFolder?.id, scopeLabel]);
+  }, [splitScopeKey]);
 
+  // Clear preview/editor only when user actually changes lens (not on mount)
   useEffect(() => {
+    if (prevLensRef.current === lens) return;
+    prevLensRef.current = lens;
     setPreviewBucketKey(null);
     setInlineEditorChatId(null);
   }, [lens]);
+
+  // Persist current scope's Split navigation state device-locally
+  useEffect(() => {
+    saveSplitNavSnapshot<AiVaultSplitNavSnapshot>(
+      AI_VAULT_SPLIT_NAV_MEMORY_KEY,
+      splitScopeKey,
+      {
+        previewBucketKey,
+        inlineEditorChatId,
+        expandedFolderIds,
+        lens,
+        rightLayout,
+        rightGroupBy,
+      },
+    );
+  }, [
+    splitScopeKey,
+    previewBucketKey,
+    inlineEditorChatId,
+    expandedFolderIds,
+    lens,
+    rightLayout,
+    rightGroupBy,
+  ]);
 
   useEffect(() => {
     if (!lensMenuOpen && !groupMenuOpen) return;
