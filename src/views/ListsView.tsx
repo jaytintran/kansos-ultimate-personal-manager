@@ -29,6 +29,7 @@ import {
   Leaf,
   Link2,
   List as ListIcon,
+  ListFilter,
   Lock,
   MoreHorizontal,
   MoreVertical,
@@ -127,6 +128,12 @@ import {
   ListKanbanBoard,
 } from "../components/lists/ListKanbanBoard";
 import { ListsSplitWorkspace } from "../components/lists/ListsSplitWorkspace";
+import {
+  DisplayDotButton,
+  ExpandableRowSearch,
+  ModeSegmentedSwitcher,
+  UnifiedViewHeaderBlock,
+} from "../components/workspace/UnifiedWorkspaceChrome";
 import {
   buildListTreeIndex,
   computeRecursiveListCounts,
@@ -870,6 +877,7 @@ export const ListsView: React.FC<ListsViewProps> = ({
   const [statusDropdownOpen, setStatusDropdownOpen] = useState(false);
   const [tagDropdownOpen, setTagDropdownOpen] = useState(false);
   const [tagDropdownQuery, setTagDropdownQuery] = useState("");
+  const [filterMenuOpen, setFilterMenuOpen] = useState(false);
   const [displayMenuOpen, setDisplayMenuOpen] = useState(false);
   const [openTableColMenu, setOpenTableColMenu] = useState<{
     tableKey: string;
@@ -3372,70 +3380,69 @@ export const ListsView: React.FC<ListsViewProps> = ({
   }, [inspectorEnabled, pushToast]);
 
   const renderInspectorHeaderControl = () => {
-    if (!inspectorEnabled) {
-      return (
-        <button
-          type="button"
-          onClick={handleToggleInspectorEnabled}
-          className="hidden lg:inline-flex h-8 px-2.5 rounded-lg border text-xs font-medium items-center gap-1.5 transition-colors hover:bg-[var(--bg-surface-subtle)] cursor-pointer"
-          style={{
-            backgroundColor: "var(--bg-surface)",
-            borderColor: "var(--border-subtle)",
-            color: "var(--text-muted)",
-          }}
-          title="Item Inspector is disabled across Lists View (clicking items opens tabs). Click to enable."
-          aria-label="Enable Item Inspector across Lists View"
-          aria-pressed={false}
-        >
-          <EyeOff className="w-3.5 h-3.5" />
-          <span>Inspector Off</span>
-        </button>
-      );
-    }
-
+    const isActive = inspectorEnabled && prefs.splitOpen;
     return (
-      <div
-        className="hidden lg:inline-flex items-center h-8 rounded-lg border overflow-hidden"
+      <button
+        type="button"
+        onClick={() => {
+          if (!inspectorEnabled) {
+            handleToggleInspectorEnabled();
+            setPrefs((p) => ({ ...p, splitOpen: true }));
+            return;
+          }
+          setPrefs((p) => ({ ...p, splitOpen: !p.splitOpen }));
+        }}
+        onContextMenu={(e) => {
+          e.preventDefault();
+          handleToggleInspectorEnabled();
+        }}
+        className="hidden lg:inline-flex h-8 px-2.5 rounded-lg border text-xs font-medium items-center gap-1.5 transition-colors hover:bg-[var(--bg-surface-hover)] cursor-pointer whitespace-nowrap shrink-0"
         style={{
-          backgroundColor: prefs.splitOpen
+          backgroundColor: isActive
             ? "var(--accent-soft)"
             : "var(--bg-surface)",
-          borderColor: prefs.splitOpen
-            ? "var(--accent)"
-            : "var(--border-subtle)",
+          borderColor: isActive ? "var(--accent)" : "var(--border-subtle)",
+          color: isActive ? "var(--accent)" : "var(--text-secondary)",
         }}
+        title={
+          !inspectorEnabled
+            ? "Enable & open item inspector (right-click to toggle)"
+            : prefs.splitOpen
+              ? "Hide item inspector (right-click to disable)"
+              : "Show item inspector (right-click to disable)"
+        }
+        aria-label="Toggle Inspector"
+        aria-pressed={isActive}
       >
-        <button
-          type="button"
-          onClick={() => setPrefs((p) => ({ ...p, splitOpen: !p.splitOpen }))}
-          className="h-full px-2.5 text-xs font-medium inline-flex items-center gap-1.5 transition-colors hover:bg-[var(--bg-surface-subtle)] cursor-pointer"
-          style={{
-            color: prefs.splitOpen ? "var(--accent)" : "var(--text-secondary)",
-          }}
-          title={prefs.splitOpen ? "Hide item inspector" : "Show item inspector"}
-          aria-pressed={prefs.splitOpen}
-        >
-          <PanelRight className="w-3.5 h-3.5" />
-          <span>Inspector</span>
-        </button>
-        <button
-          type="button"
-          onClick={handleToggleInspectorEnabled}
-          className="h-full w-7 border-l inline-flex items-center justify-center transition-colors hover:bg-[var(--bg-surface-subtle)] cursor-pointer"
-          style={{
-            borderColor: prefs.splitOpen
-              ? "var(--accent)"
-              : "var(--border-subtle)",
-            color: "var(--text-muted)",
-          }}
-          title="Disable Inspector across Lists View (clicking items opens tabs)"
-          aria-label="Disable Item Inspector across Lists View"
-        >
-          <EyeOff className="w-3.5 h-3.5" />
-        </button>
-      </div>
+        <PanelRight className="w-3.5 h-3.5 shrink-0" />
+        <span>Inspector</span>
+      </button>
     );
   };
+
+  const listsFilterHasChanges =
+    (Boolean(currentList) && localState.subTab !== "items") ||
+    (Boolean(currentList) &&
+      !isResourcesScope &&
+      localState.statusFilter !== "all") ||
+    localState.tagFilter !== "all" ||
+    (Boolean(currentList && effectiveHasSublists) && !includeNested);
+
+  const listsDisplayHasChanges =
+    Boolean(activeLayout.colorCardsByStatus) ||
+    activeLayout.sortBy !== prefs.sortBy ||
+    effectiveGroupBy !==
+      (isSmartScope
+        ? "none"
+        : effectiveHasSublists
+          ? "sublist"
+          : isResourcesScope
+            ? "none"
+            : prefs.groupBy) ||
+    effectiveThenBy !== "none" ||
+    Object.entries(activeItemVisibility).some(([k, v]) =>
+      k === "hideGridFooter" ? v === true : v === false,
+    );
 
   const activeMobileFilterCount = useMemo(() => {
     let count = 0;
@@ -5297,6 +5304,33 @@ export const ListsView: React.FC<ListsViewProps> = ({
           }))
         }
         onOpenQuickSwitcher={() => setQuickSwitcherOpen(true)}
+        onOpenSettings={() => {
+          if (currentList) {
+            setListModal({
+              mode: "edit",
+              list: currentList,
+              title: currentList.title,
+              icon: currentList.icon,
+              color: currentList.color || DEFAULT_LIST_COLOR,
+              listType: normalizeListCollectionType(currentList.listType),
+              parentId: currentList.parentId ?? null,
+            });
+          } else if (currentSpace) {
+            setSpaceModal({ mode: "edit", space: currentSpace });
+          } else {
+            if (localState.subTab !== "items") handleSelectContextTab("items");
+            setDisplayMenuOpen((o) => !o);
+          }
+        }}
+        onOpenDisplayGrid={() => {
+          if (typeof window !== "undefined" && window.innerWidth < 1024) {
+            setMobileFilterOpen(true);
+            return;
+          }
+          if (localState.subTab !== "items") handleSelectContextTab("items");
+          setFilterMenuOpen(false);
+          setDisplayMenuOpen((o) => !o);
+        }}
         onSidebarWidthChange={(w) =>
           setLocalState((prev) => ({ ...prev, sidebarWidth: w }))
         }
@@ -5383,17 +5417,11 @@ export const ListsView: React.FC<ListsViewProps> = ({
         tabSheetTitle="Lists Tabs"
       />
 
-      {/* ================= PINNED TWO-TIER TOP CHROME ================= */}
+      {/* ================= UNIFIED ELEVATED HEADER BLOCK ================= */}
       {!showEmptyPicker && !activeTabItem && (
-        <div className="shrink-0 relative z-20">
-          {/* Tier 1: Title Bar + Sub-Tabs / Space Actions + Inspector + + New Item */}
-          <header
-            className="flex flex-wrap items-center justify-between gap-2.5 px-4 sm:px-6 pt-3 pb-2.5 border-b"
-            style={{
-              backgroundColor: "var(--bg-sidebar)",
-              borderColor: "var(--border-subtle)",
-            }}
-          >
+        <UnifiedViewHeaderBlock>
+          {/* Row 1: Title + Mode Switcher | Display | Filter | Inspector | Overflow | Primary CTA */}
+          <header className="flex flex-wrap items-center justify-between gap-2">
             {currentSpace && currentSpaceResolved ? (
               <>
                 <div className="flex items-start gap-2.5 min-w-0 flex-1">
@@ -5645,87 +5673,59 @@ export const ListsView: React.FC<ListsViewProps> = ({
                   </div>
                 </div>
 
-                {/* Right: Canvas Sub-tabs (Items | Notes | Events) + Inspector + Overflow + + New Item */}
-                <div className="flex items-center gap-2 shrink-0 flex-wrap justify-end">
-                  <div
-                    role="tablist"
-                    aria-label="List canvas sections"
-                    className="inline-flex items-center p-0.5 rounded-lg border"
-                    style={{
-                      backgroundColor: "var(--bg-surface)",
-                      borderColor: "var(--border-subtle)",
-                    }}
-                  >
-                    <button
-                      type="button"
-                      role="tab"
-                      aria-selected={localState.subTab === "items"}
-                      onClick={() => handleSelectContextTab("items")}
-                      className="h-7 px-2.5 rounded-md text-xs font-medium inline-flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap shrink-0"
-                      style={{
-                        backgroundColor:
-                          localState.subTab === "items"
-                            ? "var(--accent-soft)"
-                            : "transparent",
-                        color:
-                          localState.subTab === "items"
-                            ? "var(--accent)"
-                            : "var(--text-secondary)",
-                      }}
-                    >
-                      <span>Items</span>
-                      <span className="font-mono tabular-nums text-[11px] opacity-75">
-                        {scopeItemsAll.length}
-                      </span>
-                    </button>
+                {/* Right: Mode Switcher + Display + Filter + Inspector + Overflow + + New Item */}
+                <div className="flex items-center gap-1.5 shrink-0 flex-wrap justify-end">
+                  <ModeSegmentedSwitcher<ListsViewMode>
+                    value={activeLayout.viewMode}
+                    onChange={(nextMode) =>
+                      updateActiveLayout({ viewMode: nextMode })
+                    }
+                    ariaLabel="List View Layout"
+                    options={[
+                      { id: "grid", label: "Grid", icon: LayoutGrid },
+                      { id: "table", label: "Table", icon: Table2 },
+                      { id: "board", label: "Board", icon: Columns3 },
+                      { id: "split", label: "Split", icon: Columns2 },
+                    ]}
+                  />
 
-                    <button
-                      type="button"
-                      role="tab"
-                      aria-selected={localState.subTab === "notes"}
-                      onClick={() => handleSelectContextTab("notes")}
-                      className="h-7 px-2.5 rounded-md text-xs font-medium inline-flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap shrink-0"
-                      style={{
-                        backgroundColor:
-                          localState.subTab === "notes"
-                            ? "var(--accent-soft)"
-                            : "transparent",
-                        color:
-                          localState.subTab === "notes"
-                            ? "var(--accent)"
-                            : "var(--text-secondary)",
-                      }}
-                    >
-                      <FileText className="w-3.5 h-3.5" />
-                      <span className="hidden sm:inline">Notes</span>
-                      <span className="font-mono tabular-nums text-[11px] opacity-75">
-                        {linkedNotes.length}
-                      </span>
-                    </button>
+                  {/* Mobile Display Trigger */}
+                  <DisplayDotButton
+                    label="Display"
+                    isOpen={mobileFilterOpen}
+                    hasChanges={listsDisplayHasChanges || listsFilterHasChanges}
+                    onClick={() => setMobileFilterOpen(true)}
+                    className="lg:hidden"
+                  />
 
-                    <button
-                      type="button"
-                      role="tab"
-                      aria-selected={localState.subTab === "events"}
-                      onClick={() => handleSelectContextTab("events")}
-                      className="h-7 px-2.5 rounded-md text-xs font-medium inline-flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap shrink-0"
-                      style={{
-                        backgroundColor:
-                          localState.subTab === "events"
-                            ? "var(--accent-soft)"
-                            : "transparent",
-                        color:
-                          localState.subTab === "events"
-                            ? "var(--accent)"
-                            : "var(--text-secondary)",
+                  {/* Desktop Display Trigger (popover rendered in Row 2 slot) */}
+                  <div className="hidden lg:block relative">
+                    <DisplayDotButton
+                      label="Display"
+                      isOpen={displayMenuOpen}
+                      hasChanges={listsDisplayHasChanges}
+                      onClick={() => {
+                        setDisplayMenuOpen((o) => !o);
+                        setFilterMenuOpen(false);
+                        setStatusDropdownOpen(false);
+                        setTagDropdownOpen(false);
                       }}
-                    >
-                      <Calendar className="w-3.5 h-3.5" />
-                      <span className="hidden sm:inline">Events</span>
-                      <span className="font-mono tabular-nums text-[11px] opacity-75">
-                        {linkedEvents.length}
-                      </span>
-                    </button>
+                    />
+                  </div>
+
+                  {/* Unified Filter Popover (Items|Notes|Events + Sublist Scope + Status + Tags) */}
+                  <div className="relative">
+                    <DisplayDotButton
+                      label="Filter"
+                      icon={ListFilter}
+                      isOpen={filterMenuOpen}
+                      hasChanges={listsFilterHasChanges}
+                      onClick={() => {
+                        setFilterMenuOpen((o) => !o);
+                        setDisplayMenuOpen(false);
+                        setTagDropdownQuery("");
+                      }}
+                    />
                   </div>
 
                   {renderInspectorHeaderControl()}
@@ -5880,7 +5880,48 @@ export const ListsView: React.FC<ListsViewProps> = ({
                   </div>
                 </div>
 
-                <div className="flex items-center gap-2 shrink-0">
+                <div className="flex items-center gap-1.5 shrink-0 flex-wrap justify-end">
+                  <ModeSegmentedSwitcher<ListsViewMode>
+                    value={activeLayout.viewMode}
+                    onChange={(nextMode) =>
+                      updateActiveLayout({ viewMode: nextMode })
+                    }
+                    ariaLabel="Smart View Layout"
+                    options={[
+                      { id: "grid", label: "Grid", icon: LayoutGrid },
+                      { id: "table", label: "Table", icon: Table2 },
+                      { id: "board", label: "Board", icon: Columns3 },
+                      { id: "split", label: "Split", icon: Columns2 },
+                    ]}
+                  />
+                  <DisplayDotButton
+                    label="Display"
+                    isOpen={mobileFilterOpen}
+                    hasChanges={listsDisplayHasChanges || listsFilterHasChanges}
+                    onClick={() => setMobileFilterOpen(true)}
+                    className="lg:hidden"
+                  />
+                  <DisplayDotButton
+                    label="Display"
+                    isOpen={displayMenuOpen}
+                    hasChanges={listsDisplayHasChanges}
+                    onClick={() => {
+                      setDisplayMenuOpen((o) => !o);
+                      setFilterMenuOpen(false);
+                    }}
+                    className="hidden lg:inline-flex"
+                  />
+                  <DisplayDotButton
+                    label="Filter"
+                    icon={ListFilter}
+                    isOpen={filterMenuOpen}
+                    hasChanges={listsFilterHasChanges}
+                    onClick={() => {
+                      setFilterMenuOpen((o) => !o);
+                      setDisplayMenuOpen(false);
+                      setTagDropdownQuery("");
+                    }}
+                  />
                   {renderInspectorHeaderControl()}
                   <button
                     type="button"
@@ -5938,122 +5979,317 @@ export const ListsView: React.FC<ListsViewProps> = ({
             )}
           </header>
 
-          {/* Tier 2: Unified Search + Status Dropdown + Searchable Tags Dropdown + Root Only | All Nested + Display Popover */}
-          {(currentList || isSmartScope) && localState.subTab === "items" && (
-            <div
-              className="px-4 sm:px-6 py-2 border-b bg-[var(--bg-canvas)]"
-              style={{ borderColor: "var(--border-subtle)" }}
-            >
-              <div className="flex flex-wrap items-center gap-2">
-                {/* Unified Search & Master Search Command Bar */}
-                <div
-                  className="flex items-center gap-1.5 h-9 lg:h-8 px-2.5 rounded-xl lg:rounded-lg border flex-1 min-w-[175px]"
-                  style={{
-                    backgroundColor: "var(--bg-surface)",
-                    borderColor: "var(--border-subtle)",
-                  }}
-                >
-                  <Search
-                    className="w-3.5 h-3.5 shrink-0"
-                    style={{ color: "var(--text-muted)" }}
-                  />
-                  <input
-                    type="text"
-                    value={search}
-                    onChange={(e) => setSearch(e.target.value)}
-                    placeholder="Filter items in view…"
-                    className="flex-1 min-w-0 bg-transparent text-xs outline-none"
-                    style={{ color: "var(--text-primary)" }}
-                  />
-                  {search && (
+          {/* Row 2: Breadcrumb Trail (left) + Expandable Search (right) directly on --bg-sidebar */}
+          {(currentList || isSmartScope || currentSpace) && (
+            <div className="flex items-center justify-between gap-3 min-w-0">
+              <nav
+                aria-label="Current location"
+                className="flex items-center gap-1.5 text-xs min-w-0 flex-1 overflow-x-auto no-scrollbar whitespace-nowrap"
+                style={{ color: "var(--text-muted)" }}
+              >
+                {currentSpace ? (
+                  <>
+                    <span>Spaces</span>
+                    <ChevronRight className="w-3 h-3 shrink-0 opacity-60" />
+                    <span
+                      className="font-medium truncate max-w-[320px] sm:max-w-[460px]"
+                      style={{ color: "var(--text-primary)" }}
+                    >
+                      {currentSpace.name}
+                    </span>
+                  </>
+                ) : currentList ? (
+                  <>
                     <button
                       type="button"
-                      onClick={() => setSearch("")}
-                      aria-label="Clear search"
-                      className="opacity-70 hover:opacity-100 cursor-pointer shrink-0"
+                      onClick={() =>
+                        handleSelectScope({ kind: "smart", status: "inbox" })
+                      }
+                      className="hover:text-[var(--text-primary)] cursor-pointer shrink-0"
                     >
-                      <X className="w-3.5 h-3.5" />
+                      Lists
                     </button>
-                  )}
-                  <button
-                    type="button"
-                    onClick={() => setQuickSwitcherOpen(true)}
-                    title="Open Master Search (Ctrl+K)"
-                    className="h-5 px-1.5 rounded border text-[10px] font-mono inline-flex items-center gap-1 transition-colors hover:bg-[var(--bg-surface-subtle)] cursor-pointer shrink-0"
+                    {currentAncestors.map((anc, idx) => {
+                      const isLast = idx === currentAncestors.length - 1;
+                      return (
+                        <React.Fragment key={anc.id}>
+                          <ChevronRight className="w-3 h-3 shrink-0 opacity-60" />
+                          {isLast ? (
+                            <span
+                              className="font-medium truncate max-w-[260px] sm:max-w-[420px]"
+                              style={{ color: "var(--text-primary)" }}
+                              title={anc.title}
+                            >
+                              {anc.title}
+                            </span>
+                          ) : (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                handleSelectScope({
+                                  kind: "list",
+                                  listId: anc.id,
+                                })
+                              }
+                              className="hover:text-[var(--text-primary)] cursor-pointer truncate max-w-[200px] sm:max-w-[280px]"
+                              title={anc.title}
+                            >
+                              {anc.title}
+                            </button>
+                          )}
+                        </React.Fragment>
+                      );
+                    })}
+                    {localState.subTab !== "items" && (
+                      <>
+                        <ChevronRight className="w-3 h-3 shrink-0 opacity-60" />
+                        <span
+                          className="font-medium capitalize"
+                          style={{ color: "var(--accent)" }}
+                        >
+                          {localState.subTab}
+                        </span>
+                      </>
+                    )}
+                  </>
+                ) : activeSmartMeta ? (
+                  <>
+                    <span>Smart Views</span>
+                    <ChevronRight className="w-3 h-3 shrink-0 opacity-60" />
+                    <span
+                      className="font-medium truncate max-w-[280px] sm:max-w-[420px]"
+                      style={{ color: "var(--text-primary)" }}
+                    >
+                      {activeSmartMeta.label}
+                    </span>
+                  </>
+                ) : null}
+              </nav>
+
+              {(currentList || isSmartScope) && (
+                <ExpandableRowSearch
+                  value={search}
+                  onChange={setSearch}
+                  placeholder="Search Here"
+                  ariaLabel="Search items in view"
+                />
+              )}
+            </div>
+          )}
+
+          {/* Anchored Popovers (Filter + Display) */}
+          {(currentList || isSmartScope) && (
+            <div className="relative h-0">
+              {filterMenuOpen && (
+                <>
+                  <div
+                    className="fixed inset-0 z-30"
+                    onClick={() => setFilterMenuOpen(false)}
+                  />
+                  <div
+                    role="dialog"
+                    aria-label="Filter items"
+                    className="absolute right-0 sm:right-20 top-0 z-40 w-[300px] rounded-2xl border p-3 space-y-3 max-h-[75dvh] overflow-y-auto"
                     style={{
-                      backgroundColor: "var(--bg-surface-subtle)",
-                      borderColor: "var(--border-subtle)",
-                      color: "var(--text-muted)",
+                      backgroundColor: "var(--bg-elevated)",
+                      borderColor: "var(--border-strong)",
+                      boxShadow: "var(--shadow-popover)",
                     }}
                   >
-                    <span>Ctrl+K</span>
-                  </button>
-                </div>
-
-                {/* Single Status Dropdown Filter (Checklist Lists only) */}
-                {currentList && !isResourcesScope && (
-                  <div className="relative">
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setStatusDropdownOpen((o) => !o);
-                        setTagDropdownOpen(false);
-                        setDisplayMenuOpen(false);
-                      }}
-                      aria-expanded={statusDropdownOpen}
-                      aria-haspopup="listbox"
-                      className="h-9 lg:h-8 px-2.5 rounded-xl lg:rounded-lg border text-xs font-medium inline-flex items-center gap-1.5 transition-colors hover:bg-[var(--bg-surface-subtle)] cursor-pointer whitespace-nowrap shrink-0"
-                      style={{
-                        backgroundColor:
-                          localState.statusFilter !== "all"
-                            ? "var(--accent-soft)"
-                            : "var(--bg-surface)",
-                        borderColor:
-                          localState.statusFilter !== "all"
-                            ? "var(--accent)"
-                            : "var(--border-subtle)",
-                        color:
-                          localState.statusFilter !== "all"
-                            ? "var(--accent)"
-                            : "var(--text-secondary)",
-                      }}
-                    >
-                      <span>
-                        {localState.statusFilter === "all"
-                          ? "Status: All"
-                          : STATUS_META[localState.statusFilter].chipLabel}
+                    <div className="flex items-center justify-between gap-2">
+                      <span
+                        className="text-xs font-semibold"
+                        style={{ color: "var(--text-primary)" }}
+                      >
+                        Filters
                       </span>
-                      <ChevronDown className="w-3 h-3 opacity-65" />
-                    </button>
+                      {listsFilterHasChanges && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setLocalState((prev) => ({
+                              ...prev,
+                              subTab: "items",
+                              statusFilter: "all",
+                              tagFilter: "all",
+                            }));
+                            if (currentList && effectiveHasSublists) {
+                              setIncludeNestedForScope(true);
+                            }
+                          }}
+                          className="text-[11px] font-medium hover:underline cursor-pointer"
+                          style={{ color: "var(--accent)" }}
+                        >
+                          Reset All
+                        </button>
+                      )}
+                    </div>
 
-                    {statusDropdownOpen && (
-                      <>
+                    {/* Items | Notes | Events section switch */}
+                    {currentList && (
+                      <div className="space-y-1.5">
+                        <span
+                          className="text-[11px] font-medium block"
+                          style={{ color: "var(--text-muted)" }}
+                        >
+                          Section
+                        </span>
                         <div
-                          className="fixed inset-0 z-30"
-                          onClick={() => setStatusDropdownOpen(false)}
-                        />
-                        <div
-                          role="listbox"
-                          aria-label="Filter by status"
-                          className="absolute left-0 top-9 z-40 w-48 rounded-xl border p-1 space-y-0.5"
+                          role="tablist"
+                          aria-label="List canvas sections"
+                          className="grid grid-cols-3 p-0.5 rounded-lg border"
                           style={{
-                            backgroundColor: "var(--bg-elevated)",
-                            borderColor: "var(--border-strong)",
-                            boxShadow: "var(--shadow-popover)",
+                            backgroundColor: "var(--bg-surface)",
+                            borderColor: "var(--border-subtle)",
                           }}
                         >
                           <button
                             type="button"
-                            role="option"
-                            aria-selected={localState.statusFilter === "all"}
-                            onClick={() => {
+                            role="tab"
+                            aria-selected={localState.subTab === "items"}
+                            onClick={() => handleSelectContextTab("items")}
+                            className="h-7 px-1.5 rounded-md text-[11px] font-medium inline-flex items-center justify-center gap-1 cursor-pointer whitespace-nowrap"
+                            style={{
+                              backgroundColor:
+                                localState.subTab === "items"
+                                  ? "var(--accent-soft)"
+                                  : "transparent",
+                              color:
+                                localState.subTab === "items"
+                                  ? "var(--accent)"
+                                  : "var(--text-secondary)",
+                            }}
+                          >
+                            <span>Items</span>
+                            <span className="font-mono tabular-nums text-[10px] opacity-75">
+                              {scopeItemsAll.length}
+                            </span>
+                          </button>
+                          <button
+                            type="button"
+                            role="tab"
+                            aria-selected={localState.subTab === "notes"}
+                            onClick={() => handleSelectContextTab("notes")}
+                            className="h-7 px-1.5 rounded-md text-[11px] font-medium inline-flex items-center justify-center gap-1 cursor-pointer whitespace-nowrap"
+                            style={{
+                              backgroundColor:
+                                localState.subTab === "notes"
+                                  ? "var(--accent-soft)"
+                                  : "transparent",
+                              color:
+                                localState.subTab === "notes"
+                                  ? "var(--accent)"
+                                  : "var(--text-secondary)",
+                            }}
+                          >
+                            <span>Notes</span>
+                            <span className="font-mono tabular-nums text-[10px] opacity-75">
+                              {linkedNotes.length}
+                            </span>
+                          </button>
+                          <button
+                            type="button"
+                            role="tab"
+                            aria-selected={localState.subTab === "events"}
+                            onClick={() => handleSelectContextTab("events")}
+                            className="h-7 px-1.5 rounded-md text-[11px] font-medium inline-flex items-center justify-center gap-1 cursor-pointer whitespace-nowrap"
+                            style={{
+                              backgroundColor:
+                                localState.subTab === "events"
+                                  ? "var(--accent-soft)"
+                                  : "transparent",
+                              color:
+                                localState.subTab === "events"
+                                  ? "var(--accent)"
+                                  : "var(--text-secondary)",
+                            }}
+                          >
+                            <span>Events</span>
+                            <span className="font-mono tabular-nums text-[10px] opacity-75">
+                              {linkedEvents.length}
+                            </span>
+                          </button>
+                        </div>
+                      </div>
+                    )}
+
+                    {/* Root Only | All Nested */}
+                    {currentList && effectiveHasSublists && (
+                      <div
+                        className="pt-2.5 border-t space-y-1.5"
+                        style={{ borderColor: "var(--border-subtle)" }}
+                      >
+                        <span
+                          className="text-[11px] font-medium block"
+                          style={{ color: "var(--text-muted)" }}
+                        >
+                          Sublist Scope
+                        </span>
+                        <div className="grid grid-cols-2 gap-1">
+                          <button
+                            type="button"
+                            onClick={() => setIncludeNestedForScope(false)}
+                            aria-pressed={!includeNested}
+                            className="h-7 px-2 rounded-lg border text-[11px] font-medium cursor-pointer"
+                            style={{
+                              backgroundColor: !includeNested
+                                ? "var(--accent-soft)"
+                                : "var(--bg-surface)",
+                              borderColor: !includeNested
+                                ? "var(--accent)"
+                                : "var(--border-subtle)",
+                              color: !includeNested
+                                ? "var(--accent)"
+                                : "var(--text-secondary)",
+                            }}
+                          >
+                            Root Only
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setIncludeNestedForScope(true)}
+                            aria-pressed={includeNested}
+                            className="h-7 px-2 rounded-lg border text-[11px] font-medium cursor-pointer"
+                            style={{
+                              backgroundColor: includeNested
+                                ? "var(--accent-soft)"
+                                : "var(--bg-surface)",
+                              borderColor: includeNested
+                                ? "var(--accent)"
+                                : "var(--border-subtle)",
+                              color: includeNested
+                                ? "var(--accent)"
+                                : "var(--text-secondary)",
+                            }}
+                          >
+                            All Nested
+                          </button>
+                        </div>
+                      </div>
+                    )}
+
+                    {/* Status Filter */}
+                    {currentList && !isResourcesScope && (
+                      <div
+                        className="pt-2.5 border-t space-y-1"
+                        style={{ borderColor: "var(--border-subtle)" }}
+                      >
+                        <span
+                          className="text-[11px] font-medium block"
+                          style={{ color: "var(--text-muted)" }}
+                        >
+                          Status
+                        </span>
+                        <div className="space-y-0.5">
+                          <button
+                            type="button"
+                            onClick={() =>
                               setLocalState((prev) => ({
                                 ...prev,
                                 statusFilter: "all",
-                              }));
-                              setStatusDropdownOpen(false);
-                            }}
-                            className="w-full flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg text-xs font-medium hover:bg-[var(--bg-surface-subtle)] cursor-pointer"
+                              }))
+                            }
+                            className="w-full flex items-center justify-between gap-2 px-2 py-1.5 rounded-lg text-xs font-medium hover:bg-[var(--bg-surface-subtle)] cursor-pointer"
                             style={{
                               backgroundColor:
                                 localState.statusFilter === "all"
@@ -6065,12 +6301,11 @@ export const ListsView: React.FC<ListsViewProps> = ({
                                   : "var(--text-primary)",
                             }}
                           >
-                            <span>All statuses</span>
-                            <span className="tabular-nums text-[11px] opacity-70">
+                            <span>All Statuses</span>
+                            <span className="font-mono tabular-nums text-[11px] opacity-70">
                               {scopeItemsAll.length}
                             </span>
                           </button>
-
                           {STATUS_ORDER.map((st) => {
                             const sm = STATUS_META[st];
                             const Icon = sm.icon;
@@ -6079,16 +6314,14 @@ export const ListsView: React.FC<ListsViewProps> = ({
                               <button
                                 key={st}
                                 type="button"
-                                role="option"
-                                aria-selected={active}
-                                onClick={() => {
+                                onClick={() =>
                                   setLocalState((prev) => ({
                                     ...prev,
-                                    statusFilter: st,
-                                  }));
-                                  setStatusDropdownOpen(false);
-                                }}
-                                className="w-full flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg text-xs font-medium hover:bg-[var(--bg-surface-subtle)] cursor-pointer"
+                                    statusFilter:
+                                      prev.statusFilter === st ? "all" : st,
+                                  }))
+                                }
+                                className="w-full flex items-center justify-between gap-2 px-2 py-1.5 rounded-lg text-xs font-medium hover:bg-[var(--bg-surface-subtle)] cursor-pointer"
                                 style={{
                                   backgroundColor: active
                                     ? "var(--accent-soft)"
@@ -6105,278 +6338,117 @@ export const ListsView: React.FC<ListsViewProps> = ({
                                   />
                                   <span className="truncate">{sm.label}</span>
                                 </span>
-                                <span className="tabular-nums text-[11px] opacity-70">
+                                <span className="font-mono tabular-nums text-[11px] opacity-70">
                                   {scopeStatusCounts[st]}
                                 </span>
                               </button>
                             );
                           })}
                         </div>
-                      </>
+                      </div>
                     )}
-                  </div>
-                )}
 
-                {/* Filterable Tag Dropdown Menu */}
-                {scopeUniqueTags.length > 0 && (
-                  <div className="relative">
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setTagDropdownOpen((o) => !o);
-                        setTagDropdownQuery("");
-                        setStatusDropdownOpen(false);
-                        setDisplayMenuOpen(false);
-                      }}
-                      aria-expanded={tagDropdownOpen}
-                      aria-haspopup="listbox"
-                      className="h-9 lg:h-8 px-2.5 rounded-xl lg:rounded-lg border text-xs font-medium inline-flex items-center gap-1.5 transition-colors hover:bg-[var(--bg-surface-subtle)] cursor-pointer whitespace-nowrap shrink-0"
-                      style={{
-                        backgroundColor:
-                          localState.tagFilter !== "all"
-                            ? "var(--accent-soft)"
-                            : "var(--bg-surface)",
-                        borderColor:
-                          localState.tagFilter !== "all"
-                            ? "var(--accent)"
-                            : "var(--border-subtle)",
-                        color:
-                          localState.tagFilter !== "all"
-                            ? "var(--accent)"
-                            : "var(--text-secondary)",
-                      }}
-                    >
-                      <Hash className="w-3 h-3" />
-                      <span className="max-w-[110px] truncate">
-                        {localState.tagFilter === "all"
-                          ? "Tags"
-                          : localState.tagFilter}
-                      </span>
-                      <ChevronDown className="w-3 h-3 opacity-65" />
-                    </button>
-
-                    {tagDropdownOpen && (
-                      <>
-                        <div
-                          className="fixed inset-0 z-30"
-                          onClick={() => setTagDropdownOpen(false)}
-                        />
-                        <div
-                          role="listbox"
-                          aria-label="Filter by tag"
-                          className="absolute right-0 sm:left-0 sm:right-auto top-9 z-40 w-56 rounded-xl border p-1.5 space-y-1.5"
-                          style={{
-                            backgroundColor: "var(--bg-elevated)",
-                            borderColor: "var(--border-strong)",
-                            boxShadow: "var(--shadow-popover)",
-                          }}
-                        >
-                          <div
-                            className="flex items-center gap-1.5 h-7 px-2 rounded-lg border"
-                            style={{
-                              backgroundColor: "var(--bg-surface)",
-                              borderColor: "var(--border-subtle)",
-                            }}
+                    {/* Tags Filter */}
+                    {scopeUniqueTags.length > 0 && (
+                      <div
+                        className="pt-2.5 border-t space-y-1.5"
+                        style={{ borderColor: "var(--border-subtle)" }}
+                      >
+                        <div className="flex items-center justify-between gap-2">
+                          <span
+                            className="text-[11px] font-medium"
+                            style={{ color: "var(--text-muted)" }}
                           >
-                            <Search
-                              className="w-3 h-3 shrink-0"
-                              style={{ color: "var(--text-muted)" }}
-                            />
-                            <input
-                              type="text"
-                              value={tagDropdownQuery}
-                              onChange={(e) =>
-                                setTagDropdownQuery(e.target.value)
-                              }
-                              placeholder="Search tags..."
-                              autoFocus
-                              className="flex-1 min-w-0 bg-transparent text-xs outline-none"
-                              style={{ color: "var(--text-primary)" }}
-                            />
-                          </div>
-
-                          <div className="max-h-52 overflow-y-auto space-y-0.5">
+                            Tags
+                          </span>
+                          {localState.tagFilter !== "all" && (
                             <button
                               type="button"
-                              role="option"
-                              aria-selected={localState.tagFilter === "all"}
-                              onClick={() => {
+                              onClick={() =>
                                 setLocalState((prev) => ({
                                   ...prev,
                                   tagFilter: "all",
-                                }));
-                                setTagDropdownOpen(false);
-                              }}
-                              className="w-full flex items-center justify-between px-2 py-1.5 rounded-lg text-xs font-medium hover:bg-[var(--bg-surface-subtle)] cursor-pointer"
-                              style={{
-                                backgroundColor:
-                                  localState.tagFilter === "all"
-                                    ? "var(--accent-soft)"
-                                    : "transparent",
-                                color:
-                                  localState.tagFilter === "all"
-                                    ? "var(--accent)"
-                                    : "var(--text-primary)",
-                              }}
+                                }))
+                              }
+                              className="text-[11px] font-medium hover:underline cursor-pointer"
+                              style={{ color: "var(--accent)" }}
                             >
-                              <span>All tags</span>
-                              <span className="tabular-nums text-[11px] opacity-70">
-                                {scopeUniqueTags.length}
-                              </span>
+                              Clear Tag
                             </button>
-
-                            {filteredDropdownTags.length === 0 ? (
-                              <div
-                                className="px-2 py-2 text-xs text-center"
-                                style={{ color: "var(--text-muted)" }}
-                              >
-                                No matching tags
-                              </div>
-                            ) : (
-                              filteredDropdownTags.map((t) => {
-                                const active = localState.tagFilter === t;
-                                return (
-                                  <button
-                                    key={t}
-                                    type="button"
-                                    role="option"
-                                    aria-selected={active}
-                                    onClick={() => {
-                                      setLocalState((prev) => ({
-                                        ...prev,
-                                        tagFilter:
-                                          prev.tagFilter === t ? "all" : t,
-                                      }));
-                                      setTagDropdownOpen(false);
-                                    }}
-                                    className="w-full flex items-center justify-between gap-2 px-2 py-1.5 rounded-lg text-xs font-mono hover:bg-[var(--bg-surface-subtle)] cursor-pointer"
-                                    style={{
-                                      backgroundColor: active
-                                        ? "var(--accent-soft)"
-                                        : "transparent",
-                                      color: active
-                                        ? "var(--accent)"
-                                        : "var(--text-primary)",
-                                    }}
-                                  >
-                                    <span className="truncate">#{t}</span>
-                                    {active && (
-                                      <Check className="w-3 h-3 shrink-0" />
-                                    )}
-                                  </button>
-                                );
-                              })
-                            )}
-                          </div>
+                          )}
                         </div>
-                      </>
+                        <div
+                          className="flex items-center gap-1.5 h-7 px-2 rounded-lg border"
+                          style={{
+                            backgroundColor: "var(--bg-surface)",
+                            borderColor: "var(--border-subtle)",
+                          }}
+                        >
+                          <Search
+                            className="w-3 h-3 shrink-0"
+                            style={{ color: "var(--text-muted)" }}
+                          />
+                          <input
+                            type="text"
+                            value={tagDropdownQuery}
+                            onChange={(e) =>
+                              setTagDropdownQuery(e.target.value)
+                            }
+                            placeholder="Search Tags..."
+                            className="flex-1 min-w-0 bg-transparent text-xs outline-none"
+                            style={{ color: "var(--text-primary)" }}
+                          />
+                        </div>
+                        <div className="max-h-40 overflow-y-auto flex flex-wrap gap-1">
+                          {filteredDropdownTags.length === 0 ? (
+                            <div
+                              className="px-2 py-1 text-[11px]"
+                              style={{ color: "var(--text-muted)" }}
+                            >
+                              No matching tags
+                            </div>
+                          ) : (
+                            filteredDropdownTags.map((t) => {
+                              const active = localState.tagFilter === t;
+                              return (
+                                <button
+                                  key={t}
+                                  type="button"
+                                  onClick={() =>
+                                    setLocalState((prev) => ({
+                                      ...prev,
+                                      tagFilter:
+                                        prev.tagFilter === t ? "all" : t,
+                                    }))
+                                  }
+                                  className="h-6 px-2 rounded-md border text-[11px] font-mono inline-flex items-center gap-1 cursor-pointer"
+                                  style={{
+                                    backgroundColor: active
+                                      ? "var(--accent-soft)"
+                                      : "var(--bg-surface)",
+                                    borderColor: active
+                                      ? "var(--accent)"
+                                      : "var(--border-subtle)",
+                                    color: active
+                                      ? "var(--accent)"
+                                      : "var(--text-secondary)",
+                                  }}
+                                >
+                                  <span>#{t}</span>
+                                  {active && <Check className="w-2.5 h-2.5" />}
+                                </button>
+                              );
+                            })
+                          )}
+                        </div>
+                      </div>
                     )}
                   </div>
-                )}
+                </>
+              )}
 
-                {/* Root Only | All Nested Segmented Pills (matching NotesView) */}
-                {currentList && effectiveHasSublists && (
-                  <div
-                    role="group"
-                    aria-label="Sublist item scope"
-                    className="inline-flex items-center rounded-lg border p-0.5 text-[11px] font-medium shrink-0"
-                    style={{
-                      backgroundColor: "var(--bg-surface)",
-                      borderColor: "var(--border-subtle)",
-                    }}
-                  >
-                    <button
-                      type="button"
-                      onClick={() => setIncludeNestedForScope(false)}
-                      aria-pressed={!includeNested}
-                      className="h-7 lg:h-6 px-2.5 rounded-md transition-colors cursor-pointer whitespace-nowrap"
-                      style={{
-                        backgroundColor: !includeNested
-                          ? "var(--accent-soft)"
-                          : "transparent",
-                        color: !includeNested
-                          ? "var(--accent)"
-                          : "var(--text-muted)",
-                      }}
-                    >
-                      Root only
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setIncludeNestedForScope(true)}
-                      aria-pressed={includeNested}
-                      className="h-7 lg:h-6 px-2.5 rounded-md transition-colors cursor-pointer whitespace-nowrap"
-                      style={{
-                        backgroundColor: includeNested
-                          ? "var(--accent-soft)"
-                          : "transparent",
-                        color: includeNested
-                          ? "var(--accent)"
-                          : "var(--text-muted)",
-                      }}
-                    >
-                      All nested
-                    </button>
-                  </div>
-                )}
-
-                {/* Mobile Filters Sheet Trigger */}
-                <button
-                  type="button"
-                  onClick={() => setMobileFilterOpen(true)}
-                  className="lg:hidden h-9 px-2.5 rounded-xl border text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer shrink-0"
-                  style={{
-                    backgroundColor:
-                      activeMobileFilterCount > 0
-                        ? "var(--accent-soft)"
-                        : "var(--bg-surface)",
-                    borderColor:
-                      activeMobileFilterCount > 0
-                        ? "var(--accent)"
-                        : "var(--border-subtle)",
-                    color:
-                      activeMobileFilterCount > 0
-                        ? "var(--accent)"
-                        : "var(--text-secondary)",
-                  }}
-                >
-                  <SlidersHorizontal className="w-3.5 h-3.5" />
-                  <span>Display</span>
-                  {activeMobileFilterCount > 0 && (
-                    <span className="tabular-nums text-[11px]">
-                      {activeMobileFilterCount}
-                    </span>
-                  )}
-                </button>
-
-                {/* Desktop Compact Display Popover */}
-                <div className="hidden lg:block relative">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setDisplayMenuOpen((o) => !o);
-                      setStatusDropdownOpen(false);
-                      setTagDropdownOpen(false);
-                    }}
-                    aria-expanded={displayMenuOpen}
-                    aria-haspopup="dialog"
-                    className="h-8 px-2.5 rounded-lg border text-xs font-medium inline-flex items-center gap-1.5 transition-colors hover:bg-[var(--bg-surface-subtle)] cursor-pointer whitespace-nowrap shrink-0"
-                    style={{
-                      backgroundColor: displayMenuOpen
-                        ? "var(--accent-soft)"
-                        : "var(--bg-surface)",
-                      borderColor: displayMenuOpen
-                        ? "var(--accent)"
-                        : "var(--border-subtle)",
-                      color: displayMenuOpen
-                        ? "var(--accent)"
-                        : "var(--text-secondary)",
-                    }}
-                  >
-                    <SlidersHorizontal className="w-3.5 h-3.5" />
-                    <span>Display</span>
-                    <ChevronDown className="w-3 h-3 opacity-65" />
-                  </button>
+              {/* Desktop Display Popover Anchor */}
+              <div className="hidden lg:block relative">
 
                   {displayMenuOpen && (
                     <>
@@ -6387,7 +6459,7 @@ export const ListsView: React.FC<ListsViewProps> = ({
                       <div
                         role="dialog"
                         aria-label="Display options"
-                        className="absolute right-0 top-9 z-40 w-[300px] rounded-2xl border p-3 space-y-3 max-h-[75dvh] overflow-y-auto"
+                        className="absolute right-0 top-0 z-40 w-[300px] rounded-2xl border p-3 space-y-3 max-h-[75dvh] overflow-y-auto"
                         style={{
                           backgroundColor: "var(--bg-elevated)",
                           borderColor: "var(--border-strong)",
@@ -6899,11 +6971,10 @@ export const ListsView: React.FC<ListsViewProps> = ({
                       </div>
                     </>
                   )}
-                </div>
               </div>
             </div>
           )}
-        </div>
+        </UnifiedViewHeaderBlock>
       )}
 
       {/* ================= FULL-HEIGHT SPLIT BODY ================= */}
@@ -7579,6 +7650,27 @@ export const ListsView: React.FC<ListsViewProps> = ({
                 onClearDragStates={clearAllDragStates}
                 renderCard={(item) => renderCard(item, false)}
                 renderTableRow={(item) => renderItemRowImpl(item, true)}
+                renderItemEditor={(item) => (
+                  <ListItemTabEditor
+                    key={`lists-split-editor:${item.id}`}
+                    item={item}
+                    lists={activeLists}
+                    linkedPaneOpenDesktop={prefs.splitOpen}
+                    onOpenQuickSwitcher={() => setQuickSwitcherOpen(true)}
+                    onToggleDesktopLinkedPane={() =>
+                      setPrefs((p) => ({ ...p, splitOpen: !p.splitOpen }))
+                    }
+                    onSelectParentListHome={(targetListId) =>
+                      handleSelectScope({ kind: "list", listId: targetListId })
+                    }
+                    playLaunchRequest={studyPlayLaunchRequest}
+                    onJumpToBookLocation={onJumpToBookLocation}
+                    onJumpToNote={onJumpToNote}
+                    onItemDeleted={(deletedId) =>
+                      setSplitItemId((p) => (p === deletedId ? null : p))
+                    }
+                  />
+                )}
               />
             ) : localState.subTab === "items" &&
             activeLayout.viewMode === "board" ? (

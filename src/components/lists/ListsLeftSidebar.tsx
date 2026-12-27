@@ -24,6 +24,10 @@ import {
 } from "../../lib/listSpaceUtils";
 import { buildListTreeIndex, wouldCreateListCycle } from "../../lib/listTree";
 import type { ListCollection, ListItemStatus, ListSpace } from "../../types";
+import {
+  WorkspaceSidebarDualSearch,
+  WorkspaceSidebarHeader,
+} from "../workspace/UnifiedWorkspaceChrome";
 
 export const DEFAULT_LISTS_SIDEBAR_WIDTH = 252;
 export const MIN_LISTS_SIDEBAR_WIDTH = 200;
@@ -77,6 +81,8 @@ export interface ListsWorkspaceTreeProps {
   onCollapseAllLists?: () => void;
   onToggleSection: (section: "smart" | "spaces" | "lists") => void;
   onOpenQuickSwitcher?: () => void;
+  onOpenSettings?: () => void;
+  onOpenDisplayGrid?: () => void;
   onSelectScope: (
     scope: ListsSidebarScope,
     options?: ListsSelectOptions,
@@ -189,6 +195,8 @@ export const ListsWorkspaceTree: React.FC<
   onClearAllDragStates,
 }) => {
   const isTab = variant === "tab";
+  const [sidebarFilterQuery, setSidebarFilterQuery] = useState("");
+  const normalizedSidebarFilter = sidebarFilterQuery.trim().toLowerCase();
   const [renamingListId, setRenamingListId] = useState<string | null>(null);
   const [renamingListTitle, setRenamingListTitle] = useState("");
   const [sidebarIconListId, setSidebarIconListId] = useState<string | null>(
@@ -287,13 +295,48 @@ export const ListsWorkspaceTree: React.FC<
     return rawPos;
   };
 
+  const visibleListIds = useMemo(() => {
+    if (!normalizedSidebarFilter) return null;
+    const matched = new Set<string>();
+    const check = (node: ListCollection): boolean => {
+      const selfMatches = node.title
+        .toLowerCase()
+        .includes(normalizedSidebarFilter);
+      const kids = treeIndex.childrenMap.get(node.id) || [];
+      let anyKid = false;
+      for (const kid of kids) {
+        if (check(kid)) anyKid = true;
+      }
+      if (selfMatches || anyKid) {
+        matched.add(node.id);
+        return true;
+      }
+      return false;
+    };
+    for (const root of treeIndex.rootLists) {
+      check(root);
+    }
+    return matched;
+  }, [normalizedSidebarFilter, treeIndex]);
+
+  const filteredSpaces = useMemo(() => {
+    if (!normalizedSidebarFilter) return spaces;
+    return spaces.filter((sp) =>
+      sp.name.toLowerCase().includes(normalizedSidebarFilter),
+    );
+  }, [normalizedSidebarFilter, spaces]);
+
   const renderListNode = (
     list: ListCollection,
     depth: number,
   ): React.ReactNode => {
-    const children = treeIndex.childrenMap.get(list.id) || [];
+    if (visibleListIds && !visibleListIds.has(list.id)) return null;
+    const children = (treeIndex.childrenMap.get(list.id) || []).filter(
+      (c) => !visibleListIds || visibleListIds.has(c.id),
+    );
     const hasChildren = children.length > 0;
-    const isExpanded = Boolean(expandedListIds[list.id]);
+    const isExpanded =
+      Boolean(expandedListIds[list.id]) || Boolean(normalizedSidebarFilter);
 
     const active =
       isScopeActiveOnCanvas && scope.kind === "list" && scope.listId === list.id;
@@ -687,53 +730,16 @@ export const ListsWorkspaceTree: React.FC<
 
   return (
     <div className="flex-1 min-h-0 flex flex-col overflow-hidden">
-      {/* Master List Search Trigger */}
-      <div
-        className={
-          isTab ? "px-4 pt-3 pb-1 shrink-0" : "px-2.5 pt-2.5 pb-1 shrink-0"
-        }
-      >
-        <button
-          type="button"
-          onClick={() => onOpenQuickSwitcher?.()}
-          title="Master List Search (Ctrl+K)"
-          aria-label="Master List Search"
-          className={`w-full ${
-            isTab ? "h-9 px-3" : "h-8 px-2.5"
-          } rounded-lg border flex items-center justify-between gap-2 transition-colors hover:bg-[var(--bg-surface-subtle)] cursor-pointer`}
-          style={{
-            backgroundColor: isTab ? "var(--bg-surface)" : "var(--bg-canvas)",
-            borderColor: "var(--border-subtle)",
-            color: "var(--text-secondary)",
-          }}
-        >
-          <span className="flex items-center gap-2 min-w-0">
-            <Search
-              className={isTab ? "w-4 h-4 shrink-0" : "w-3.5 h-3.5 shrink-0"}
-              style={{ color: "var(--text-muted)" }}
-            />
-            <span
-              className={`font-medium truncate ${
-                isTab ? "text-[13px]" : "text-xs"
-              }`}
-              style={{ color: "var(--text-primary)" }}
-            >
-              Master Search
-            </span>
-          </span>
-          {!isTab && (
-            <kbd
-              className="text-[10px] font-mono px-1 rounded border shrink-0"
-              style={{
-                borderColor: "var(--border-subtle)",
-                color: "var(--text-muted)",
-              }}
-            >
-              ⌘K
-            </kbd>
-          )}
-        </button>
-      </div>
+      {/* Master Search + Local Sidebar Filter Toggle */}
+      <WorkspaceSidebarDualSearch
+        storageKey="kanso_lists_sidebar_search_mode_v1"
+        isMobile={isTab}
+        masterPlaceholder="Master Search"
+        localPlaceholder="Filter Sidebar..."
+        localQuery={sidebarFilterQuery}
+        onLocalQueryChange={setSidebarFilterQuery}
+        onOpenMasterSearch={onOpenQuickSwitcher}
+      />
 
       {/* Scrollable Sections */}
       <div
@@ -928,7 +934,7 @@ export const ListsWorkspaceTree: React.FC<
 
               {!sectionsCollapsed.spaces && (
                 <div className={isTab ? "space-y-1" : "space-y-0.5"}>
-                  {spaces.map((sp) => {
+                  {filteredSpaces.map((sp) => {
                     const active =
                       isScopeActiveOnCanvas &&
                       scope.kind === "space" &&
@@ -1656,30 +1662,17 @@ export const ListsLeftSidebar: React.FC<ListsLeftSidebarProps> = ({
           borderColor: "var(--border-subtle)",
         }}
       >
-        {/* Sidebar Top Bar */}
-        <div
-          className="h-9 px-3 flex items-center justify-between gap-2 border-b shrink-0"
-          style={{ borderColor: "var(--border-subtle)" }}
-        >
-          <span
-            className="text-xs font-semibold tracking-wide uppercase truncate"
-            style={{ color: "var(--text-muted)" }}
-          >
-            Workspace
-          </span>
-          <div className="flex items-center gap-0.5 shrink-0">
-            <button
-              type="button"
-              onClick={treeProps.onCreateList}
-              title="New list"
-              aria-label="New list"
-              className="h-7 w-7 flex items-center justify-center rounded-md hover:bg-[var(--bg-surface-hover)] cursor-pointer"
-              style={{ color: "var(--text-secondary)" }}
-            >
-              <Plus className="w-4 h-4" />
-            </button>
-          </div>
-        </div>
+        {/* Unified Sidebar Top Bar */}
+        <WorkspaceSidebarHeader
+          label="Workspace"
+          onOpenSettings={treeProps.onOpenSettings}
+          settingsTitle="Lists Settings"
+          onOpenDisplayGrid={treeProps.onOpenDisplayGrid}
+          displayGridTitle="Global Display"
+          onCreate={treeProps.onCreateList}
+          createTitle="New List"
+          createAriaLabel="New list"
+        />
 
         <ListsWorkspaceTree {...treeProps} variant="sidebar" />
 

@@ -32,6 +32,7 @@ import {
   Sparkles,
   Square,
   Star,
+  Table2,
   Tag,
   Trash2,
   Upload,
@@ -98,6 +99,13 @@ import {
 } from "../components/workspace/singleTabTypes";
 import { AiVaultQuickSwitcherModal } from "../components/ai-vault/AiVaultQuickSwitcherModal";
 import { AiVaultReader } from "../components/ai-vault/AiVaultReader";
+import { AiVaultSplitWorkspace } from "../components/ai-vault/AiVaultSplitWorkspace";
+import {
+  DisplayDotButton,
+  ExpandableRowSearch,
+  ModeSegmentedSwitcher,
+  UnifiedViewHeaderBlock,
+} from "../components/workspace/UnifiedWorkspaceChrome";
 import type { VaultTagOption } from "../components/ai-vault/AiVaultPropertiesCard";
 import {
   AiVaultSmartHubPane,
@@ -205,6 +213,7 @@ interface AiVaultPrefs {
   sidebarWidth: number;
   sidebarCollapsedDesktop: boolean;
   displayMode: AiVaultDisplayMode;
+  displayModeByScope: Record<string, AiVaultDisplayMode>;
   sortKey: AiVaultSortKey;
   sortDir: AiVaultSortDir;
   groupBy: AiVaultGroupBy;
@@ -224,6 +233,7 @@ const DEFAULT_PREFS: AiVaultPrefs = {
   sidebarWidth: 256,
   sidebarCollapsedDesktop: false,
   displayMode: "grid",
+  displayModeByScope: {},
   sortKey: "updated",
   sortDir: "desc",
   groupBy: "none",
@@ -281,6 +291,10 @@ function loadPrefs(): AiVaultPrefs {
       expandedFolders:
         parsed.expandedFolders && typeof parsed.expandedFolders === "object"
           ? parsed.expandedFolders
+          : {},
+      displayModeByScope:
+        parsed.displayModeByScope && typeof parsed.displayModeByScope === "object"
+          ? parsed.displayModeByScope
           : {},
       inspectorOpenDesktop:
         typeof parsed.inspectorOpenDesktop === "boolean"
@@ -807,23 +821,6 @@ export const AiVaultView: React.FC<AiVaultViewProps> = ({
     setBodiesById(map);
   }, []);
 
-  useEffect(() => {
-    if (searchQuery.trim() || prefs.displayMode === "split") {
-      void refreshBodiesCache();
-    }
-  }, [searchQuery, prefs.displayMode, refreshBodiesCache]);
-
-  useEffect(() => {
-    const onBodyChange = () => {
-      if (searchQuery.trim() || prefs.displayMode === "split") {
-        void refreshBodiesCache();
-      }
-    };
-    window.addEventListener(AI_VAULT_BODY_CHANGE_EVENT, onBodyChange);
-    return () =>
-      window.removeEventListener(AI_VAULT_BODY_CHANGE_EVENT, onBodyChange);
-  }, [searchQuery, prefs.displayMode, refreshBodiesCache]);
-
   // Sync global Reader Display modal changes with prefs.displayPrefs
   useEffect(() => {
     const onDisplaySync = (e: Event) => {
@@ -992,6 +989,44 @@ export const AiVaultView: React.FC<AiVaultViewProps> = ({
     }
     return { kind: "all" };
   }, [activeDest, activeTab, overviewScope, activeChat, folderById]);
+
+  const currentScopeKey = useMemo(
+    () => serializeAiVaultScope(displayScope),
+    [displayScope],
+  );
+  const activeDisplayMode: AiVaultDisplayMode =
+    prefs.displayModeByScope[currentScopeKey] ?? prefs.displayMode;
+  const setActiveDisplayMode = useCallback(
+    (nextMode: AiVaultDisplayMode) => {
+      updatePrefs((prev) => ({
+        ...prev,
+        displayMode: nextMode,
+        displayModeByScope: {
+          ...prev.displayModeByScope,
+          [currentScopeKey]: nextMode,
+        },
+      }));
+    },
+    [updatePrefs, currentScopeKey],
+  );
+  const [splitInspectorOpen, setSplitInspectorOpen] = useState(false);
+
+  useEffect(() => {
+    if (searchQuery.trim() || activeDisplayMode === "split") {
+      void refreshBodiesCache();
+    }
+  }, [searchQuery, activeDisplayMode, refreshBodiesCache]);
+
+  useEffect(() => {
+    const onBodyChange = () => {
+      if (searchQuery.trim() || activeDisplayMode === "split") {
+        void refreshBodiesCache();
+      }
+    };
+    window.addEventListener(AI_VAULT_BODY_CHANGE_EVENT, onBodyChange);
+    return () =>
+      window.removeEventListener(AI_VAULT_BODY_CHANGE_EVENT, onBodyChange);
+  }, [searchQuery, activeDisplayMode, refreshBodiesCache]);
 
   const canGoBack = canTabGoBack(activeTab);
   const canGoForward = canTabGoForward(activeTab);
@@ -2115,7 +2150,7 @@ export const AiVaultView: React.FC<AiVaultViewProps> = ({
   useEffect(() => {
     if (
       activeChat ||
-      prefs.displayMode !== "table" ||
+      activeDisplayMode !== "table" ||
       quickSwitcherOpen ||
       newTabHubOpen ||
       importModalState.open ||
@@ -2165,7 +2200,7 @@ export const AiVaultView: React.FC<AiVaultViewProps> = ({
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [
     activeChat,
-    prefs.displayMode,
+    activeDisplayMode,
     quickSwitcherOpen,
     newTabHubOpen,
     importModalState.open,
@@ -2205,13 +2240,13 @@ export const AiVaultView: React.FC<AiVaultViewProps> = ({
 
   // Keep split preview selection synchronized
   const effectivePreviewChat = useMemo(() => {
-    if (prefs.displayMode !== "split" || filteredChats.length === 0) return null;
+    if (activeDisplayMode !== "split" || filteredChats.length === 0) return null;
     if (previewChatId) {
       const found = filteredChats.find((c) => c.id === previewChatId);
       if (found) return found;
     }
     return filteredChats[0] ?? null;
-  }, [prefs.displayMode, filteredChats, previewChatId]);
+  }, [activeDisplayMode, filteredChats, previewChatId]);
 
   useEffect(() => {
     let active = true;
@@ -4476,7 +4511,12 @@ export const AiVaultView: React.FC<AiVaultViewProps> = ({
         onOpenChat={(chatId, opts) => openChatTab(chatId, opts)}
         onNewChat={() => void handleCreateBlankChat()}
         onOpenImport={() => openImportModal({ mode: "paste" })}
+        onExportBackup={
+          chats.length > 0 ? () => void handleExportVaultBackup() : undefined
+        }
         onOpenDisplaySettings={() => setGlobalDisplayOpen(true)}
+        onOpenDisplayGrid={() => setGlobalDisplayOpen(true)}
+        onOpenQuickSwitcher={() => setQuickSwitcherOpen(true)}
       />
 
       <div className="flex-1 min-w-0 h-full flex flex-col overflow-hidden">
@@ -4958,327 +4998,95 @@ export const AiVaultView: React.FC<AiVaultViewProps> = ({
               </div>
             )}
 
-            {/* Top Header & Streamlined Controls */}
-            <div
-              className="shrink-0 px-4 sm:px-6 lg:px-8 pt-4 pb-3 border-b space-y-2.5"
-              style={{
-                backgroundColor: "var(--bg-canvas)",
-                borderColor: "var(--border-subtle)",
-              }}
-            >
+            {/* Top Elevated Header Block (single 1px bottom border) */}
+            <UnifiedViewHeaderBlock>
               <header className="flex flex-wrap items-center justify-between gap-3">
-                <div className="flex items-center gap-2 min-w-0 flex-1">
-                  <div className="min-w-0 flex-1 space-y-0.5">
-                    {/* Interactive Horizontally Scrollable Non-Truncated Breadcrumb Trail */}
-                    {displayScope.kind !== "all" && (
-                      <nav
-                        aria-label="Scope breadcrumb"
-                        className="flex items-center gap-1 text-[11px] overflow-x-auto no-scrollbar touch-pan-x whitespace-nowrap pb-0.5"
-                        style={{ color: "var(--text-muted)" }}
-                      >
-                        <button
-                          type="button"
-                          onClick={() => handleSelectScope({ kind: "all" })}
-                          className="hover:underline cursor-pointer shrink-0 whitespace-nowrap"
-                        >
-                          All AI Chats
-                        </button>
-                        {displayScope.kind === "folder" &&
-                          scopeFolderBreadcrumb.slice(0, -1).map((f) => (
-                            <React.Fragment key={f.id}>
-                              <ChevronRight className="w-3 h-3 shrink-0 opacity-60" />
-                              <button
-                                type="button"
-                                onClick={() =>
-                                  handleSelectScope({
-                                    kind: "folder",
-                                    folderId: f.id,
-                                  })
-                                }
-                                className="hover:underline cursor-pointer shrink-0 whitespace-nowrap"
-                              >
-                                {f.name}
-                              </button>
-                            </React.Fragment>
-                          ))}
-                        <ChevronRight className="w-3 h-3 shrink-0 opacity-60" />
-                        <span
-                          className="font-medium shrink-0 whitespace-nowrap"
-                          style={{ color: "var(--text-secondary)" }}
-                        >
-                          {scopeTitle}
-                        </span>
-                      </nav>
-                    )}
-
-                    <div className="flex items-center gap-2 min-w-0">
-                      {isHubScope && (
-                        <button
-                          type="button"
-                          onClick={() => setHubMobileShowList(false)}
-                          aria-label={`Back to ${scopeTitle}`}
-                          className="md:hidden h-7 px-2 rounded-lg border text-xs font-medium inline-flex items-center gap-1 hover:bg-[var(--bg-surface-hover)] cursor-pointer shrink-0"
-                          style={{
-                            backgroundColor: "var(--bg-surface)",
-                            borderColor: "var(--border-subtle)",
-                            color: "var(--text-secondary)",
-                          }}
-                        >
-                          <ArrowLeft className="w-3.5 h-3.5" />
-                          <span>{scopeTitle}</span>
-                        </button>
-                      )}
-                      {isHubScope && activeHubSelectedEntry?.platform && (
-                        <span
-                          className="w-2.5 h-2.5 rounded-full shrink-0"
-                          style={{
-                            backgroundColor: (
-                              AI_PLATFORM_META[activeHubSelectedEntry.platform] ||
-                              AI_PLATFORM_META.other
-                            ).dotColor,
-                          }}
-                        />
-                      )}
-                      <h1 className="font-display text-lg sm:text-[20px] font-semibold tracking-tight truncate">
-                        {isHubScope
-                          ? activeHubSelectedEntry
-                            ? activeHubKind === "tags"
-                              ? `#${activeHubSelectedEntry.label}`
-                              : activeHubSelectedEntry.label
-                            : `All ${scopeTitle}`
-                          : scopeTitle}
-                      </h1>
+                <div className="flex items-center gap-2 min-w-0">
+                  {(() => {
+                    const HeaderIcon =
+                      displayScope.kind === "favorites"
+                        ? Star
+                        : displayScope.kind === "unfiled"
+                          ? Inbox
+                          : displayScope.kind === "topics_hub"
+                            ? Layers
+                            : displayScope.kind === "tags_hub"
+                              ? Tag
+                              : displayScope.kind === "models_hub"
+                                ? Cpu
+                                : displayScope.kind === "folder"
+                                  ? FolderPlus
+                                  : Brain;
+                    return (
                       <span
-                        className="text-xs font-mono tabular-nums shrink-0"
-                        style={{ color: "var(--text-muted)" }}
+                        aria-hidden="true"
+                        className="h-8 w-8 rounded-lg border flex items-center justify-center shrink-0"
+                        style={{
+                          backgroundColor: "var(--bg-surface-subtle)",
+                          borderColor: "var(--border-subtle)",
+                          color: "var(--accent)",
+                        }}
                       >
-                        {filteredChats.length}
+                        <HeaderIcon className="w-[17px] h-[17px]" />
                       </span>
-                      {displayScope.kind === "folder" && (
-                        <button
-                          type="button"
-                          role="switch"
-                          aria-checked={prefs.folderIncludeNested}
-                          onClick={() =>
-                            updatePrefs((prev) => ({
-                              ...prev,
-                              folderIncludeNested: !prev.folderIncludeNested,
-                            }))
-                          }
-                          title={
-                            prefs.folderIncludeNested
-                              ? "Showing direct chats and nested sub-folders"
-                              : "Showing direct folder chats only"
-                          }
-                          className="ml-1 h-6 px-2 rounded-md border text-[11px] font-medium inline-flex items-center gap-1.5 hover:bg-[var(--bg-surface-hover)] cursor-pointer shrink-0 whitespace-nowrap"
-                          style={{
-                            backgroundColor: prefs.folderIncludeNested
-                              ? "var(--accent-soft)"
-                              : "var(--bg-surface)",
-                            borderColor: prefs.folderIncludeNested
-                              ? "var(--accent)"
-                              : "var(--border-subtle)",
-                            color: prefs.folderIncludeNested
-                              ? "var(--accent)"
-                              : "var(--text-secondary)",
-                          }}
-                        >
-                          <span>Include Nested</span>
-                        </button>
-                      )}
-                    </div>
-                  </div>
-                </div>
-
-                <div className="flex items-center gap-2 shrink-0">
-                  {chats.length > 0 && (
+                    );
+                  })()}
+                  {isHubScope && (
                     <button
                       type="button"
-                      onClick={() => void handleExportVaultBackup()}
-                      title="Export full AI Vault JSON backup"
-                      className="hidden sm:inline-flex h-8 px-2.5 rounded-lg border text-xs font-medium items-center gap-1.5 hover:bg-[var(--bg-surface-hover)] cursor-pointer whitespace-nowrap shrink-0"
+                      onClick={() => setHubMobileShowList(false)}
+                      aria-label={`Back to ${scopeTitle}`}
+                      className="md:hidden h-7 px-2 rounded-lg border text-xs font-medium inline-flex items-center gap-1 hover:bg-[var(--bg-surface-hover)] cursor-pointer shrink-0"
                       style={{
                         backgroundColor: "var(--bg-surface)",
                         borderColor: "var(--border-subtle)",
                         color: "var(--text-secondary)",
                       }}
                     >
-                      <Download className="w-3.5 h-3.5" />
-                      <span>Backup</span>
+                      <ArrowLeft className="w-3.5 h-3.5" />
+                      <span>{scopeTitle}</span>
                     </button>
                   )}
-
-                  <button
-                    type="button"
-                    onClick={() => openImportModal({ mode: "paste" })}
-                    className="h-8 px-2.5 rounded-lg border text-xs font-medium inline-flex items-center gap-1.5 hover:bg-[var(--bg-surface-hover)] cursor-pointer whitespace-nowrap shrink-0"
-                    style={{
-                      backgroundColor: "var(--bg-surface)",
-                      borderColor: "var(--border-subtle)",
-                      color: "var(--text-primary)",
-                    }}
-                  >
-                    <Upload className="w-3.5 h-3.5" />
-                    <span>Import</span>
-                  </button>
-
-                  <button
-                    type="button"
-                    onClick={() => void handleCreateBlankChat()}
-                    className="h-8 px-3 rounded-lg text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0"
-                    style={{
-                      backgroundColor: "var(--accent)",
-                      color: "var(--accent-fg)",
-                    }}
-                  >
-                    <Plus className="w-3.5 h-3.5" />
-                    <span>New AI Chat</span>
-                  </button>
-                </div>
-              </header>
-
-              {/* Streamlined Search Bar + Quick Switcher + Display Properties + Filter/Sort + Select + Display Switcher */}
-              <div className="flex flex-wrap items-center gap-2">
-                <div
-                  className="flex-1 min-w-[220px] h-8 pl-2.5 pr-1 rounded-lg border flex items-center gap-2"
-                  style={{
-                    backgroundColor: "var(--bg-surface)",
-                    borderColor: "var(--border-subtle)",
-                  }}
-                >
-                  <Search
-                    className="w-3.5 h-3.5 shrink-0"
+                  <h1 className="font-display text-lg sm:text-[20px] font-semibold tracking-tight leading-tight truncate">
+                    {isHubScope
+                      ? activeHubSelectedEntry
+                        ? activeHubKind === "tags"
+                          ? `#${activeHubSelectedEntry.label}`
+                          : activeHubSelectedEntry.label
+                        : `All ${scopeTitle}`
+                      : scopeTitle}
+                  </h1>
+                  <span
+                    className="text-xs font-mono tabular-nums shrink-0"
                     style={{ color: "var(--text-muted)" }}
-                  />
-                  <input
-                    type="text"
-                    value={searchQuery}
-                    onChange={(e) => setSearchQuery(e.target.value)}
-                    placeholder="Search folders, titles, prompts, replies, code, tags..."
-                    className="flex-1 min-w-0 bg-transparent text-xs outline-none"
-                  />
-                  {searchQuery && (
-                    <button
-                      type="button"
-                      onClick={() => setSearchQuery("")}
-                      aria-label="Clear search"
-                      className="h-5 w-5 flex items-center justify-center rounded hover:bg-[var(--bg-surface-hover)] cursor-pointer shrink-0"
-                      style={{ color: "var(--text-muted)" }}
-                    >
-                      <X className="w-3 h-3" />
-                    </button>
-                  )}
-                  <div
-                    className="h-4 w-px shrink-0"
-                    style={{ backgroundColor: "var(--border-subtle)" }}
-                  />
-                  <select
-                    value={searchScope}
-                    onChange={(e) =>
-                      setSearchScope(e.target.value as AiVaultSearchScope)
-                    }
-                    aria-label="Search scope"
-                    className="h-6 px-1.5 rounded text-[11px] font-medium bg-transparent outline-none cursor-pointer shrink-0"
-                    style={{ color: "var(--text-secondary)" }}
                   >
-                    <option value="all">All text</option>
-                    <option value="prompts">Prompts</option>
-                    <option value="replies">Replies</option>
-                  </select>
+                    {filteredChats.length}
+                  </span>
                 </div>
 
-                {/* Quick Switcher Button */}
-                <button
-                  type="button"
-                  data-no-preview-promote="true"
-                  onClick={() => setQuickSwitcherOpen(true)}
-                  title="Quick Switcher (Ctrl+K)"
-                  className="hidden md:inline-flex h-8 px-2.5 rounded-lg border text-xs font-medium items-center gap-1.5 hover:bg-[var(--bg-surface-hover)] cursor-pointer shrink-0"
-                  style={{
-                    backgroundColor: "var(--bg-surface)",
-                    borderColor: "var(--border-subtle)",
-                    color: "var(--text-secondary)",
-                  }}
-                >
-                  <Search className="w-3.5 h-3.5" />
-                  <kbd className="text-[10px] font-mono">⌘K</kbd>
-                </button>
+                {/* Row 1 Right Controls: Mode Switcher | Display• | Select | ... | + New AI Chat */}
+                <div className="flex flex-wrap sm:flex-nowrap items-center gap-1.5 shrink-0">
+                  <ModeSegmentedSwitcher<AiVaultDisplayMode>
+                    value={activeDisplayMode}
+                    onChange={setActiveDisplayMode}
+                    ariaLabel="View Layout"
+                    options={[
+                      { id: "grid", label: "Grid", title: "Grid View", icon: LayoutGrid },
+                      { id: "table", label: "Table", title: "Table View", icon: Table2 },
+                      { id: "split", label: "Split", title: "Split View", icon: Columns2 },
+                    ]}
+                  />
 
-                {/* Multi-select Toggle Button */}
-                {prefs.displayMode !== "split" && filteredChats.length > 0 && (
-                  <button
-                    type="button"
-                    data-no-preview-promote="true"
-                    onClick={() => {
-                      if (isMultiSelectActive) {
-                        setSelectionMode(false);
-                        setSelectedIds(new Set());
-                        lastSelectedIdRef.current = null;
-                      } else {
-                        setSelectionMode(true);
-                      }
-                    }}
-                    title={
-                      isMultiSelectActive
-                        ? "Exit multi-select"
-                        : "Select multiple threads"
-                    }
-                    className="h-8 px-2.5 rounded-lg border text-xs font-medium inline-flex items-center gap-1.5 hover:bg-[var(--bg-surface-hover)] cursor-pointer whitespace-nowrap shrink-0"
-                    style={{
-                      backgroundColor: isMultiSelectActive
-                        ? "var(--accent-soft)"
-                        : "var(--bg-surface)",
-                      borderColor: isMultiSelectActive
-                        ? "var(--accent)"
-                        : "var(--border-subtle)",
-                      color: isMultiSelectActive
-                        ? "var(--accent)"
-                        : "var(--text-secondary)",
-                    }}
-                  >
-                    <CheckSquare className="w-3.5 h-3.5" />
-                    <span className="hidden sm:inline">Select</span>
-                  </button>
-                )}
-
-                {/* Unified View Popover (Layout | Filters | Double Grouping | Sort | Properties) */}
-                <div className="relative" ref={viewPopoverRef}>
-                  <button
-                    type="button"
-                    data-no-preview-promote="true"
-                    onClick={() => setViewPopoverOpen((v) => !v)}
-                    aria-expanded={viewPopoverOpen}
-                    title="Layout, filters, grouping, sort, and display properties"
-                    className="h-8 px-2.5 rounded-lg border text-xs font-medium inline-flex items-center gap-1.5 hover:bg-[var(--bg-surface-hover)] cursor-pointer whitespace-nowrap shrink-0"
-                    style={{
-                      backgroundColor:
-                        viewBadgeCount > 0 || viewPopoverOpen
-                          ? "var(--accent-soft)"
-                          : "var(--bg-surface)",
-                      borderColor:
-                        viewBadgeCount > 0 || viewPopoverOpen
-                          ? "var(--accent)"
-                          : "var(--border-subtle)",
-                      color:
-                        viewBadgeCount > 0 || viewPopoverOpen
-                          ? "var(--accent)"
-                          : "var(--text-secondary)",
-                    }}
-                  >
-                    <SlidersHorizontal className="w-3.5 h-3.5" />
-                    <span>View</span>
-                    {viewBadgeCount > 0 && (
-                      <span
-                        className="inline-flex items-center justify-center min-w-[16px] h-4 px-1 rounded-full text-[10px] font-mono font-semibold tabular-nums"
-                        style={{
-                          backgroundColor: "var(--accent)",
-                          color: "var(--accent-fg)",
-                        }}
-                      >
-                        {viewBadgeCount}
-                      </span>
-                    )}
-                  </button>
+                  {/* Display Button (accent dot indicator, no count badge) */}
+                  <div className="relative shrink-0" ref={viewPopoverRef}>
+                    <DisplayDotButton
+                      label="Display"
+                      isOpen={viewPopoverOpen}
+                      hasChanges={viewBadgeCount > 0}
+                      onClick={() => setViewPopoverOpen((v) => !v)}
+                      ariaLabel="Display and Filters"
+                      title="Layout, Filters, Grouping, Sort, and Display"
+                    />
 
                   {viewPopoverOpen && (
                     <div
@@ -5307,21 +5115,21 @@ export const AiVaultView: React.FC<AiVaultViewProps> = ({
                         >
                           {(
                             [
-                              { id: "grid", label: "Cards", Icon: LayoutGrid },
-                              { id: "table", label: "Quiet", Icon: List },
+                              { id: "grid", label: "Grid", Icon: LayoutGrid },
+                              { id: "table", label: "Table", Icon: Table2 },
                               { id: "split", label: "Split", Icon: Columns2 },
                             ] as const
                           ).map(({ id, label, Icon }) => {
-                            const active = prefs.displayMode === id;
+                            const active = activeDisplayMode === id;
                             return (
                               <button
                                 key={id}
                                 type="button"
-                                onClick={() => updatePrefs({ displayMode: id })}
+                                onClick={() => setActiveDisplayMode(id)}
                                 className="h-7 px-2 flex items-center justify-center gap-1.5 rounded-md text-[11.5px] font-medium cursor-pointer transition-colors"
                                 style={{
                                   backgroundColor: active
-                                    ? "var(--bg-surface)"
+                                    ? "var(--accent-soft)"
                                     : "transparent",
                                   color: active
                                     ? "var(--accent)"
@@ -5658,10 +5466,176 @@ export const AiVaultView: React.FC<AiVaultViewProps> = ({
                       )}
                     </div>
                   )}
+                  </div>
+
+                  {/* Secondary Tool: Select */}
+                  {activeDisplayMode !== "split" && filteredChats.length > 0 && (
+                    <button
+                      type="button"
+                      data-no-preview-promote="true"
+                      onClick={() => {
+                        if (isMultiSelectActive) {
+                          setSelectionMode(false);
+                          setSelectedIds(new Set());
+                          lastSelectedIdRef.current = null;
+                        } else {
+                          setSelectionMode(true);
+                        }
+                      }}
+                      title={
+                        isMultiSelectActive
+                          ? "Exit Multi-Select"
+                          : "Select Multiple Threads"
+                      }
+                      className="h-8 px-2.5 rounded-lg border text-xs font-medium inline-flex items-center gap-1.5 hover:bg-[var(--bg-surface-hover)] cursor-pointer whitespace-nowrap shrink-0"
+                      style={{
+                        backgroundColor: isMultiSelectActive
+                          ? "var(--accent-soft)"
+                          : "var(--bg-surface)",
+                        borderColor: isMultiSelectActive
+                          ? "var(--accent)"
+                          : "var(--border-subtle)",
+                        color: isMultiSelectActive
+                          ? "var(--accent)"
+                          : "var(--text-secondary)",
+                      }}
+                    >
+                      <CheckSquare className="w-3.5 h-3.5" />
+                      <span className="hidden md:inline">Select</span>
+                    </button>
+                  )}
+
+                  {/* Primary CTA */}
+                  <button
+                    type="button"
+                    onClick={() => void handleCreateBlankChat()}
+                    className="h-8 px-3 rounded-lg text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0"
+                    style={{
+                      backgroundColor: "var(--accent)",
+                      color: "var(--accent-fg)",
+                    }}
+                  >
+                    <Plus className="w-3.5 h-3.5" />
+                    <span>New AI Chat</span>
+                  </button>
                 </div>
+              </header>
+
+              {/* Row 2: Breadcrumb Left + Expandable Title-Case Search Right */}
+              <div className="flex items-center justify-between gap-3 pt-0.5 text-xs min-h-[28px]">
+                <nav
+                  aria-label="Scope Breadcrumb"
+                  className="flex items-center gap-1 flex-nowrap min-w-0 flex-1 overflow-x-auto no-scrollbar whitespace-nowrap"
+                  style={{ color: "var(--text-muted)" }}
+                >
+                  <button
+                    type="button"
+                    onClick={() => handleSelectScope({ kind: "all" })}
+                    className={`hover:underline cursor-pointer shrink-0 ${
+                      displayScope.kind === "all" ? "font-semibold" : "font-medium"
+                    }`}
+                    style={{
+                      color:
+                        displayScope.kind === "all"
+                          ? "var(--text-primary)"
+                          : "var(--text-secondary)",
+                    }}
+                  >
+                    All AI Chats
+                  </button>
+                  {displayScope.kind === "folder" &&
+                    scopeFolderBreadcrumb.map((f, idx) => {
+                      const isLast = idx === scopeFolderBreadcrumb.length - 1;
+                      return (
+                        <React.Fragment key={f.id}>
+                          <ChevronRight className="w-3.5 h-3.5 shrink-0 opacity-60" />
+                          <button
+                            type="button"
+                            onClick={() =>
+                              handleSelectScope({
+                                kind: "folder",
+                                folderId: f.id,
+                              })
+                            }
+                            title={f.name}
+                            className={`truncate max-w-[260px] md:max-w-[340px] lg:max-w-[420px] hover:underline cursor-pointer ${
+                              isLast ? "font-semibold" : ""
+                            }`}
+                            style={{
+                              color: isLast
+                                ? "var(--text-primary)"
+                                : "var(--text-secondary)",
+                            }}
+                          >
+                            {f.name}
+                          </button>
+                        </React.Fragment>
+                      );
+                    })}
+                  {displayScope.kind !== "all" && displayScope.kind !== "folder" && (
+                    <>
+                      <ChevronRight className="w-3.5 h-3.5 shrink-0 opacity-60" />
+                      <span
+                        className="font-semibold truncate max-w-[260px] md:max-w-[340px]"
+                        style={{ color: "var(--text-primary)" }}
+                      >
+                        {scopeTitle}
+                      </span>
+                    </>
+                  )}
+                  {displayScope.kind === "folder" && (
+                    <button
+                      type="button"
+                      role="switch"
+                      aria-checked={prefs.folderIncludeNested}
+                      onClick={() =>
+                        updatePrefs((prev) => ({
+                          ...prev,
+                          folderIncludeNested: !prev.folderIncludeNested,
+                        }))
+                      }
+                      className="ml-2 h-5 px-1.5 rounded border text-[10.5px] font-medium inline-flex items-center hover:bg-[var(--bg-surface-hover)] cursor-pointer shrink-0 whitespace-nowrap"
+                      style={{
+                        backgroundColor: prefs.folderIncludeNested
+                          ? "var(--accent-soft)"
+                          : "var(--bg-surface)",
+                        borderColor: prefs.folderIncludeNested
+                          ? "var(--accent)"
+                          : "var(--border-subtle)",
+                        color: prefs.folderIncludeNested
+                          ? "var(--accent)"
+                          : "var(--text-muted)",
+                      }}
+                    >
+                      Include Nested
+                    </button>
+                  )}
+                </nav>
+
+                <ExpandableRowSearch
+                  value={searchQuery}
+                  onChange={setSearchQuery}
+                  placeholder="Search Here"
+                  ariaLabel="Search AI Vault"
+                  scopeSlot={
+                    <select
+                      value={searchScope}
+                      onChange={(e) =>
+                        setSearchScope(e.target.value as AiVaultSearchScope)
+                      }
+                      aria-label="Search Scope"
+                      className="h-5 px-1 rounded text-[11px] font-medium bg-transparent outline-none cursor-pointer"
+                      style={{ color: "var(--text-secondary)" }}
+                    >
+                      <option value="all">All Text</option>
+                      <option value="prompts">Prompts</option>
+                      <option value="replies">Replies</option>
+                    </select>
+                  }
+                />
               </div>
 
-              {/* Active Filter Indicators (only shown when active) */}
+              {/* Active Filter Indicators (only shown when actively filtered) */}
               {activeFilterCount > 0 && (
                 <div className="flex flex-wrap items-center gap-2 text-[11px]">
                   <span style={{ color: "var(--text-muted)" }}>Active:</span>
@@ -5741,7 +5715,7 @@ export const AiVaultView: React.FC<AiVaultViewProps> = ({
                   </button>
                 </div>
               )}
-            </div>
+            </UnifiedViewHeaderBlock>
 
             {/* Body: Split Preview vs Scrollable Cards/Quiet Ledger */}
             {filteredChats.length === 0 && folderShelfItems.length === 0 ? (
@@ -5803,384 +5777,104 @@ export const AiVaultView: React.FC<AiVaultViewProps> = ({
                   )}
                 </div>
               </div>
-            ) : prefs.displayMode === "split" ? (
-              <div className="flex-1 min-h-0 flex overflow-hidden">
-                {/* Left Thread List */}
-                <div
-                  className="w-full md:w-[320px] xl:w-[360px] shrink-0 border-r overflow-y-auto divide-y divide-[var(--border-subtle)]"
-                  style={{
-                    backgroundColor: "var(--bg-canvas)",
-                    borderColor: "var(--border-subtle)",
-                  }}
-                >
-                  {filteredChats.map((chat) => {
-                    const pInfo =
-                      AI_PLATFORM_META[chat.platform] || AI_PLATFORM_META.other;
-                    const isSelected = effectivePreviewChat?.id === chat.id;
-                    const snippet = searchQuery.trim()
-                      ? extractSearchSnippet(
-                          bodiesById.get(chat.id),
-                          searchQuery,
-                          searchScope,
-                        )
-                      : null;
-
-                    return (
-                      <div
-                        key={chat.id}
-                        data-no-preview-promote="true"
-                        onTouchStart={(e) => handleCardTouchStart(chat, e)}
-                        onTouchMove={handleCardTouchMove}
-                        onTouchEnd={cancelTouchLongPress}
-                        onTouchCancel={cancelTouchLongPress}
-                        onClick={() => setPreviewChatId(chat.id)}
-                        onDoubleClick={() =>
-                          openChatTab(chat.id, { activate: true })
-                        }
-                        onContextMenu={(e) => {
-                          e.preventDefault();
-                          e.stopPropagation();
-                          onOpenContextMenu({ kind: "ai_chat", chat }, e);
-                        }}
-                        className="group px-4 py-3 cursor-pointer transition-colors hover:bg-[var(--bg-surface-hover)] select-none"
-                        style={{
-                          backgroundColor: isSelected
-                            ? "var(--bg-surface)"
-                            : "transparent",
-                        }}
-                      >
-                        <div
-                          className="flex items-center justify-between gap-2 text-[11px] mb-1"
-                          style={{ color: "var(--text-muted)" }}
-                        >
-                          <span className="inline-flex items-center gap-1.5 truncate">
-                            <span
-                              className="w-1.5 h-1.5 rounded-full shrink-0"
-                              style={{ backgroundColor: pInfo.dotColor }}
-                            />
-                            <span className="truncate font-medium">
-                              {chat.model || pInfo.label}
-                            </span>
-                          </span>
-                          <span className="font-mono tabular-nums shrink-0">
-                            {chat.turnCount} turns ·{" "}
-                            {formatAiChatDate(chat.chatDate || chat.createdAt)}
-                          </span>
-                        </div>
-
-                        <div className="flex items-start justify-between gap-2">
-                          <TruncatedNoteTitle
-                            as="h3"
-                            title={chat.title || "Untitled AI Chat"}
-                            className="text-xs font-semibold leading-snug"
-                            style={{
-                              color: isSelected
-                                ? "var(--accent)"
-                                : "var(--text-primary)",
-                            }}
-                          />
-                          <div className="flex items-center gap-1 shrink-0">
-                            <button
-                              type="button"
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                if (
-                                  typeof window !== "undefined" &&
-                                  window.innerWidth < 1024
-                                ) {
-                                  setMobileActionChat(chat);
-                                  return;
-                                }
-                                onOpenContextMenu({ kind: "ai_chat", chat }, e);
-                              }}
-                              aria-label="Conversation actions"
-                              title="More actions"
-                              className="h-5 w-5 flex items-center justify-center rounded opacity-70 sm:opacity-0 sm:group-hover:opacity-100 hover:bg-[var(--bg-surface)] cursor-pointer"
-                              style={{ color: "var(--text-muted)" }}
-                            >
-                              <MoreHorizontal className="w-3.5 h-3.5" />
-                            </button>
-                            <button
-                              type="button"
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                openChatTab(chat.id, {
-                                  activate: true,
-                                });
-                              }}
-                              title="Open in tab"
-                              className="md:hidden text-[11px] font-medium shrink-0"
-                              style={{ color: "var(--accent)" }}
-                            >
-                              Open
-                            </button>
-                          </div>
-                        </div>
-
-                        {snippet ? (
-                          <p
-                            className="mt-1 text-[11.5px] leading-relaxed line-clamp-2"
-                            style={{ color: "var(--text-secondary)" }}
-                          >
-                            <HighlightedSnippet text={snippet} query={searchQuery} />
-                          </p>
-                        ) : chat.previewPrompt ? (
-                          <p
-                            className="mt-1 text-[11.5px] leading-relaxed line-clamp-2"
-                            style={{ color: "var(--text-secondary)" }}
-                          >
-                            {chat.previewPrompt}
-                          </p>
-                        ) : null}
-                      </div>
-                    );
-                  })}
-                </div>
-
-                {/* Right Live Transcript Preview */}
-                {effectivePreviewChat && (
-                  <div
-                    className="hidden md:flex flex-1 min-w-0 flex-col overflow-hidden"
-                    style={{ backgroundColor: "var(--bg-canvas)" }}
-                  >
-                    <div
-                      onContextMenu={(e) => {
-                        e.preventDefault();
-                        e.stopPropagation();
-                        onOpenContextMenu(
-                          { kind: "ai_chat", chat: effectivePreviewChat },
-                          e,
-                        );
-                      }}
-                      className="shrink-0 px-6 py-3.5 border-b flex items-start justify-between gap-4"
-                      style={{ borderColor: "var(--border-subtle)" }}
-                    >
-                      <div className="min-w-0 space-y-0.5">
-                        <h2 className="font-display text-base font-semibold leading-snug break-words">
-                          {effectivePreviewChat.title || "Untitled AI Chat"}
-                        </h2>
-                        <div
-                          className="text-[11px] flex flex-wrap items-center gap-x-2 gap-y-0.5 tabular-nums"
-                          style={{ color: "var(--text-muted)" }}
-                        >
-                          <span>
-                            {effectivePreviewChat.model ||
-                              AI_PLATFORM_META[effectivePreviewChat.platform]
-                                .label}
-                          </span>
-                          <span>·</span>
-                          <span>{effectivePreviewChat.turnCount} turns</span>
-                          {effectivePreviewChat.chatDate && (
-                            <>
-                              <span>·</span>
-                              <span>
-                                {formatAiChatDate(effectivePreviewChat.chatDate)}
-                              </span>
-                            </>
-                          )}
-                          {effectivePreviewChat.folderId &&
-                            folderById.get(effectivePreviewChat.folderId) && (
-                              <>
-                                <span>·</span>
-                                <span>
-                                  {getAiFolderBreadcrumb(
-                                    folders,
-                                    effectivePreviewChat.folderId,
-                                  )
-                                    .map((f) => f.name)
-                                    .join(" / ")}
-                                </span>
-                              </>
-                            )}
-                        </div>
-                      </div>
-
-                      <div className="flex items-center gap-1.5 shrink-0">
-                        <button
-                          type="button"
-                          onClick={() =>
-                            void handleSendChatToNoteFromHome(
-                              effectivePreviewChat,
-                            )
-                          }
-                          className="h-8 px-2.5 rounded-lg border text-xs font-medium inline-flex items-center gap-1.5 hover:bg-[var(--bg-surface-hover)] cursor-pointer whitespace-nowrap"
-                          style={{
-                            backgroundColor: "var(--bg-surface)",
-                            borderColor: "var(--border-subtle)",
-                            color: "var(--text-secondary)",
-                          }}
-                        >
-                          <FileText className="w-3.5 h-3.5" />
-                          <span>Send to Note</span>
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setReimportChat(null);
-                            setAppendChat(effectivePreviewChat);
-                            setImportModalState({ open: true, mode: "paste" });
-                          }}
-                          className="h-8 px-2.5 rounded-lg border text-xs font-medium inline-flex items-center gap-1.5 hover:bg-[var(--bg-surface-hover)] cursor-pointer whitespace-nowrap"
-                          style={{
-                            backgroundColor: "var(--bg-surface)",
-                            borderColor: "var(--border-subtle)",
-                            color: "var(--text-secondary)",
-                          }}
-                        >
-                          <Plus className="w-3.5 h-3.5" />
-                          <span>Append</span>
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() =>
-                            openChatTab(effectivePreviewChat.id, {
-                              activate: true,
-                            })
-                          }
-                          className="h-8 px-3 rounded-lg text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
-                          style={{
-                            backgroundColor: "var(--accent)",
-                            color: "var(--accent-fg)",
-                          }}
-                        >
-                          <span>Open in Tab</span>
-                          <ExternalLink className="w-3 h-3" />
-                        </button>
-                      </div>
-                    </div>
-
-                    <div className="flex-1 min-h-0 overflow-y-auto px-6 py-5">
-                      {!previewBody || previewBody.turns.length === 0 ? (
-                        <div className="max-w-md mx-auto my-12 text-center space-y-3">
-                          <p
-                            className="text-xs"
-                            style={{ color: "var(--text-muted)" }}
-                          >
-                            This thread has no turns yet.
-                          </p>
-                          <button
-                            type="button"
-                            onClick={() =>
-                              openChatTab(effectivePreviewChat.id, {
-                                activate: true,
-                              })
-                            }
-                            className="h-8 px-3.5 rounded-lg text-xs font-semibold cursor-pointer"
-                            style={{
-                              backgroundColor: "var(--accent)",
-                              color: "var(--accent-fg)",
-                            }}
-                          >
-                            Open Thread to Write or Paste
-                          </button>
-                        </div>
-                      ) : (
-                        <div className="max-w-[740px] mx-auto space-y-5 pb-12">
-                          {previewBody.turns.map((turn, idx) => {
-                            const isUser = turn.role === "user";
-                            const isNote = turn.role === "note";
-                            return (
-                              <div
-                                key={turn.id}
-                                className={
-                                  isUser
-                                    ? "rounded-xl border px-4 py-3.5"
-                                    : isNote
-                                      ? "rounded-xl border px-4 py-3.5"
-                                      : "px-1 py-1"
-                                }
-                                style={{
-                                  backgroundColor: isUser
-                                    ? "var(--bg-surface-subtle)"
-                                    : isNote
-                                      ? "color-mix(in srgb, var(--accent-soft) 55%, var(--bg-surface))"
-                                      : "transparent",
-                                  borderColor: isUser
-                                    ? "var(--border-subtle)"
-                                    : isNote
-                                      ? "color-mix(in srgb, var(--accent) 30%, var(--border-subtle))"
-                                      : "transparent",
-                                }}
-                              >
-                                <div
-                                  className="text-[11px] font-medium mb-1.5 flex items-center gap-2 tabular-nums"
-                                  style={{ color: "var(--text-muted)" }}
-                                >
-                                  <span
-                                    style={{
-                                      color: isUser
-                                        ? "var(--text-primary)"
-                                        : isNote
-                                          ? "var(--accent)"
-                                          : "var(--text-secondary)",
-                                    }}
-                                  >
-                                    {isUser
-                                      ? "You"
-                                      : isNote
-                                        ? "Personal Note"
-                                        : effectivePreviewChat.model ||
-                                          AI_PLATFORM_META[
-                                            effectivePreviewChat.platform
-                                          ].label}
-                                  </span>
-                                  <span>·</span>
-                                  <span>Turn {idx + 1}</span>
-                                </div>
-                                <AiTurnRenderer
-                                  turnId={turn.id}
-                                  html={turn.contentHtml}
-                                  activeAnnotationId={null}
-                                />
-                              </div>
-                            );
-                          })}
-                        </div>
-                      )}
-                    </div>
-                  </div>
+            ) : activeDisplayMode === "split" ? (
+              <AiVaultSplitWorkspace
+                scopeLabel={scopeTitle}
+                currentFolder={
+                  displayScope.kind === "folder"
+                    ? (folderById.get(displayScope.folderId) ?? null)
+                    : null
+                }
+                allFolders={folders}
+                chats={filteredChats}
+                activeChatId={activeChat?.id ?? null}
+                onCreateChat={(folderId) =>
+                  void handleCreateBlankChatInFolder(folderId ?? undefined)
+                }
+                onCreateFolder={(parentId) =>
+                  setFolderModal({
+                    mode: "create",
+                    parentId,
+                    name: "",
+                    icon: "Folder",
+                  })
+                }
+                onNavigateFolder={(folderId) =>
+                  handleSelectScope({ kind: "folder", folderId })
+                }
+                onOpenChatInTab={(chatId) =>
+                  openChatTab(chatId, { activate: true })
+                }
+                renderChatCard={renderGridCard}
+                renderChatTableRow={(chat, idx) =>
+                  renderQuietLedgerRow(chat, idx)
+                }
+                renderReader={(chat) => (
+                  <AiVaultReader
+                    key={`home-split-${chat.id}`}
+                    chat={chat}
+                    folders={folders}
+                    allVaultTags={allVaultTags}
+                    allNotes={allNotes}
+                    allBooks={allBooks}
+                    inspectorOpenDesktop={splitInspectorOpen}
+                    inspectorTab={prefs.inspectorTab}
+                    connMode={prefs.connMode}
+                    outlineMode={prefs.outlineMode}
+                    displayPrefs={prefs.displayPrefs}
+                    onOpenQuickSwitcher={() => setQuickSwitcherOpen(true)}
+                    onSelectScope={(nextScope) => handleSelectScope(nextScope)}
+                    onToggleInspectorDesktop={() =>
+                      setSplitInspectorOpen((v) => !v)
+                    }
+                    onInspectorTabChange={(inspectorTab) => {
+                      updatePrefs({ inspectorTab });
+                      setSplitInspectorOpen(true);
+                    }}
+                    onConnModeChange={(connMode) => updatePrefs({ connMode })}
+                    onToggleOutlineMode={() =>
+                      updatePrefs((p) => ({
+                        ...p,
+                        outlineMode:
+                          p.outlineMode === "full" ? "compact" : "full",
+                      }))
+                    }
+                    onDisplayPrefsChange={(displayPrefs) => {
+                      const saved = saveAiVaultDisplayPrefs(displayPrefs);
+                      updatePrefs({ displayPrefs: saved });
+                    }}
+                    onUpdateChatMeta={handleReaderUpdateChatMeta}
+                    onToggleNoteLink={(noteId) =>
+                      handleReaderToggleNoteLink(chat.id, noteId)
+                    }
+                    onToggleBookLink={(bookId) =>
+                      handleReaderToggleBookLink(chat.id, bookId)
+                    }
+                    onSendToNote={handleSendToNote}
+                    onDeleteChat={(c) =>
+                      setConfirmDelete({ kind: "chat", chat: c })
+                    }
+                    onRequestMoveChat={(c) => setMoveModalChatIds([c.id])}
+                    onRequestRepopulate={(c) => {
+                      setAppendChat(null);
+                      setReimportChat(c);
+                      setImportModalState({ open: true, mode: "paste" });
+                    }}
+                    onRequestAppendModal={(c) => {
+                      setReimportChat(null);
+                      setAppendChat(c);
+                      setImportModalState({ open: true, mode: "paste" });
+                    }}
+                    onJumpToNote={onJumpToNote}
+                    onJumpToBookLocation={onJumpToBookLocation}
+                    onOpenContextMenu={onOpenContextMenu}
+                    turnHandlersRef={turnHandlersRef}
+                    onNotify={pushToast}
+                  />
                 )}
-              </div>
+              />
             ) : (
               <div className="flex-1 min-h-0 overflow-y-auto px-4 sm:px-6 lg:px-8 py-4 space-y-5">
-                {/* Quick Drop / Paste Strip */}
-                <div
-                  className="rounded-xl border px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs"
-                  style={{
-                    backgroundColor: "var(--bg-surface-subtle)",
-                    borderColor: "var(--border-subtle)",
-                  }}
-                >
-                  <span style={{ color: "var(--text-secondary)" }}>
-                    Drop <span className="font-mono">.md</span> /{" "}
-                    <span className="font-mono">.txt</span> /{" "}
-                    <span className="font-mono">.json</span> files anywhere or press{" "}
-                    <kbd className="px-1.5 py-0.5 rounded border text-[10px] font-mono bg-[var(--bg-surface)] border-[var(--border-subtle)]">
-                      ⌘V
-                    </kbd>{" "}
-                    to import a transcript
-                  </span>
-                  <div className="flex items-center gap-2 shrink-0">
-                    <button
-                      type="button"
-                      onClick={() => openImportModal({ mode: "paste" })}
-                      className="text-[11px] font-medium hover:underline cursor-pointer"
-                      style={{ color: "var(--accent)" }}
-                    >
-                      Paste Markdown
-                    </button>
-                    <span style={{ color: "var(--text-muted)" }}>·</span>
-                    <button
-                      type="button"
-                      onClick={() => openImportModal({ mode: "file" })}
-                      className="text-[11px] font-medium hover:underline cursor-pointer"
-                      style={{ color: "var(--accent)" }}
-                    >
-                      Browse Files
-                    </button>
-                  </div>
-                </div>
-
                 {/* Horizontal Folder Cards Shelf */}
                 {renderFoldersShelf()}
 
@@ -6194,7 +5888,7 @@ export const AiVaultView: React.FC<AiVaultViewProps> = ({
                   >
                     No conversations match this view yet.
                   </div>
-                ) : prefs.displayMode === "grid" ? (
+                ) : activeDisplayMode === "grid" ? (
                   nestedGroupedChats ? (
                     <div className="space-y-3.5 pb-12">
                       {nestedGroupedChats.map((group) => {
@@ -7176,6 +6870,10 @@ export const AiVaultView: React.FC<AiVaultViewProps> = ({
           onOpenDisplaySettings={() => {
             setMobileTreeDrawerOpen(false);
             setGlobalDisplayOpen(true);
+          }}
+          onOpenQuickSwitcher={() => {
+            setMobileTreeDrawerOpen(false);
+            setQuickSwitcherOpen(true);
           }}
         />
       </MobileTreeDrawer>

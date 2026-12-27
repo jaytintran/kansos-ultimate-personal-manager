@@ -27,6 +27,10 @@ import {
 } from "lucide-react";
 import { DynamicIcon, NotePageIcon } from "../IconLibrary";
 import {
+  WorkspaceSidebarDualSearch,
+  WorkspaceSidebarHeader,
+} from "../workspace/UnifiedWorkspaceChrome";
+import {
   buildNoteChildrenMap,
   buildNotebookChildrenMap,
   getNoteAncestorChain,
@@ -371,7 +375,8 @@ const NotesWorkspaceTreeBody: React.FC<
     return map;
   }, [spaces, notebooks, notebookMap, allNotes]);
 
-  const normalizedSidebarSearch = "";
+  const [sidebarFilterQuery, setSidebarFilterQuery] = useState("");
+  const normalizedSidebarSearch = sidebarFilterQuery.trim().toLowerCase();
 
   const allNotesRef = useRef(allNotes);
   allNotesRef.current = allNotes;
@@ -1230,49 +1235,16 @@ const NotesWorkspaceTreeBody: React.FC<
 
   return (
     <div className="flex-1 min-h-0 flex flex-col overflow-hidden">
-      {/* Master Search Quick Switcher Trigger */}
-      <div className={isTab ? "px-4 pt-3 pb-1 shrink-0" : "px-2.5 pt-2.5 pb-1 shrink-0"}>
-        <button
-          type="button"
-          onClick={() => onOpenQuickSwitcher?.()}
-          title="Master Search (Ctrl+K)"
-          aria-label="Master Search"
-          className={`w-full ${
-            isTab ? "h-9 px-3" : "h-8 px-2.5"
-          } rounded-lg border flex items-center justify-between gap-2 transition-colors hover:bg-[var(--bg-surface-subtle)] cursor-pointer`}
-          style={{
-            backgroundColor: isTab ? "var(--bg-surface)" : "var(--bg-canvas)",
-            borderColor: "var(--border-subtle)",
-            color: "var(--text-secondary)",
-          }}
-        >
-          <span className="flex items-center gap-2 min-w-0">
-            <Search
-              className={isTab ? "w-4 h-4 shrink-0" : "w-3.5 h-3.5 shrink-0"}
-              style={{ color: "var(--text-muted)" }}
-            />
-            <span
-              className={`font-medium truncate ${
-                isTab ? "text-[13px]" : "text-xs"
-              }`}
-              style={{ color: "var(--text-primary)" }}
-            >
-              Master Search
-            </span>
-          </span>
-          {!isTab && (
-            <kbd
-              className="text-[10px] font-mono px-1 rounded border shrink-0"
-              style={{
-                borderColor: "var(--border-subtle)",
-                color: "var(--text-muted)",
-              }}
-            >
-              ⌘K
-            </kbd>
-          )}
-        </button>
-      </div>
+      {/* Dual-Mode Master Search & Local Sidebar Filter */}
+      <WorkspaceSidebarDualSearch
+        storageKey="kanso_notes_sidebar_search_mode"
+        isMobile={isTab}
+        masterPlaceholder="Master Search"
+        localPlaceholder="Filter Sidebar..."
+        localQuery={sidebarFilterQuery}
+        onLocalQueryChange={setSidebarFilterQuery}
+        onOpenMasterSearch={onOpenQuickSwitcher}
+      />
 
       <div
         onScroll={clearHoverPeek}
@@ -2618,62 +2590,27 @@ export const NotesLeftSidebar: React.FC<NotesLeftSidebarProps> = ({
           borderColor: "var(--border-subtle)",
         }}
       >
-        {/* Sidebar Top Bar */}
-        <div
-          className="h-9 px-3 flex items-center justify-between gap-2 border-b shrink-0"
-          style={{ borderColor: "var(--border-subtle)" }}
-        >
-          <span
-            className="text-xs font-semibold tracking-wide uppercase truncate"
-            style={{ color: "var(--text-muted)" }}
-          >
-            Workspace
-          </span>
-          <div className="flex items-center gap-0.5 shrink-0">
-            {treeProps.onOpenGlobalDisplay && (
-              <button
-                type="button"
-                onClick={treeProps.onOpenGlobalDisplay}
-                title="Global page display"
-                aria-label="Global page display"
-                className="h-7 w-7 flex items-center justify-center rounded-md hover:bg-[var(--bg-surface-hover)] cursor-pointer"
-                style={{ color: "var(--text-secondary)" }}
-              >
-                <Settings className="w-3.5 h-3.5" />
-              </button>
-            )}
-            {treeProps.onOpenTemplateModal && (
-              <button
-                type="button"
-                onClick={() => treeProps.onOpenTemplateModal?.()}
-                title="New note from template"
-                aria-label="New note from template"
-                className="h-7 w-7 flex items-center justify-center rounded-md hover:bg-[var(--bg-surface-hover)] cursor-pointer"
-                style={{ color: "var(--text-secondary)" }}
-              >
-                <LayoutTemplate className="w-3.5 h-3.5" />
-              </button>
-            )}
-            <button
-              type="button"
-              onClick={() =>
-                treeProps.onCreateNote({
-                  notebookId:
-                    treeProps.scope.kind === "notebook"
-                      ? treeProps.scope.notebookId
-                      : null,
-                  parentId: null,
-                })
-              }
-              title="New note"
-              aria-label="New note"
-              className="h-7 w-7 flex items-center justify-center rounded-md hover:bg-[var(--bg-surface-hover)] cursor-pointer"
-              style={{ color: "var(--text-secondary)" }}
-            >
-              <Plus className="w-4 h-4" />
-            </button>
-          </div>
-        </div>
+        {/* Unified Sidebar Top Bar */}
+        <WorkspaceSidebarHeader
+          onOpenSettings={treeProps.onOpenGlobalDisplay}
+          settingsTitle="Global Page Display"
+          onOpenDisplayGrid={
+            treeProps.onOpenTemplateModal
+              ? () => treeProps.onOpenTemplateModal?.()
+              : undefined
+          }
+          displayGridTitle="Templates & Layout"
+          onCreate={() =>
+            treeProps.onCreateNote({
+              notebookId:
+                treeProps.scope.kind === "notebook"
+                  ? treeProps.scope.notebookId
+                  : null,
+              parentId: null,
+            })
+          }
+          createTitle="New Note"
+        />
 
         <NotesWorkspaceTreeBody {...treeProps} variant="sidebar" />
 

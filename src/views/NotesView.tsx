@@ -125,6 +125,12 @@ import { NotesGlobalDisplayModal } from "../components/notes/NotesGlobalDisplayM
 import { NotesMobileActionSheet } from "../components/notes/NotesMobileActionSheet";
 import { NoteMoveDestinationModal } from "../components/notes/NoteMoveDestinationModal";
 import { NoteTemplateModal } from "../components/notes/NoteTemplateModal";
+import {
+  DisplayDotButton,
+  ExpandableRowSearch,
+  ModeSegmentedSwitcher,
+  UnifiedViewHeaderBlock,
+} from "../components/workspace/UnifiedWorkspaceChrome";
 import type { TimestampFieldFocus } from "../components/TimestampsModal";
 import type { NoteTemplateDef } from "../utils/noteTemplates";
 import { useWorkspace } from "../context/WorkspaceContext";
@@ -4925,11 +4931,8 @@ export const NotesView: React.FC<NotesViewProps> = ({
           />
         ) : (
         <div className="flex-1 min-h-0 flex flex-col overflow-hidden">
-          {/* Pinned Header + Search/Sort Toolbar */}
-          <div
-            className="shrink-0 relative z-20 px-3 sm:px-4 py-2 border-b bg-[var(--bg-canvas)] space-y-2"
-            style={{ borderColor: "var(--border-subtle)" }}
-          >
+          {/* Pinned Elevated Header Block (single 1px bottom border) */}
+          <UnifiedViewHeaderBlock>
             {/* Header */}
             <header
               className={`flex flex-wrap justify-between gap-3 ${
@@ -5166,79 +5169,16 @@ export const NotesView: React.FC<NotesViewProps> = ({
             <div className="flex flex-wrap sm:flex-nowrap items-center gap-1.5 shrink-0">
               {effectiveScope.kind !== "notebooks" &&
                 effectiveScope.kind !== "space" && (
-                  <div
-                    role="group"
-                    aria-label="View layout"
-                    className="hidden sm:inline-flex items-center h-8 p-0.5 rounded-lg border shrink-0"
-                    style={{
-                      backgroundColor: "var(--bg-surface)",
-                      borderColor: "var(--border-subtle)",
-                    }}
-                  >
-                    <button
-                      type="button"
-                      onClick={() => setViewMode("grid")}
-                      title="Grid view"
-                      aria-label="Grid view"
-                      aria-pressed={viewMode === "grid"}
-                      className="h-6.5 px-2 inline-flex items-center gap-1 rounded-md text-xs font-medium transition-colors cursor-pointer whitespace-nowrap hover:bg-[var(--bg-surface-hover)]"
-                      style={{
-                        backgroundColor:
-                          viewMode === "grid"
-                            ? "var(--accent-soft)"
-                            : "transparent",
-                        color:
-                          viewMode === "grid"
-                            ? "var(--accent)"
-                            : "var(--text-muted)",
-                      }}
-                    >
-                      <LayoutGrid className="w-3.5 h-3.5" />
-                      <span className="hidden md:inline">Grid</span>
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setViewMode("list")}
-                      title="Table view"
-                      aria-label="Table view"
-                      aria-pressed={viewMode === "list"}
-                      className="h-6.5 px-2 inline-flex items-center gap-1 rounded-md text-xs font-medium transition-colors cursor-pointer whitespace-nowrap hover:bg-[var(--bg-surface-hover)]"
-                      style={{
-                        backgroundColor:
-                          viewMode === "list"
-                            ? "var(--accent-soft)"
-                            : "transparent",
-                        color:
-                          viewMode === "list"
-                            ? "var(--accent)"
-                            : "var(--text-muted)",
-                      }}
-                    >
-                      <Table2 className="w-3.5 h-3.5" />
-                      <span className="hidden md:inline">Table</span>
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setViewMode("split")}
-                      title="Split view"
-                      aria-label="Split view"
-                      aria-pressed={viewMode === "split"}
-                      className="h-6.5 px-2 inline-flex items-center gap-1 rounded-md text-xs font-medium transition-colors cursor-pointer whitespace-nowrap hover:bg-[var(--bg-surface-hover)]"
-                      style={{
-                        backgroundColor:
-                          viewMode === "split"
-                            ? "var(--accent-soft)"
-                            : "transparent",
-                        color:
-                          viewMode === "split"
-                            ? "var(--accent)"
-                            : "var(--text-muted)",
-                      }}
-                    >
-                      <Columns2 className="w-3.5 h-3.5" />
-                      <span className="hidden md:inline">Split</span>
-                    </button>
-                  </div>
+                  <ModeSegmentedSwitcher<NotesViewMode>
+                    value={viewMode === "split" ? "split" : viewMode === "list" ? "list" : "grid"}
+                    onChange={(next) => setViewMode(next)}
+                    ariaLabel="View Layout"
+                    options={[
+                      { id: "grid", label: "Grid", title: "Grid View", icon: LayoutGrid },
+                      { id: "list", label: "Table", title: "Table View", icon: Table2 },
+                      { id: "split", label: "Split", title: "Split View", icon: Columns2 },
+                    ]}
+                  />
                 )}
 
               {/* Unified Display & Filters Popover (Grid & Table modes) */}
@@ -5261,41 +5201,13 @@ export const NotesView: React.FC<NotesViewProps> = ({
 
                   return (
                     <div ref={displayPopoverRef} className="relative shrink-0">
-                      <button
-                        type="button"
+                      <DisplayDotButton
+                        label="Display"
+                        isOpen={displayPopoverOpen}
+                        hasChanges={activeFilterCount > 0}
                         onClick={() => setDisplayPopoverOpen((v) => !v)}
-                        aria-expanded={displayPopoverOpen}
-                        aria-label="Display and filters"
-                        className="h-8 px-2.5 rounded-lg border text-xs font-medium inline-flex items-center gap-1.5 transition-colors hover:bg-[var(--bg-surface-subtle)] cursor-pointer whitespace-nowrap"
-                        style={{
-                          backgroundColor:
-                            displayPopoverOpen || activeFilterCount > 0
-                              ? "var(--accent-soft)"
-                              : "var(--bg-surface)",
-                          borderColor:
-                            displayPopoverOpen || activeFilterCount > 0
-                              ? "var(--accent)"
-                              : "var(--border-subtle)",
-                          color:
-                            displayPopoverOpen || activeFilterCount > 0
-                              ? "var(--accent)"
-                              : "var(--text-secondary)",
-                        }}
-                      >
-                        <SlidersHorizontal className="w-3.5 h-3.5" />
-                        <span className="hidden md:inline">Display</span>
-                        {activeFilterCount > 0 && (
-                          <span
-                            className="font-mono tabular-nums text-[10px] px-1 rounded"
-                            style={{
-                              backgroundColor: "var(--accent)",
-                              color: "var(--accent-fg)",
-                            }}
-                          >
-                            {activeFilterCount}
-                          </span>
-                        )}
-                      </button>
+                        ariaLabel="Display and Filters"
+                      />
 
                       {displayPopoverOpen && (
                         <div
@@ -6328,14 +6240,8 @@ export const NotesView: React.FC<NotesViewProps> = ({
           {!isSplitNotesViewActive &&
             effectiveScope.kind !== "notebooks" &&
             effectiveScope.kind !== "space" && (
-              <div
-                className="flex flex-wrap sm:flex-nowrap items-center justify-between gap-2 px-3 py-1.5 rounded-lg border text-xs"
-                style={{
-                  backgroundColor: "var(--bg-surface)",
-                  borderColor: "var(--border-subtle)",
-                }}
-              >
-                <div className="flex items-center gap-1 flex-wrap sm:flex-nowrap min-w-0 flex-1 overflow-hidden">
+              <div className="flex items-center justify-between gap-3 pt-0.5 text-xs min-h-[28px]">
+                <div className="flex items-center gap-1 flex-nowrap min-w-0 flex-1 overflow-x-auto no-scrollbar">
                   <button
                     type="button"
                     data-no-preview-promote="true"
@@ -6493,52 +6399,16 @@ export const NotesView: React.FC<NotesViewProps> = ({
                   )}
                 </div>
 
-                {/* Compact Inline Local Search */}
-                <div
-                  className="flex items-center gap-1.5 h-6.5 px-2 rounded-md border w-full sm:w-56 md:w-64 lg:w-72 shrink-0"
-                  style={{
-                    backgroundColor: "var(--bg-canvas)",
-                    borderColor: "var(--border-subtle)",
-                  }}
-                >
-                  <Search
-                    className="w-3.5 h-3.5 shrink-0"
-                    style={{ color: "var(--text-muted)" }}
-                  />
-                  <input
-                    type="text"
-                    value={search}
-                    onChange={(e) => setSearch(e.target.value)}
-                    placeholder={
-                      activeNotebook
-                        ? `Search ${activeNotebook.name} & sub-notebooks...`
-                        : effectiveScope.kind === "timeline"
-                          ? "Search timeline notes & tags..."
-                          : effectiveScope.kind === "book_notes"
-                            ? "Search book notes, titles, or pages..."
-                            : effectiveScope.kind === "list_notes"
-                              ? "Search list-linked notes, items, or quotes..."
-                              : effectiveScope.kind === "archive"
-                                ? "Search archived notes..."
-                                : "Search notebooks, notes & sub-pages..."
-                    }
-                    className="flex-1 min-w-0 bg-transparent text-xs outline-none"
-                    style={{ color: "var(--text-primary)" }}
-                  />
-                  {search && (
-                    <button
-                      type="button"
-                      onClick={() => setSearch("")}
-                      aria-label="Clear search"
-                      className="opacity-70 hover:opacity-100 cursor-pointer shrink-0"
-                    >
-                      <X className="w-3 h-3" />
-                    </button>
-                  )}
-                </div>
+                {/* Expandable Row 2 Search (Title-Case Placeholder) */}
+                <ExpandableRowSearch
+                  value={search}
+                  onChange={setSearch}
+                  placeholder="Search Here"
+                  ariaLabel="Search Current View"
+                />
               </div>
             )}
-          </div>
+          </UnifiedViewHeaderBlock>
 
           {/* Scrollable Notes Content */}
           <div

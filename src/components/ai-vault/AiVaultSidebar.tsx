@@ -3,6 +3,7 @@ import {
   ChevronDown,
   ChevronRight,
   Cpu,
+  Download,
   FolderPlus,
   Hash,
   Inbox,
@@ -18,6 +19,10 @@ import {
   Upload,
   X,
 } from "lucide-react";
+import {
+  WorkspaceSidebarDualSearch,
+  WorkspaceSidebarHeader,
+} from "../workspace/UnifiedWorkspaceChrome";
 import type { ContextMenuRecord } from "../../types";
 import type {
   AiChatFolder,
@@ -87,7 +92,10 @@ export interface AiVaultWorkspaceTreeProps {
   ) => void;
   onNewChat?: () => void;
   onOpenImport?: () => void;
+  onExportBackup?: () => void;
   onOpenDisplaySettings?: () => void;
+  onOpenQuickSwitcher?: () => void;
+  onOpenDisplayGrid?: () => void;
 }
 
 interface AiVaultSidebarProps extends AiVaultWorkspaceTreeProps {
@@ -147,7 +155,10 @@ export const AiVaultWorkspaceTree: React.FC<
   onOpenChat,
   onNewChat,
   onOpenImport,
+  onExportBackup,
   onOpenDisplaySettings,
+  onOpenQuickSwitcher,
+  onOpenDisplayGrid,
   isMobile = false,
 }) => {
   const [internalExpandedFolders, setInternalExpandedFolders] = useState<
@@ -632,104 +643,57 @@ export const AiVaultWorkspaceTree: React.FC<
       className="flex-1 min-h-0 h-full flex flex-col overflow-hidden select-none"
       style={isMobile ? undefined : { backgroundColor: "var(--bg-sidebar)" }}
     >
-      {/* Desktop Header */}
+      {/* Unified Desktop Header: Gear, Display Grid, Backup, Import, Plus */}
       {!isMobile && (
-        <div
-          className="h-9 px-3 flex items-center justify-between gap-2 border-b shrink-0"
-          style={{ borderColor: "var(--border-subtle)" }}
-        >
-          <span
-            className="text-xs font-semibold tracking-wide uppercase truncate"
-            style={{ color: "var(--text-muted)" }}
-          >
-            Workspace
-          </span>
-          <div className="flex items-center gap-0.5 shrink-0">
-            {onOpenDisplaySettings && (
-              <button
-                type="button"
-                onClick={onOpenDisplaySettings}
-                title="Global Reader Display settings"
-                aria-label="Global Reader Display settings"
-                className="h-7 w-7 flex items-center justify-center rounded-md hover:bg-[var(--bg-surface-hover)] cursor-pointer"
-                style={{ color: "var(--text-secondary)" }}
-              >
-                <Settings2 className="w-3.5 h-3.5" />
-              </button>
-            )}
-            {onOpenImport && (
-              <button
-                type="button"
-                onClick={onOpenImport}
-                title="Import Markdown / JSON transcript"
-                aria-label="Import transcript"
-                className="h-7 w-7 flex items-center justify-center rounded-md hover:bg-[var(--bg-surface-hover)] cursor-pointer"
-                style={{ color: "var(--text-secondary)" }}
-              >
-                <Upload className="w-3.5 h-3.5" />
-              </button>
-            )}
-            {onNewChat && (
-              <button
-                type="button"
-                onClick={onNewChat}
-                title="New blank AI thread"
-                aria-label="New AI thread"
-                className="h-7 w-7 flex items-center justify-center rounded-md hover:bg-[var(--bg-surface-hover)] cursor-pointer"
-                style={{ color: "var(--text-secondary)" }}
-              >
-                <Plus className="w-4 h-4" />
-              </button>
-            )}
-          </div>
-        </div>
+        <WorkspaceSidebarHeader
+          isCompact
+          onOpenSettings={onOpenDisplaySettings}
+          settingsTitle="Global Reader Display"
+          onOpenDisplayGrid={onOpenDisplayGrid}
+          displayGridTitle="Display Preferences"
+          extraActions={
+            <>
+              {onExportBackup && (
+                <button
+                  type="button"
+                  onClick={onExportBackup}
+                  title="Backup AI Vault (JSON)"
+                  aria-label="Backup AI Vault"
+                  className="h-6.5 w-6.5 flex items-center justify-center rounded-md transition-colors hover:bg-[var(--bg-surface-hover)] cursor-pointer shrink-0"
+                  style={{ color: "var(--text-secondary)" }}
+                >
+                  <Download className="w-3.5 h-3.5" />
+                </button>
+              )}
+              {onOpenImport && (
+                <button
+                  type="button"
+                  onClick={onOpenImport}
+                  title="Import Markdown / JSON Transcript"
+                  aria-label="Import Transcript"
+                  className="h-6.5 w-6.5 flex items-center justify-center rounded-md transition-colors hover:bg-[var(--bg-surface-hover)] cursor-pointer shrink-0"
+                  style={{ color: "var(--text-secondary)" }}
+                >
+                  <Upload className="w-3.5 h-3.5" />
+                </button>
+              )}
+            </>
+          }
+          onCreate={onNewChat}
+          createTitle="New AI Chat"
+        />
       )}
 
-      {/* Pinned Search Box */}
-      <div
-        className={
-          isMobile
-            ? "px-4 pt-3 pb-1 shrink-0"
-            : "px-2.5 pt-2.5 pb-1 shrink-0"
-        }
-      >
-        <div
-          className={`${
-            isMobile ? "h-9 px-3" : "h-8 px-2.5"
-          } rounded-lg border flex items-center gap-2`}
-          style={{
-            backgroundColor: isMobile ? "var(--bg-surface)" : "var(--bg-canvas)",
-            borderColor: "var(--border-subtle)",
-          }}
-        >
-          <Search
-            className={isMobile ? "w-4 h-4 shrink-0" : "w-3.5 h-3.5 shrink-0"}
-            style={{ color: "var(--text-muted)" }}
-          />
-          <input
-            type="text"
-            value={sidebarSearch}
-            onChange={(e) => setSidebarSearch(e.target.value)}
-            placeholder="Find folder, model, chat..."
-            aria-label="Search AI Vault workspace"
-            className={`flex-1 min-w-0 bg-transparent outline-none placeholder:opacity-60 ${
-              isMobile ? "text-base sm:text-[13px]" : "text-xs"
-            }`}
-            style={{ color: "var(--text-primary)" }}
-          />
-          {sidebarSearch && (
-            <button
-              type="button"
-              onClick={() => setSidebarSearch("")}
-              aria-label="Clear search"
-              className="opacity-70 hover:opacity-100 cursor-pointer"
-              style={{ color: "var(--text-muted)" }}
-            >
-              <X className={isMobile ? "w-3.5 h-3.5" : "w-3 h-3"} />
-            </button>
-          )}
-        </div>
-      </div>
+      {/* Dual-Mode Master Search & Local Sidebar Filter */}
+      <WorkspaceSidebarDualSearch
+        storageKey="kanso_ai_vault_sidebar_search_mode"
+        isMobile={isMobile}
+        masterPlaceholder="Master Search"
+        localPlaceholder="Filter Sidebar..."
+        localQuery={sidebarSearch}
+        onLocalQueryChange={setSidebarSearch}
+        onOpenMasterSearch={onOpenQuickSwitcher}
+      />
 
       {/* Scrollable Sections */}
       <div
