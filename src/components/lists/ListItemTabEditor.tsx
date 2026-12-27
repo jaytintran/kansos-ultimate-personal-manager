@@ -191,6 +191,7 @@ interface ListItemTabEditorProps {
   onOpenItemInTab?: (itemId: string) => void;
   onRequestMoveItem?: (item: ListItem) => void;
   onCloseEditor?: () => void;
+  breadcrumbBar?: React.ReactNode;
   onToggleDesktopLinkedPane: () => void;
   onSelectParentListHome: (listId: string) => void;
   playLaunchRequest?: { itemId: string; nonce: number } | null;
@@ -214,6 +215,7 @@ export const ListItemTabEditor: React.FC<ListItemTabEditorProps> = ({
   onOpenItemInTab,
   onRequestMoveItem,
   onCloseEditor,
+  breadcrumbBar,
   onToggleDesktopLinkedPane,
   onSelectParentListHome,
   playLaunchRequest,
@@ -777,25 +779,7 @@ export const ListItemTabEditor: React.FC<ListItemTabEditorProps> = ({
         }}
       >
         {isEmbeddedSplit ? (
-          <div className="min-w-0 flex-1 flex items-center">
-            {onCloseEditor && (
-              <button
-                type="button"
-                onClick={onCloseEditor}
-                title="Back to overview (Esc)"
-                aria-label="Back to overview"
-                className="h-7 px-2 rounded-md border text-[11px] font-medium inline-flex items-center gap-1 hover:bg-[var(--bg-surface-hover)] cursor-pointer transition-colors shrink-0"
-                style={{
-                  backgroundColor: "var(--bg-surface)",
-                  borderColor: "var(--border-subtle)",
-                  color: "var(--text-secondary)",
-                }}
-              >
-                <ArrowLeft className="w-3.5 h-3.5" />
-                <span>Overview</span>
-              </button>
-            )}
-          </div>
+          <div className="min-w-0 flex-1" />
         ) : (
         <div className="flex items-center gap-2 min-w-0 flex-1">
           <nav
@@ -1105,6 +1089,8 @@ export const ListItemTabEditor: React.FC<ListItemTabEditorProps> = ({
           )}
         </div>
       </header>
+
+      {isEmbeddedSplit && breadcrumbBar}
 
       {/* Study Mode Split/Top Container */}
       <div

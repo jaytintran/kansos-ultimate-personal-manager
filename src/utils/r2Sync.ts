@@ -63,7 +63,10 @@ import {
   WORKSPACE_SECTION_KEYS,
   type WorkspaceSectionsDataMap,
 } from "./gist";
-import { collectSyncedViewPreferences } from "./viewPreferences";
+import {
+  collectR2SyncedViewPreferences,
+  stripR2LocalDisplayPreferences,
+} from "./viewPreferences";
 import { DEFAULT_DOSSIER_BIO, normalizeDossierBio } from "../lib/dossierUtils";
 import {
   isCompassEmpty,
@@ -809,7 +812,7 @@ async function prepareR2WorkspaceSnapshot(
     slimEntries,
     slimListItems,
     slimContacts,
-    viewPreferences: collectSyncedViewPreferences(),
+    viewPreferences: collectR2SyncedViewPreferences(),
   });
 
   const nextCache: R2HashCacheMap = {};
@@ -1418,7 +1421,7 @@ export async function pullWorkspaceFromR2(
       slimEntries,
       slimListItems,
       slimContacts,
-      viewPreferences: collectSyncedViewPreferences(),
+      viewPreferences: collectR2SyncedViewPreferences(),
     });
     await Promise.all(
       WORKSPACE_SECTION_KEYS.map(async (secKey) => {
@@ -1705,6 +1708,9 @@ export async function pullWorkspaceFromR2(
       "Reconstructed R2 workspace does not match a valid Kanso schema.",
     );
   }
+  workspaceObj.viewPreferences = stripR2LocalDisplayPreferences(
+    workspaceObj.viewPreferences,
+  );
 
   saveR2HashCache(nextCache);
 

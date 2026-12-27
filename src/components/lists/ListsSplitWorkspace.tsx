@@ -10,7 +10,6 @@ import {
   Layers,
   LayoutGrid,
   List as ListIcon,
-  PanelRightOpen,
   Plus,
   Search,
   SlidersHorizontal,
@@ -246,7 +245,7 @@ interface ListsSplitWorkspaceProps {
   renderTableHeader?: (tableKey: string) => React.ReactNode;
   renderItemEditor?: (
     item: ListItem,
-    controls: { onCloseEditor: () => void },
+    controls: { onCloseEditor: () => void; breadcrumbBar?: React.ReactNode },
   ) => React.ReactNode;
 }
 
@@ -1687,97 +1686,86 @@ export const ListsSplitWorkspace: React.FC<ListsSplitWorkspaceProps> = ({
         } flex-1 min-w-0 min-h-0 flex-col overflow-hidden`}
         style={{ backgroundColor: "var(--bg-canvas)" }}
       >
-        {/* Slim Breadcrumb Trail Bar (Shown ONLY when drilled deeper or editing an item) */}
-        {showBreadcrumbBar && (
-          <div
-            className="shrink-0 h-8 px-3 sm:px-4 border-b flex items-center gap-1.5 min-w-0 overflow-x-auto no-scrollbar text-[11px]"
-            style={{
-              backgroundColor: "var(--bg-surface)",
-              borderColor: "var(--border-subtle)",
-              color: "var(--text-muted)",
-            }}
-          >
-            <button
-              type="button"
-              onClick={handleStepBack}
-              title="Back one level"
-              aria-label="Back one level"
-              className="h-5 px-1.5 rounded inline-flex items-center gap-1 font-medium shrink-0 cursor-pointer hover:bg-[var(--bg-surface-hover)]"
-              style={{ color: "var(--text-secondary)" }}
-            >
-              <ArrowLeft className="w-3 h-3" />
-              <span>Back</span>
-            </button>
-            <span className="opacity-35">|</span>
-            <button
-              type="button"
-              onClick={() => {
-                setPreviewBucketKey(null);
-                setInlineEditorItemId(null);
+        {(() => {
+          const breadcrumbBar = showBreadcrumbBar ? (
+            <div
+              className="shrink-0 h-8 px-3 sm:px-4 border-b flex items-center gap-1.5 min-w-0 overflow-x-auto no-scrollbar text-[11px]"
+              style={{
+                backgroundColor: "var(--bg-canvas)",
+                borderColor: "var(--border-subtle)",
+                color: "var(--text-muted)",
               }}
-              className="hover:underline cursor-pointer shrink-0 whitespace-nowrap"
             >
-              {scopeLabel}
-            </button>
-            {sublistTrail.map((anc, idx) => {
-              const isLast =
-                idx === sublistTrail.length - 1 && !activeEditorItem;
-              return (
-                <React.Fragment key={anc.id}>
+              <button
+                type="button"
+                onClick={() => {
+                  setPreviewBucketKey(null);
+                  setInlineEditorItemId(null);
+                }}
+                className="hover:underline cursor-pointer shrink-0 whitespace-nowrap"
+              >
+                {scopeLabel}
+              </button>
+              {sublistTrail.map((anc, idx) => {
+                const isLast =
+                  idx === sublistTrail.length - 1 && !activeEditorItem;
+                return (
+                  <React.Fragment key={anc.id}>
+                    <ChevronRight className="w-3 h-3 shrink-0 opacity-50" />
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setPreviewBucketKey(`sublist:${anc.id}`);
+                        setInlineEditorItemId(null);
+                      }}
+                      className="hover:underline cursor-pointer shrink-0 whitespace-nowrap max-w-[140px] truncate"
+                      style={{
+                        color: isLast
+                          ? "var(--text-primary)"
+                          : "var(--text-muted)",
+                        fontWeight: isLast ? 600 : 400,
+                      }}
+                    >
+                      {anc.title}
+                    </button>
+                  </React.Fragment>
+                );
+              })}
+              {activePreviewBucket && (
+                <>
                   <ChevronRight className="w-3 h-3 shrink-0 opacity-50" />
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setPreviewBucketKey(`sublist:${anc.id}`);
-                      setInlineEditorItemId(null);
-                    }}
-                    className="hover:underline cursor-pointer shrink-0 whitespace-nowrap max-w-[140px] truncate"
+                  <span
+                    className="shrink-0 whitespace-nowrap max-w-[140px] truncate"
                     style={{
-                      color: isLast
-                        ? "var(--text-primary)"
-                        : "var(--text-muted)",
-                      fontWeight: isLast ? 600 : 400,
+                      color: activeEditorItem
+                        ? "var(--text-muted)"
+                        : "var(--text-primary)",
+                      fontWeight: activeEditorItem ? 400 : 600,
                     }}
                   >
-                    {anc.title}
-                  </button>
-                </React.Fragment>
-              );
-            })}
-            {activePreviewBucket && (
-              <>
-                <ChevronRight className="w-3 h-3 shrink-0 opacity-50" />
-                <span
-                  className="shrink-0 whitespace-nowrap max-w-[140px] truncate"
-                  style={{
-                    color: activeEditorItem
-                      ? "var(--text-muted)"
-                      : "var(--text-primary)",
-                    fontWeight: activeEditorItem ? 400 : 600,
-                  }}
-                >
-                  {activePreviewBucket.label}
-                </span>
-              </>
-            )}
-            {activeEditorItem && (
-              <>
-                <ChevronRight className="w-3 h-3 shrink-0 opacity-50" />
-                <span
-                  className="font-semibold truncate min-w-0"
-                  style={{ color: "var(--text-primary)" }}
-                >
-                  {activeEditorItem.title || "Untitled Item"}
-                </span>
-              </>
-            )}
-          </div>
-        )}
+                    {activePreviewBucket.label}
+                  </span>
+                </>
+              )}
+              {activeEditorItem && (
+                <>
+                  <ChevronRight className="w-3 h-3 shrink-0 opacity-50" />
+                  <span
+                    className="font-semibold truncate min-w-0"
+                    style={{ color: "var(--text-primary)" }}
+                  >
+                    {activeEditorItem.title || "Untitled Item"}
+                  </span>
+                </>
+              )}
+            </div>
+          ) : null;
 
-        {activeEditorItem && renderItemEditor ? (
+          return activeEditorItem && renderItemEditor ? (
           <div className="flex-1 min-h-0 flex overflow-hidden">
             {renderItemEditor(activeEditorItem, {
               onCloseEditor: handleCloseEditor,
+              breadcrumbBar,
             })}
           </div>
         ) : (
@@ -1950,6 +1938,8 @@ export const ListsSplitWorkspace: React.FC<ListsSplitWorkspaceProps> = ({
               </div>
             </div>
 
+            {breadcrumbBar}
+
             <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain p-3 sm:p-4 space-y-4">
               {rightPaneItems.length === 0 ? (
                 <div
@@ -2021,40 +2011,18 @@ export const ListsSplitWorkspace: React.FC<ListsSplitWorkspaceProps> = ({
                                 className="relative group"
                                 onClickCapture={(e) => {
                                   if (
-                                    !onOpenItemInTab ||
                                     (e.target as HTMLElement)?.closest(
-                                      "[data-split-edit-btn], button",
+                                      "button, a, input, [role='checkbox']",
                                     )
                                   ) {
                                     return;
                                   }
                                   e.preventDefault();
                                   e.stopPropagation();
-                                  onOpenItemInTab(item.id);
+                                  handleOpenInlineEditor(item.id);
                                 }}
                               >
                                 {renderCard(item)}
-                                <button
-                                  type="button"
-                                  data-split-edit-btn="true"
-                                  onClick={(e) => {
-                                    e.preventDefault();
-                                    e.stopPropagation();
-                                    handleOpenInlineEditor(item.id);
-                                  }}
-                                  title="Open in right-pane editor"
-                                  aria-label={`Edit ${item.title || "item"} inline`}
-                                  className="absolute top-2 right-2 z-10 h-6 px-2 rounded-md border text-[10.5px] font-medium inline-flex items-center gap-1 cursor-pointer md:opacity-0 md:group-hover:opacity-100 focus:opacity-100 transition-opacity hover:bg-[var(--accent-soft)] hover:text-[var(--accent)] hover:border-[var(--accent)]"
-                                  style={{
-                                    backgroundColor: "var(--bg-elevated)",
-                                    borderColor: "var(--border-strong)",
-                                    color: "var(--text-secondary)",
-                                    boxShadow: "var(--shadow-card)",
-                                  }}
-                                >
-                                  <PanelRightOpen className="w-3 h-3" />
-                                  <span>Edit</span>
-                                </button>
                               </div>
                             ))}
                           </div>
@@ -2071,45 +2039,21 @@ export const ListsSplitWorkspace: React.FC<ListsSplitWorkspaceProps> = ({
                               {sec.items.map((item) => (
                                 <div
                                   key={item.id}
-                                  className="flex items-stretch gap-1 pr-2 group hover:bg-[var(--bg-surface-subtle)] transition-colors"
+                                  className="group hover:bg-[var(--bg-surface-subtle)] transition-colors cursor-pointer"
                                   onClickCapture={(e) => {
                                     if (
-                                      !onOpenItemInTab ||
                                       (e.target as HTMLElement)?.closest(
-                                        "[data-split-edit-btn], button",
+                                        "button, a, input, [role='checkbox']",
                                       )
                                     ) {
                                       return;
                                     }
                                     e.preventDefault();
                                     e.stopPropagation();
-                                    onOpenItemInTab(item.id);
+                                    handleOpenInlineEditor(item.id);
                                   }}
                                 >
-                                  <div className="flex-1 min-w-0">
-                                    {renderTableRow(item)}
-                                  </div>
-                                  <div className="flex items-center shrink-0">
-                                    <button
-                                      type="button"
-                                      data-split-edit-btn="true"
-                                      onClick={(e) => {
-                                        e.stopPropagation();
-                                        handleOpenInlineEditor(item.id);
-                                      }}
-                                      title="Open in right-pane editor"
-                                      aria-label={`Edit ${item.title || "item"} inline`}
-                                      className="h-6 px-2 rounded-md border text-[10.5px] font-medium inline-flex items-center gap-1 cursor-pointer hover:bg-[var(--accent-soft)] hover:text-[var(--accent)] hover:border-[var(--accent)] transition-colors"
-                                      style={{
-                                        backgroundColor: "var(--bg-canvas)",
-                                        borderColor: "var(--border-subtle)",
-                                        color: "var(--text-secondary)",
-                                      }}
-                                    >
-                                      <PanelRightOpen className="w-3 h-3" />
-                                      <span>Edit</span>
-                                    </button>
-                                  </div>
+                                  {renderTableRow(item)}
                                 </div>
                               ))}
                             </div>
@@ -2121,7 +2065,8 @@ export const ListsSplitWorkspace: React.FC<ListsSplitWorkspaceProps> = ({
               )}
             </div>
           </>
-        )}
+        );
+        })()}
       </div>
     </div>
   );

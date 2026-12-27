@@ -75,6 +75,33 @@ export function collectSyncedViewPreferences(): Record<string, string> {
 }
 
 /**
+ * Collects only non-display preferences for Cloudflare R2 sync.
+ * Display Modes and Display Popover UI options stay strictly device-local on R2.
+ */
+export function collectR2SyncedViewPreferences(): Record<string, string> {
+  const full = collectSyncedViewPreferences();
+  return stripR2LocalDisplayPreferences(full) ?? {};
+}
+
+/**
+ * Removes all Display Mode and Display Popover UI preference keys from an
+ * incoming R2 workspace snapshot so pulling never overwrites device-local layout.
+ */
+export function stripR2LocalDisplayPreferences(
+  incoming?: Record<string, string> | null,
+): Record<string, string> | undefined {
+  if (!incoming || typeof incoming !== "object") return undefined;
+  const localOnlySet = new Set<string>(SYNCED_VIEW_PREFERENCE_KEYS);
+  const filtered: Record<string, string> = {};
+  for (const [key, value] of Object.entries(incoming)) {
+    if (!localOnlySet.has(key) && typeof value === "string") {
+      filtered[key] = value;
+    }
+  }
+  return filtered;
+}
+
+/**
  * Applies synced view preferences pulled from Gist into localStorage and notifies
  * mounted views so they refresh their UI state immediately.
  */

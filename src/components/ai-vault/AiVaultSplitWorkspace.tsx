@@ -11,7 +11,6 @@ import {
   Layers,
   LayoutGrid,
   MessageSquare,
-  PanelRightOpen,
   Plus,
   Search,
   SlidersHorizontal,
@@ -190,7 +189,7 @@ export interface AiVaultSplitWorkspaceProps {
   onOpenChatInTab: (chatId: string) => void;
   renderReader: (
     chat: AiChatRecord,
-    controls: { onCloseEditor: () => void },
+    controls: { onCloseEditor: () => void; breadcrumbBar?: React.ReactNode },
   ) => React.ReactNode;
   renderChatCard: (chat: AiChatRecord) => React.ReactNode;
   renderChatTableRow: (chat: AiChatRecord, idx: number) => React.ReactNode;
@@ -1275,97 +1274,86 @@ export const AiVaultSplitWorkspace: React.FC<AiVaultSplitWorkspaceProps> = ({
         } flex-1 min-w-0 min-h-0 flex-col overflow-hidden`}
         style={{ backgroundColor: "var(--bg-canvas)" }}
       >
-        {/* Slim Breadcrumb Trail Bar (Shown ONLY when drilled deeper or viewing a chat) */}
-        {showBreadcrumbBar && (
-          <div
-            className="shrink-0 h-8 px-3 sm:px-4 border-b flex items-center gap-1.5 min-w-0 overflow-x-auto no-scrollbar text-[11px]"
-            style={{
-              backgroundColor: "var(--bg-surface)",
-              borderColor: "var(--border-subtle)",
-              color: "var(--text-muted)",
-            }}
-          >
-            <button
-              type="button"
-              onClick={handleStepBack}
-              title="Back one level"
-              aria-label="Back one level"
-              className="h-5 px-1.5 rounded inline-flex items-center gap-1 font-medium shrink-0 cursor-pointer hover:bg-[var(--bg-surface-hover)]"
-              style={{ color: "var(--text-secondary)" }}
-            >
-              <ArrowLeft className="w-3 h-3" />
-              <span>Back</span>
-            </button>
-            <span className="opacity-35">|</span>
-            <button
-              type="button"
-              onClick={() => {
-                setPreviewBucketKey(null);
-                setInlineEditorChatId(null);
+        {(() => {
+          const breadcrumbBar = showBreadcrumbBar ? (
+            <div
+              className="shrink-0 h-8 px-3 sm:px-4 border-b flex items-center gap-1.5 min-w-0 overflow-x-auto no-scrollbar text-[11px]"
+              style={{
+                backgroundColor: "var(--bg-canvas)",
+                borderColor: "var(--border-subtle)",
+                color: "var(--text-muted)",
               }}
-              className="hover:underline cursor-pointer shrink-0 whitespace-nowrap"
             >
-              {scopeLabel}
-            </button>
-            {folderTrail.map((f, idx) => {
-              const isLast =
-                idx === folderTrail.length - 1 && !activeEditorChat;
-              return (
-                <React.Fragment key={f.id}>
+              <button
+                type="button"
+                onClick={() => {
+                  setPreviewBucketKey(null);
+                  setInlineEditorChatId(null);
+                }}
+                className="hover:underline cursor-pointer shrink-0 whitespace-nowrap"
+              >
+                {scopeLabel}
+              </button>
+              {folderTrail.map((f, idx) => {
+                const isLast =
+                  idx === folderTrail.length - 1 && !activeEditorChat;
+                return (
+                  <React.Fragment key={f.id}>
+                    <ChevronRight className="w-3 h-3 shrink-0 opacity-50" />
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setPreviewBucketKey(`folder:${f.id}`);
+                        setInlineEditorChatId(null);
+                      }}
+                      className="hover:underline cursor-pointer shrink-0 whitespace-nowrap max-w-[140px] truncate"
+                      style={{
+                        color: isLast
+                          ? "var(--text-primary)"
+                          : "var(--text-muted)",
+                        fontWeight: isLast ? 600 : 400,
+                      }}
+                    >
+                      {f.name}
+                    </button>
+                  </React.Fragment>
+                );
+              })}
+              {activePreviewBucket && (
+                <>
                   <ChevronRight className="w-3 h-3 shrink-0 opacity-50" />
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setPreviewBucketKey(`folder:${f.id}`);
-                      setInlineEditorChatId(null);
-                    }}
-                    className="hover:underline cursor-pointer shrink-0 whitespace-nowrap max-w-[140px] truncate"
+                  <span
+                    className="shrink-0 whitespace-nowrap max-w-[140px] truncate"
                     style={{
-                      color: isLast
-                        ? "var(--text-primary)"
-                        : "var(--text-muted)",
-                      fontWeight: isLast ? 600 : 400,
+                      color: activeEditorChat
+                        ? "var(--text-muted)"
+                        : "var(--text-primary)",
+                      fontWeight: activeEditorChat ? 400 : 600,
                     }}
                   >
-                    {f.name}
-                  </button>
-                </React.Fragment>
-              );
-            })}
-            {activePreviewBucket && (
-              <>
-                <ChevronRight className="w-3 h-3 shrink-0 opacity-50" />
-                <span
-                  className="shrink-0 whitespace-nowrap max-w-[140px] truncate"
-                  style={{
-                    color: activeEditorChat
-                      ? "var(--text-muted)"
-                      : "var(--text-primary)",
-                    fontWeight: activeEditorChat ? 400 : 600,
-                  }}
-                >
-                  {activePreviewBucket.label}
-                </span>
-              </>
-            )}
-            {activeEditorChat && (
-              <>
-                <ChevronRight className="w-3 h-3 shrink-0 opacity-50" />
-                <span
-                  className="font-semibold truncate min-w-0"
-                  style={{ color: "var(--text-primary)" }}
-                >
-                  {activeEditorChat.title || "Untitled AI Chat"}
-                </span>
-              </>
-            )}
-          </div>
-        )}
+                    {activePreviewBucket.label}
+                  </span>
+                </>
+              )}
+              {activeEditorChat && (
+                <>
+                  <ChevronRight className="w-3 h-3 shrink-0 opacity-50" />
+                  <span
+                    className="font-semibold truncate min-w-0"
+                    style={{ color: "var(--text-primary)" }}
+                  >
+                    {activeEditorChat.title || "Untitled AI Chat"}
+                  </span>
+                </>
+              )}
+            </div>
+          ) : null;
 
-        {activeEditorChat ? (
+          return activeEditorChat ? (
           <div className="flex-1 min-h-0 flex flex-col overflow-hidden">
             {renderReader(activeEditorChat, {
               onCloseEditor: handleCloseEditor,
+              breadcrumbBar,
             })}
           </div>
         ) : (
@@ -1538,6 +1526,8 @@ export const AiVaultSplitWorkspace: React.FC<AiVaultSplitWorkspaceProps> = ({
               </div>
             </div>
 
+            {breadcrumbBar}
+
             <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain p-3 sm:p-4 space-y-4">
               {rightPaneChats.length === 0 ? (
                 <div
@@ -1613,39 +1603,16 @@ export const AiVaultSplitWorkspace: React.FC<AiVaultSplitWorkspaceProps> = ({
                                 className="relative group"
                                 onClickCapture={(e) => {
                                   if (
-                                    (e.target as HTMLElement)?.closest(
-                                      "[data-split-edit-btn], button",
-                                    )
+                                    (e.target as HTMLElement)?.closest("button, a, input")
                                   ) {
                                     return;
                                   }
                                   e.preventDefault();
                                   e.stopPropagation();
-                                  onOpenChatInTab(chat.id);
+                                  handleOpenInlineEditor(chat.id);
                                 }}
                               >
                                 {renderChatCard(chat)}
-                                <button
-                                  type="button"
-                                  data-split-edit-btn="true"
-                                  onClick={(e) => {
-                                    e.preventDefault();
-                                    e.stopPropagation();
-                                    handleOpenInlineEditor(chat.id);
-                                  }}
-                                  title="Open in right-pane reader"
-                                  aria-label={`Open ${chat.title || "chat"} inline`}
-                                  className="absolute top-2 right-2 z-10 h-6 px-2 rounded-md border text-[10.5px] font-medium inline-flex items-center gap-1 cursor-pointer md:opacity-0 md:group-hover:opacity-100 focus:opacity-100 transition-opacity hover:bg-[var(--accent-soft)] hover:text-[var(--accent)] hover:border-[var(--accent)]"
-                                  style={{
-                                    backgroundColor: "var(--bg-elevated)",
-                                    borderColor: "var(--border-strong)",
-                                    color: "var(--text-secondary)",
-                                    boxShadow: "var(--shadow-card)",
-                                  }}
-                                >
-                                  <PanelRightOpen className="w-3 h-3" />
-                                  <span>Edit</span>
-                                </button>
                               </div>
                             ))}
                           </div>
@@ -1660,44 +1627,19 @@ export const AiVaultSplitWorkspace: React.FC<AiVaultSplitWorkspaceProps> = ({
                             {sec.chats.map((chat, idx) => (
                               <div
                                 key={chat.id}
-                                className="flex items-stretch gap-1 pr-2 group hover:bg-[var(--bg-surface-subtle)] transition-colors"
+                                className="group hover:bg-[var(--bg-surface-subtle)] transition-colors cursor-pointer"
                                 onClickCapture={(e) => {
                                   if (
-                                    (e.target as HTMLElement)?.closest(
-                                      "[data-split-edit-btn], button",
-                                    )
+                                    (e.target as HTMLElement)?.closest("button, a, input")
                                   ) {
                                     return;
                                   }
                                   e.preventDefault();
                                   e.stopPropagation();
-                                  onOpenChatInTab(chat.id);
+                                  handleOpenInlineEditor(chat.id);
                                 }}
                               >
-                                <div className="flex-1 min-w-0">
-                                  {renderChatTableRow(chat, idx)}
-                                </div>
-                                <div className="flex items-center shrink-0">
-                                  <button
-                                    type="button"
-                                    data-split-edit-btn="true"
-                                    onClick={(e) => {
-                                      e.stopPropagation();
-                                      handleOpenInlineEditor(chat.id);
-                                    }}
-                                    title="Open in right-pane reader"
-                                    aria-label={`Open ${chat.title || "chat"} inline`}
-                                    className="h-6 px-2 rounded-md border text-[10.5px] font-medium inline-flex items-center gap-1 cursor-pointer hover:bg-[var(--accent-soft)] hover:text-[var(--accent)] hover:border-[var(--accent)] transition-colors"
-                                    style={{
-                                      backgroundColor: "var(--bg-canvas)",
-                                      borderColor: "var(--border-subtle)",
-                                      color: "var(--text-secondary)",
-                                    }}
-                                  >
-                                    <PanelRightOpen className="w-3 h-3" />
-                                    <span>Edit</span>
-                                  </button>
-                                </div>
+                                {renderChatTableRow(chat, idx)}
                               </div>
                             ))}
                           </div>
@@ -1708,7 +1650,8 @@ export const AiVaultSplitWorkspace: React.FC<AiVaultSplitWorkspaceProps> = ({
               )}
             </div>
           </>
-        )}
+        );
+        })()}
       </div>
     </div>
   );

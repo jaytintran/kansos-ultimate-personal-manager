@@ -1538,9 +1538,14 @@ export const ListsView: React.FC<ListsViewProps> = ({
     : "inspector";
 
   const isItemsSplitView =
+    isDesktop &&
     !activeTabItem &&
     localState.subTab === "items" &&
     activeLayout.viewMode === "split";
+  const effectiveDisplayMode: ListsViewMode =
+    !isDesktop && activeLayout.viewMode === "split"
+      ? "grid"
+      : activeLayout.viewMode;
   const splitVisible =
     effectiveRightPaneMode === "linked"
       ? isDesktop && prefs.splitOpen
@@ -5659,7 +5664,7 @@ export const ListsView: React.FC<ListsViewProps> = ({
                 {/* Right: Mode Switcher + Display + Filter + Inspector + Overflow + + New Item */}
                 <div className="flex items-center gap-1.5 shrink-0 flex-wrap justify-end">
                   <ModeSegmentedSwitcher<ListsViewMode>
-                    value={activeLayout.viewMode}
+                    value={effectiveDisplayMode}
                     onChange={(nextMode) =>
                       updateActiveLayout({ viewMode: nextMode })
                     }
@@ -5668,7 +5673,9 @@ export const ListsView: React.FC<ListsViewProps> = ({
                       { id: "grid", label: "Grid", icon: LayoutGrid },
                       { id: "table", label: "Table", icon: Table2 },
                       { id: "board", label: "Board", icon: Columns3 },
-                      { id: "split", label: "Split", icon: Columns2 },
+                      ...(isDesktop
+                        ? [{ id: "split" as const, label: "Split", icon: Columns2 }]
+                        : []),
                     ]}
                   />
 
@@ -5865,7 +5872,7 @@ export const ListsView: React.FC<ListsViewProps> = ({
 
                 <div className="flex items-center gap-1.5 shrink-0 flex-wrap justify-end">
                   <ModeSegmentedSwitcher<ListsViewMode>
-                    value={activeLayout.viewMode}
+                    value={effectiveDisplayMode}
                     onChange={(nextMode) =>
                       updateActiveLayout({ viewMode: nextMode })
                     }
@@ -5874,7 +5881,9 @@ export const ListsView: React.FC<ListsViewProps> = ({
                       { id: "grid", label: "Grid", icon: LayoutGrid },
                       { id: "table", label: "Table", icon: Table2 },
                       { id: "board", label: "Board", icon: Columns3 },
-                      { id: "split", label: "Split", icon: Columns2 },
+                      ...(isDesktop
+                        ? [{ id: "split" as const, label: "Split", icon: Columns2 }]
+                        : []),
                     ]}
                   />
                   <DisplayDotButton
@@ -5962,8 +5971,8 @@ export const ListsView: React.FC<ListsViewProps> = ({
             )}
           </header>
 
-          {/* Row 2: Unified Breadcrumb Trail (left) + Compact Search (right) */}
-          {(currentList || isSmartScope || currentSpace) && (
+          {/* Row 2: Unified Breadcrumb Trail (left) + Compact Search (right) — hidden in Split Mode */}
+          {!isItemsSplitView && (currentList || isSmartScope || currentSpace) && (
             <UnifiedHeaderBreadcrumbRow
               ariaLabel="Lists Breadcrumb"
               search={
@@ -6481,13 +6490,15 @@ export const ListsView: React.FC<ListsViewProps> = ({
                           >
                             Layout
                           </span>
-                          <div className="grid grid-cols-4 gap-1">
+                          <div className={`grid ${isDesktop ? "grid-cols-4" : "grid-cols-3"} gap-1`}>
                             {(
                               [
                                 { id: "grid", icon: LayoutGrid, label: "Grid" },
                                 { id: "table", icon: Table2, label: "Table" },
                                 { id: "board", icon: Columns3, label: "Kanban" },
-                                { id: "split", icon: Columns2, label: "2-Pane" },
+                                ...(isDesktop
+                                  ? [{ id: "split", icon: Columns2, label: "2-Pane" }]
+                                  : []),
                               ] as {
                                 id: ListsViewMode;
                                 icon: React.ComponentType<{
@@ -6497,7 +6508,7 @@ export const ListsView: React.FC<ListsViewProps> = ({
                               }[]
                             ).map((vm) => {
                               const Icon = vm.icon;
-                              const active = activeLayout.viewMode === vm.id;
+                              const active = effectiveDisplayMode === vm.id;
                               return (
                                 <button
                                   key={vm.id}
@@ -7571,8 +7582,7 @@ export const ListsView: React.FC<ListsViewProps> = ({
             </div>
           ) : (
             <div className="flex-1 min-w-0 min-h-0 flex flex-col overflow-hidden relative">
-            {localState.subTab === "items" &&
-            activeLayout.viewMode === "split" ? (
+            {localState.subTab === "items" && isItemsSplitView ? (
               <ListsSplitWorkspace
                 scopeLabel={
                   currentList?.title ||
@@ -7673,6 +7683,7 @@ export const ListsView: React.FC<ListsViewProps> = ({
                     }
                     onRequestMoveItem={(target) => setMoveTargetItem(target)}
                     onCloseEditor={controls.onCloseEditor}
+                    breadcrumbBar={controls.breadcrumbBar}
                     onToggleDesktopLinkedPane={() =>
                       setPrefs((p) => ({ ...p, splitOpen: !p.splitOpen }))
                     }

@@ -11,7 +11,6 @@ import {
   Layers,
   LayoutGrid,
   List,
-  PanelRightOpen,
   Pin,
   Plus,
   Search,
@@ -1858,124 +1857,111 @@ export const NotebookSplitWorkspace: React.FC<NotebookSplitWorkspaceProps> = ({
         } flex-1 min-w-0 min-h-0 flex-col overflow-hidden`}
         style={{ backgroundColor: "var(--bg-canvas)" }}
       >
-        {/* Slim Breadcrumb Trail Bar (Shown ONLY when drilled deeper or editing an item) */}
-        {showBreadcrumbBar && (
-          <div
-            className="shrink-0 h-8 px-3 sm:px-4 border-b flex items-center gap-1.5 min-w-0 overflow-x-auto no-scrollbar text-[11px]"
-            style={{
-              backgroundColor: "var(--bg-surface)",
-              borderColor: "var(--border-subtle)",
-              color: "var(--text-muted)",
-            }}
-          >
-            <button
-              type="button"
-              onClick={handleStepBack}
-              title="Back one level"
-              aria-label="Back one level"
-              className="h-5 px-1.5 rounded inline-flex items-center gap-1 font-medium shrink-0 cursor-pointer hover:bg-[var(--bg-surface-hover)]"
-              style={{ color: "var(--text-secondary)" }}
-            >
-              <ArrowLeft className="w-3 h-3" />
-              <span>Back</span>
-            </button>
-            <span className="opacity-35">|</span>
-            <button
-              type="button"
-              onClick={() => {
-                setDrillNotebookId(null);
-                setPreviewNotebookId(null);
-                setSelectedSpaceId(null);
-                setSelectedFacetKey(null);
-                setInlineEditorNoteId(null);
-              }}
-              className="hover:underline cursor-pointer shrink-0 whitespace-nowrap"
+        {(() => {
+          const breadcrumbBar = showBreadcrumbBar ? (
+            <div
+              className="shrink-0 h-8 px-3 sm:px-4 border-b flex items-center gap-1.5 min-w-0 overflow-x-auto no-scrollbar text-[11px]"
               style={{
-                color:
-                  !isDrilledDeeper && !activeEditorNote
-                    ? "var(--text-primary)"
-                    : "var(--text-muted)",
+                backgroundColor: "var(--bg-canvas)",
+                borderColor: "var(--border-subtle)",
+                color: "var(--text-muted)",
               }}
             >
-              {scopeTitle}
-            </button>
-            {activeSpaceObj && (
-              <>
-                <ChevronRight className="w-3 h-3 shrink-0 opacity-50" />
-                <button
-                  type="button"
-                  onClick={() => {
-                    setDrillNotebookId(null);
-                    setPreviewNotebookId(null);
-                    setSelectedFacetKey(null);
-                    setInlineEditorNoteId(null);
-                  }}
-                  className="hover:underline cursor-pointer shrink-0 whitespace-nowrap"
-                >
-                  {activeSpaceObj.name}
-                </button>
-              </>
-            )}
-            {localDrillTrail.map((anc, idx) => {
-              const isLast =
-                idx === localDrillTrail.length - 1 &&
-                !activeFacet &&
-                !activeEditorNote;
-              return (
-                <React.Fragment key={anc.id}>
+              <button
+                type="button"
+                onClick={() => {
+                  setDrillNotebookId(null);
+                  setPreviewNotebookId(null);
+                  setSelectedSpaceId(null);
+                  setSelectedFacetKey(null);
+                  setInlineEditorNoteId(null);
+                }}
+                className="hover:underline cursor-pointer shrink-0 whitespace-nowrap"
+                style={{
+                  color:
+                    !isDrilledDeeper && !activeEditorNote
+                      ? "var(--text-primary)"
+                      : "var(--text-muted)",
+                }}
+              >
+                {scopeTitle}
+              </button>
+              {activeSpaceObj && (
+                <>
                   <ChevronRight className="w-3 h-3 shrink-0 opacity-50" />
                   <button
                     type="button"
                     onClick={() => {
-                      setPreviewNotebookId(anc.id);
+                      setDrillNotebookId(null);
+                      setPreviewNotebookId(null);
                       setSelectedFacetKey(null);
                       setInlineEditorNoteId(null);
                     }}
-                    className="hover:underline cursor-pointer shrink-0 whitespace-nowrap max-w-[140px] truncate"
+                    className="hover:underline cursor-pointer shrink-0 whitespace-nowrap"
+                  >
+                    {activeSpaceObj.name}
+                  </button>
+                </>
+              )}
+              {localDrillTrail.map((anc, idx) => {
+                const isLast =
+                  idx === localDrillTrail.length - 1 &&
+                  !activeFacet &&
+                  !activeEditorNote;
+                return (
+                  <React.Fragment key={anc.id}>
+                    <ChevronRight className="w-3 h-3 shrink-0 opacity-50" />
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setPreviewNotebookId(anc.id);
+                        setSelectedFacetKey(null);
+                        setInlineEditorNoteId(null);
+                      }}
+                      className="hover:underline cursor-pointer shrink-0 whitespace-nowrap max-w-[140px] truncate"
+                      style={{
+                        color: isLast
+                          ? "var(--text-primary)"
+                          : "var(--text-muted)",
+                        fontWeight: isLast ? 600 : 400,
+                      }}
+                    >
+                      {anc.name}
+                    </button>
+                  </React.Fragment>
+                );
+              })}
+              {activeFacet && (
+                <>
+                  <ChevronRight className="w-3 h-3 shrink-0 opacity-50" />
+                  <span
+                    className="shrink-0 whitespace-nowrap max-w-[140px] truncate"
                     style={{
-                      color: isLast
-                        ? "var(--text-primary)"
-                        : "var(--text-muted)",
-                      fontWeight: isLast ? 600 : 400,
+                      color: activeEditorNote
+                        ? "var(--text-muted)"
+                        : "var(--text-primary)",
+                      fontWeight: activeEditorNote ? 400 : 600,
                     }}
                   >
-                    {anc.name}
-                  </button>
-                </React.Fragment>
-              );
-            })}
-            {activeFacet && (
-              <>
-                <ChevronRight className="w-3 h-3 shrink-0 opacity-50" />
-                <span
-                  className="shrink-0 whitespace-nowrap max-w-[140px] truncate"
-                  style={{
-                    color: activeEditorNote
-                      ? "var(--text-muted)"
-                      : "var(--text-primary)",
-                    fontWeight: activeEditorNote ? 400 : 600,
-                  }}
-                >
-                  {activeFacet.label}
-                </span>
-              </>
-            )}
-            {activeEditorNote && (
-              <>
-                <ChevronRight className="w-3 h-3 shrink-0 opacity-50" />
-                <span
-                  className="font-semibold truncate min-w-0"
-                  style={{ color: "var(--text-primary)" }}
-                >
-                  {activeEditorNote.title || "Untitled Note"}
-                </span>
-              </>
-            )}
-          </div>
-        )}
+                    {activeFacet.label}
+                  </span>
+                </>
+              )}
+              {activeEditorNote && (
+                <>
+                  <ChevronRight className="w-3 h-3 shrink-0 opacity-50" />
+                  <span
+                    className="font-semibold truncate min-w-0"
+                    style={{ color: "var(--text-primary)" }}
+                  >
+                    {activeEditorNote.title || "Untitled Note"}
+                  </span>
+                </>
+              )}
+            </div>
+          ) : null;
 
-        {/* RIGHT PANE BODY: Inline Editor OR Overview (Grid / Table) */}
-        {activeEditorNote ? (
+          return activeEditorNote ? (
           <SplitNoteEditorPane
             key={activeEditorNote.id}
             note={activeEditorNote}
@@ -1991,6 +1977,7 @@ export const NotebookSplitWorkspace: React.FC<NotebookSplitWorkspaceProps> = ({
             onOpenNote={onOpenNote}
             onMobileBack={handleCloseEditor}
             onCloseEditor={handleCloseEditor}
+            breadcrumbBar={breadcrumbBar}
             compactHeader={isDesktop && paneWidth > 380}
           />
         ) : (
@@ -2133,6 +2120,8 @@ export const NotebookSplitWorkspace: React.FC<NotebookSplitWorkspaceProps> = ({
               </div>
             </div>
 
+            {breadcrumbBar}
+
             {rightPaneNotes.length === 0 ? (
               <div
                 className="flex-1 flex flex-col items-center justify-center p-8 text-center space-y-2"
@@ -2208,12 +2197,7 @@ export const NotebookSplitWorkspace: React.FC<NotebookSplitWorkspaceProps> = ({
                                 }
                                 onClearDragStates?.();
                               }}
-                              onClick={(e) =>
-                                onOpenNote(note.id, {
-                                  newTab: e.metaKey || e.ctrlKey,
-                                  preview: false,
-                                })
-                              }
+                              onClick={() => handleOpenInlineEditor(note.id)}
                               onContextMenu={(e) => onNoteContextMenu(note, e)}
                               className="group w-full px-4 py-2 border-b flex items-center justify-between gap-3 text-left cursor-pointer transition-colors hover:bg-[var(--bg-surface-subtle)]"
                               style={{ borderColor: "var(--border-subtle)" }}
@@ -2253,24 +2237,6 @@ export const NotebookSplitWorkspace: React.FC<NotebookSplitWorkspaceProps> = ({
                                 >
                                   {formatShortDate(note.updatedAt || note.createdAt)}
                                 </span>
-                                <button
-                                  type="button"
-                                  onClick={(e) => {
-                                    e.stopPropagation();
-                                    handleOpenInlineEditor(note.id);
-                                  }}
-                                  title="Open in right-pane editor"
-                                  aria-label={`Edit ${note.title || "note"} inline`}
-                                  className="h-6 px-2 rounded-md border text-[10.5px] font-medium inline-flex items-center gap-1 cursor-pointer hover:bg-[var(--accent-soft)] hover:text-[var(--accent)] hover:border-[var(--accent)] transition-colors"
-                                  style={{
-                                    backgroundColor: "var(--bg-surface)",
-                                    borderColor: "var(--border-subtle)",
-                                    color: "var(--text-secondary)",
-                                  }}
-                                >
-                                  <PanelRightOpen className="w-3 h-3" />
-                                  <span>Edit</span>
-                                </button>
                               </div>
                             </div>
                           );
@@ -2323,82 +2289,34 @@ export const NotebookSplitWorkspace: React.FC<NotebookSplitWorkspaceProps> = ({
                                 className="relative group"
                                 onClickCapture={(e) => {
                                   if (
-                                    (e.target as HTMLElement)?.closest(
-                                      "[data-split-edit-btn], button",
-                                    )
+                                    (e.target as HTMLElement)?.closest("button, a, input")
                                   ) {
                                     return;
                                   }
                                   e.preventDefault();
                                   e.stopPropagation();
-                                  onOpenNote(note.id, {
-                                    newTab: e.metaKey || e.ctrlKey,
-                                    preview: false,
-                                  });
+                                  handleOpenInlineEditor(note.id);
                                 }}
+                                onContextMenu={(e) => onNoteContextMenu(note, e)}
                               >
                                 {renderNoteCard(note)}
-                                <button
-                                  type="button"
-                                  data-split-edit-btn="true"
-                                  onClick={(e) => {
-                                    e.preventDefault();
-                                    e.stopPropagation();
-                                    handleOpenInlineEditor(note.id);
-                                  }}
-                                  title="Open in right-pane editor"
-                                  aria-label={`Edit ${note.title || "note"} inline`}
-                                  className="absolute top-2 right-2 z-10 h-6 px-2 rounded-md border text-[10.5px] font-medium inline-flex items-center gap-1 cursor-pointer md:opacity-0 md:group-hover:opacity-100 focus:opacity-100 transition-opacity hover:bg-[var(--accent-soft)] hover:text-[var(--accent)] hover:border-[var(--accent)]"
-                                  style={{
-                                    backgroundColor: "var(--bg-elevated)",
-                                    borderColor: "var(--border-strong)",
-                                    color: "var(--text-secondary)",
-                                    boxShadow: "var(--shadow-card)",
-                                  }}
-                                >
-                                  <PanelRightOpen className="w-3 h-3" />
-                                  <span>Edit</span>
-                                </button>
                               </div>
                             ) : (
                               <div
                                 key={note.id}
-                                onClick={(e) =>
-                                  onOpenNote(note.id, {
-                                    newTab: e.metaKey || e.ctrlKey,
-                                    preview: false,
-                                  })
-                                }
+                                onClick={() => handleOpenInlineEditor(note.id)}
+                                onContextMenu={(e) => onNoteContextMenu(note, e)}
                                 className="relative group p-3 rounded-xl border text-left space-y-1 hover:border-[var(--border-strong)] cursor-pointer"
                                 style={{
                                   backgroundColor: "var(--bg-surface)",
                                   borderColor: "var(--border-subtle)",
                                 }}
                               >
-                                <div className="flex items-center justify-between gap-2">
-                                  <div
-                                    className="text-xs font-semibold truncate"
-                                    style={{ color: "var(--text-primary)" }}
-                                  >
-                                    {note.title || "Untitled Note"}
-                                  </div>
-                                  <button
-                                    type="button"
-                                    data-split-edit-btn="true"
-                                    onClick={(e) => {
-                                      e.stopPropagation();
-                                      handleOpenInlineEditor(note.id);
-                                    }}
-                                    className="h-6 px-2 rounded-md border text-[10.5px] font-medium inline-flex items-center gap-1 cursor-pointer shrink-0"
-                                    style={{
-                                      backgroundColor: "var(--bg-elevated)",
-                                      borderColor: "var(--border-subtle)",
-                                      color: "var(--text-secondary)",
-                                    }}
-                                  >
-                                    <PanelRightOpen className="w-3 h-3" />
-                                    <span>Edit</span>
-                                  </button>
+                                <div
+                                  className="text-xs font-semibold truncate"
+                                  style={{ color: "var(--text-primary)" }}
+                                >
+                                  {note.title || "Untitled Note"}
                                 </div>
                               </div>
                             ),
@@ -2411,7 +2329,8 @@ export const NotebookSplitWorkspace: React.FC<NotebookSplitWorkspaceProps> = ({
               </div>
             )}
           </>
-        )}
+        );
+        })()}
       </div>
     </div>
   );

@@ -1094,6 +1094,8 @@ export const AiVaultView: React.FC<AiVaultViewProps> = ({
   );
   const activeDisplayMode: AiVaultDisplayMode =
     prefs.displayModeByScope[currentScopeKey] ?? prefs.displayMode;
+  const effectiveDisplayMode: AiVaultDisplayMode =
+    !isDesktop && activeDisplayMode === "split" ? "grid" : activeDisplayMode;
   const setActiveDisplayMode = useCallback(
     (nextMode: AiVaultDisplayMode) => {
       updatePrefs((prev) => ({
@@ -5157,13 +5159,15 @@ export const AiVaultView: React.FC<AiVaultViewProps> = ({
                 {/* Row 1 Right Controls: Mode Switcher | Display• | Select | ... | + New AI Chat */}
                 <div className="flex flex-wrap sm:flex-nowrap items-center gap-1.5 shrink-0">
                   <ModeSegmentedSwitcher<AiVaultDisplayMode>
-                    value={activeDisplayMode}
+                    value={effectiveDisplayMode}
                     onChange={setActiveDisplayMode}
                     ariaLabel="View Layout"
                     options={[
                       { id: "grid", label: "Grid", title: "Grid View", icon: LayoutGrid },
                       { id: "table", label: "Table", title: "Table View", icon: Table2 },
-                      { id: "split", label: "Split", title: "Split View", icon: Columns2 },
+                      ...(isDesktop
+                        ? [{ id: "split" as const, label: "Split", title: "Split View", icon: Columns2 }]
+                        : []),
                     ]}
                   />
 
@@ -5197,7 +5201,7 @@ export const AiVaultView: React.FC<AiVaultViewProps> = ({
                           Layout
                         </span>
                         <div
-                          className="grid grid-cols-3 p-0.5 rounded-lg border"
+                          className={`grid ${isDesktop ? "grid-cols-3" : "grid-cols-2"} p-0.5 rounded-lg border`}
                           style={{
                             backgroundColor: "var(--bg-surface-subtle)",
                             borderColor: "var(--border-subtle)",
@@ -5207,10 +5211,12 @@ export const AiVaultView: React.FC<AiVaultViewProps> = ({
                             [
                               { id: "grid", label: "Grid", Icon: LayoutGrid },
                               { id: "table", label: "Table", Icon: Table2 },
-                              { id: "split", label: "Split", Icon: Columns2 },
+                              ...(isDesktop
+                                ? [{ id: "split" as const, label: "Split", Icon: Columns2 }]
+                                : []),
                             ] as const
                           ).map(({ id, label, Icon }) => {
-                            const active = activeDisplayMode === id;
+                            const active = effectiveDisplayMode === id;
                             return (
                               <button
                                 key={id}
@@ -5592,7 +5598,7 @@ export const AiVaultView: React.FC<AiVaultViewProps> = ({
                   </div>
 
                   {/* Secondary Tool: Select */}
-                  {activeDisplayMode !== "split" && filteredChats.length > 0 && (
+                  {effectiveDisplayMode !== "split" && filteredChats.length > 0 && (
                     <button
                       type="button"
                       data-no-preview-promote="true"
@@ -5644,7 +5650,8 @@ export const AiVaultView: React.FC<AiVaultViewProps> = ({
                 </div>
               </header>
 
-              {/* Row 2: Unified Breadcrumb Left + Compact Search Right */}
+              {/* Row 2: Unified Breadcrumb Left + Compact Search Right — hidden in Split Mode */}
+              {effectiveDisplayMode !== "split" && (
               <UnifiedHeaderBreadcrumbRow
                 ariaLabel="Scope Breadcrumb"
                 search={
@@ -5724,6 +5731,7 @@ export const AiVaultView: React.FC<AiVaultViewProps> = ({
                   </>
                 )}
               </UnifiedHeaderBreadcrumbRow>
+              )}
             </UnifiedViewHeaderBlock>
 
             {/* Body: Split Preview vs Scrollable Cards/Quiet Ledger */}
@@ -5786,7 +5794,7 @@ export const AiVaultView: React.FC<AiVaultViewProps> = ({
                   )}
                 </div>
               </div>
-            ) : activeDisplayMode === "split" ? (
+            ) : effectiveDisplayMode === "split" ? (
               <AiVaultSplitWorkspace
                 scopeLabel={scopeTitle}
                 currentFolder={
@@ -5824,6 +5832,7 @@ export const AiVaultView: React.FC<AiVaultViewProps> = ({
                     chat={chat}
                     isEmbeddedSplit
                     onCloseEditor={controls.onCloseEditor}
+                    breadcrumbBar={controls.breadcrumbBar}
                     folders={folders}
                     allVaultTags={allVaultTags}
                     allNotes={allNotes}

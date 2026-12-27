@@ -1,6 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
-  ArrowLeft,
   Check,
   ExternalLink,
   FolderInput,
@@ -47,6 +46,7 @@ interface SplitNoteEditorPaneProps {
   onContextMenu?: (e: React.MouseEvent) => void;
   onMobileBack?: () => void;
   onCloseEditor?: () => void;
+  breadcrumbBar?: React.ReactNode;
   compactHeader?: boolean;
 }
 
@@ -59,8 +59,8 @@ export const SplitNoteEditorPane: React.FC<SplitNoteEditorPaneProps> = ({
   onRequestMoveNote,
   onTogglePin,
   onContextMenu,
-  onMobileBack,
   onCloseEditor,
+  breadcrumbBar,
 }) => {
   const { updateEntry, addNotePage } = useWorkspace();
   const { content: entryContent, isLoading: isBodyLoading } =
@@ -278,42 +278,7 @@ export const SplitNoteEditorPane: React.FC<SplitNoteEditorPaneProps> = ({
           borderColor: "var(--border-subtle)",
         }}
       >
-        <div className="flex items-center gap-1.5 min-w-0">
-          {onCloseEditor ? (
-            <button
-              type="button"
-              onClick={onCloseEditor}
-              aria-label="Back to overview"
-              title="Back to overview (Esc)"
-              className="h-7 px-2 rounded-md border text-[11px] font-medium inline-flex items-center gap-1 cursor-pointer hover:bg-[var(--bg-surface-hover)] transition-colors shrink-0"
-              style={{
-                backgroundColor: "var(--bg-surface)",
-                borderColor: "var(--border-subtle)",
-                color: "var(--text-secondary)",
-              }}
-            >
-              <ArrowLeft className="w-3.5 h-3.5" />
-              <span>Overview</span>
-            </button>
-          ) : (
-            onMobileBack && (
-              <button
-                type="button"
-                onClick={onMobileBack}
-                aria-label="Back to list"
-                className="md:hidden h-7 px-2 rounded-md border text-[11px] font-medium inline-flex items-center gap-1 cursor-pointer hover:bg-[var(--bg-surface-hover)] shrink-0"
-                style={{
-                  backgroundColor: "var(--bg-surface)",
-                  borderColor: "var(--border-subtle)",
-                  color: "var(--text-secondary)",
-                }}
-              >
-                <ArrowLeft className="w-3.5 h-3.5" />
-                <span>Back</span>
-              </button>
-            )
-          )}
-        </div>
+        <div className="flex-1 min-w-0" />
 
         <div className="flex items-center gap-1 shrink-0 overflow-x-auto no-scrollbar">
           {onOpenNote && (
@@ -402,6 +367,8 @@ export const SplitNoteEditorPane: React.FC<SplitNoteEditorPaneProps> = ({
           )}
         </div>
       </div>
+
+      {breadcrumbBar}
 
       {/* Full Styled & Markdown-Editable Note Canvas */}
       <div

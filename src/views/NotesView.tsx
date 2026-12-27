@@ -1801,7 +1801,11 @@ export const NotesView: React.FC<NotesViewProps> = ({
     [updateEntry, pushToast],
   );
 
+  const effectiveViewMode: NotesViewMode =
+    !isDesktop && viewMode === "split" ? "grid" : viewMode;
+
   const isSplitNotesViewActive =
+    isDesktop &&
     viewMode === "split" &&
     effectiveScope.kind !== "notebooks" &&
     effectiveScope.kind !== "space" &&
@@ -5170,13 +5174,15 @@ export const NotesView: React.FC<NotesViewProps> = ({
               {effectiveScope.kind !== "notebooks" &&
                 effectiveScope.kind !== "space" && (
                   <ModeSegmentedSwitcher<NotesViewMode>
-                    value={viewMode === "split" ? "split" : viewMode === "list" ? "list" : "grid"}
+                    value={effectiveViewMode === "split" ? "split" : effectiveViewMode === "list" ? "list" : "grid"}
                     onChange={(next) => setViewMode(next)}
                     ariaLabel="View Layout"
                     options={[
                       { id: "grid", label: "Grid", title: "Grid View", icon: LayoutGrid },
                       { id: "list", label: "Table", title: "Table View", icon: Table2 },
-                      { id: "split", label: "Split", title: "Split View", icon: Columns2 },
+                      ...(isDesktop
+                        ? [{ id: "split" as const, label: "Split", title: "Split View", icon: Columns2 }]
+                        : []),
                     ]}
                   />
                 )}
@@ -5253,7 +5259,7 @@ export const NotesView: React.FC<NotesViewProps> = ({
                               Layout
                             </span>
                             <div
-                              className="grid grid-cols-3 p-0.5 rounded-lg border"
+                              className={`grid ${isDesktop ? "grid-cols-3" : "grid-cols-2"} p-0.5 rounded-lg border`}
                               style={{
                                 backgroundColor: "var(--bg-canvas)",
                                 borderColor: "var(--border-subtle)",
@@ -5262,15 +5268,15 @@ export const NotesView: React.FC<NotesViewProps> = ({
                               <button
                                 type="button"
                                 onClick={() => setViewMode("grid")}
-                                aria-pressed={viewMode === "grid"}
+                                aria-pressed={effectiveViewMode === "grid"}
                                 className="h-7 rounded-md text-xs font-medium inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
                                 style={{
                                   backgroundColor:
-                                    viewMode === "grid"
+                                    effectiveViewMode === "grid"
                                       ? "var(--accent-soft)"
                                       : "transparent",
                                   color:
-                                    viewMode === "grid"
+                                    effectiveViewMode === "grid"
                                       ? "var(--accent)"
                                       : "var(--text-secondary)",
                                 }}
@@ -5281,15 +5287,15 @@ export const NotesView: React.FC<NotesViewProps> = ({
                               <button
                                 type="button"
                                 onClick={() => setViewMode("list")}
-                                aria-pressed={viewMode === "list"}
+                                aria-pressed={effectiveViewMode === "list"}
                                 className="h-7 rounded-md text-xs font-medium inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
                                 style={{
                                   backgroundColor:
-                                    viewMode === "list"
+                                    effectiveViewMode === "list"
                                       ? "var(--accent-soft)"
                                       : "transparent",
                                   color:
-                                    viewMode === "list"
+                                    effectiveViewMode === "list"
                                       ? "var(--accent)"
                                       : "var(--text-secondary)",
                                 }}
@@ -5297,25 +5303,27 @@ export const NotesView: React.FC<NotesViewProps> = ({
                                 <Table2 className="w-3.5 h-3.5" />
                                 <span>Table</span>
                               </button>
-                              <button
-                                type="button"
-                                onClick={() => setViewMode("split")}
-                                aria-pressed={viewMode === "split"}
-                                className="h-7 rounded-md text-xs font-medium inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
-                                style={{
-                                  backgroundColor:
-                                    viewMode === "split"
-                                      ? "var(--accent-soft)"
-                                      : "transparent",
-                                  color:
-                                    viewMode === "split"
-                                      ? "var(--accent)"
-                                      : "var(--text-secondary)",
-                                }}
-                              >
-                                <Columns2 className="w-3.5 h-3.5" />
-                                <span>Split</span>
-                              </button>
+                              {isDesktop && (
+                                <button
+                                  type="button"
+                                  onClick={() => setViewMode("split")}
+                                  aria-pressed={effectiveViewMode === "split"}
+                                  className="h-7 rounded-md text-xs font-medium inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
+                                  style={{
+                                    backgroundColor:
+                                      effectiveViewMode === "split"
+                                        ? "var(--accent-soft)"
+                                        : "transparent",
+                                    color:
+                                      effectiveViewMode === "split"
+                                        ? "var(--accent)"
+                                        : "var(--text-secondary)",
+                                  }}
+                                >
+                                  <Columns2 className="w-3.5 h-3.5" />
+                                  <span>Split</span>
+                                </button>
+                              )}
                             </div>
                           </div>
 
@@ -6236,8 +6244,9 @@ export const NotesView: React.FC<NotesViewProps> = ({
             </div>
           </header>
 
-          {/* Unified Breadcrumb + Compact Search Row (Grid, Table & Split across all views & Smart Views) */}
-          {effectiveScope.kind !== "notebooks" &&
+          {/* Unified Breadcrumb + Compact Search Row (Grid & Table only; hidden in Split Mode) */}
+          {!isSplitNotesViewActive &&
+            effectiveScope.kind !== "notebooks" &&
             effectiveScope.kind !== "space" && (
               <UnifiedHeaderBreadcrumbRow
                 ariaLabel="Notes Breadcrumb"
@@ -7949,7 +7958,7 @@ export const NotesView: React.FC<NotesViewProps> = ({
                         </div>
 
                         {!isCollapsed &&
-                          (viewMode === "grid" ? (
+                          (effectiveViewMode === "grid" ? (
                             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
                               {slice.map(({ note, quote }) =>
                                 renderGridCard(note, false, {
@@ -8177,7 +8186,7 @@ export const NotesView: React.FC<NotesViewProps> = ({
                         </div>
 
                         {!isCollapsed &&
-                          (viewMode === "grid" ? (
+                          (effectiveViewMode === "grid" ? (
                             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
                               {slice.map((note) => renderGridCard(note, true))}
                             </div>
@@ -8432,7 +8441,7 @@ export const NotesView: React.FC<NotesViewProps> = ({
                         )}
 
                         {!isCollapsed &&
-                          (viewMode === "grid" ? (
+                          (effectiveViewMode === "grid" ? (
                             <div
                               ref={gridRef}
                               className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-3"
@@ -8608,7 +8617,7 @@ export const NotesView: React.FC<NotesViewProps> = ({
                             </button>
 
                             {!isNbBookCollapsed &&
-                              (viewMode === "grid" ? (
+                              (effectiveViewMode === "grid" ? (
                                 <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-3">
                                   {nbBookSlice.map((note) =>
                                     renderGridCard(note, false, undefined, "nb-book-grid"),
@@ -8675,7 +8684,7 @@ export const NotesView: React.FC<NotesViewProps> = ({
                             </button>
 
                             {!isNbListCollapsed &&
-                              (viewMode === "grid" ? (
+                              (effectiveViewMode === "grid" ? (
                                 <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-3">
                                   {nbListSlice.map((note) =>
                                     renderGridCard(note, false, undefined, "nb-list-grid"),

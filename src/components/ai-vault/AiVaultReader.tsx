@@ -135,6 +135,7 @@ interface AiVaultReaderProps {
   onOpenQuickSwitcher?: () => void;
   onCloseSplitPane?: () => void;
   onCloseEditor?: () => void;
+  breadcrumbBar?: React.ReactNode;
   onSelectScope?: (scope: AiVaultScope) => void;
 }
 
@@ -243,6 +244,7 @@ export const AiVaultReader: React.FC<AiVaultReaderProps> = ({
   onOpenQuickSwitcher,
   onCloseSplitPane,
   onCloseEditor,
+  breadcrumbBar,
   onSelectScope,
 }) => {
 
@@ -1264,27 +1266,9 @@ export const AiVaultReader: React.FC<AiVaultReaderProps> = ({
             borderColor: "var(--border-subtle)",
           }}
         >
-          {/* Left Zone: Back to Overview in embedded Split, or Favorite + Breadcrumb */}
+          {/* Left Zone: Empty spacer in embedded Split (controls-only), or Favorite + Breadcrumb */}
           {isEmbeddedSplit ? (
-            <div className="min-w-0 flex-1 flex items-center">
-              {onCloseEditor && (
-                <button
-                  type="button"
-                  onClick={onCloseEditor}
-                  title="Back to overview (Esc)"
-                  aria-label="Back to overview"
-                  className="h-7 px-2 rounded-md border text-[11px] font-medium inline-flex items-center gap-1 hover:bg-[var(--bg-surface-hover)] cursor-pointer transition-colors shrink-0"
-                  style={{
-                    backgroundColor: "var(--bg-surface)",
-                    borderColor: "var(--border-subtle)",
-                    color: "var(--text-secondary)",
-                  }}
-                >
-                  <ArrowLeft className="w-3.5 h-3.5" />
-                  <span>Overview</span>
-                </button>
-              )}
-            </div>
+            <div className="min-w-0 flex-1" />
           ) : (
           <div className="flex items-center gap-1.5 sm:gap-2 min-w-0 flex-1">
             <button
@@ -1749,6 +1733,8 @@ export const AiVaultReader: React.FC<AiVaultReaderProps> = ({
             )}
           </div>
         </header>
+
+        {isEmbeddedSplit && breadcrumbBar}
 
         {/* Scrollable Editorial Reader Canvas + Floating Compact Outline */}
         <div
