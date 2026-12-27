@@ -278,7 +278,9 @@ export const SplitNoteEditorPane: React.FC<SplitNoteEditorPaneProps> = ({
           borderColor: "var(--border-subtle)",
         }}
       >
-        <div className="flex-1 min-w-0" />
+        <div className="flex-1 min-w-0 flex items-center overflow-hidden">
+          {breadcrumbBar}
+        </div>
 
         <div className="flex items-center gap-1 shrink-0 overflow-x-auto no-scrollbar">
           {onOpenNote && (
@@ -367,8 +369,6 @@ export const SplitNoteEditorPane: React.FC<SplitNoteEditorPaneProps> = ({
           )}
         </div>
       </div>
-
-      {breadcrumbBar}
 
       {/* Full Styled & Markdown-Editable Note Canvas */}
       <div

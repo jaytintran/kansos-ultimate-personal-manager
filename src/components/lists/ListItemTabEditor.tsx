@@ -86,6 +86,12 @@ import {
   getListAncestors,
 } from "../../lib/listTree";
 import { isReferenceList, normalizeListCollectionType } from "../../lib/listSpaceUtils";
+import {
+  buildReaderTypographyStyle,
+  LISTS_EDITOR_DISPLAY_PREFS_SYNC_EVENT,
+  loadListsEditorDisplayPrefs,
+  type ReaderDisplayPrefs,
+} from "../../utils/readerDisplayPrefs";
 
 const STATUS_OPTIONS: { id: ListItemStatus; label: string }[] = [
   { id: "inbox", label: "Inbox" },
@@ -301,6 +307,22 @@ export const ListItemTabEditor: React.FC<ListItemTabEditorProps> = ({
     getListItemBookLink(item.id),
   );
   const [saveState, setSaveState] = useState<"saved" | "saving">("saved");
+  const [editorDisplayPrefs, setEditorDisplayPrefs] =
+    useState<ReaderDisplayPrefs>(loadListsEditorDisplayPrefs);
+  useEffect(() => {
+    const onSync = (e: Event) => {
+      const detail = (e as CustomEvent<ReaderDisplayPrefs>).detail;
+      if (detail) setEditorDisplayPrefs(detail);
+    };
+    window.addEventListener(LISTS_EDITOR_DISPLAY_PREFS_SYNC_EVENT, onSync);
+    return () => {
+      window.removeEventListener(LISTS_EDITOR_DISPLAY_PREFS_SYNC_EVENT, onSync);
+    };
+  }, []);
+  const editorTypoStyle = useMemo(
+    () => buildReaderTypographyStyle(editorDisplayPrefs, "notes"),
+    [editorDisplayPrefs],
+  );
   const [fetchingYt, setFetchingYt] = useState(false);
   const [studyLayout, setStudyLayout] = useState<StudyLayoutMode>(
     loadStudyLayoutMode,
@@ -779,7 +801,9 @@ export const ListItemTabEditor: React.FC<ListItemTabEditorProps> = ({
         }}
       >
         {isEmbeddedSplit ? (
-          <div className="min-w-0 flex-1" />
+          <div className="min-w-0 flex-1 flex items-center overflow-hidden">
+            {breadcrumbBar}
+          </div>
         ) : (
         <div className="flex items-center gap-2 min-w-0 flex-1">
           <nav
@@ -1089,8 +1113,6 @@ export const ListItemTabEditor: React.FC<ListItemTabEditorProps> = ({
           )}
         </div>
       </header>
-
-      {isEmbeddedSplit && breadcrumbBar}
 
       {/* Study Mode Split/Top Container */}
       <div
@@ -1502,7 +1524,11 @@ export const ListItemTabEditor: React.FC<ListItemTabEditorProps> = ({
           </div>
 
           {/* Full-Width Borderless Tiptap Rich Notes Editor */}
-          <div className="pt-1 space-y-2">
+          <div
+            className="pt-1 space-y-2 kanso-ai-reader-surface"
+            style={editorTypoStyle}
+            data-reader-font={editorDisplayPrefs.fontFamily}
+          >
             {ytCourseInfo && (
               <div className="flex items-center justify-between gap-2">
                 <span

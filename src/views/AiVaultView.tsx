@@ -6764,8 +6764,48 @@ export const AiVaultView: React.FC<AiVaultViewProps> = ({
       <AiVaultGlobalDisplayModal
         open={globalDisplayOpen}
         onClose={() => setGlobalDisplayOpen(false)}
+        isDesktop={isDesktop}
         initialDisplayPrefs={prefs.displayPrefs}
         onUpdateDisplayPrefs={(next) => updatePrefs({ displayPrefs: next })}
+        defaultViewMode={prefs.displayMode}
+        onChangeDefaultViewMode={(mode) =>
+          updatePrefs({ displayMode: mode })
+        }
+        defaultGroupBy={prefs.groupBy}
+        onChangeDefaultGroupBy={(groupBy) => updatePrefs({ groupBy })}
+        defaultSortKey={prefs.sortKey}
+        onChangeDefaultSortKey={(sortKey) => updatePrefs({ sortKey })}
+        outlineMode={prefs.outlineMode}
+        onChangeOutlineMode={(outlineMode) => updatePrefs({ outlineMode })}
+        visibleProps={prefs.visibleProps}
+        onToggleVisibleProp={(key) =>
+          updatePrefs((prev) => ({
+            ...prev,
+            visibleProps: {
+              ...prev.visibleProps,
+              [key]: !prev.visibleProps[key],
+            },
+          }))
+        }
+        onResetAllDefaults={() => {
+          updatePrefs((prev) => ({
+            ...prev,
+            displayMode: "grid",
+            groupBy: "none",
+            sortKey: "updated",
+            sortDir: "desc",
+            outlineMode: "full",
+            visibleProps: { ...DEFAULT_AI_VISIBLE_PROPS },
+          }));
+          pushToast("Reset Global AI Vault settings", "neutral");
+        }}
+        onApplyToAll={() => {
+          updatePrefs((prev) => ({
+            ...prev,
+            displayModeByScope: {},
+          }));
+          pushToast("Applied defaults to all folders", "success");
+        }}
       />
 
       {/* Mobile Workspace Tree Drawer (≡ Button on < lg) */}

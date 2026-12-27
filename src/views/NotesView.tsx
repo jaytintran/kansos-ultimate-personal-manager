@@ -167,6 +167,7 @@ import {
 } from "../utils/date";
 import { BACK_PRIORITY, useBackHandler } from "../utils/androidBackNav";
 import { VIEW_PREFERENCE_SYNC_EVENT } from "../utils/viewPreferences";
+import { clearNoteWidthOverrides } from "../utils/readerDisplayPrefs";
 import {
   useContactBodiesSearchCache,
   useListItemBodiesSearchCache,
@@ -231,6 +232,7 @@ const DEFAULT_VISIBLE_PROPS: NoteVisibleProperties = {
 const SORT_STORAGE_KEY = "kanso_notes_sort_v1";
 const SORT_DIR_STORAGE_KEY = "kanso_notes_sort_dir_v1";
 const VIEW_MODE_BY_SCOPE_STORAGE_KEY = "kanso_notes_view_mode_by_scope_v1";
+const DEFAULT_VIEW_MODE_STORAGE_KEY = "kanso_notes_default_view_mode_v1";
 const VISIBLE_PROPS_STORAGE_KEY = "kanso_notes_visible_props_v1";
 const LEGACY_PROPS_BY_SCOPE_STORAGE_KEY = "kanso_notes_props_by_scope_v1";
 const GROUP_BY_BY_SCOPE_STORAGE_KEY = "kanso_notes_group_by_scope_v1";
@@ -668,6 +670,17 @@ export const NotesView: React.FC<NotesViewProps> = ({
       return "desc";
     }
   });
+  const [defaultViewMode, setDefaultViewMode] = useState<NotesViewMode>(() => {
+    try {
+      const saved = localStorage.getItem(DEFAULT_VIEW_MODE_STORAGE_KEY);
+      if (saved === "list" || saved === "split" || saved === "grid") {
+        return saved;
+      }
+    } catch {
+      // Ignore
+    }
+    return "grid";
+  });
   const [viewModeByScope, setViewModeByScope] = useState<
     Record<string, NotesViewMode>
   >(() => {
@@ -1005,6 +1018,14 @@ export const NotesView: React.FC<NotesViewProps> = ({
       // Ignore
     }
   }, [sortDir]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(DEFAULT_VIEW_MODE_STORAGE_KEY, defaultViewMode);
+    } catch {
+      // Ignore
+    }
+  }, [defaultViewMode]);
 
   useEffect(() => {
     try {
@@ -1359,7 +1380,8 @@ export const NotesView: React.FC<NotesViewProps> = ({
         ? `sp:${effectiveScope.spaceId}`
         : `sv:${effectiveScope.kind}`;
 
-  const rawSavedViewMode = viewModeByScope[currentViewScopeKey];
+  const rawSavedViewMode =
+    viewModeByScope[currentViewScopeKey] ?? defaultViewMode;
   const viewMode: NotesViewMode =
     rawSavedViewMode === "list"
       ? "list"
@@ -9349,6 +9371,14 @@ export const NotesView: React.FC<NotesViewProps> = ({
       <NotesGlobalDisplayModal
         open={globalDisplayOpen}
         onClose={() => setGlobalDisplayOpen(false)}
+        isDesktop={isDesktop}
+        defaultViewMode={defaultViewMode}
+        onChangeDefaultViewMode={(mode) => setDefaultViewMode(mode)}
+        onApplyToAll={() => {
+          clearNoteWidthOverrides();
+          setViewModeByScope({});
+          pushToast("Applied defaults to all notes and scopes", "success");
+        }}
       />
 
       <NoteMoveDestinationModal

@@ -1276,13 +1276,10 @@ export const AiVaultSplitWorkspace: React.FC<AiVaultSplitWorkspaceProps> = ({
       >
         {(() => {
           const breadcrumbBar = showBreadcrumbBar ? (
-            <div
-              className="shrink-0 h-8 px-3 sm:px-4 border-b flex items-center gap-1.5 min-w-0 overflow-x-auto no-scrollbar text-[11px]"
-              style={{
-                backgroundColor: "var(--bg-canvas)",
-                borderColor: "var(--border-subtle)",
-                color: "var(--text-muted)",
-              }}
+            <nav
+              aria-label="Split breadcrumb"
+              className="flex items-center gap-1 min-w-0 overflow-hidden text-[11px]"
+              style={{ color: "var(--text-muted)" }}
             >
               <button
                 type="button"
@@ -1290,7 +1287,8 @@ export const AiVaultSplitWorkspace: React.FC<AiVaultSplitWorkspaceProps> = ({
                   setPreviewBucketKey(null);
                   setInlineEditorChatId(null);
                 }}
-                className="hover:underline cursor-pointer shrink-0 whitespace-nowrap"
+                title={scopeLabel}
+                className="hover:underline cursor-pointer truncate max-w-[120px] shrink min-w-0 whitespace-nowrap"
               >
                 {scopeLabel}
               </button>
@@ -1306,7 +1304,10 @@ export const AiVaultSplitWorkspace: React.FC<AiVaultSplitWorkspaceProps> = ({
                         setPreviewBucketKey(`folder:${f.id}`);
                         setInlineEditorChatId(null);
                       }}
-                      className="hover:underline cursor-pointer shrink-0 whitespace-nowrap max-w-[140px] truncate"
+                      title={f.name}
+                      className={`hover:underline cursor-pointer truncate whitespace-nowrap min-w-0 ${
+                        isLast ? "shrink-0 max-w-[200px]" : "shrink max-w-[110px]"
+                      }`}
                       style={{
                         color: isLast
                           ? "var(--text-primary)"
@@ -1323,7 +1324,10 @@ export const AiVaultSplitWorkspace: React.FC<AiVaultSplitWorkspaceProps> = ({
                 <>
                   <ChevronRight className="w-3 h-3 shrink-0 opacity-50" />
                   <span
-                    className="shrink-0 whitespace-nowrap max-w-[140px] truncate"
+                    title={activePreviewBucket.label}
+                    className={`truncate whitespace-nowrap min-w-0 ${
+                      activeEditorChat ? "shrink max-w-[110px]" : "shrink-0 max-w-[200px]"
+                    }`}
                     style={{
                       color: activeEditorChat
                         ? "var(--text-muted)"
@@ -1339,14 +1343,15 @@ export const AiVaultSplitWorkspace: React.FC<AiVaultSplitWorkspaceProps> = ({
                 <>
                   <ChevronRight className="w-3 h-3 shrink-0 opacity-50" />
                   <span
-                    className="font-semibold truncate min-w-0"
+                    title={activeEditorChat.title || "Untitled AI Chat"}
+                    className="font-semibold truncate min-w-0 max-w-[220px] shrink-0"
                     style={{ color: "var(--text-primary)" }}
                   >
                     {activeEditorChat.title || "Untitled AI Chat"}
                   </span>
                 </>
               )}
-            </div>
+            </nav>
           ) : null;
 
           return activeEditorChat ? (
@@ -1366,7 +1371,7 @@ export const AiVaultSplitWorkspace: React.FC<AiVaultSplitWorkspaceProps> = ({
                 borderColor: "var(--border-subtle)",
               }}
             >
-              <div className="flex items-center gap-1.5 min-w-0">
+              <div className="flex items-center gap-1.5 min-w-0 flex-1 overflow-hidden">
                 <button
                   type="button"
                   onClick={() => setMobilePane("rail")}
@@ -1380,13 +1385,7 @@ export const AiVaultSplitWorkspace: React.FC<AiVaultSplitWorkspaceProps> = ({
                   <ArrowLeft className="w-3.5 h-3.5" />
                   <span>Folders</span>
                 </button>
-                <span
-                  className="text-[11px] font-mono tabular-nums"
-                  style={{ color: "var(--text-muted)" }}
-                >
-                  {rightPaneChats.length}{" "}
-                  {rightPaneChats.length === 1 ? "chat" : "chats"}
-                </span>
+                {breadcrumbBar}
               </div>
 
               <div className="flex items-center gap-1.5 shrink-0">
@@ -1525,8 +1524,6 @@ export const AiVaultSplitWorkspace: React.FC<AiVaultSplitWorkspaceProps> = ({
                 </div>
               </div>
             </div>
-
-            {breadcrumbBar}
 
             <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain p-3 sm:p-4 space-y-4">
               {rightPaneChats.length === 0 ? (

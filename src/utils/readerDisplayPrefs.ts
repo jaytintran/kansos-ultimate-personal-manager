@@ -263,6 +263,7 @@ export type AiVaultPropertiesMode = "collapsed" | "expanded" | "hidden";
 export interface AiVaultLayoutPrefs {
   centerThreadInViewport: boolean;
   propertiesMode: AiVaultPropertiesMode;
+  floatingOutlineVisible: boolean;
 }
 
 export const AI_VAULT_LAYOUT_PREFS_STORAGE_KEY =
@@ -273,6 +274,7 @@ export const AI_VAULT_LAYOUT_PREFS_SYNC_EVENT =
 export const DEFAULT_AI_VAULT_LAYOUT_PREFS: AiVaultLayoutPrefs = {
   centerThreadInViewport: false,
   propertiesMode: "collapsed",
+  floatingOutlineVisible: true,
 };
 
 function sanitizeAiVaultPropertiesMode(raw: unknown): AiVaultPropertiesMode {
@@ -289,6 +291,10 @@ export function loadAiVaultLayoutPrefs(): AiVaultLayoutPrefs {
     return {
       centerThreadInViewport: Boolean(parsed?.centerThreadInViewport),
       propertiesMode: sanitizeAiVaultPropertiesMode(parsed?.propertiesMode),
+      floatingOutlineVisible:
+        typeof parsed?.floatingOutlineVisible === "boolean"
+          ? parsed.floatingOutlineVisible
+          : true,
     };
   } catch {
     return { ...DEFAULT_AI_VAULT_LAYOUT_PREFS };
@@ -301,6 +307,10 @@ export function saveAiVaultLayoutPrefs(
   const sanitized: AiVaultLayoutPrefs = {
     centerThreadInViewport: Boolean(prefs.centerThreadInViewport),
     propertiesMode: sanitizeAiVaultPropertiesMode(prefs.propertiesMode),
+    floatingOutlineVisible:
+      typeof prefs.floatingOutlineVisible === "boolean"
+        ? prefs.floatingOutlineVisible
+        : true,
   };
   try {
     localStorage.setItem(
@@ -551,4 +561,57 @@ export function clearNoteWidthOverrides(): void {
     // ignore
   }
 }
+
+// ============================================================================
+// Lists Item Note Editor Typography (Device-local, excluded from R2 sync)
+// ============================================================================
+
+export const LISTS_EDITOR_DISPLAY_PREFS_STORAGE_KEY =
+  "kanso_lists_editor_display_prefs_v1";
+export const LISTS_EDITOR_DISPLAY_PREFS_SYNC_EVENT =
+  "kanso:lists-editor-display-prefs-change";
+
+export const DEFAULT_LISTS_EDITOR_DISPLAY_PREFS: ReaderDisplayPrefs = {
+  ...DEFAULT_NOTES_DISPLAY_PREFS,
+};
+
+export function loadListsEditorDisplayPrefs(): ReaderDisplayPrefs {
+  try {
+    const raw = localStorage.getItem(LISTS_EDITOR_DISPLAY_PREFS_STORAGE_KEY);
+    if (!raw) return { ...DEFAULT_LISTS_EDITOR_DISPLAY_PREFS };
+    return sanitizeReaderDisplayPrefs(
+      JSON.parse(raw) as Partial<ReaderDisplayPrefs>,
+      DEFAULT_LISTS_EDITOR_DISPLAY_PREFS,
+    );
+  } catch {
+    return { ...DEFAULT_LISTS_EDITOR_DISPLAY_PREFS };
+  }
+}
+
+export function saveListsEditorDisplayPrefs(
+  prefs: ReaderDisplayPrefs,
+): ReaderDisplayPrefs {
+  const sanitized = sanitizeReaderDisplayPrefs(
+    prefs,
+    DEFAULT_LISTS_EDITOR_DISPLAY_PREFS,
+  );
+  try {
+    localStorage.setItem(
+      LISTS_EDITOR_DISPLAY_PREFS_STORAGE_KEY,
+      JSON.stringify(sanitized),
+    );
+  } catch {
+    // ignore storage errors
+  }
+  if (typeof window !== "undefined") {
+    window.dispatchEvent(
+      new CustomEvent<ReaderDisplayPrefs>(
+        LISTS_EDITOR_DISPLAY_PREFS_SYNC_EVENT,
+        { detail: sanitized },
+      ),
+    );
+  }
+  return sanitized;
+}
+
 

@@ -1688,13 +1688,10 @@ export const ListsSplitWorkspace: React.FC<ListsSplitWorkspaceProps> = ({
       >
         {(() => {
           const breadcrumbBar = showBreadcrumbBar ? (
-            <div
-              className="shrink-0 h-8 px-3 sm:px-4 border-b flex items-center gap-1.5 min-w-0 overflow-x-auto no-scrollbar text-[11px]"
-              style={{
-                backgroundColor: "var(--bg-canvas)",
-                borderColor: "var(--border-subtle)",
-                color: "var(--text-muted)",
-              }}
+            <nav
+              aria-label="Split breadcrumb"
+              className="flex items-center gap-1 min-w-0 overflow-hidden text-[11px]"
+              style={{ color: "var(--text-muted)" }}
             >
               <button
                 type="button"
@@ -1702,7 +1699,8 @@ export const ListsSplitWorkspace: React.FC<ListsSplitWorkspaceProps> = ({
                   setPreviewBucketKey(null);
                   setInlineEditorItemId(null);
                 }}
-                className="hover:underline cursor-pointer shrink-0 whitespace-nowrap"
+                title={scopeLabel}
+                className="hover:underline cursor-pointer truncate max-w-[120px] shrink min-w-0 whitespace-nowrap"
               >
                 {scopeLabel}
               </button>
@@ -1718,7 +1716,10 @@ export const ListsSplitWorkspace: React.FC<ListsSplitWorkspaceProps> = ({
                         setPreviewBucketKey(`sublist:${anc.id}`);
                         setInlineEditorItemId(null);
                       }}
-                      className="hover:underline cursor-pointer shrink-0 whitespace-nowrap max-w-[140px] truncate"
+                      title={anc.title}
+                      className={`hover:underline cursor-pointer truncate whitespace-nowrap min-w-0 ${
+                        isLast ? "shrink-0 max-w-[200px]" : "shrink max-w-[110px]"
+                      }`}
                       style={{
                         color: isLast
                           ? "var(--text-primary)"
@@ -1735,7 +1736,10 @@ export const ListsSplitWorkspace: React.FC<ListsSplitWorkspaceProps> = ({
                 <>
                   <ChevronRight className="w-3 h-3 shrink-0 opacity-50" />
                   <span
-                    className="shrink-0 whitespace-nowrap max-w-[140px] truncate"
+                    title={activePreviewBucket.label}
+                    className={`truncate whitespace-nowrap min-w-0 ${
+                      activeEditorItem ? "shrink max-w-[110px]" : "shrink-0 max-w-[200px]"
+                    }`}
                     style={{
                       color: activeEditorItem
                         ? "var(--text-muted)"
@@ -1751,14 +1755,15 @@ export const ListsSplitWorkspace: React.FC<ListsSplitWorkspaceProps> = ({
                 <>
                   <ChevronRight className="w-3 h-3 shrink-0 opacity-50" />
                   <span
-                    className="font-semibold truncate min-w-0"
+                    title={activeEditorItem.title || "Untitled Item"}
+                    className="font-semibold truncate min-w-0 max-w-[220px] shrink-0"
                     style={{ color: "var(--text-primary)" }}
                   >
                     {activeEditorItem.title || "Untitled Item"}
                   </span>
                 </>
               )}
-            </div>
+            </nav>
           ) : null;
 
           return activeEditorItem && renderItemEditor ? (
@@ -1778,7 +1783,7 @@ export const ListsSplitWorkspace: React.FC<ListsSplitWorkspaceProps> = ({
                 borderColor: "var(--border-subtle)",
               }}
             >
-              <div className="flex items-center gap-1.5 min-w-0">
+              <div className="flex items-center gap-1.5 min-w-0 flex-1 overflow-hidden">
                 <button
                   type="button"
                   onClick={() => setMobilePane("rail")}
@@ -1792,13 +1797,7 @@ export const ListsSplitWorkspace: React.FC<ListsSplitWorkspaceProps> = ({
                   <ArrowLeft className="w-3.5 h-3.5" />
                   <span>Lists</span>
                 </button>
-                <span
-                  className="text-[11px] font-mono tabular-nums"
-                  style={{ color: "var(--text-muted)" }}
-                >
-                  {rightPaneItems.length}{" "}
-                  {rightPaneItems.length === 1 ? "item" : "items"}
-                </span>
+                {breadcrumbBar}
               </div>
 
               <div className="flex items-center gap-1.5 shrink-0">
@@ -1937,8 +1936,6 @@ export const ListsSplitWorkspace: React.FC<ListsSplitWorkspaceProps> = ({
                 </div>
               </div>
             </div>
-
-            {breadcrumbBar}
 
             <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain p-3 sm:p-4 space-y-4">
               {rightPaneItems.length === 0 ? (

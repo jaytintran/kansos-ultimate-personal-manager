@@ -1859,13 +1859,10 @@ export const NotebookSplitWorkspace: React.FC<NotebookSplitWorkspaceProps> = ({
       >
         {(() => {
           const breadcrumbBar = showBreadcrumbBar ? (
-            <div
-              className="shrink-0 h-8 px-3 sm:px-4 border-b flex items-center gap-1.5 min-w-0 overflow-x-auto no-scrollbar text-[11px]"
-              style={{
-                backgroundColor: "var(--bg-canvas)",
-                borderColor: "var(--border-subtle)",
-                color: "var(--text-muted)",
-              }}
+            <nav
+              aria-label="Split breadcrumb"
+              className="flex items-center gap-1 min-w-0 overflow-hidden text-[11px]"
+              style={{ color: "var(--text-muted)" }}
             >
               <button
                 type="button"
@@ -1876,7 +1873,8 @@ export const NotebookSplitWorkspace: React.FC<NotebookSplitWorkspaceProps> = ({
                   setSelectedFacetKey(null);
                   setInlineEditorNoteId(null);
                 }}
-                className="hover:underline cursor-pointer shrink-0 whitespace-nowrap"
+                title={scopeTitle}
+                className="hover:underline cursor-pointer truncate max-w-[120px] shrink min-w-0 whitespace-nowrap"
                 style={{
                   color:
                     !isDrilledDeeper && !activeEditorNote
@@ -1897,7 +1895,8 @@ export const NotebookSplitWorkspace: React.FC<NotebookSplitWorkspaceProps> = ({
                       setSelectedFacetKey(null);
                       setInlineEditorNoteId(null);
                     }}
-                    className="hover:underline cursor-pointer shrink-0 whitespace-nowrap"
+                    title={activeSpaceObj.name}
+                    className="hover:underline cursor-pointer truncate max-w-[120px] shrink min-w-0 whitespace-nowrap"
                   >
                     {activeSpaceObj.name}
                   </button>
@@ -1918,7 +1917,10 @@ export const NotebookSplitWorkspace: React.FC<NotebookSplitWorkspaceProps> = ({
                         setSelectedFacetKey(null);
                         setInlineEditorNoteId(null);
                       }}
-                      className="hover:underline cursor-pointer shrink-0 whitespace-nowrap max-w-[140px] truncate"
+                      title={anc.name}
+                      className={`hover:underline cursor-pointer truncate whitespace-nowrap min-w-0 ${
+                        isLast ? "shrink-0 max-w-[200px]" : "shrink max-w-[110px]"
+                      }`}
                       style={{
                         color: isLast
                           ? "var(--text-primary)"
@@ -1935,7 +1937,10 @@ export const NotebookSplitWorkspace: React.FC<NotebookSplitWorkspaceProps> = ({
                 <>
                   <ChevronRight className="w-3 h-3 shrink-0 opacity-50" />
                   <span
-                    className="shrink-0 whitespace-nowrap max-w-[140px] truncate"
+                    title={activeFacet.label}
+                    className={`truncate whitespace-nowrap min-w-0 ${
+                      activeEditorNote ? "shrink max-w-[110px]" : "shrink-0 max-w-[200px]"
+                    }`}
                     style={{
                       color: activeEditorNote
                         ? "var(--text-muted)"
@@ -1951,14 +1956,15 @@ export const NotebookSplitWorkspace: React.FC<NotebookSplitWorkspaceProps> = ({
                 <>
                   <ChevronRight className="w-3 h-3 shrink-0 opacity-50" />
                   <span
-                    className="font-semibold truncate min-w-0"
+                    title={activeEditorNote.title || "Untitled Note"}
+                    className="font-semibold truncate min-w-0 max-w-[220px] shrink-0"
                     style={{ color: "var(--text-primary)" }}
                   >
                     {activeEditorNote.title || "Untitled Note"}
                   </span>
                 </>
               )}
-            </div>
+            </nav>
           ) : null;
 
           return activeEditorNote ? (
@@ -1990,7 +1996,7 @@ export const NotebookSplitWorkspace: React.FC<NotebookSplitWorkspaceProps> = ({
                 borderColor: "var(--border-subtle)",
               }}
             >
-              <div className="flex items-center gap-1.5 min-w-0">
+              <div className="flex items-center gap-1.5 min-w-0 flex-1 overflow-hidden">
                 <button
                   type="button"
                   onClick={() => setMobilePane("rail")}
@@ -2005,13 +2011,7 @@ export const NotebookSplitWorkspace: React.FC<NotebookSplitWorkspaceProps> = ({
                   <ArrowLeft className="w-3.5 h-3.5" />
                   <span>Folders</span>
                 </button>
-                <span
-                  className="text-[11px] font-mono tabular-nums"
-                  style={{ color: "var(--text-muted)" }}
-                >
-                  {rightPaneNotes.length}{" "}
-                  {rightPaneNotes.length === 1 ? "note" : "notes"}
-                </span>
+                {breadcrumbBar}
               </div>
 
               <div className="flex items-center gap-1.5 shrink-0">
@@ -2119,8 +2119,6 @@ export const NotebookSplitWorkspace: React.FC<NotebookSplitWorkspaceProps> = ({
                 </div>
               </div>
             </div>
-
-            {breadcrumbBar}
 
             {rightPaneNotes.length === 0 ? (
               <div

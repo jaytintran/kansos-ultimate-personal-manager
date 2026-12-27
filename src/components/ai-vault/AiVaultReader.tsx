@@ -1266,9 +1266,11 @@ export const AiVaultReader: React.FC<AiVaultReaderProps> = ({
             borderColor: "var(--border-subtle)",
           }}
         >
-          {/* Left Zone: Empty spacer in embedded Split (controls-only), or Favorite + Breadcrumb */}
+          {/* Left Zone: Breadcrumb slot in embedded Split, or Favorite + Breadcrumb */}
           {isEmbeddedSplit ? (
-            <div className="min-w-0 flex-1" />
+            <div className="min-w-0 flex-1 flex items-center overflow-hidden">
+              {breadcrumbBar}
+            </div>
           ) : (
           <div className="flex items-center gap-1.5 sm:gap-2 min-w-0 flex-1">
             <button
@@ -1344,101 +1346,8 @@ export const AiVaultReader: React.FC<AiVaultReaderProps> = ({
           </div>
           )}
 
-          {/* Right Zone: Unwrapped Split Actions + Display + Inspector + Rare Overflow */}
+          {/* Right Zone: Display + Inspector + Overflow + Close */}
           <div className="flex items-center gap-1 shrink-0 overflow-x-auto no-scrollbar">
-            {isEmbeddedSplit && (
-              <>
-                <button
-                  type="button"
-                  onClick={() =>
-                    onUpdateChatMeta(chat.id, { favorite: !chat.favorite })
-                  }
-                  title={chat.favorite ? "Remove favorite" : "Mark favorite"}
-                  aria-label={chat.favorite ? "Remove favorite" : "Mark favorite"}
-                  aria-pressed={Boolean(chat.favorite)}
-                  className="h-7 px-2 rounded-md border text-[11px] font-medium inline-flex items-center gap-1 hover:bg-[var(--bg-surface-hover)] cursor-pointer transition-colors whitespace-nowrap shrink-0"
-                  style={{
-                    backgroundColor: chat.favorite
-                      ? "var(--accent-soft)"
-                      : "var(--bg-surface)",
-                    borderColor: chat.favorite
-                      ? "var(--accent)"
-                      : "var(--border-subtle)",
-                    color: chat.favorite
-                      ? "var(--accent)"
-                      : "var(--text-secondary)",
-                  }}
-                >
-                  <Star
-                    className={`w-3.5 h-3.5 shrink-0 ${
-                      chat.favorite ? "fill-amber-400 text-amber-400" : ""
-                    }`}
-                  />
-                  <span className="hidden sm:inline">Favorite</span>
-                </button>
-                {onRequestMoveChat && (
-                  <button
-                    type="button"
-                    onClick={() => onRequestMoveChat(chat)}
-                    title="Move conversation to another folder"
-                    aria-label="Move conversation"
-                    className="h-7 px-2 rounded-md border text-[11px] font-medium inline-flex items-center gap-1 hover:bg-[var(--bg-surface-hover)] cursor-pointer transition-colors whitespace-nowrap shrink-0"
-                    style={{
-                      backgroundColor: "var(--bg-surface)",
-                      borderColor: "var(--border-subtle)",
-                      color: "var(--text-secondary)",
-                    }}
-                  >
-                    <FolderInput className="w-3.5 h-3.5 shrink-0" />
-                    <span className="hidden sm:inline">Move</span>
-                  </button>
-                )}
-                {turns.length > 0 && (
-                  <>
-                    <button
-                      type="button"
-                      onClick={() =>
-                        onSendToNote(
-                          chat,
-                          turns,
-                          chat.title || "AI Conversation Note",
-                          buildNoteHtmlFromAiTurns(chat, turns),
-                        )
-                      }
-                      title="Send thread to a new note"
-                      aria-label="Send thread to note"
-                      className="h-7 px-2 rounded-md border text-[11px] font-medium inline-flex items-center gap-1 hover:bg-[var(--bg-surface-hover)] cursor-pointer transition-colors whitespace-nowrap shrink-0"
-                      style={{
-                        backgroundColor: "var(--bg-surface)",
-                        borderColor: "var(--border-subtle)",
-                        color: "var(--text-secondary)",
-                      }}
-                    >
-                      <FileText
-                        className="w-3.5 h-3.5 shrink-0"
-                        style={{ color: "var(--accent)" }}
-                      />
-                      <span className="hidden sm:inline">Note</span>
-                    </button>
-                    <button
-                      type="button"
-                      onClick={handleCopyWholeThread}
-                      title="Copy thread as Markdown"
-                      aria-label="Copy thread"
-                      className="h-7 px-2 rounded-md border text-[11px] font-medium inline-flex items-center gap-1 hover:bg-[var(--bg-surface-hover)] cursor-pointer transition-colors whitespace-nowrap shrink-0"
-                      style={{
-                        backgroundColor: "var(--bg-surface)",
-                        borderColor: "var(--border-subtle)",
-                        color: "var(--text-secondary)",
-                      }}
-                    >
-                      <Copy className="w-3.5 h-3.5 shrink-0" />
-                      <span className="hidden sm:inline">Copy</span>
-                    </button>
-                  </>
-                )}
-              </>
-            )}
             {onOpenQuickSwitcher && !isSecondaryPane && !isEmbeddedSplit && (
               <button
                 type="button"
@@ -1568,14 +1477,36 @@ export const AiVaultReader: React.FC<AiVaultReaderProps> = ({
 
               {moreMenuOpen && (
                 <div
-                  className="absolute right-0 top-full mt-1.5 w-52 rounded-xl border p-1.5 z-40 text-xs space-y-0.5"
+                  className="absolute right-0 top-full mt-1.5 w-56 rounded-xl border p-1.5 z-40 text-xs space-y-0.5"
                   style={{
                     backgroundColor: "var(--bg-elevated)",
                     borderColor: "var(--border-strong)",
                     boxShadow: "var(--shadow-popover)",
                   }}
                 >
-                  {!isEmbeddedSplit && onRequestMoveChat && (
+                  {isEmbeddedSplit && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setMoreMenuOpen(false);
+                        onUpdateChatMeta(chat.id, { favorite: !chat.favorite });
+                      }}
+                      className="w-full px-2.5 py-1.5 rounded-lg flex items-center gap-2 hover:bg-[var(--bg-surface-hover)] cursor-pointer text-left"
+                    >
+                      <Star
+                        className={`w-3.5 h-3.5 shrink-0 ${
+                          chat.favorite ? "fill-amber-400 text-amber-400" : "opacity-75"
+                        }`}
+                      />
+                      <span>
+                        {chat.favorite
+                          ? "Remove From Favorites"
+                          : "Mark as Favorite"}
+                      </span>
+                    </button>
+                  )}
+
+                  {onRequestMoveChat && (
                     <button
                       type="button"
                       onClick={() => {
@@ -1585,7 +1516,7 @@ export const AiVaultReader: React.FC<AiVaultReaderProps> = ({
                       className="w-full px-2.5 py-1.5 rounded-lg flex items-center gap-2 hover:bg-[var(--bg-surface-hover)] cursor-pointer text-left"
                     >
                       <FolderInput className="w-3.5 h-3.5" style={{ color: "var(--accent)" }} />
-                      <span>Move to Folder…</span>
+                      <span>Move to Folder...</span>
                     </button>
                   )}
 
@@ -1603,38 +1534,34 @@ export const AiVaultReader: React.FC<AiVaultReaderProps> = ({
 
                   {turns.length > 0 && (
                     <>
-                      {!isEmbeddedSplit && (
-                        <>
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setMoreMenuOpen(false);
-                              handleCopyWholeThread();
-                            }}
-                            className="w-full px-2.5 py-1.5 rounded-lg flex items-center gap-2 hover:bg-[var(--bg-surface-hover)] cursor-pointer text-left"
-                          >
-                            <Copy className="w-3.5 h-3.5 opacity-75" />
-                            <span>Copy Thread (Markdown)</span>
-                          </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setMoreMenuOpen(false);
+                          handleCopyWholeThread();
+                        }}
+                        className="w-full px-2.5 py-1.5 rounded-lg flex items-center gap-2 hover:bg-[var(--bg-surface-hover)] cursor-pointer text-left"
+                      >
+                        <Copy className="w-3.5 h-3.5 opacity-75" />
+                        <span>Copy Thread as Markdown</span>
+                      </button>
 
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setMoreMenuOpen(false);
-                              onSendToNote(
-                                chat,
-                                turns,
-                                chat.title || "AI Conversation Note",
-                                buildNoteHtmlFromAiTurns(chat, turns),
-                              );
-                            }}
-                            className="w-full px-2.5 py-1.5 rounded-lg flex items-center gap-2 hover:bg-[var(--bg-surface-hover)] cursor-pointer text-left"
-                          >
-                            <FileText className="w-3.5 h-3.5" style={{ color: "var(--accent)" }} />
-                            <span>Send Thread to Note</span>
-                          </button>
-                        </>
-                      )}
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setMoreMenuOpen(false);
+                          onSendToNote(
+                            chat,
+                            turns,
+                            chat.title || "AI Conversation Note",
+                            buildNoteHtmlFromAiTurns(chat, turns),
+                          );
+                        }}
+                        className="w-full px-2.5 py-1.5 rounded-lg flex items-center gap-2 hover:bg-[var(--bg-surface-hover)] cursor-pointer text-left"
+                      >
+                        <FileText className="w-3.5 h-3.5" style={{ color: "var(--accent)" }} />
+                        <span>Send Thread to Note</span>
+                      </button>
 
                       <div
                         className="my-1 border-t"
@@ -1734,8 +1661,6 @@ export const AiVaultReader: React.FC<AiVaultReaderProps> = ({
           </div>
         </header>
 
-        {isEmbeddedSplit && breadcrumbBar}
-
         {/* Scrollable Editorial Reader Canvas + Floating Compact Outline */}
         <div
           ref={scrollContainerRef}
@@ -1749,7 +1674,11 @@ export const AiVaultReader: React.FC<AiVaultReaderProps> = ({
           <AiVaultReaderViewportWrapper
             centerThread={centerThreadInViewport}
             pageWidth={displayPrefs.pageWidth}
-            outlineVisible={!inspectorOpenDesktop && turns.length > 0}
+            outlineVisible={
+              layoutPrefs.floatingOutlineVisible &&
+              !inspectorOpenDesktop &&
+              turns.length > 0
+            }
             outlineMode={outlineMode}
           >
             <div

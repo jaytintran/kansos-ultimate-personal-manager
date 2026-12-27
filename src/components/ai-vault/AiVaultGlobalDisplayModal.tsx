@@ -1,5 +1,4 @@
 import React, { useEffect, useState } from "react";
-import { RotateCcw, Settings2, X } from "lucide-react";
 import {
   AI_VAULT_DISPLAY_PREFS_SYNC_EVENT,
   AI_VAULT_LAYOUT_PREFS_SYNC_EVENT,
@@ -12,105 +11,119 @@ import {
   saveAiVaultDisplayPrefs,
   saveAiVaultLayoutPrefs,
   type AiVaultLayoutPrefs,
+  type AiVaultPropertiesMode,
   type ReaderDisplayPrefs,
   type ReaderFontFamily,
   type ReaderHeadingWeight,
 } from "../../utils/readerDisplayPrefs";
+import {
+  GlobalSectionHeading,
+  GlobalSegmentedControl,
+  GlobalSliderField,
+  GlobalToggleSwitch,
+  GlobalViewSettingsSheet,
+} from "../workspace/GlobalViewSettingsSheet";
+
+export type AiVaultGlobalDisplayMode = "grid" | "table" | "split";
+export type AiVaultGlobalSortKey =
+  | "updated"
+  | "chatDate"
+  | "turns"
+  | "title"
+  | "custom";
+export type AiVaultGlobalGroupBy =
+  | "none"
+  | "date"
+  | "folder"
+  | "platform"
+  | "model"
+  | "topic"
+  | "tag"
+  | "favorites";
+export type AiVaultGlobalVisiblePropKey =
+  | "model"
+  | "turns"
+  | "folder"
+  | "tags"
+  | "chatDate"
+  | "updatedAt"
+  | "snippet"
+  | "wrapTitle";
 
 interface AiVaultGlobalDisplayModalProps {
   open: boolean;
   onClose: () => void;
+  isDesktop?: boolean;
   initialDisplayPrefs?: ReaderDisplayPrefs;
   onUpdateDisplayPrefs?: (next: ReaderDisplayPrefs) => void;
+  defaultViewMode?: AiVaultGlobalDisplayMode;
+  onChangeDefaultViewMode?: (mode: AiVaultGlobalDisplayMode) => void;
+  defaultGroupBy?: AiVaultGlobalGroupBy;
+  onChangeDefaultGroupBy?: (groupBy: AiVaultGlobalGroupBy) => void;
+  defaultSortKey?: AiVaultGlobalSortKey;
+  onChangeDefaultSortKey?: (sortKey: AiVaultGlobalSortKey) => void;
+  outlineMode?: "full" | "compact";
+  onChangeOutlineMode?: (mode: "full" | "compact") => void;
+  visibleProps?: Record<AiVaultGlobalVisiblePropKey, boolean>;
+  onToggleVisibleProp?: (key: AiVaultGlobalVisiblePropKey) => void;
+  onResetAllDefaults?: () => void;
+  onApplyToAll?: () => void;
 }
 
-const ToggleSwitch: React.FC<{
-  checked: boolean;
-  onChange: (next: boolean) => void;
-  label: string;
-  description?: string;
-}> = ({ checked, onChange, label, description }) => (
-  <button
-    type="button"
-    role="switch"
-    aria-checked={checked}
-    onClick={() => onChange(!checked)}
-    className="w-full flex items-center justify-between gap-3 py-1.5 px-2 rounded-lg text-left transition-colors hover:bg-[var(--bg-surface-hover)] cursor-pointer"
-  >
-    <div className="min-w-0">
-      <div
-        className="text-xs font-medium"
-        style={{ color: "var(--text-primary)" }}
-      >
-        {label}
-      </div>
-      {description && (
-        <div
-          className="text-[11px] leading-snug"
-          style={{ color: "var(--text-muted)" }}
-        >
-          {description}
-        </div>
-      )}
-    </div>
-    <span
-      className="relative inline-flex h-5 w-9 shrink-0 items-center rounded-full border transition-colors"
-      style={{
-        backgroundColor: checked
-          ? "var(--accent)"
-          : "var(--bg-surface-subtle)",
-        borderColor: checked ? "var(--accent)" : "var(--border-subtle)",
-      }}
-    >
-      <span
-        className={`inline-block h-3.5 w-3.5 transform rounded-full bg-white shadow-xs transition-transform ${
-          checked ? "translate-x-[18px]" : "translate-x-[3px]"
-        }`}
-      />
-    </span>
-  </button>
-);
+const GROUP_OPTIONS: Array<{ value: AiVaultGlobalGroupBy; label: string }> = [
+  { value: "none", label: "None" },
+  { value: "folder", label: "Folder" },
+  { value: "platform", label: "Platform" },
+  { value: "model", label: "Model" },
+  { value: "topic", label: "Topic" },
+  { value: "tag", label: "Tag" },
+  { value: "date", label: "Date" },
+  { value: "favorites", label: "Favorites" },
+];
 
-const SliderField: React.FC<{
+const SORT_OPTIONS: Array<{ value: AiVaultGlobalSortKey; label: string }> = [
+  { value: "updated", label: "Recently Updated" },
+  { value: "chatDate", label: "Chat Date" },
+  { value: "turns", label: "Turn Count" },
+  { value: "title", label: "Title (A–Z)" },
+  { value: "custom", label: "Manual Order" },
+];
+
+const VISIBLE_PROP_OPTIONS: Array<{
+  key: AiVaultGlobalVisiblePropKey;
   label: string;
-  valueLabel: string;
-  min: number;
-  max: number;
-  step: number;
-  value: number;
-  onChange: (value: number) => void;
-}> = ({ label, valueLabel, min, max, step, value, onChange }) => (
-  <div className="space-y-1">
-    <div className="flex items-center justify-between gap-2">
-      <span
-        className="text-[11px] font-medium"
-        style={{ color: "var(--text-secondary)" }}
-      >
-        {label}
-      </span>
-      <span
-        className="text-[11px] font-mono tabular-nums"
-        style={{ color: "var(--text-muted)" }}
-      >
-        {valueLabel}
-      </span>
-    </div>
-    <input
-      type="range"
-      min={min}
-      max={max}
-      step={step}
-      value={value}
-      onChange={(e) => onChange(Number(e.target.value))}
-      className="w-full h-1.5 rounded-full appearance-none cursor-pointer accent-[var(--accent)]"
-      style={{ backgroundColor: "var(--bg-surface-hover)" }}
-    />
-  </div>
-);
+}> = [
+  { key: "model", label: "Model / Platform" },
+  { key: "turns", label: "Turn count" },
+  { key: "folder", label: "Folder" },
+  { key: "tags", label: "Tags" },
+  { key: "chatDate", label: "Chat date" },
+  { key: "updatedAt", label: "Updated timestamp" },
+  { key: "snippet", label: "Preview snippet" },
+  { key: "wrapTitle", label: "Wrap long titles" },
+];
 
 export const AiVaultGlobalDisplayModal: React.FC<
   AiVaultGlobalDisplayModalProps
-> = ({ open, onClose, initialDisplayPrefs, onUpdateDisplayPrefs }) => {
+> = ({
+  open,
+  onClose,
+  isDesktop = true,
+  initialDisplayPrefs,
+  onUpdateDisplayPrefs,
+  defaultViewMode = "grid",
+  onChangeDefaultViewMode,
+  defaultGroupBy = "none",
+  onChangeDefaultGroupBy,
+  defaultSortKey = "updated",
+  onChangeDefaultSortKey,
+  outlineMode = "full",
+  onChangeOutlineMode,
+  visibleProps,
+  onToggleVisibleProp,
+  onResetAllDefaults,
+  onApplyToAll,
+}) => {
   const [typoPrefs, setTypoPrefs] = useState<ReaderDisplayPrefs>(() =>
     loadAiVaultDisplayPrefs(initialDisplayPrefs),
   );
@@ -144,20 +157,6 @@ export const AiVaultGlobalDisplayModal: React.FC<
     };
   }, []);
 
-  useEffect(() => {
-    if (!open) return;
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape") {
-        e.stopPropagation();
-        onClose();
-      }
-    };
-    window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
-  }, [open, onClose]);
-
-  if (!open) return null;
-
   const patchTypo = (partial: Partial<ReaderDisplayPrefs>) => {
     const saved = saveAiVaultDisplayPrefs({ ...typoPrefs, ...partial });
     setTypoPrefs(saved);
@@ -179,6 +178,7 @@ export const AiVaultGlobalDisplayModal: React.FC<
     setTypoPrefs(resetTypo);
     setLayoutPrefs(resetLayout);
     onUpdateDisplayPrefs?.(resetTypo);
+    onResetAllDefaults?.();
   };
 
   const activePreset = detectDisplayPreset(typoPrefs);
@@ -187,314 +187,348 @@ export const AiVaultGlobalDisplayModal: React.FC<
       ? "0em"
       : `${typoPrefs.letterSpacing > 0 ? "+" : ""}${typoPrefs.letterSpacing.toFixed(3)}em`;
 
-  return (
-    <div
-      className="fixed inset-0 z-50 flex items-end sm:items-center justify-center lg:justify-start lg:items-start lg:pl-[268px] lg:pt-12 p-0 sm:p-4"
-      role="dialog"
-      aria-modal="true"
-      aria-label="Global Reader Display Settings"
-    >
-      <div
-        className="fixed inset-0 bg-black/35 sm:bg-black/25 lg:bg-black/10"
-        onClick={onClose}
-      />
+  const viewModeOptions: Array<{
+    id: AiVaultGlobalDisplayMode;
+    label: string;
+  }> = [
+    { id: "grid", label: "Grid" },
+    { id: "table", label: "Table" },
+    ...(isDesktop ? [{ id: "split" as const, label: "Split" }] : []),
+  ];
 
-      <div
-        className="relative z-10 w-full max-w-full sm:max-w-[380px] max-h-[88dvh] sm:max-h-[85vh] flex flex-col rounded-t-2xl sm:rounded-2xl border overflow-hidden pb-[env(safe-area-inset-bottom,0px)] sm:pb-0 animate-in slide-in-from-bottom-4 sm:fade-in sm:zoom-in-95 duration-200"
-        style={{
-          backgroundColor: "var(--bg-elevated)",
-          borderColor: "var(--border-strong)",
-          boxShadow: "var(--shadow-popover)",
-        }}
-      >
-        <div className="sm:hidden flex justify-center pt-2.5 pb-0.5 shrink-0">
-          <div
-            className="w-10 h-1 rounded-full"
-            style={{ backgroundColor: "var(--border-strong)" }}
+  const effectiveDefaultViewMode: AiVaultGlobalDisplayMode =
+    !isDesktop && defaultViewMode === "split" ? "grid" : defaultViewMode;
+
+  const layoutContent = (
+    <div className="space-y-3.5">
+      {onChangeDefaultViewMode && (
+        <section className="space-y-2">
+          <GlobalSectionHeading>Workspace Default</GlobalSectionHeading>
+          <GlobalSegmentedControl<AiVaultGlobalDisplayMode>
+            label="Default View Mode"
+            options={viewModeOptions}
+            value={effectiveDefaultViewMode}
+            onChange={onChangeDefaultViewMode}
+            columns={viewModeOptions.length}
           />
-        </div>
-        <div
-          className="shrink-0 px-4 py-3 border-b flex items-center justify-between gap-2"
+        </section>
+      )}
+
+      <section
+        className={`space-y-2.5 ${onChangeDefaultViewMode ? "pt-3 border-t" : ""}`}
+        style={{ borderColor: "var(--border-subtle)" }}
+      >
+        <GlobalSectionHeading>Reader Layout</GlobalSectionHeading>
+
+        <GlobalToggleSwitch
+          checked={layoutPrefs.centerThreadInViewport}
+          onChange={(centerThreadInViewport) =>
+            patchLayout({ centerThreadInViewport })
+          }
+          label="Center thread in viewport"
+          description="Keep the conversation column centered even when Outline or Inspector is open"
+        />
+
+        <GlobalSliderField
+          label="Reading Column Width"
+          valueLabel={`${typoPrefs.pageWidth}px`}
+          min={560}
+          max={1080}
+          step={20}
+          value={typoPrefs.pageWidth}
+          onChange={(pageWidth) => patchTypo({ pageWidth })}
+        />
+      </section>
+
+      {(onChangeDefaultGroupBy || onChangeDefaultSortKey) && (
+        <section
+          className="pt-3 border-t space-y-2.5"
           style={{ borderColor: "var(--border-subtle)" }}
         >
-          <div className="flex items-center gap-2 min-w-0">
-            <Settings2
-              className="w-4 h-4 shrink-0"
-              style={{ color: "var(--accent)" }}
-            />
-            <div className="min-w-0">
-              <h3 className="font-display text-xs font-semibold tracking-tight truncate">
-                Global Reader Display
-              </h3>
-              <p
-                className="text-[11px] truncate"
-                style={{ color: "var(--text-muted)" }}
-              >
-                Applies across all AI Vault threads
-              </p>
-            </div>
+          <GlobalSectionHeading>Grouping &amp; Ordering</GlobalSectionHeading>
+          <div className="grid grid-cols-2 gap-2">
+            {onChangeDefaultGroupBy && (
+              <label className="space-y-1">
+                <span
+                  className="text-[11px] font-medium block"
+                  style={{ color: "var(--text-secondary)" }}
+                >
+                  Default Group By
+                </span>
+                <select
+                  value={defaultGroupBy}
+                  onChange={(e) =>
+                    onChangeDefaultGroupBy(
+                      e.target.value as AiVaultGlobalGroupBy,
+                    )
+                  }
+                  className="w-full h-8 px-2 rounded-lg border text-[11.5px] outline-none cursor-pointer"
+                  style={{
+                    backgroundColor: "var(--bg-surface-subtle)",
+                    borderColor: "var(--border-subtle)",
+                    color: "var(--text-primary)",
+                  }}
+                >
+                  {GROUP_OPTIONS.map((opt) => (
+                    <option key={opt.value} value={opt.value}>
+                      {opt.label}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            )}
+
+            {onChangeDefaultSortKey && (
+              <label className="space-y-1">
+                <span
+                  className="text-[11px] font-medium block"
+                  style={{ color: "var(--text-secondary)" }}
+                >
+                  Default Sort By
+                </span>
+                <select
+                  value={defaultSortKey}
+                  onChange={(e) =>
+                    onChangeDefaultSortKey(
+                      e.target.value as AiVaultGlobalSortKey,
+                    )
+                  }
+                  className="w-full h-8 px-2 rounded-lg border text-[11.5px] outline-none cursor-pointer"
+                  style={{
+                    backgroundColor: "var(--bg-surface-subtle)",
+                    borderColor: "var(--border-subtle)",
+                    color: "var(--text-primary)",
+                  }}
+                >
+                  {SORT_OPTIONS.map((opt) => (
+                    <option key={opt.value} value={opt.value}>
+                      {opt.label}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            )}
           </div>
+        </section>
+      )}
+    </div>
+  );
 
-          <div className="flex items-center gap-1 shrink-0">
+  const typeContent = (
+    <div className="space-y-3">
+      <GlobalSectionHeading>Reading Presets</GlobalSectionHeading>
+      <div
+        className="grid grid-cols-3 gap-1 p-1 rounded-lg border"
+        style={{
+          backgroundColor: "var(--bg-surface-subtle)",
+          borderColor: "var(--border-subtle)",
+        }}
+      >
+        {READER_DISPLAY_PRESETS.map((preset) => {
+          const active = activePreset === preset.id;
+          return (
             <button
+              key={preset.id}
               type="button"
-              onClick={handleResetAll}
-              title="Reset all reader display defaults"
-              className="h-9 sm:h-7 px-2.5 sm:px-2 rounded-lg text-[11px] font-medium inline-flex items-center gap-1 transition-colors hover:bg-[var(--bg-surface-hover)] cursor-pointer"
-              style={{ color: "var(--accent)" }}
-            >
-              <RotateCcw className="w-3 h-3" />
-              <span>Reset</span>
-            </button>
-            <button
-              type="button"
-              onClick={onClose}
-              aria-label="Close reader display settings"
-              className="h-9 w-9 sm:h-7 sm:w-7 rounded-lg flex items-center justify-center transition-colors hover:bg-[var(--bg-surface-hover)] cursor-pointer"
-              style={{ color: "var(--text-muted)" }}
-            >
-              <X className="w-4 h-4" />
-            </button>
-          </div>
-        </div>
-
-        <div className="flex-1 min-h-0 overflow-y-auto p-4 space-y-4 text-xs">
-          <section className="space-y-2.5">
-            <div
-              className="text-[10.5px] font-semibold uppercase tracking-wider"
-              style={{ color: "var(--text-muted)" }}
-            >
-              Reader Layout
-            </div>
-
-            <ToggleSwitch
-              checked={layoutPrefs.centerThreadInViewport}
-              onChange={(centerThreadInViewport) =>
-                patchLayout({ centerThreadInViewport })
-              }
-              label="Center thread in viewport"
-              description="Keep the conversation column centered even when Outline or Inspector is open"
-            />
-
-            <SliderField
-              label="Reading Column Width"
-              valueLabel={`${typoPrefs.pageWidth}px`}
-              min={560}
-              max={1080}
-              step={20}
-              value={typoPrefs.pageWidth}
-              onChange={(pageWidth) => patchTypo({ pageWidth })}
-            />
-          </section>
-
-          <section
-            className="pt-3 border-t space-y-2.5"
-            style={{ borderColor: "var(--border-subtle)" }}
-          >
-            <div
-              className="text-[10.5px] font-semibold uppercase tracking-wider"
-              style={{ color: "var(--text-muted)" }}
-            >
-              Typography &amp; Spacing
-            </div>
-
-            <div
-              className="grid grid-cols-3 gap-1 p-1 rounded-lg border"
+              onClick={() => patchTypo({ ...preset.values })}
+              className="h-7 rounded-md text-[11px] font-medium transition-colors cursor-pointer"
               style={{
-                backgroundColor: "var(--bg-surface-subtle)",
-                borderColor: "var(--border-subtle)",
+                backgroundColor: active ? "var(--bg-surface)" : "transparent",
+                color: active ? "var(--accent)" : "var(--text-secondary)",
+                boxShadow: active ? "0 1px 2px rgba(0,0,0,0.06)" : undefined,
               }}
             >
-              {READER_DISPLAY_PRESETS.map((preset) => {
-                const active = activePreset === preset.id;
-                return (
-                  <button
-                    key={preset.id}
-                    type="button"
-                    onClick={() => patchTypo({ ...preset.values })}
-                    className="h-7 rounded-md text-[11px] font-medium transition-colors cursor-pointer"
-                    style={{
-                      backgroundColor: active
-                        ? "var(--bg-surface)"
-                        : "transparent",
-                      color: active ? "var(--accent)" : "var(--text-secondary)",
-                    }}
-                  >
-                    {preset.label}
-                  </button>
-                );
-              })}
-            </div>
-
-            <div className="space-y-1">
-              <span
-                className="text-[11px] font-medium"
-                style={{ color: "var(--text-secondary)" }}
-              >
-                Typeface
-              </span>
-              <div
-                className="grid grid-cols-4 gap-1 p-1 rounded-lg border"
-                style={{
-                  backgroundColor: "var(--bg-surface-subtle)",
-                  borderColor: "var(--border-subtle)",
-                }}
-              >
-                {(
-                  [
-                    {
-                      id: "auto",
-                      label: "Auto",
-                      family: "var(--kanso-font-body)",
-                    },
-                    {
-                      id: "sans",
-                      label: "Sans",
-                      family: "var(--kanso-font-body)",
-                    },
-                    {
-                      id: "serif",
-                      label: "Serif",
-                      family: "var(--kanso-font-serif)",
-                    },
-                    {
-                      id: "mono",
-                      label: "Mono",
-                      family: "var(--kanso-font-mono)",
-                    },
-                  ] as { id: ReaderFontFamily; label: string; family: string }[]
-                ).map((item) => {
-                  const active = typoPrefs.fontFamily === item.id;
-                  return (
-                    <button
-                      key={item.id}
-                      type="button"
-                      onClick={() => patchTypo({ fontFamily: item.id })}
-                      className="h-7 rounded-md text-[11px] font-medium transition-colors cursor-pointer"
-                      style={{
-                        fontFamily: item.family,
-                        backgroundColor: active
-                          ? "var(--bg-surface)"
-                          : "transparent",
-                        color: active
-                          ? "var(--accent)"
-                          : "var(--text-secondary)",
-                      }}
-                    >
-                      {item.label}
-                    </button>
-                  );
-                })}
-              </div>
-              <p
-                className="text-[10.5px]"
-                style={{ color: "var(--text-muted)" }}
-              >
-                Maps directly to your Settings fonts.
-              </p>
-            </div>
-
-            <SliderField
-              label="Font size"
-              valueLabel={`${typoPrefs.fontSize}px`}
-              min={13}
-              max={22}
-              step={1}
-              value={typoPrefs.fontSize}
-              onChange={(fontSize) => patchTypo({ fontSize })}
-            />
-            <SliderField
-              label="Line height"
-              valueLabel={typoPrefs.lineHeight.toFixed(2)}
-              min={1.35}
-              max={2.1}
-              step={0.05}
-              value={typoPrefs.lineHeight}
-              onChange={(lineHeight) => patchTypo({ lineHeight })}
-            />
-            <SliderField
-              label="Letter spacing"
-              valueLabel={letterSpacingDisplay}
-              min={-0.03}
-              max={0.05}
-              step={0.005}
-              value={typoPrefs.letterSpacing}
-              onChange={(letterSpacing) => patchTypo({ letterSpacing })}
-            />
-            <SliderField
-              label="Paragraph gap"
-              valueLabel={`${typoPrefs.paragraphGap.toFixed(2)}rem`}
-              min={0.25}
-              max={1.25}
-              step={0.05}
-              value={typoPrefs.paragraphGap}
-              onChange={(paragraphGap) => patchTypo({ paragraphGap })}
-            />
-            <SliderField
-              label="Turn spacing"
-              valueLabel={`${typoPrefs.turnSpacing}px`}
-              min={8}
-              max={36}
-              step={2}
-              value={typoPrefs.turnSpacing}
-              onChange={(turnSpacing) => patchTypo({ turnSpacing })}
-            />
-            <SliderField
-              label="Heading scale"
-              valueLabel={`${Math.round(typoPrefs.headingScale * 100)}%`}
-              min={0.85}
-              max={1.35}
-              step={0.05}
-              value={typoPrefs.headingScale}
-              onChange={(headingScale) => patchTypo({ headingScale })}
-            />
-
-            <div className="space-y-1">
-              <span
-                className="text-[11px] font-medium"
-                style={{ color: "var(--text-secondary)" }}
-              >
-                Heading weight
-              </span>
-              <div
-                className="grid grid-cols-3 gap-1 p-1 rounded-lg border"
-                style={{
-                  backgroundColor: "var(--bg-surface-subtle)",
-                  borderColor: "var(--border-subtle)",
-                }}
-              >
-                {(
-                  [
-                    { value: 500, label: "Medium" },
-                    { value: 600, label: "Semi" },
-                    { value: 700, label: "Bold" },
-                  ] as { value: ReaderHeadingWeight; label: string }[]
-                ).map((item) => {
-                  const active = typoPrefs.headingWeight === item.value;
-                  return (
-                    <button
-                      key={item.value}
-                      type="button"
-                      onClick={() => patchTypo({ headingWeight: item.value })}
-                      className="h-7 rounded-md text-[11px] font-medium transition-colors cursor-pointer"
-                      style={{
-                        backgroundColor: active
-                          ? "var(--bg-surface)"
-                          : "transparent",
-                        color: active
-                          ? "var(--accent)"
-                          : "var(--text-secondary)",
-                      }}
-                    >
-                      {item.label}
-                    </button>
-                  );
-                })}
-              </div>
-            </div>
-          </section>
-        </div>
+              {preset.label}
+            </button>
+          );
+        })}
       </div>
+
+      <div className="space-y-1">
+        <GlobalSegmentedControl<ReaderFontFamily>
+          label="Typeface"
+          options={[
+            {
+              id: "auto",
+              label: "Auto",
+              fontFamily: "var(--kanso-font-body)",
+            },
+            {
+              id: "sans",
+              label: "Sans",
+              fontFamily: "var(--kanso-font-body)",
+            },
+            {
+              id: "serif",
+              label: "Serif",
+              fontFamily: "var(--kanso-font-serif)",
+            },
+            {
+              id: "mono",
+              label: "Mono",
+              fontFamily: "var(--kanso-font-mono)",
+            },
+          ]}
+          value={typoPrefs.fontFamily}
+          onChange={(fontFamily) => patchTypo({ fontFamily })}
+          columns={4}
+        />
+        <p className="text-[10.5px]" style={{ color: "var(--text-muted)" }}>
+          Maps directly to your Settings fonts.
+        </p>
+      </div>
+
+      <GlobalSliderField
+        label="Font size"
+        valueLabel={`${typoPrefs.fontSize}px`}
+        min={13}
+        max={22}
+        step={1}
+        value={typoPrefs.fontSize}
+        onChange={(fontSize) => patchTypo({ fontSize })}
+      />
+      <GlobalSliderField
+        label="Line height"
+        valueLabel={typoPrefs.lineHeight.toFixed(2)}
+        min={1.35}
+        max={2.1}
+        step={0.05}
+        value={typoPrefs.lineHeight}
+        onChange={(lineHeight) => patchTypo({ lineHeight })}
+      />
+      <GlobalSliderField
+        label="Letter spacing"
+        valueLabel={letterSpacingDisplay}
+        min={-0.03}
+        max={0.05}
+        step={0.005}
+        value={typoPrefs.letterSpacing}
+        onChange={(letterSpacing) => patchTypo({ letterSpacing })}
+      />
+      <GlobalSliderField
+        label="Paragraph gap"
+        valueLabel={`${typoPrefs.paragraphGap.toFixed(2)}rem`}
+        min={0.25}
+        max={1.25}
+        step={0.05}
+        value={typoPrefs.paragraphGap}
+        onChange={(paragraphGap) => patchTypo({ paragraphGap })}
+      />
+      <GlobalSliderField
+        label="Turn spacing"
+        valueLabel={`${typoPrefs.turnSpacing}px`}
+        min={8}
+        max={36}
+        step={2}
+        value={typoPrefs.turnSpacing}
+        onChange={(turnSpacing) => patchTypo({ turnSpacing })}
+      />
+      <GlobalSliderField
+        label="Heading scale"
+        valueLabel={`${Math.round(typoPrefs.headingScale * 100)}%`}
+        min={0.85}
+        max={1.35}
+        step={0.05}
+        value={typoPrefs.headingScale}
+        onChange={(headingScale) => patchTypo({ headingScale })}
+      />
+
+      <GlobalSegmentedControl<ReaderHeadingWeight>
+        label="Heading weight"
+        options={[
+          { id: 500, label: "Medium" },
+          { id: 600, label: "Semi" },
+          { id: 700, label: "Bold" },
+        ]}
+        value={typoPrefs.headingWeight}
+        onChange={(headingWeight) => patchTypo({ headingWeight })}
+        columns={3}
+      />
     </div>
+  );
+
+  const outlineValue: "off" | "compact" | "full" =
+    !layoutPrefs.floatingOutlineVisible ? "off" : outlineMode;
+
+  const elementsContent = (
+    <div className="space-y-3">
+      <GlobalSectionHeading>Reader Chrome</GlobalSectionHeading>
+
+      <div className="space-y-1.5">
+        <GlobalSegmentedControl<"off" | "compact" | "full">
+          label="Floating Outline"
+          options={[
+            { id: "off", label: "Off" },
+            { id: "compact", label: "Compact" },
+            { id: "full", label: "Full" },
+          ]}
+          value={outlineValue}
+          onChange={(mode) => {
+            if (mode === "off") {
+              patchLayout({ floatingOutlineVisible: false });
+            } else {
+              patchLayout({ floatingOutlineVisible: true });
+              onChangeOutlineMode?.(mode);
+            }
+          }}
+          columns={3}
+        />
+        <p
+          className="text-[10.5px] leading-snug"
+          style={{ color: "var(--text-muted)" }}
+        >
+          Show floating thread outline on desktop (auto-hides while Inspector is
+          open).
+        </p>
+      </div>
+
+      <GlobalSegmentedControl<AiVaultPropertiesMode>
+        label="Properties Band"
+        options={[
+          { id: "collapsed", label: "Closed" },
+          { id: "expanded", label: "Open" },
+          { id: "hidden", label: "Hidden" },
+        ]}
+        value={layoutPrefs.propertiesMode}
+        onChange={(propertiesMode) => patchLayout({ propertiesMode })}
+        columns={3}
+      />
+
+      {visibleProps && onToggleVisibleProp && (
+        <section
+          className="pt-3 border-t space-y-1"
+          style={{ borderColor: "var(--border-subtle)" }}
+        >
+          <GlobalSectionHeading>Default Card &amp; Row Properties</GlobalSectionHeading>
+          <div className="space-y-0.5 pt-1">
+            {VISIBLE_PROP_OPTIONS.map((opt) => (
+              <GlobalToggleSwitch
+                key={opt.key}
+                checked={Boolean(visibleProps[opt.key])}
+                onChange={() => onToggleVisibleProp(opt.key)}
+                label={opt.label}
+              />
+            ))}
+          </div>
+        </section>
+      )}
+    </div>
+  );
+
+  return (
+    <GlobalViewSettingsSheet
+      open={open}
+      onClose={onClose}
+      title="Global AI Vault Settings"
+      subtitle="Device-local defaults across AI Vault"
+      ariaLabel="Global AI Vault Settings"
+      onResetAll={handleResetAll}
+      onApplyToAll={onApplyToAll}
+      applyToAllLabel="Apply to All"
+      applyToAllDescription="Overwrite saved view mode overrides across all folders."
+      layoutContent={layoutContent}
+      typeContent={typeContent}
+      elementsContent={elementsContent}
+    />
   );
 };

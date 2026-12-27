@@ -172,6 +172,7 @@ import {
   ListsViewMode,
   MobileListsFilterSheet,
 } from "../components/lists/ListsModals";
+import { ListsGlobalDisplayModal } from "../components/lists/ListsGlobalDisplayModal";
 import { useWorkspace } from "../context/WorkspaceContext";
 import {
   BookNoteLink,
@@ -948,6 +949,42 @@ export const ListsView: React.FC<ListsViewProps> = ({
     setListColorHexDraft(listModal.color || DEFAULT_LIST_COLOR);
   }, [isListModalOpen, listModal?.mode, listModal?.list?.id, listModal?.parentId]);
 
+  const [globalDisplayOpen, setGlobalDisplayOpen] = useState(false);
+  const [globalDefaults, setGlobalDefaults] = useState<{
+    includeNestedDefault: boolean;
+    droppedCollapsedDefault: boolean;
+  }>(() => {
+    try {
+      const raw = localStorage.getItem("kanso_lists_global_defaults_v1");
+      if (raw) {
+        const parsed = JSON.parse(raw) as Partial<{
+          includeNestedDefault: boolean;
+          droppedCollapsedDefault: boolean;
+        }>;
+        return {
+          includeNestedDefault: Boolean(parsed?.includeNestedDefault),
+          droppedCollapsedDefault: Boolean(parsed?.droppedCollapsedDefault),
+        };
+      }
+    } catch {
+      // Ignore storage errors
+    }
+    return {
+      includeNestedDefault: false,
+      droppedCollapsedDefault: false,
+    };
+  });
+  useEffect(() => {
+    try {
+      localStorage.setItem(
+        "kanso_lists_global_defaults_v1",
+        JSON.stringify(globalDefaults),
+      );
+    } catch {
+      // Ignore storage errors
+    }
+  }, [globalDefaults]);
+
   const [isDesktop, setIsDesktop] = useState<boolean>(() =>
     typeof window !== "undefined" ? window.innerWidth >= 1024 : true,
   );
@@ -1294,7 +1331,9 @@ export const ListsView: React.FC<ListsViewProps> = ({
   const effectiveHasSublists = hasSublists;
 
   // Root Only (false) vs All Nested (true) for concrete lists with sublists
-  const includeNested = Boolean(localState.includeNestedByScope[scopeKey]);
+  const includeNested =
+    localState.includeNestedByScope[scopeKey] ??
+    globalDefaults.includeNestedDefault;
   const setIncludeNestedForScope = useCallback(
     (nextVal: boolean) => {
       setLocalState((prev) => ({
@@ -2894,6 +2933,9 @@ export const ListsView: React.FC<ListsViewProps> = ({
   });
   useBackHandler(quickSwitcherOpen, BACK_PRIORITY.MODAL, () => {
     setQuickSwitcherOpen(false);
+  });
+  useBackHandler(globalDisplayOpen, BACK_PRIORITY.MODAL, () => {
+    setGlobalDisplayOpen(false);
   });
   useBackHandler(targetListPickerOpen, BACK_PRIORITY.MODAL, () => {
     setTargetListPickerOpen(false);
@@ -5328,22 +5370,8 @@ export const ListsView: React.FC<ListsViewProps> = ({
         }
         onOpenQuickSwitcher={() => setQuickSwitcherOpen(true)}
         onOpenSettings={() => {
-          if (currentList) {
-            setListModal({
-              mode: "edit",
-              list: currentList,
-              title: currentList.title,
-              icon: currentList.icon,
-              color: currentList.color || DEFAULT_LIST_COLOR,
-              listType: normalizeListCollectionType(currentList.listType),
-              parentId: currentList.parentId ?? null,
-            });
-          } else if (currentSpace) {
-            setSpaceModal({ mode: "edit", space: currentSpace });
-          } else {
-            if (localState.subTab !== "items") handleSelectContextTab("items");
-            setDisplayMenuOpen((o) => !o);
-          }
+          setDisplayMenuOpen(false);
+          setGlobalDisplayOpen(true);
         }}
         onOpenDisplayGrid={() => {
           if (typeof window !== "undefined" && window.innerWidth < 1024) {
@@ -9570,6 +9598,95 @@ export const ListsView: React.FC<ListsViewProps> = ({
             thenBy: "none",
             sortBy: "custom",
           });
+        }}
+      />
+
+      {/* Unified Global Lists Settings (anchored popover on desktop, bottom sheet on mobile) */}
+      <ListsGlobalDisplayModal
+        open={globalDisplayOpen}
+        onClose={() => setGlobalDisplayOpen(false)}
+        isDesktop={isDesktop}
+        defaultViewMode={prefs.viewMode}
+        cardStyle={normalizeListsCardStyle(prefs.cardStyle)}
+        colorCardsByStatus={Boolean(prefs.colorCardsByStatus)}
+        defaultGroupBy={prefs.groupBy}
+        defaultSortBy={prefs.sortBy}
+        includeNestedDefault={globalDefaults.includeNestedDefault}
+        itemVisibility={prefs.itemVisibility}
+        droppedCollapsedDefault={globalDefaults.droppedCollapsedDefault}
+        onChangeDefaultViewMode={(mode) =>
+          setPrefs((prev) => ({ ...prev, viewMode: mode }))
+        }
+        onChangeCardStyle={(style) =>
+          setPrefs((prev) => ({ ...prev, cardStyle: style }))
+        }
+        onChangeColorCardsByStatus={(enabled) =>
+          setPrefs((prev) => ({ ...prev, colorCardsByStatus: enabled }))
+        }
+        onChangeDefaultGroupBy={(groupBy) =>
+          setPrefs((prev) => ({ ...prev, groupBy }))
+        }
+        onChangeDefaultSortBy={(sortBy) =>
+          setPrefs((prev) => ({ ...prev, sortBy }))
+        }
+        onChangeIncludeNestedDefault={(enabled) =>
+          setGlobalDefaults((prev) => ({
+            ...prev,
+            includeNestedDefault: enabled,
+          }))
+        }
+        onToggleItemVisibility={(key) =>
+          setPrefs((prev) => ({
+            ...prev,
+            itemVisibility: {
+              ...prev.itemVisibility,
+              [key]: !prev.itemVisibility[key],
+            },
+          }))
+        }
+        onChangeDroppedCollapsedDefault={(collapsed) => {
+          setGlobalDefaults((prev) => ({
+            ...prev,
+            droppedCollapsedDefault: collapsed,
+          }));
+          setLocalState((prev) => ({
+            ...prev,
+            droppedCollapsed: collapsed,
+          }));
+        }}
+        onResetAll={() => {
+          setPrefs((prev) => ({
+            ...prev,
+            viewMode: "grid",
+            cardStyle: "editorial",
+            colorCardsByStatus: false,
+            groupBy: "status",
+            thenBy: "none",
+            sortBy: "custom",
+            itemVisibility: { ...DEFAULT_LISTS_ITEM_VISIBILITY },
+          }));
+          setGlobalDefaults({
+            includeNestedDefault: false,
+            droppedCollapsedDefault: false,
+          });
+          setLocalState((prev) => ({
+            ...prev,
+            droppedCollapsed: false,
+          }));
+          pushToast("Reset Global Lists settings", "neutral");
+        }}
+        onApplyToAll={() => {
+          setPrefs((prev) => ({
+            ...prev,
+            perListVisibility: {},
+          }));
+          setLocalState((prev) => ({
+            ...prev,
+            perListLayout: {},
+            includeNestedByScope: {},
+            droppedCollapsed: globalDefaults.droppedCollapsedDefault,
+          }));
+          pushToast("Applied defaults to all lists", "success");
         }}
       />
 
