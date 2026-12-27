@@ -377,6 +377,13 @@ export const ListsSplitWorkspace: React.FC<ListsSplitWorkspaceProps> = ({
   const [collapsedRightSections, setCollapsedRightSections] = useState<
     Record<string, boolean>
   >({});
+  const [drillSublistId, setDrillSublistId] = useState<string | null>(() =>
+    resolveValidAncestorId(
+      initSnap?.drillSublistId,
+      listTreeById,
+      currentList?.id ?? null,
+    ),
+  );
   const [previewBucketKey, setPreviewBucketKey] = useState<string | null>(
     () => {
       const raw = initSnap?.previewBucketKey ?? null;
@@ -508,6 +515,7 @@ export const ListsSplitWorkspace: React.FC<ListsSplitWorkspaceProps> = ({
         ? saved.expandedSublistIds
         : {},
     );
+    setDrillSublistId(null);
     setPreviewBucketKey(null);
     setInlineEditorItemId(null);
     setFocusedRowKey(null);
@@ -528,6 +536,7 @@ export const ListsSplitWorkspace: React.FC<ListsSplitWorkspaceProps> = ({
       LISTS_SPLIT_NAV_MEMORY_KEY,
       splitScopeKey,
       {
+        drillSublistId,
         previewBucketKey,
         inlineEditorItemId,
         expandedSublistIds,
@@ -538,6 +547,7 @@ export const ListsSplitWorkspace: React.FC<ListsSplitWorkspaceProps> = ({
     );
   }, [
     splitScopeKey,
+    drillSublistId,
     previewBucketKey,
     inlineEditorItemId,
     expandedSublistIds,
@@ -673,6 +683,20 @@ export const ListsSplitWorkspace: React.FC<ListsSplitWorkspaceProps> = ({
     };
   }, [listTreeChildrenMap, filteredItems]);
 
+  const currentDrillListId = drillSublistId ?? currentList?.id ?? null;
+  const currentDrillList = currentDrillListId
+    ? (listTreeById.get(currentDrillListId) ?? null)
+    : null;
+  const levelDirectSublists = useMemo<ListCollection[]>(() => {
+    if (drillSublistId) return listTreeChildrenMap.get(drillSublistId) || [];
+    return directSublists;
+  }, [drillSublistId, listTreeChildrenMap, directSublists]);
+
+  const levelAllItems = useMemo<ListItem[]>(() => {
+    if (drillSublistId) return getSubtreeItems(drillSublistId);
+    return filteredItems;
+  }, [drillSublistId, getSubtreeItems, filteredItems]);
+
   // Build nested sublist rows for left rail in Auto lens
   const nestedSublistRows = useMemo<LeftNavRow[]>(() => {
     if (activeLens !== "auto" || !currentList) return [];
@@ -711,14 +735,14 @@ export const ListsSplitWorkspace: React.FC<ListsSplitWorkspaceProps> = ({
       }
     };
 
-    for (const d of directSublists) {
+    for (const d of levelDirectSublists) {
       visit(d, 0);
     }
     return out;
   }, [
     activeLens,
     currentList,
-    directSublists,
+    levelDirectSublists,
     listTreeChildrenMap,
     query,
     expandedSublistIds,
@@ -735,13 +759,13 @@ export const ListsSplitWorkspace: React.FC<ListsSplitWorkspaceProps> = ({
         label: statusMeta[st].label,
         status: st,
         color: statusMeta[st].color,
-        items: filteredItems.filter((item) => item.status === st),
+        items: levelAllItems.filter((item) => item.status === st),
       }));
     }
 
     if (activeLens === "tags_topics") {
       const map = new Map<string, { items: ListItem[]; tag: string | null }>();
-      for (const item of filteredItems) {
+      for (const item of levelAllItems) {
         const tags = getListItemTags(item);
         const topics = getListItemTopics(item);
         const keys = [
@@ -778,7 +802,7 @@ export const ListsSplitWorkspace: React.FC<ListsSplitWorkspaceProps> = ({
 
     if (activeLens === "provider") {
       const map = new Map<string, ListItem[]>();
-      for (const item of filteredItems) {
+      for (const item of levelAllItems) {
         const raw = getListItemProvider(item);
         const label = raw && raw.trim() ? raw.trim() : "No Provider / Author";
         const arr = map.get(label) || [];
@@ -811,7 +835,7 @@ export const ListsSplitWorkspace: React.FC<ListsSplitWorkspaceProps> = ({
       { key: "date:month", label: "Previous 30 Days", items: [] },
       { key: "date:older", label: "Older", items: [] },
     ];
-    for (const item of filteredItems) {
+    for (const item of levelAllItems) {
       const key = toLocalDateKey(
         item.updatedAt || item.scheduledAt || item.createdAt,
       );
@@ -822,7 +846,7 @@ export const ListsSplitWorkspace: React.FC<ListsSplitWorkspaceProps> = ({
       else groups[4].items.push(item);
     }
     return groups.filter((g) => g.items.length > 0);
-  }, [activeLens, filteredItems, statusOrder, statusMeta]);
+  }, [activeLens, levelAllItems, statusOrder, statusMeta]);
 
   // Active previewed sublist or bucket
   const activePreviewSublist = useMemo(() => {
@@ -841,8 +865,8 @@ export const ListsSplitWorkspace: React.FC<ListsSplitWorkspaceProps> = ({
   const rightPaneItems = useMemo<ListItem[]>(() => {
     if (activePreviewSublist) return getSubtreeItems(activePreviewSublist.id);
     if (activePreviewBucket) return activePreviewBucket.items;
-    return filteredItems;
-  }, [activePreviewSublist, activePreviewBucket, getSubtreeItems, filteredItems]);
+    return levelAllItems;
+  }, [activePreviewSublist, activePreviewBucket, getSubtreeItems, levelAllItems]);
 
   // Right Canvas collapsible grouping sections
   const rightSections = useMemo(() => {
@@ -851,7 +875,7 @@ export const ListsSplitWorkspace: React.FC<ListsSplitWorkspaceProps> = ({
     }
 
     if (effectiveRightGroupBy === "auto") {
-      if (activePreviewSublist || !currentList || !hasSublists) {
+      if (activePreviewSublist || !currentDrillList || levelDirectSublists.length === 0) {
         if (isResourcesScope) {
           return [{ key: "flat", label: "", items: rightPaneItems }];
         }
@@ -867,11 +891,11 @@ export const ListsSplitWorkspace: React.FC<ListsSplitWorkspaceProps> = ({
           : groups;
       }
 
-      // Root of list with sublists -> group by direct branch
+      // Root of current drilled list with sublists -> group by direct branch
       const byBranch = new Map<string, ListItem[]>();
       for (const it of rightPaneItems) {
         const branch =
-          getDirectChildBranchId(it.listId, currentList.id, listTreeById) ||
+          getDirectChildBranchId(it.listId, currentDrillList.id, listTreeById) ||
           "__direct__";
         const arr = byBranch.get(branch) || [];
         arr.push(it);
@@ -883,7 +907,7 @@ export const ListsSplitWorkspace: React.FC<ListsSplitWorkspaceProps> = ({
       if (directArr.length > 0) {
         groups.push({ key: "branch:direct", label: "Direct Items", items: directArr });
       }
-      for (const sub of directSublists) {
+      for (const sub of levelDirectSublists) {
         const arr = byBranch.get(sub.id) || [];
         if (arr.length > 0) {
           groups.push({ key: `branch:${sub.id}`, label: sub.title, items: arr });
@@ -985,13 +1009,12 @@ export const ListsSplitWorkspace: React.FC<ListsSplitWorkspaceProps> = ({
     effectiveRightGroupBy,
     rightPaneItems,
     activePreviewSublist,
-    currentList,
-    hasSublists,
+    currentDrillList,
+    levelDirectSublists,
     isResourcesScope,
     statusOrder,
     statusMeta,
     listTreeById,
-    directSublists,
   ]);
 
   const activeEditorItem = useMemo(() => {
@@ -1003,11 +1026,22 @@ export const ListsSplitWorkspace: React.FC<ListsSplitWorkspaceProps> = ({
     );
   }, [inlineEditorItemId, rightPaneItems, items]);
 
-  const isDrilledDeeper = Boolean(activePreviewSublist || activePreviewBucket);
+  const isDrilledDeeper = Boolean(
+    drillSublistId || activePreviewSublist || activePreviewBucket,
+  );
   const showBreadcrumbBar = isDrilledDeeper || Boolean(activeEditorItem);
 
   const handleCloseEditor = () => {
     setInlineEditorItemId(null);
+    setMobilePane("overview");
+  };
+
+  const handleDrillIntoSublist = (listId: string) => {
+    setDrillSublistId(listId === currentList?.id ? null : listId);
+    setPreviewBucketKey(null);
+    setInlineEditorItemId(null);
+    setFocusedRowKey(null);
+    setInlineQuery("");
     setMobilePane("overview");
   };
 
@@ -1019,6 +1053,17 @@ export const ListsSplitWorkspace: React.FC<ListsSplitWorkspaceProps> = ({
     if (previewBucketKey) {
       setPreviewBucketKey(null);
       setFocusedRowKey("scope:root");
+      return;
+    }
+    if (drillSublistId) {
+      const curr = listTreeById.get(drillSublistId);
+      const parentId = curr?.parentId ?? null;
+      if (!parentId || parentId === currentList?.id || !listTreeById.has(parentId)) {
+        setDrillSublistId(null);
+      } else {
+        setDrillSublistId(parentId);
+      }
+      setFocusedRowKey(null);
     }
   };
 
@@ -1033,8 +1078,8 @@ export const ListsSplitWorkspace: React.FC<ListsSplitWorkspaceProps> = ({
       {
         kind: "root",
         key: "scope:root",
-        label: scopeLabel,
-        count: filteredItems.length,
+        label: currentDrillList && drillSublistId ? currentDrillList.title : scopeLabel,
+        count: levelAllItems.length,
       },
     ];
     if (activeLens === "auto") {
@@ -1045,7 +1090,7 @@ export const ListsSplitWorkspace: React.FC<ListsSplitWorkspaceProps> = ({
       }
     }
     return rows;
-  }, [scopeLabel, filteredItems.length, activeLens, nestedSublistRows, groupedBuckets]);
+  }, [currentDrillList, drillSublistId, scopeLabel, levelAllItems.length, activeLens, nestedSublistRows, groupedBuckets]);
 
   const handleWorkspaceKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
     const tag = (e.target as HTMLElement)?.tagName;
@@ -1074,7 +1119,7 @@ export const ListsSplitWorkspace: React.FC<ListsSplitWorkspaceProps> = ({
           return;
         }
       }
-      if (previewBucketKey && !activeEditorItem) {
+      if ((previewBucketKey || drillSublistId) && !activeEditorItem) {
         e.preventDefault();
         handleStepBack();
         return;
@@ -1117,7 +1162,7 @@ export const ListsSplitWorkspace: React.FC<ListsSplitWorkspaceProps> = ({
         if (e.key === "ArrowRight" && target.hasChildren && !target.isExpanded) {
           setExpandedSublistIds((prev) => ({ ...prev, [target.list.id]: true }));
         } else {
-          onNavigateToSublist(target.list.id);
+          handleDrillIntoSublist(target.list.id);
         }
       }
     }
@@ -1148,6 +1193,7 @@ export const ListsSplitWorkspace: React.FC<ListsSplitWorkspaceProps> = ({
       dateKey?: string;
     } = {};
     if (activePreviewSublist) hints.listId = activePreviewSublist.id;
+    else if (drillSublistId) hints.listId = drillSublistId;
     if (activePreviewBucket?.status) hints.status = activePreviewBucket.status;
     if (activePreviewBucket?.tag) hints.tag = activePreviewBucket.tag;
     onQuickAddItem(trimmed, hints);
@@ -1157,9 +1203,12 @@ export const ListsSplitWorkspace: React.FC<ListsSplitWorkspaceProps> = ({
 
   // Sublist breadcrumb chain relative to currentList
   const sublistTrail = useMemo<ListCollection[]>(() => {
-    if (!activePreviewSublist) return [];
+    const targetSub =
+      activePreviewSublist ??
+      (drillSublistId ? (listTreeById.get(drillSublistId) ?? null) : null);
+    if (!targetSub) return [];
     const chain: ListCollection[] = [];
-    let curr: ListCollection | undefined = activePreviewSublist;
+    let curr: ListCollection | undefined = targetSub;
     const guard = new Set<string>();
     while (curr && !guard.has(curr.id)) {
       guard.add(curr.id);
@@ -1168,7 +1217,7 @@ export const ListsSplitWorkspace: React.FC<ListsSplitWorkspaceProps> = ({
       curr = curr.parentId ? listTreeById.get(curr.parentId) : undefined;
     }
     return chain;
-  }, [activePreviewSublist, currentList, listTreeById]);
+  }, [activePreviewSublist, drillSublistId, currentList, listTreeById]);
 
   return (
     <div
@@ -1427,7 +1476,13 @@ export const ListsSplitWorkspace: React.FC<ListsSplitWorkspaceProps> = ({
             {onCreateSublist && (
               <button
                 type="button"
-                onClick={onCreateSublist}
+                onClick={() => {
+                  if (drillSublistId && currentDrillList && onCreateSublistFor) {
+                    onCreateSublistFor(currentDrillList);
+                  } else {
+                    onCreateSublist();
+                  }
+                }}
                 title="New sublist"
                 aria-label="New sublist"
                 className="h-7 w-7 rounded-md border inline-flex items-center justify-center shrink-0 cursor-pointer hover:bg-[var(--bg-surface-hover)] transition-colors"
@@ -1557,7 +1612,7 @@ export const ListsSplitWorkspace: React.FC<ListsSplitWorkspaceProps> = ({
                   className="text-[11px] font-mono tabular-nums shrink-0"
                   style={{ color: "var(--text-muted)" }}
                 >
-                  {filteredItems.length}
+                  {levelAllItems.length}
                 </span>
               </button>
             );
@@ -1586,7 +1641,7 @@ export const ListsSplitWorkspace: React.FC<ListsSplitWorkspaceProps> = ({
                     setInlineEditorItemId(null);
                     setMobilePane("overview");
                   }}
-                  onDoubleClick={() => onNavigateToSublist(sub.id)}
+                  onDoubleClick={() => handleDrillIntoSublist(sub.id)}
                   onContextMenu={(e) => {
                     e.preventDefault();
                     e.stopPropagation();
@@ -1657,7 +1712,7 @@ export const ListsSplitWorkspace: React.FC<ListsSplitWorkspaceProps> = ({
                             [sub.id]: !prev[sub.id],
                           }));
                         } else {
-                          onNavigateToSublist(sub.id);
+                          handleDrillIntoSublist(sub.id);
                         }
                       }}
                       aria-label={
@@ -1898,6 +1953,7 @@ export const ListsSplitWorkspace: React.FC<ListsSplitWorkspaceProps> = ({
               <button
                 type="button"
                 onClick={() => {
+                  setDrillSublistId(null);
                   setPreviewBucketKey(null);
                   setInlineEditorItemId(null);
                 }}
@@ -1915,7 +1971,8 @@ export const ListsSplitWorkspace: React.FC<ListsSplitWorkspaceProps> = ({
                     <button
                       type="button"
                       onClick={() => {
-                        setPreviewBucketKey(`sublist:${anc.id}`);
+                        setDrillSublistId(anc.id);
+                        setPreviewBucketKey(null);
                         setInlineEditorItemId(null);
                       }}
                       title={anc.title}
@@ -2003,20 +2060,26 @@ export const ListsSplitWorkspace: React.FC<ListsSplitWorkspaceProps> = ({
               </div>
 
               <div className="flex items-center gap-1.5 shrink-0">
-                {activePreviewSublist && (
-                  <button
-                    type="button"
-                    onClick={() => onNavigateToSublist(activePreviewSublist.id)}
-                    className="h-7 px-2 rounded-md border text-[11px] font-medium hover:bg-[var(--bg-surface-hover)] cursor-pointer whitespace-nowrap"
-                    style={{
-                      backgroundColor: "var(--bg-surface)",
-                      borderColor: "var(--border-subtle)",
-                      color: "var(--text-secondary)",
-                    }}
-                  >
-                    Open Sublist
-                  </button>
-                )}
+                {(() => {
+                  const openTarget =
+                    activePreviewSublist ??
+                    (drillSublistId ? currentDrillList : null);
+                  if (!openTarget) return null;
+                  return (
+                    <button
+                      type="button"
+                      onClick={() => onNavigateToSublist(openTarget.id)}
+                      className="h-7 px-2 rounded-md border text-[11px] font-medium hover:bg-[var(--bg-surface-hover)] cursor-pointer whitespace-nowrap"
+                      style={{
+                        backgroundColor: "var(--bg-surface)",
+                        borderColor: "var(--border-subtle)",
+                        color: "var(--text-secondary)",
+                      }}
+                    >
+                      Open Sublist
+                    </button>
+                  );
+                })()}
 
                 {/* Group-By Dropdown */}
                 <div ref={groupMenuRef} className="relative">
@@ -2269,7 +2332,7 @@ export const ListsSplitWorkspace: React.FC<ListsSplitWorkspaceProps> = ({
       </div>
 
       {rowContextMenu && (() => {
-        const hasActiveFilter = Boolean(previewBucketKey);
+        const hasActiveFilter = Boolean(previewBucketKey || drillSublistId);
         const expandAllParents = () => {
           const next: Record<string, boolean> = {};
           listTreeChildrenMap.forEach((kids, pid) => {
@@ -2302,7 +2365,17 @@ export const ListsSplitWorkspace: React.FC<ListsSplitWorkspaceProps> = ({
                     key: "root-new-sublist",
                     label: "New Sublist",
                     icon: <FolderPlus className="w-3.5 h-3.5" />,
-                    onSelect: () => onCreateSublist(),
+                    onSelect: () => {
+                      if (
+                        drillSublistId &&
+                        currentDrillList &&
+                        onCreateSublistFor
+                      ) {
+                        onCreateSublistFor(currentDrillList);
+                      } else {
+                        onCreateSublist();
+                      }
+                    },
                   },
                 ]
               : []),
@@ -2326,7 +2399,8 @@ export const ListsSplitWorkspace: React.FC<ListsSplitWorkspaceProps> = ({
                     label: "Clear Active Filter",
                     icon: <RotateCcw className="w-3.5 h-3.5" />,
                     onSelect: () => {
-                      setPreviewBucketKey(null);
+                      if (previewBucketKey) setPreviewBucketKey(null);
+                      else setDrillSublistId(null);
                       setInlineEditorItemId(null);
                       setMobilePane("overview");
                     },
@@ -2343,7 +2417,7 @@ export const ListsSplitWorkspace: React.FC<ListsSplitWorkspaceProps> = ({
               key: "sub-drill",
               label: "Open / Drill Into",
               icon: <FolderOpen className="w-3.5 h-3.5" />,
-              onSelect: () => onNavigateToSublist(sub.id),
+              onSelect: () => handleDrillIntoSublist(sub.id),
             },
             ...(onOpenSublistInTab
               ? [

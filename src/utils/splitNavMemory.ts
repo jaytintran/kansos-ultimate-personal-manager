@@ -20,6 +20,7 @@ export interface NotesSplitNavSnapshot {
 }
 
 export interface ListsSplitNavSnapshot {
+  drillSublistId?: string | null;
   previewBucketKey: string | null;
   inlineEditorItemId: string | null;
   expandedSublistIds: Record<string, boolean>;
@@ -29,6 +30,7 @@ export interface ListsSplitNavSnapshot {
 }
 
 export interface AiVaultSplitNavSnapshot {
+  drillFolderId?: string | null;
   previewBucketKey: string | null;
   inlineEditorChatId: string | null;
   expandedFolderIds: Record<string, boolean>;

@@ -309,6 +309,13 @@ export const AiVaultSplitWorkspace: React.FC<AiVaultSplitWorkspaceProps> = ({
   const [collapsedRightSections, setCollapsedRightSections] = useState<
     Record<string, boolean>
   >({});
+  const [drillFolderId, setDrillFolderId] = useState<string | null>(() =>
+    resolveValidAncestorId(
+      initSnap?.drillFolderId,
+      folderByIdInitial,
+      currentFolder?.id ?? null,
+    ),
+  );
   const [previewBucketKey, setPreviewBucketKey] = useState<string | null>(
     () => {
       const raw = initSnap?.previewBucketKey ?? null;
@@ -436,6 +443,7 @@ export const AiVaultSplitWorkspace: React.FC<AiVaultSplitWorkspaceProps> = ({
         ? saved.expandedFolderIds
         : {},
     );
+    setDrillFolderId(null);
     setPreviewBucketKey(null);
     setInlineEditorChatId(null);
     setFocusedRowKey(null);
@@ -456,6 +464,7 @@ export const AiVaultSplitWorkspace: React.FC<AiVaultSplitWorkspaceProps> = ({
       AI_VAULT_SPLIT_NAV_MEMORY_KEY,
       splitScopeKey,
       {
+        drillFolderId,
         previewBucketKey,
         inlineEditorChatId,
         expandedFolderIds,
@@ -466,6 +475,7 @@ export const AiVaultSplitWorkspace: React.FC<AiVaultSplitWorkspaceProps> = ({
     );
   }, [
     splitScopeKey,
+    drillFolderId,
     previewBucketKey,
     inlineEditorChatId,
     expandedFolderIds,
@@ -577,10 +587,20 @@ export const AiVaultSplitWorkspace: React.FC<AiVaultSplitWorkspaceProps> = ({
     };
   }, [allFolders, filteredChats]);
 
+  const currentDrillFolderId = drillFolderId ?? currentFolder?.id ?? null;
+  const currentDrillFolder = currentDrillFolderId
+    ? (folderById.get(currentDrillFolderId) ?? null)
+    : null;
+
+  const levelAllChats = useMemo<AiChatRecord[]>(() => {
+    if (drillFolderId) return getFolderSubtreeChats(drillFolderId);
+    return filteredChats;
+  }, [drillFolderId, getFolderSubtreeChats, filteredChats]);
+
   // Nested folder tree rows inside left rail (Auto lens)
   const nestedFolderRows = useMemo<LeftNavRow[]>(() => {
     if (lens !== "auto") return [];
-    const rootKey = currentFolder?.id ?? "__root__";
+    const rootKey = currentDrillFolderId ?? "__root__";
     const startNodes = folderChildrenMap.get(rootKey) || [];
     const out: LeftNavRow[] = [];
     const seen = new Set<string>();
@@ -619,7 +639,7 @@ export const AiVaultSplitWorkspace: React.FC<AiVaultSplitWorkspaceProps> = ({
     return out;
   }, [
     lens,
-    currentFolder?.id,
+    currentDrillFolderId,
     folderChildrenMap,
     query,
     expandedFolderIds,
@@ -644,7 +664,7 @@ export const AiVaultSplitWorkspace: React.FC<AiVaultSplitWorkspaceProps> = ({
       else map.set(key, { key, label, chats: [chat], ...extra });
     };
 
-    for (const c of filteredChats) {
+    for (const c of levelAllChats) {
       if (lens === "model_platform") {
         const label =
           (c.model || "").trim() ||
@@ -686,7 +706,7 @@ export const AiVaultSplitWorkspace: React.FC<AiVaultSplitWorkspaceProps> = ({
       arr.sort((a, b) => (order[a.key] ?? 9) - (order[b.key] ?? 9));
     }
     return arr;
-  }, [lens, filteredChats]);
+  }, [lens, levelAllChats]);
 
   const activePreviewFolder = useMemo(() => {
     if (!previewBucketKey?.startsWith("folder:")) return null;
@@ -703,12 +723,12 @@ export const AiVaultSplitWorkspace: React.FC<AiVaultSplitWorkspaceProps> = ({
   const rightPaneChats = useMemo<AiChatRecord[]>(() => {
     if (activePreviewFolder) return getFolderSubtreeChats(activePreviewFolder.id);
     if (activePreviewBucket) return activePreviewBucket.chats;
-    return filteredChats;
+    return levelAllChats;
   }, [
     activePreviewFolder,
     activePreviewBucket,
     getFolderSubtreeChats,
-    filteredChats,
+    levelAllChats,
   ]);
 
   const rightSections = useMemo(() => {
@@ -794,9 +814,12 @@ export const AiVaultSplitWorkspace: React.FC<AiVaultSplitWorkspaceProps> = ({
   }, [inlineEditorChatId, rightPaneChats, chats]);
 
   const folderTrail = useMemo<AiChatFolder[]>(() => {
-    if (!activePreviewFolder) return [];
+    const targetFolder =
+      activePreviewFolder ??
+      (drillFolderId ? (folderById.get(drillFolderId) ?? null) : null);
+    if (!targetFolder) return [];
     const chain: AiChatFolder[] = [];
-    let curr: AiChatFolder | undefined = activePreviewFolder;
+    let curr: AiChatFolder | undefined = targetFolder;
     const guard = new Set<string>();
     while (curr && !guard.has(curr.id)) {
       guard.add(curr.id);
@@ -805,13 +828,24 @@ export const AiVaultSplitWorkspace: React.FC<AiVaultSplitWorkspaceProps> = ({
       curr = curr.parentId ? folderById.get(curr.parentId) : undefined;
     }
     return chain;
-  }, [activePreviewFolder, currentFolder, folderById]);
+  }, [activePreviewFolder, drillFolderId, currentFolder, folderById]);
 
-  const isDrilledDeeper = Boolean(activePreviewFolder || activePreviewBucket);
+  const isDrilledDeeper = Boolean(
+    drillFolderId || activePreviewFolder || activePreviewBucket,
+  );
   const showBreadcrumbBar = isDrilledDeeper || Boolean(activeEditorChat);
 
   const handleCloseEditor = () => {
     setInlineEditorChatId(null);
+    setMobilePane("overview");
+  };
+
+  const handleDrillIntoFolder = (folderId: string) => {
+    setDrillFolderId(folderId === currentFolder?.id ? null : folderId);
+    setPreviewBucketKey(null);
+    setInlineEditorChatId(null);
+    setFocusedRowKey(null);
+    setRailFilter("");
     setMobilePane("overview");
   };
 
@@ -823,6 +857,17 @@ export const AiVaultSplitWorkspace: React.FC<AiVaultSplitWorkspaceProps> = ({
     if (previewBucketKey) {
       setPreviewBucketKey(null);
       setFocusedRowKey("scope:root");
+      return;
+    }
+    if (drillFolderId) {
+      const curr = folderById.get(drillFolderId);
+      const parentId = curr?.parentId ?? null;
+      if (!parentId || parentId === currentFolder?.id || !folderById.has(parentId)) {
+        setDrillFolderId(null);
+      } else {
+        setDrillFolderId(parentId);
+      }
+      setFocusedRowKey(null);
     }
   };
 
@@ -836,8 +881,8 @@ export const AiVaultSplitWorkspace: React.FC<AiVaultSplitWorkspaceProps> = ({
       {
         kind: "root",
         key: "scope:root",
-        label: scopeLabel,
-        count: filteredChats.length,
+        label: currentDrillFolder && drillFolderId ? currentDrillFolder.name : scopeLabel,
+        count: levelAllChats.length,
       },
     ];
     if (lens === "auto") {
@@ -848,7 +893,7 @@ export const AiVaultSplitWorkspace: React.FC<AiVaultSplitWorkspaceProps> = ({
       }
     }
     return rows;
-  }, [scopeLabel, filteredChats.length, lens, nestedFolderRows, buckets]);
+  }, [currentDrillFolder, drillFolderId, scopeLabel, levelAllChats.length, lens, nestedFolderRows, buckets]);
 
   const handleWorkspaceKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
     const tag = (e.target as HTMLElement)?.tagName;
@@ -877,7 +922,7 @@ export const AiVaultSplitWorkspace: React.FC<AiVaultSplitWorkspaceProps> = ({
           return;
         }
       }
-      if (previewBucketKey && !activeEditorChat) {
+      if ((previewBucketKey || drillFolderId) && !activeEditorChat) {
         e.preventDefault();
         handleStepBack();
         return;
@@ -919,8 +964,8 @@ export const AiVaultSplitWorkspace: React.FC<AiVaultSplitWorkspaceProps> = ({
             ...prev,
             [target.folder.id]: true,
           }));
-        } else if (onNavigateFolder) {
-          onNavigateFolder(target.folder.id);
+        } else {
+          handleDrillIntoFolder(target.folder.id);
         }
       }
     }
@@ -1136,7 +1181,7 @@ export const AiVaultSplitWorkspace: React.FC<AiVaultSplitWorkspaceProps> = ({
                 type="button"
                 onClick={() =>
                   onCreateFolder(
-                    activePreviewFolder?.id ?? currentFolder?.id ?? null,
+                    activePreviewFolder?.id ?? currentDrillFolderId ?? null,
                   )
                 }
                 title="New folder"
@@ -1155,7 +1200,7 @@ export const AiVaultSplitWorkspace: React.FC<AiVaultSplitWorkspaceProps> = ({
               type="button"
               onClick={() =>
                 onCreateChat(
-                  activePreviewFolder?.id ?? currentFolder?.id ?? null,
+                  activePreviewFolder?.id ?? currentDrillFolderId ?? null,
                 )
               }
               title="New AI chat"
@@ -1233,7 +1278,7 @@ export const AiVaultSplitWorkspace: React.FC<AiVaultSplitWorkspaceProps> = ({
                   className="text-[11px] font-mono tabular-nums shrink-0"
                   style={{ color: "var(--text-muted)" }}
                 >
-                  {filteredChats.length}
+                  {levelAllChats.length}
                 </span>
               </button>
             );
@@ -1260,9 +1305,7 @@ export const AiVaultSplitWorkspace: React.FC<AiVaultSplitWorkspaceProps> = ({
                     setInlineEditorChatId(null);
                     setMobilePane("overview");
                   }}
-                  onDoubleClick={() => {
-                    if (onNavigateFolder) onNavigateFolder(folder.id);
-                  }}
+                  onDoubleClick={() => handleDrillIntoFolder(folder.id)}
                   onContextMenu={(e) => {
                     e.preventDefault();
                     e.stopPropagation();
@@ -1304,8 +1347,8 @@ export const AiVaultSplitWorkspace: React.FC<AiVaultSplitWorkspaceProps> = ({
                             ...prev,
                             [folder.id]: !prev[folder.id],
                           }));
-                        } else if (onNavigateFolder) {
-                          onNavigateFolder(folder.id);
+                        } else {
+                          handleDrillIntoFolder(folder.id);
                         }
                       }}
                       aria-label={
@@ -1488,6 +1531,7 @@ export const AiVaultSplitWorkspace: React.FC<AiVaultSplitWorkspaceProps> = ({
               <button
                 type="button"
                 onClick={() => {
+                  setDrillFolderId(null);
                   setPreviewBucketKey(null);
                   setInlineEditorChatId(null);
                 }}
@@ -1505,7 +1549,8 @@ export const AiVaultSplitWorkspace: React.FC<AiVaultSplitWorkspaceProps> = ({
                     <button
                       type="button"
                       onClick={() => {
-                        setPreviewBucketKey(`folder:${f.id}`);
+                        setDrillFolderId(f.id);
+                        setPreviewBucketKey(null);
                         setInlineEditorChatId(null);
                       }}
                       title={f.name}
@@ -1593,20 +1638,26 @@ export const AiVaultSplitWorkspace: React.FC<AiVaultSplitWorkspaceProps> = ({
               </div>
 
               <div className="flex items-center gap-1.5 shrink-0">
-                {activePreviewFolder && onNavigateFolder && (
-                  <button
-                    type="button"
-                    onClick={() => onNavigateFolder(activePreviewFolder.id)}
-                    className="h-7 px-2 rounded-md border text-[11px] font-medium hover:bg-[var(--bg-surface-hover)] cursor-pointer whitespace-nowrap"
-                    style={{
-                      backgroundColor: "var(--bg-surface)",
-                      borderColor: "var(--border-subtle)",
-                      color: "var(--text-secondary)",
-                    }}
-                  >
-                    Open Folder
-                  </button>
-                )}
+                {(() => {
+                  const openTarget =
+                    activePreviewFolder ??
+                    (drillFolderId ? currentDrillFolder : null);
+                  if (!openTarget || !onNavigateFolder) return null;
+                  return (
+                    <button
+                      type="button"
+                      onClick={() => onNavigateFolder(openTarget.id)}
+                      className="h-7 px-2 rounded-md border text-[11px] font-medium hover:bg-[var(--bg-surface-hover)] cursor-pointer whitespace-nowrap"
+                      style={{
+                        backgroundColor: "var(--bg-surface)",
+                        borderColor: "var(--border-subtle)",
+                        color: "var(--text-secondary)",
+                      }}
+                    >
+                      Open Folder
+                    </button>
+                  );
+                })()}
 
                 {/* Group-By Dropdown */}
                 <div ref={groupMenuRef} className="relative">
@@ -1856,7 +1907,7 @@ export const AiVaultSplitWorkspace: React.FC<AiVaultSplitWorkspaceProps> = ({
       </div>
 
       {rowContextMenu && (() => {
-        const hasActiveFilter = Boolean(previewBucketKey);
+        const hasActiveFilter = Boolean(previewBucketKey || drillFolderId);
         const expandAllParents = () => {
           const next: Record<string, boolean> = {};
           folderChildrenMap.forEach((kids, pid) => {
@@ -1877,7 +1928,7 @@ export const AiVaultSplitWorkspace: React.FC<AiVaultSplitWorkspaceProps> = ({
               key: "root-new-chat",
               label: "New Chat Here",
               icon: <Plus className="w-3.5 h-3.5" />,
-              onSelect: () => onCreateChat(currentFolder?.id ?? null),
+              onSelect: () => onCreateChat(currentDrillFolderId ?? null),
             },
             ...(onCreateFolder
               ? [
@@ -1886,7 +1937,7 @@ export const AiVaultSplitWorkspace: React.FC<AiVaultSplitWorkspaceProps> = ({
                     key: "root-new-folder",
                     label: "New Subfolder",
                     icon: <FolderPlus className="w-3.5 h-3.5" />,
-                    onSelect: () => onCreateFolder(currentFolder?.id ?? null),
+                    onSelect: () => onCreateFolder(currentDrillFolderId ?? null),
                   },
                 ]
               : []),
@@ -1910,7 +1961,8 @@ export const AiVaultSplitWorkspace: React.FC<AiVaultSplitWorkspaceProps> = ({
                     label: "Clear Active Filter",
                     icon: <RotateCcw className="w-3.5 h-3.5" />,
                     onSelect: () => {
-                      setPreviewBucketKey(null);
+                      if (previewBucketKey) setPreviewBucketKey(null);
+                      else setDrillFolderId(null);
                       setInlineEditorChatId(null);
                       setMobilePane("overview");
                     },
@@ -1922,17 +1974,13 @@ export const AiVaultSplitWorkspace: React.FC<AiVaultSplitWorkspaceProps> = ({
           const { folder, hasChildren, isExpanded } = rowContextMenu;
           menuTitle = folder.name;
           menuItems = [
-            ...(onNavigateFolder
-              ? [
-                  {
-                    kind: "action" as const,
-                    key: "folder-drill",
-                    label: "Open / Drill Into",
-                    icon: <FolderOpen className="w-3.5 h-3.5" />,
-                    onSelect: () => onNavigateFolder(folder.id),
-                  },
-                ]
-              : []),
+            {
+              kind: "action" as const,
+              key: "folder-drill",
+              label: "Open / Drill Into",
+              icon: <FolderOpen className="w-3.5 h-3.5" />,
+              onSelect: () => handleDrillIntoFolder(folder.id),
+            },
             ...(onOpenFolderInTab
               ? [
                   {
