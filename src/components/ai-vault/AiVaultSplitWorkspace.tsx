@@ -6,17 +6,25 @@ import {
   ChevronDown,
   ChevronRight,
   Cpu,
+  FoldVertical,
+  FolderInput,
   FolderOpen,
   FolderPlus,
+  Home,
   Layers,
   LayoutGrid,
   MessageSquare,
+  Pencil,
   Plus,
+  RotateCcw,
   Search,
   SlidersHorizontal,
+  SquareArrowOutUpRight,
   Star,
   Table2,
   Tag,
+  Trash2,
+  UnfoldVertical,
   X,
 } from "lucide-react";
 import type {
@@ -36,6 +44,10 @@ import {
   resolveValidAncestorId,
   saveSplitNavSnapshot,
 } from "../../utils/splitNavMemory";
+import {
+  SplitSidebarContextMenu,
+  type SplitSidebarContextMenuItem,
+} from "../workspace/SplitSidebarContextMenu";
 
 export type AiVaultSplitLens =
   | "auto"
@@ -193,6 +205,9 @@ export interface AiVaultSplitWorkspaceProps {
   onCreateChat: (folderId?: string | null) => void;
   onCreateFolder?: (parentId: string | null) => void;
   onNavigateFolder?: (folderId: string) => void;
+  onOpenFolderInTab?: (folderId: string) => void;
+  onEditFolder?: (folder: AiChatFolder) => void;
+  onDeleteFolder?: (folder: AiChatFolder) => void;
   onOpenChatInTab: (chatId: string) => void;
   renderReader: (
     chat: AiChatRecord,
@@ -210,6 +225,9 @@ export const AiVaultSplitWorkspace: React.FC<AiVaultSplitWorkspaceProps> = ({
   onCreateChat,
   onCreateFolder,
   onNavigateFolder,
+  onOpenFolderInTab,
+  onEditFolder,
+  onDeleteFolder,
   onOpenChatInTab,
   renderReader,
   renderChatCard,
@@ -319,6 +337,19 @@ export const AiVaultSplitWorkspace: React.FC<AiVaultSplitWorkspaceProps> = ({
   const [mobilePane, setMobilePane] = useState<"rail" | "overview" | "editor">(
     () => (initSnap?.inlineEditorChatId ? "editor" : "rail"),
   );
+  const [rowContextMenu, setRowContextMenu] = useState<
+    | { kind: "root"; x: number; y: number }
+    | {
+        kind: "folder";
+        folder: AiChatFolder;
+        hasChildren: boolean;
+        isExpanded: boolean;
+        x: number;
+        y: number;
+      }
+    | { kind: "bucket"; bucket: AiSplitBucket; x: number; y: number }
+    | null
+  >(null);
 
   const prevScopeKeyRef = useRef<string>(splitScopeKey);
   const prevLensRef = useRef<AiVaultSplitLens>(lens);
@@ -1157,6 +1188,11 @@ export const AiVaultSplitWorkspace: React.FC<AiVaultSplitWorkspaceProps> = ({
                   setInlineEditorChatId(null);
                   setMobilePane("overview");
                 }}
+                onContextMenu={(e) => {
+                  e.preventDefault();
+                  e.stopPropagation();
+                  setRowContextMenu({ kind: "root", x: e.clientX, y: e.clientY });
+                }}
                 className={`relative w-full px-2 ${
                   isCompact ? "py-1.5" : "py-2"
                 } rounded-lg flex items-center justify-between gap-2 text-left transition-colors hover:bg-[var(--bg-surface-hover)] cursor-pointer`}
@@ -1174,7 +1210,7 @@ export const AiVaultSplitWorkspace: React.FC<AiVaultSplitWorkspaceProps> = ({
                   />
                 )}
                 <span className="flex items-center gap-2 min-w-0">
-                  <Layers
+                  <Home
                     className="w-3.5 h-3.5 shrink-0"
                     style={{
                       color: isRootActive
@@ -1190,7 +1226,7 @@ export const AiVaultSplitWorkspace: React.FC<AiVaultSplitWorkspaceProps> = ({
                         : "var(--text-primary)",
                     }}
                   >
-                    {scopeLabel}
+                    Root Scope
                   </span>
                 </span>
                 <span
@@ -1226,6 +1262,18 @@ export const AiVaultSplitWorkspace: React.FC<AiVaultSplitWorkspaceProps> = ({
                   }}
                   onDoubleClick={() => {
                     if (onNavigateFolder) onNavigateFolder(folder.id);
+                  }}
+                  onContextMenu={(e) => {
+                    e.preventDefault();
+                    e.stopPropagation();
+                    setRowContextMenu({
+                      kind: "folder",
+                      folder,
+                      hasChildren,
+                      isExpanded,
+                      x: e.clientX,
+                      y: e.clientY,
+                    });
                   }}
                   className={`group relative w-full pr-2 ${
                     isCompact ? "py-1.5" : "py-2"
@@ -1330,6 +1378,16 @@ export const AiVaultSplitWorkspace: React.FC<AiVaultSplitWorkspaceProps> = ({
                     setPreviewBucketKey(bucket.key);
                     setInlineEditorChatId(null);
                     setMobilePane("overview");
+                  }}
+                  onContextMenu={(e) => {
+                    e.preventDefault();
+                    e.stopPropagation();
+                    setRowContextMenu({
+                      kind: "bucket",
+                      bucket,
+                      x: e.clientX,
+                      y: e.clientY,
+                    });
                   }}
                   className={`relative w-full px-2 ${
                     isCompact ? "py-1.5" : "py-2"
@@ -1796,6 +1854,238 @@ export const AiVaultSplitWorkspace: React.FC<AiVaultSplitWorkspaceProps> = ({
         );
         })()}
       </div>
+
+      {rowContextMenu && (() => {
+        const hasActiveFilter = Boolean(previewBucketKey);
+        const expandAllParents = () => {
+          const next: Record<string, boolean> = {};
+          folderChildrenMap.forEach((kids, pid) => {
+            if (kids.length > 0) next[pid] = true;
+          });
+          setExpandedFolderIds(next);
+        };
+        const collapseAllParents = () => setExpandedFolderIds({});
+        const anyExpanded = Object.values(expandedFolderIds).some(Boolean);
+        let menuTitle = "Root Scope";
+        let menuItems: SplitSidebarContextMenuItem[] = [];
+
+        if (rowContextMenu.kind === "root") {
+          menuTitle = "Root Scope";
+          menuItems = [
+            {
+              kind: "action",
+              key: "root-new-chat",
+              label: "New Chat Here",
+              icon: <Plus className="w-3.5 h-3.5" />,
+              onSelect: () => onCreateChat(currentFolder?.id ?? null),
+            },
+            ...(onCreateFolder
+              ? [
+                  {
+                    kind: "action" as const,
+                    key: "root-new-folder",
+                    label: "New Subfolder",
+                    icon: <FolderPlus className="w-3.5 h-3.5" />,
+                    onSelect: () => onCreateFolder(currentFolder?.id ?? null),
+                  },
+                ]
+              : []),
+            { kind: "divider", key: "root-div-1" },
+            {
+              kind: "action",
+              key: "root-expand-toggle",
+              label: anyExpanded ? "Collapse All Groups" : "Expand All Groups",
+              icon: anyExpanded ? (
+                <FoldVertical className="w-3.5 h-3.5" />
+              ) : (
+                <UnfoldVertical className="w-3.5 h-3.5" />
+              ),
+              onSelect: anyExpanded ? collapseAllParents : expandAllParents,
+            },
+            ...(hasActiveFilter
+              ? [
+                  {
+                    kind: "action" as const,
+                    key: "root-clear-filter",
+                    label: "Clear Active Filter",
+                    icon: <RotateCcw className="w-3.5 h-3.5" />,
+                    onSelect: () => {
+                      setPreviewBucketKey(null);
+                      setInlineEditorChatId(null);
+                      setMobilePane("overview");
+                    },
+                  },
+                ]
+              : []),
+          ];
+        } else if (rowContextMenu.kind === "folder") {
+          const { folder, hasChildren, isExpanded } = rowContextMenu;
+          menuTitle = folder.name;
+          menuItems = [
+            ...(onNavigateFolder
+              ? [
+                  {
+                    kind: "action" as const,
+                    key: "folder-drill",
+                    label: "Open / Drill Into",
+                    icon: <FolderOpen className="w-3.5 h-3.5" />,
+                    onSelect: () => onNavigateFolder(folder.id),
+                  },
+                ]
+              : []),
+            ...(onOpenFolderInTab
+              ? [
+                  {
+                    kind: "action" as const,
+                    key: "folder-open-tab",
+                    label: "Open in New Tab",
+                    icon: <SquareArrowOutUpRight className="w-3.5 h-3.5" />,
+                    onSelect: () => onOpenFolderInTab(folder.id),
+                  },
+                ]
+              : []),
+            { kind: "divider", key: "folder-div-1" },
+            {
+              kind: "action",
+              key: "folder-new-chat",
+              label: "New Chat Inside",
+              icon: <Plus className="w-3.5 h-3.5" />,
+              onSelect: () => onCreateChat(folder.id),
+            },
+            ...(onCreateFolder
+              ? [
+                  {
+                    kind: "action" as const,
+                    key: "folder-new-child",
+                    label: "New Subfolder",
+                    icon: <FolderPlus className="w-3.5 h-3.5" />,
+                    onSelect: () => onCreateFolder(folder.id),
+                  },
+                ]
+              : []),
+            ...(hasChildren
+              ? [
+                  {
+                    kind: "action" as const,
+                    key: "folder-toggle-expand",
+                    label: isExpanded ? "Collapse Children" : "Expand Children",
+                    icon: isExpanded ? (
+                      <FoldVertical className="w-3.5 h-3.5" />
+                    ) : (
+                      <UnfoldVertical className="w-3.5 h-3.5" />
+                    ),
+                    onSelect: () =>
+                      setExpandedFolderIds((prev) => ({
+                        ...prev,
+                        [folder.id]: !prev[folder.id],
+                      })),
+                  },
+                ]
+              : []),
+            ...(onEditFolder
+              ? [
+                  { kind: "divider" as const, key: "folder-div-2" },
+                  {
+                    kind: "action" as const,
+                    key: "folder-edit",
+                    label: "Rename & Appearance…",
+                    icon: <Pencil className="w-3.5 h-3.5" />,
+                    onSelect: () => onEditFolder(folder),
+                  },
+                  {
+                    kind: "action" as const,
+                    key: "folder-move",
+                    label: "Move / Nest Under…",
+                    icon: <FolderInput className="w-3.5 h-3.5" />,
+                    onSelect: () => onEditFolder(folder),
+                  },
+                ]
+              : []),
+            ...(onDeleteFolder
+              ? [
+                  { kind: "divider" as const, key: "folder-div-3" },
+                  {
+                    kind: "action" as const,
+                    key: "folder-delete",
+                    label: "Delete Folder…",
+                    icon: <Trash2 className="w-3.5 h-3.5" />,
+                    danger: true,
+                    onSelect: () => onDeleteFolder(folder),
+                  },
+                ]
+              : []),
+          ];
+        } else {
+          const { bucket } = rowContextMenu;
+          menuTitle = bucket.label;
+          const isActiveBucket = previewBucketKey === bucket.key;
+          menuItems = [
+            {
+              kind: "action",
+              key: "bucket-preview",
+              label: "Preview on Right Canvas",
+              icon: <Layers className="w-3.5 h-3.5" />,
+              onSelect: () => {
+                setFocusedRowKey(bucket.key);
+                setPreviewBucketKey(bucket.key);
+                setInlineEditorChatId(null);
+                setMobilePane("overview");
+              },
+            },
+            {
+              kind: "action",
+              key: "bucket-new-chat",
+              label: "New Chat Here",
+              icon: <Plus className="w-3.5 h-3.5" />,
+              onSelect: () => onCreateChat(currentFolder?.id ?? null),
+            },
+            { kind: "divider", key: "bucket-div-1" },
+            {
+              kind: "action",
+              key: "bucket-toggle-collapse",
+              label: collapsedRightSections[bucket.key]
+                ? "Expand Section"
+                : "Collapse Section",
+              icon: collapsedRightSections[bucket.key] ? (
+                <UnfoldVertical className="w-3.5 h-3.5" />
+              ) : (
+                <FoldVertical className="w-3.5 h-3.5" />
+              ),
+              onSelect: () =>
+                setCollapsedRightSections((prev) => ({
+                  ...prev,
+                  [bucket.key]: !prev[bucket.key],
+                })),
+            },
+            ...(isActiveBucket || hasActiveFilter
+              ? [
+                  {
+                    kind: "action" as const,
+                    key: "bucket-clear",
+                    label: "Clear Active Filter",
+                    icon: <RotateCcw className="w-3.5 h-3.5" />,
+                    onSelect: () => {
+                      setPreviewBucketKey(null);
+                      setInlineEditorChatId(null);
+                      setMobilePane("overview");
+                    },
+                  },
+                ]
+              : []),
+          ];
+        }
+
+        return (
+          <SplitSidebarContextMenu
+            open={Boolean(rowContextMenu)}
+            x={rowContextMenu.x}
+            y={rowContextMenu.y}
+            title={menuTitle}
+            items={menuItems}
+            onClose={() => setRowContextMenu(null)}
+          />
+        );
+      })()}
     </div>
   );
 };

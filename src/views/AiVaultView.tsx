@@ -5805,6 +5805,24 @@ export const AiVaultView: React.FC<AiVaultViewProps> = ({
                 onNavigateFolder={(folderId) =>
                   handleSelectScope({ kind: "folder", folderId })
                 }
+                onOpenFolderInTab={(folderId) =>
+                  handleSelectScope(
+                    { kind: "folder", folderId },
+                    { newTab: true, activate: true },
+                  )
+                }
+                onEditFolder={(folder) =>
+                  setFolderModal({
+                    mode: "edit",
+                    folder,
+                    parentId: folder.parentId ?? null,
+                    name: folder.name,
+                    icon: folder.icon || "Folder",
+                  })
+                }
+                onDeleteFolder={(folder) =>
+                  setConfirmDelete({ kind: "folder", folder })
+                }
                 onOpenChatInTab={(chatId) =>
                   openChatTab(chatId, { activate: true })
                 }

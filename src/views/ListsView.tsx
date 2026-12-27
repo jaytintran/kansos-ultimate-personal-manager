@@ -7616,11 +7616,30 @@ export const ListsView: React.FC<ListsViewProps> = ({
                 onNavigateToSublist={(listId) =>
                   handleSelectScope({ kind: "list", listId })
                 }
+                onOpenSublistInTab={(listId) =>
+                  handleSelectScope(
+                    { kind: "list", listId },
+                    { newTab: true, activate: true },
+                  )
+                }
                 onCreateSublist={
                   currentList
                     ? () => openCreateSublistModal(currentList)
                     : undefined
                 }
+                onCreateSublistFor={(parent) => openCreateSublistModal(parent)}
+                onEditSublist={(sub) =>
+                  setListModal({
+                    mode: "edit",
+                    list: sub,
+                    title: sub.title,
+                    icon: sub.icon,
+                    color: sub.color || DEFAULT_LIST_COLOR,
+                    listType: normalizeListCollectionType(sub.listType),
+                    parentId: sub.parentId ?? null,
+                  })
+                }
+                onDeleteSublist={(sub) => setDeleteTargetList(sub)}
                 onOpenItemInTab={(itemId) =>
                   handleOpenItemTab(itemId, { activate: true })
                 }

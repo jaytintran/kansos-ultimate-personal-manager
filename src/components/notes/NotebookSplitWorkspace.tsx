@@ -7,16 +7,25 @@ import {
   ChevronDown,
   ChevronRight,
   FileText,
+  FolderInput,
+  FolderOpen,
   FolderPlus,
+  Home,
   Layers,
   LayoutGrid,
   List,
+  Pencil,
   Pin,
   Plus,
+  RotateCcw,
   Search,
   SlidersHorizontal,
+  SquareArrowOutUpRight,
   Table2,
   Tag,
+  Trash2,
+  UnfoldVertical,
+  FoldVertical,
   X,
 } from "lucide-react";
 import type {
@@ -41,6 +50,10 @@ import {
   resolveValidAncestorId,
   saveSplitNavSnapshot,
 } from "../../utils/splitNavMemory";
+import {
+  SplitSidebarContextMenu,
+  type SplitSidebarContextMenuItem,
+} from "../workspace/SplitSidebarContextMenu";
 
 const resolveNotebookIconName = (rawIcon?: string): string =>
   resolveSpaceOrNotebookIcon(rawIcon, "BookOpen");
@@ -265,11 +278,16 @@ interface NotebookSplitWorkspaceProps {
     options?: { newTab?: boolean; preview?: boolean },
   ) => void;
   onSwitchNotebookScope: (notebookId: string | null) => void;
+  onOpenNotebookInTab?: (notebookId: string) => void;
   onCreateNote: (options?: {
     notebookId?: string | null;
     parentId?: string | null;
+    tags?: string[];
+    pinned?: boolean;
   }) => void;
   onCreateSubNotebook: (parentId: string | null) => void;
+  onEditNotebook?: (nb: NoteNotebook) => void;
+  onDeleteNotebook?: (nb: NoteNotebook) => void;
   onNoteContextMenu: (note: Entry, e: React.MouseEvent) => void;
   onOpenMobileNoteSheet: (note: Entry) => void;
   onTogglePin: (note: Entry) => void;
@@ -301,8 +319,11 @@ export const NotebookSplitWorkspace: React.FC<NotebookSplitWorkspaceProps> = ({
   activeDragNoteIdRef,
   onSelectNote,
   onOpenNote,
+  onOpenNotebookInTab,
   onCreateNote,
   onCreateSubNotebook,
+  onEditNotebook,
+  onDeleteNotebook,
   onNoteContextMenu,
   onTogglePin,
   onRequestMoveNote,
@@ -423,6 +444,19 @@ export const NotebookSplitWorkspace: React.FC<NotebookSplitWorkspaceProps> = ({
     Record<string, boolean>
   >({});
   const [dragHoverTarget, setDragHoverTarget] = useState<string | null>(null);
+  const [rowContextMenu, setRowContextMenu] = useState<
+    | { kind: "root"; x: number; y: number }
+    | {
+        kind: "notebook";
+        nb: NoteNotebook;
+        hasChildren: boolean;
+        isExpanded: boolean;
+        x: number;
+        y: number;
+      }
+    | { kind: "facet"; facet: FacetGroupItem; x: number; y: number }
+    | null
+  >(null);
 
   const prevScopeKeyRef = useRef<string>(splitScopeKey);
   const prevLensRef = useRef<SplitLensMode>(lens);
@@ -1694,6 +1728,11 @@ export const NotebookSplitWorkspace: React.FC<NotebookSplitWorkspaceProps> = ({
                   setInlineEditorNoteId(null);
                   setMobilePane("overview");
                 }}
+                onContextMenu={(e) => {
+                  e.preventDefault();
+                  e.stopPropagation();
+                  setRowContextMenu({ kind: "root", x: e.clientX, y: e.clientY });
+                }}
                 onDragOver={(e) => {
                   if (!onDropNotesOnNotebook || !hasNoteDragMime(e)) return;
                   e.preventDefault();
@@ -1724,7 +1763,7 @@ export const NotebookSplitWorkspace: React.FC<NotebookSplitWorkspaceProps> = ({
                   />
                 )}
                 <span className="min-w-0 flex items-center gap-2">
-                  <Layers
+                  <Home
                     className="w-3.5 h-3.5 shrink-0"
                     style={{
                       color: isRootActive ? "var(--accent)" : "var(--text-muted)",
@@ -1738,9 +1777,7 @@ export const NotebookSplitWorkspace: React.FC<NotebookSplitWorkspaceProps> = ({
                         : "var(--text-primary)",
                     }}
                   >
-                    {currentDrillId
-                      ? notebookMap.get(currentDrillId)?.name || scopeTitle
-                      : activeSpaceObj?.name || scopeTitle}
+                    Root Scope
                   </span>
                 </span>
                 <span
@@ -1778,9 +1815,16 @@ export const NotebookSplitWorkspace: React.FC<NotebookSplitWorkspaceProps> = ({
                   }}
                   onDoubleClick={() => handleDrillIntoNotebook(nb.id)}
                   onContextMenu={(e) => {
-                    if (!onNotebookContextMenu) return;
                     e.preventDefault();
-                    onNotebookContextMenu(nb, e);
+                    e.stopPropagation();
+                    setRowContextMenu({
+                      kind: "notebook",
+                      nb,
+                      hasChildren,
+                      isExpanded,
+                      x: e.clientX,
+                      y: e.clientY,
+                    });
                   }}
                   onDragOver={(e) => {
                     if (!onDropNotesOnNotebook || !hasNoteDragMime(e)) return;
@@ -1904,6 +1948,16 @@ export const NotebookSplitWorkspace: React.FC<NotebookSplitWorkspaceProps> = ({
                     if (facet.kind === "space" && facet.spaceId) {
                       handleDrillIntoSpace(facet.spaceId);
                     }
+                  }}
+                  onContextMenu={(e) => {
+                    e.preventDefault();
+                    e.stopPropagation();
+                    setRowContextMenu({
+                      kind: "facet",
+                      facet,
+                      x: e.clientX,
+                      y: e.clientY,
+                    });
                   }}
                   onDragOver={(e) => {
                     if (!canDrop || !hasNoteDragMime(e)) return;
@@ -2479,6 +2533,266 @@ export const NotebookSplitWorkspace: React.FC<NotebookSplitWorkspaceProps> = ({
         );
         })()}
       </div>
+
+      {rowContextMenu && (() => {
+        const hasActiveFilter = Boolean(previewNotebookId || selectedFacetKey);
+        const expandAllParentIds = () => {
+          const next: Record<string, boolean> = {};
+          notebookChildrenMap.forEach((kids, pid) => {
+            if (kids.length > 0) next[pid] = true;
+          });
+          setExpandedNbIds(next);
+        };
+        const collapseAllParents = () => setExpandedNbIds({});
+        const anyExpanded = Object.values(expandedNbIds).some(Boolean);
+        let menuTitle = "Root Scope";
+        let menuItems: SplitSidebarContextMenuItem[] = [];
+
+        if (rowContextMenu.kind === "root") {
+          menuTitle = "Root Scope";
+          menuItems = [
+            {
+              kind: "action",
+              key: "root-new-note",
+              label: "New Note Here",
+              icon: <Plus className="w-3.5 h-3.5" />,
+              onSelect: () => onCreateNote({ notebookId: currentDrillId }),
+            },
+            {
+              kind: "action",
+              key: "root-new-child",
+              label: "New Sub-notebook",
+              icon: <FolderPlus className="w-3.5 h-3.5" />,
+              onSelect: () => onCreateSubNotebook(currentDrillId),
+            },
+            { kind: "divider", key: "root-div-1" },
+            {
+              kind: "action",
+              key: "root-expand-toggle",
+              label: anyExpanded ? "Collapse All Groups" : "Expand All Groups",
+              icon: anyExpanded ? (
+                <FoldVertical className="w-3.5 h-3.5" />
+              ) : (
+                <UnfoldVertical className="w-3.5 h-3.5" />
+              ),
+              onSelect: anyExpanded ? collapseAllParents : expandAllParentIds,
+            },
+            ...(hasActiveFilter
+              ? [
+                  {
+                    kind: "action" as const,
+                    key: "root-clear-filter",
+                    label: "Clear Active Filter",
+                    icon: <RotateCcw className="w-3.5 h-3.5" />,
+                    onSelect: () => {
+                      setPreviewNotebookId(null);
+                      setSelectedFacetKey(null);
+                      setInlineEditorNoteId(null);
+                      setMobilePane("overview");
+                    },
+                  },
+                ]
+              : []),
+          ];
+        } else if (rowContextMenu.kind === "notebook") {
+          const { nb, hasChildren, isExpanded } = rowContextMenu;
+          menuTitle = nb.name;
+          menuItems = [
+            {
+              kind: "action",
+              key: "nb-drill",
+              label: "Open / Drill Into",
+              icon: <FolderOpen className="w-3.5 h-3.5" />,
+              onSelect: () => handleDrillIntoNotebook(nb.id),
+            },
+            ...(onOpenNotebookInTab
+              ? [
+                  {
+                    kind: "action" as const,
+                    key: "nb-open-tab",
+                    label: "Open in New Tab",
+                    icon: <SquareArrowOutUpRight className="w-3.5 h-3.5" />,
+                    onSelect: () => onOpenNotebookInTab(nb.id),
+                  },
+                ]
+              : []),
+            { kind: "divider", key: "nb-div-1" },
+            {
+              kind: "action",
+              key: "nb-new-note",
+              label: "New Note Inside",
+              icon: <Plus className="w-3.5 h-3.5" />,
+              onSelect: () => onCreateNote({ notebookId: nb.id }),
+            },
+            {
+              kind: "action",
+              key: "nb-new-child",
+              label: "New Sub-notebook",
+              icon: <FolderPlus className="w-3.5 h-3.5" />,
+              onSelect: () => onCreateSubNotebook(nb.id),
+            },
+            ...(hasChildren
+              ? [
+                  {
+                    kind: "action" as const,
+                    key: "nb-toggle-expand",
+                    label: isExpanded ? "Collapse Children" : "Expand Children",
+                    icon: isExpanded ? (
+                      <FoldVertical className="w-3.5 h-3.5" />
+                    ) : (
+                      <UnfoldVertical className="w-3.5 h-3.5" />
+                    ),
+                    onSelect: () =>
+                      setExpandedNbIds((prev) => ({
+                        ...prev,
+                        [nb.id]: !prev[nb.id],
+                      })),
+                  },
+                ]
+              : []),
+            { kind: "divider", key: "nb-div-2" },
+            {
+              kind: "action",
+              key: "nb-edit",
+              label: "Rename & Appearance…",
+              icon: <Pencil className="w-3.5 h-3.5" />,
+              onSelect: () => {
+                if (onEditNotebook) {
+                  onEditNotebook(nb);
+                } else if (onNotebookContextMenu) {
+                  onNotebookContextMenu(nb, {
+                    clientX: rowContextMenu.x,
+                    clientY: rowContextMenu.y,
+                    preventDefault: () => {},
+                  } as React.MouseEvent);
+                }
+              },
+            },
+            {
+              kind: "action",
+              key: "nb-move",
+              label: "Move / Nest Under…",
+              icon: <FolderInput className="w-3.5 h-3.5" />,
+              onSelect: () => {
+                if (onEditNotebook) {
+                  onEditNotebook(nb);
+                } else if (onNotebookContextMenu) {
+                  onNotebookContextMenu(nb, {
+                    clientX: rowContextMenu.x,
+                    clientY: rowContextMenu.y,
+                    preventDefault: () => {},
+                  } as React.MouseEvent);
+                }
+              },
+            },
+            ...(onDeleteNotebook
+              ? [
+                  { kind: "divider" as const, key: "nb-div-3" },
+                  {
+                    kind: "action" as const,
+                    key: "nb-delete",
+                    label: "Delete Notebook…",
+                    icon: <Trash2 className="w-3.5 h-3.5" />,
+                    danger: true,
+                    onSelect: () => onDeleteNotebook(nb),
+                  },
+                ]
+              : []),
+          ];
+        } else {
+          const { facet } = rowContextMenu;
+          menuTitle = facet.label;
+          const isActiveFacet = selectedFacetKey === facet.key;
+          menuItems = [
+            {
+              kind: "action",
+              key: "facet-preview",
+              label: "Preview on Right Canvas",
+              icon: <Layers className="w-3.5 h-3.5" />,
+              onSelect: () => {
+                setFocusedRowKey(facet.key);
+                setSelectedFacetKey(facet.key);
+                setPreviewNotebookId(null);
+                setInlineEditorNoteId(null);
+                setMobilePane("overview");
+              },
+            },
+            {
+              kind: "action",
+              key: "facet-new-note",
+              label:
+                facet.tag
+                  ? `New Note Tagged #${facet.tag}`
+                  : facet.pinnedValue
+                    ? "New Pinned Note"
+                    : "New Note Here",
+              icon: <Plus className="w-3.5 h-3.5" />,
+              onSelect: () =>
+                onCreateNote({
+                  notebookId: currentDrillId,
+                  tags: facet.tag ? [facet.tag] : undefined,
+                  pinned: facet.pinnedValue ? true : undefined,
+                }),
+            },
+            ...(facet.kind === "space" && facet.spaceId
+              ? [
+                  {
+                    kind: "action" as const,
+                    key: "facet-drill-space",
+                    label: "Open / Drill Into Space",
+                    icon: <FolderOpen className="w-3.5 h-3.5" />,
+                    onSelect: () => handleDrillIntoSpace(facet.spaceId!),
+                  },
+                ]
+              : []),
+            { kind: "divider", key: "facet-div-1" },
+            {
+              kind: "action",
+              key: "facet-toggle-collapse",
+              label: collapsedRightSections[facet.key]
+                ? "Expand Section"
+                : "Collapse Section",
+              icon: collapsedRightSections[facet.key] ? (
+                <UnfoldVertical className="w-3.5 h-3.5" />
+              ) : (
+                <FoldVertical className="w-3.5 h-3.5" />
+              ),
+              onSelect: () =>
+                setCollapsedRightSections((prev) => ({
+                  ...prev,
+                  [facet.key]: !prev[facet.key],
+                })),
+            },
+            ...(isActiveFacet || hasActiveFilter
+              ? [
+                  {
+                    kind: "action" as const,
+                    key: "facet-clear",
+                    label: "Clear Active Filter",
+                    icon: <RotateCcw className="w-3.5 h-3.5" />,
+                    onSelect: () => {
+                      setPreviewNotebookId(null);
+                      setSelectedFacetKey(null);
+                      setInlineEditorNoteId(null);
+                      setMobilePane("overview");
+                    },
+                  },
+                ]
+              : []),
+          ];
+        }
+
+        return (
+          <SplitSidebarContextMenu
+            open={Boolean(rowContextMenu)}
+            x={rowContextMenu.x}
+            y={rowContextMenu.y}
+            title={menuTitle}
+            items={menuItems}
+            onClose={() => setRowContextMenu(null)}
+          />
+        );
+      })()}
     </div>
   );
 };

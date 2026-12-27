@@ -2020,6 +2020,7 @@ interface WorkspaceContextValue {
     coverPreset?: string | null;
     noteStatus?: NoteStatus;
     tags?: string[];
+    pinned?: boolean;
     favorite?: boolean;
     syncToTimeline?: boolean;
     scheduledAt?: string | null;
@@ -7446,6 +7447,7 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
       coverPreset?: string | null;
       noteStatus?: NoteStatus;
       tags?: string[];
+      pinned?: boolean;
       favorite?: boolean;
       syncToTimeline?: boolean;
       scheduledAt?: string | null;
@@ -7467,7 +7469,7 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
           completed: false,
           focusBucket: null,
           tags: options?.tags ?? [],
-          pinned: false,
+          pinned: options?.pinned ?? false,
           parentId: options?.parentId ?? null,
           notebookId: options?.notebookId ?? null,
           icon: options?.icon ?? "📝",

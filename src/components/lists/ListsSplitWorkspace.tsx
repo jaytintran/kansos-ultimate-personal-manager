@@ -5,16 +5,25 @@ import {
   Check,
   ChevronDown,
   ChevronRight,
+  FoldVertical,
+  FolderInput,
+  FolderOpen,
   FolderPlus,
   Hash,
+  Home,
   Layers,
   LayoutGrid,
   List as ListIcon,
+  Pencil,
   Plus,
+  RotateCcw,
   Search,
   SlidersHorizontal,
+  SquareArrowOutUpRight,
   Table2,
   Tag,
+  Trash2,
+  UnfoldVertical,
   UserRound,
   X,
 } from "lucide-react";
@@ -39,6 +48,10 @@ import {
   resolveValidAncestorId,
   saveSplitNavSnapshot,
 } from "../../utils/splitNavMemory";
+import {
+  SplitSidebarContextMenu,
+  type SplitSidebarContextMenuItem,
+} from "../workspace/SplitSidebarContextMenu";
 
 export type ListsSplitLens =
   | "auto"
@@ -232,7 +245,11 @@ interface ListsSplitWorkspaceProps {
   onChangeThenBy: (next: ListsGroupBy) => void;
   onToggleIncludeNested: (next: boolean) => void;
   onNavigateToSublist: (listId: string) => void;
+  onOpenSublistInTab?: (listId: string) => void;
   onCreateSublist?: () => void;
+  onCreateSublistFor?: (parent: ListCollection) => void;
+  onEditSublist?: (sub: ListCollection) => void;
+  onDeleteSublist?: (sub: ListCollection) => void;
   onOpenItemInTab?: (itemId: string) => void;
   onQuickAddItem: (
     rawText: string,
@@ -273,7 +290,11 @@ export const ListsSplitWorkspace: React.FC<ListsSplitWorkspaceProps> = ({
   gridClassName,
   onToggleIncludeNested,
   onNavigateToSublist,
+  onOpenSublistInTab,
   onCreateSublist,
+  onCreateSublistFor,
+  onEditSublist,
+  onDeleteSublist,
   onOpenItemInTab,
   onQuickAddItem,
   onDropItemOnSublist,
@@ -387,6 +408,19 @@ export const ListsSplitWorkspace: React.FC<ListsSplitWorkspaceProps> = ({
   const [dragHoverTarget, setDragHoverTarget] = useState<string | null>(null);
   const [quickAddOpen, setQuickAddOpen] = useState(false);
   const [quickAddText, setQuickAddText] = useState("");
+  const [rowContextMenu, setRowContextMenu] = useState<
+    | { kind: "root"; x: number; y: number }
+    | {
+        kind: "sublist";
+        sub: ListCollection;
+        hasChildren: boolean;
+        isExpanded: boolean;
+        x: number;
+        y: number;
+      }
+    | { kind: "bucket"; bucket: SplitBucket; x: number; y: number }
+    | null
+  >(null);
 
   const prevScopeKeyRef = useRef<string>(splitScopeKey);
   const prevLensRef = useRef<ListsSplitLens>(lens);
@@ -1478,6 +1512,11 @@ export const ListsSplitWorkspace: React.FC<ListsSplitWorkspaceProps> = ({
                   setInlineEditorItemId(null);
                   setMobilePane("overview");
                 }}
+                onContextMenu={(e) => {
+                  e.preventDefault();
+                  e.stopPropagation();
+                  setRowContextMenu({ kind: "root", x: e.clientX, y: e.clientY });
+                }}
                 className={`relative w-full px-2 ${
                   isCompact ? "py-1.5" : "py-2"
                 } rounded-lg flex items-center justify-between gap-2 text-left transition-colors hover:bg-[var(--bg-surface-hover)] cursor-pointer`}
@@ -1495,7 +1534,7 @@ export const ListsSplitWorkspace: React.FC<ListsSplitWorkspaceProps> = ({
                   />
                 )}
                 <span className="flex items-center gap-2 min-w-0">
-                  <Layers
+                  <Home
                     className="w-3.5 h-3.5 shrink-0"
                     style={{
                       color: isRootActive
@@ -1511,7 +1550,7 @@ export const ListsSplitWorkspace: React.FC<ListsSplitWorkspaceProps> = ({
                         : "var(--text-primary)",
                     }}
                   >
-                    {scopeLabel}
+                    Root Scope
                   </span>
                 </span>
                 <span
@@ -1548,6 +1587,18 @@ export const ListsSplitWorkspace: React.FC<ListsSplitWorkspaceProps> = ({
                     setMobilePane("overview");
                   }}
                   onDoubleClick={() => onNavigateToSublist(sub.id)}
+                  onContextMenu={(e) => {
+                    e.preventDefault();
+                    e.stopPropagation();
+                    setRowContextMenu({
+                      kind: "sublist",
+                      sub,
+                      hasChildren,
+                      isExpanded,
+                      x: e.clientX,
+                      y: e.clientY,
+                    });
+                  }}
                   onDragOver={(e) => {
                     if (!hasListItemMime(e)) return;
                     e.preventDefault();
@@ -1678,6 +1729,16 @@ export const ListsSplitWorkspace: React.FC<ListsSplitWorkspaceProps> = ({
                     setPreviewBucketKey(bucket.key);
                     setInlineEditorItemId(null);
                     setMobilePane("overview");
+                  }}
+                  onContextMenu={(e) => {
+                    e.preventDefault();
+                    e.stopPropagation();
+                    setRowContextMenu({
+                      kind: "bucket",
+                      bucket,
+                      x: e.clientX,
+                      y: e.clientY,
+                    });
                   }}
                   onDragOver={
                     canDrop
@@ -2206,6 +2267,250 @@ export const ListsSplitWorkspace: React.FC<ListsSplitWorkspaceProps> = ({
         );
         })()}
       </div>
+
+      {rowContextMenu && (() => {
+        const hasActiveFilter = Boolean(previewBucketKey);
+        const expandAllParents = () => {
+          const next: Record<string, boolean> = {};
+          listTreeChildrenMap.forEach((kids, pid) => {
+            if (kids.length > 0) next[pid] = true;
+          });
+          setExpandedSublistIds(next);
+        };
+        const collapseAllParents = () => setExpandedSublistIds({});
+        const anyExpanded = Object.values(expandedSublistIds).some(Boolean);
+        let menuTitle = "Root Scope";
+        let menuItems: SplitSidebarContextMenuItem[] = [];
+
+        if (rowContextMenu.kind === "root") {
+          menuTitle = "Root Scope";
+          menuItems = [
+            {
+              kind: "action",
+              key: "root-new-item",
+              label: "New Item Here",
+              icon: <Plus className="w-3.5 h-3.5" />,
+              onSelect: () => {
+                setQuickAddOpen(true);
+                window.setTimeout(() => quickAddInputRef.current?.focus(), 0);
+              },
+            },
+            ...(onCreateSublist
+              ? [
+                  {
+                    kind: "action" as const,
+                    key: "root-new-sublist",
+                    label: "New Sublist",
+                    icon: <FolderPlus className="w-3.5 h-3.5" />,
+                    onSelect: () => onCreateSublist(),
+                  },
+                ]
+              : []),
+            { kind: "divider", key: "root-div-1" },
+            {
+              kind: "action",
+              key: "root-expand-toggle",
+              label: anyExpanded ? "Collapse All Groups" : "Expand All Groups",
+              icon: anyExpanded ? (
+                <FoldVertical className="w-3.5 h-3.5" />
+              ) : (
+                <UnfoldVertical className="w-3.5 h-3.5" />
+              ),
+              onSelect: anyExpanded ? collapseAllParents : expandAllParents,
+            },
+            ...(hasActiveFilter
+              ? [
+                  {
+                    kind: "action" as const,
+                    key: "root-clear-filter",
+                    label: "Clear Active Filter",
+                    icon: <RotateCcw className="w-3.5 h-3.5" />,
+                    onSelect: () => {
+                      setPreviewBucketKey(null);
+                      setInlineEditorItemId(null);
+                      setMobilePane("overview");
+                    },
+                  },
+                ]
+              : []),
+          ];
+        } else if (rowContextMenu.kind === "sublist") {
+          const { sub, hasChildren, isExpanded } = rowContextMenu;
+          menuTitle = sub.title;
+          menuItems = [
+            {
+              kind: "action",
+              key: "sub-drill",
+              label: "Open / Drill Into",
+              icon: <FolderOpen className="w-3.5 h-3.5" />,
+              onSelect: () => onNavigateToSublist(sub.id),
+            },
+            ...(onOpenSublistInTab
+              ? [
+                  {
+                    kind: "action" as const,
+                    key: "sub-open-tab",
+                    label: "Open in New Tab",
+                    icon: <SquareArrowOutUpRight className="w-3.5 h-3.5" />,
+                    onSelect: () => onOpenSublistInTab(sub.id),
+                  },
+                ]
+              : []),
+            { kind: "divider", key: "sub-div-1" },
+            {
+              kind: "action",
+              key: "sub-new-item",
+              label: "New Item Inside",
+              icon: <Plus className="w-3.5 h-3.5" />,
+              onSelect: () => {
+                setPreviewBucketKey(`sublist:${sub.id}`);
+                setQuickAddOpen(true);
+                window.setTimeout(() => quickAddInputRef.current?.focus(), 0);
+              },
+            },
+            ...(onCreateSublistFor
+              ? [
+                  {
+                    kind: "action" as const,
+                    key: "sub-new-child",
+                    label: "New Sublist",
+                    icon: <FolderPlus className="w-3.5 h-3.5" />,
+                    onSelect: () => onCreateSublistFor(sub),
+                  },
+                ]
+              : []),
+            ...(hasChildren
+              ? [
+                  {
+                    kind: "action" as const,
+                    key: "sub-toggle-expand",
+                    label: isExpanded ? "Collapse Children" : "Expand Children",
+                    icon: isExpanded ? (
+                      <FoldVertical className="w-3.5 h-3.5" />
+                    ) : (
+                      <UnfoldVertical className="w-3.5 h-3.5" />
+                    ),
+                    onSelect: () =>
+                      setExpandedSublistIds((prev) => ({
+                        ...prev,
+                        [sub.id]: !prev[sub.id],
+                      })),
+                  },
+                ]
+              : []),
+            ...(onEditSublist
+              ? [
+                  { kind: "divider" as const, key: "sub-div-2" },
+                  {
+                    kind: "action" as const,
+                    key: "sub-edit",
+                    label: "Rename & Appearance…",
+                    icon: <Pencil className="w-3.5 h-3.5" />,
+                    onSelect: () => onEditSublist(sub),
+                  },
+                  {
+                    kind: "action" as const,
+                    key: "sub-move",
+                    label: "Move / Nest Under…",
+                    icon: <FolderInput className="w-3.5 h-3.5" />,
+                    onSelect: () => onEditSublist(sub),
+                  },
+                ]
+              : []),
+            ...(onDeleteSublist
+              ? [
+                  { kind: "divider" as const, key: "sub-div-3" },
+                  {
+                    kind: "action" as const,
+                    key: "sub-delete",
+                    label: "Delete Sublist…",
+                    icon: <Trash2 className="w-3.5 h-3.5" />,
+                    danger: true,
+                    onSelect: () => onDeleteSublist(sub),
+                  },
+                ]
+              : []),
+          ];
+        } else {
+          const { bucket } = rowContextMenu;
+          menuTitle = bucket.label;
+          const isActiveBucket = previewBucketKey === bucket.key;
+          menuItems = [
+            {
+              kind: "action",
+              key: "bucket-preview",
+              label: "Preview on Right Canvas",
+              icon: <Layers className="w-3.5 h-3.5" />,
+              onSelect: () => {
+                setFocusedRowKey(bucket.key);
+                setPreviewBucketKey(bucket.key);
+                setInlineEditorItemId(null);
+                setMobilePane("overview");
+              },
+            },
+            {
+              kind: "action",
+              key: "bucket-new-item",
+              label: bucket.tag
+                ? `New Item Tagged #${bucket.tag}`
+                : bucket.status
+                  ? `New ${bucket.label} Item`
+                  : "New Item Here",
+              icon: <Plus className="w-3.5 h-3.5" />,
+              onSelect: () => {
+                setFocusedRowKey(bucket.key);
+                setPreviewBucketKey(bucket.key);
+                setQuickAddOpen(true);
+                window.setTimeout(() => quickAddInputRef.current?.focus(), 0);
+              },
+            },
+            { kind: "divider", key: "bucket-div-1" },
+            {
+              kind: "action",
+              key: "bucket-toggle-collapse",
+              label: collapsedRightSections[bucket.key]
+                ? "Expand Section"
+                : "Collapse Section",
+              icon: collapsedRightSections[bucket.key] ? (
+                <UnfoldVertical className="w-3.5 h-3.5" />
+              ) : (
+                <FoldVertical className="w-3.5 h-3.5" />
+              ),
+              onSelect: () =>
+                setCollapsedRightSections((prev) => ({
+                  ...prev,
+                  [bucket.key]: !prev[bucket.key],
+                })),
+            },
+            ...(isActiveBucket || hasActiveFilter
+              ? [
+                  {
+                    kind: "action" as const,
+                    key: "bucket-clear",
+                    label: "Clear Active Filter",
+                    icon: <RotateCcw className="w-3.5 h-3.5" />,
+                    onSelect: () => {
+                      setPreviewBucketKey(null);
+                      setInlineEditorItemId(null);
+                      setMobilePane("overview");
+                    },
+                  },
+                ]
+              : []),
+          ];
+        }
+
+        return (
+          <SplitSidebarContextMenu
+            open={Boolean(rowContextMenu)}
+            x={rowContextMenu.x}
+            y={rowContextMenu.y}
+            title={menuTitle}
+            items={menuItems}
+            onClose={() => setRowContextMenu(null)}
+          />
+        );
+      })()}
     </div>
   );
 };

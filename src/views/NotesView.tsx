@@ -7630,6 +7630,12 @@ export const NotesView: React.FC<NotesViewProps> = ({
                         : { kind: "all" },
                     )
                   }
+                  onOpenNotebookInTab={(notebookId) =>
+                    handleSelectScope(
+                      { kind: "notebook", notebookId },
+                      { newTab: true, activate: true },
+                    )
+                  }
                   onCreateNote={(options) => {
                     const created = addNotePage({
                       title: "",
@@ -7637,6 +7643,8 @@ export const NotesView: React.FC<NotesViewProps> = ({
                       notebookId:
                         options?.notebookId ?? activeNotebook?.id ?? null,
                       parentId: options?.parentId ?? null,
+                      tags: options?.tags,
+                      pinned: options?.pinned,
                       syncToTimeline:
                         workspace.settings.defaultNoteTimelineSync ?? false,
                     });
@@ -7653,6 +7661,18 @@ export const NotesView: React.FC<NotesViewProps> = ({
                       parentId,
                     });
                   }}
+                  onEditNotebook={(nb) => {
+                    setNotebookColorHexDraft(nb.color || "");
+                    setNotebookModal({
+                      mode: "edit",
+                      notebook: nb,
+                      name: nb.name,
+                      icon: resolveNotebookIconName(nb.icon),
+                      color: nb.color,
+                      parentId: nb.parentId ?? null,
+                    });
+                  }}
+                  onDeleteNotebook={handleDeleteNotebook}
                   onNoteContextMenu={handleItemContextMenu}
                   onOpenMobileNoteSheet={handleOpenMobileNoteSheet}
                   onTogglePin={(targetNote) => {
