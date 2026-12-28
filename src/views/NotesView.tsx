@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { MobileNavDrawerTrigger } from "../components/MobileNavContext";
 import {
   AlignLeft,
   Archive,
@@ -4975,6 +4976,7 @@ export const NotesView: React.FC<NotesViewProps> = ({
                   activeSpace ? "items-start" : "items-center"
                 }`}
               >
+                <MobileNavDrawerTrigger />
                 {activeNotebook ? (
                   <>
                     <div className="relative shrink-0">

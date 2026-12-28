@@ -1962,6 +1962,10 @@ interface WorkspaceContextValue {
     rawText: string,
     defaultType?: EntryType,
     extra?: {
+      title?: string;
+      content?: string;
+      scheduledAt?: string;
+      tags?: string[];
       proofTakeaway?: string;
       coreProof?: boolean;
       identityLabels?: string[];
@@ -6387,37 +6391,55 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
       rawText: string,
       defaultType: EntryType = "log",
       extra?: {
+        title?: string;
+        content?: string;
+        scheduledAt?: string;
+        tags?: string[];
         proofTakeaway?: string;
         coreProof?: boolean;
         identityLabels?: string[];
       },
     ): Entry | null => {
+      const explicitTitle = extra?.title?.trim();
       const trimmed = rawText.trim();
-      if (!trimmed) return null;
+      if (!explicitTitle && !trimmed) return null;
       const nowIso = new Date().toISOString();
-      const parsed = parseNlpInput(
-        trimmed,
-        getTodayKey(),
-        latestWorkspaceRef.current.settings.timeFormat,
-      );
-      const finishedIso = parsed.scheduledAt || nowIso;
+      const parsed = explicitTitle
+        ? null
+        : parseNlpInput(
+            trimmed,
+            getTodayKey(),
+            latestWorkspaceRef.current.settings.timeFormat,
+          );
+      const finishedIso =
+        extra?.scheduledAt || parsed?.scheduledAt || nowIso;
       const resolvedType: EntryType =
-        parsed.detectedType && parsed.detectedType !== "note"
+        parsed?.detectedType && parsed.detectedType !== "note"
           ? parsed.detectedType
           : defaultType !== "note"
             ? defaultType
             : "log";
       const cleanTakeaway = extra?.proofTakeaway?.trim() || undefined;
+      const cleanContent = extra?.content?.trim() ?? "";
+      const resolvedTags = extra?.tags
+        ? Array.from(
+            new Set(
+              extra.tags
+                .map((t) => t.trim().replace(/^#/, ""))
+                .filter(Boolean),
+            ),
+          )
+        : (parsed?.tags ?? []);
       const entry: Entry = {
         id: uid("ent"),
         type: resolvedType,
-        title: parsed.cleanTitle,
-        content: "",
+        title: explicitTitle || parsed?.cleanTitle || trimmed,
+        content: cleanContent,
         createdAt: finishedIso,
         updatedAt: nowIso,
-        scheduledAt: parsed.scheduledAt,
+        scheduledAt: extra?.scheduledAt ?? parsed?.scheduledAt ?? null,
         completedAt: finishedIso,
-        endAt: parsed.endAt,
+        endAt: parsed?.endAt ?? null,
         completed: true,
         focusBucket: null,
         source: "achievement",
@@ -6429,7 +6451,7 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
           : {}),
         eventCategory: resolvedType === "event" ? "personal" : undefined,
         attendance: resolvedType === "event" ? "attended" : undefined,
-        tags: parsed.tags,
+        tags: resolvedTags,
         listIds: [],
       };
       mutateWorkspace((prev) => ({

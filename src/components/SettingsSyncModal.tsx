@@ -140,6 +140,12 @@ import {
   saveShowMobileHeader,
   subscribeShowMobileHeader,
 } from "../lib/mobileHeaderPref";
+import {
+  loadMobileNavMode,
+  saveMobileNavMode,
+  subscribeMobileNavMode,
+  type MobileNavMode,
+} from "../lib/mobileNavModePref";
 import { resolveNavigationConfig } from "../lib/viewNavigation";
 
 export type SettingsModalTab =
@@ -396,9 +402,15 @@ export const SettingsSyncModal: React.FC<SettingsSyncModalProps> = ({
   const [showMobileHeader, setShowMobileHeader] = useState<boolean>(
     loadShowMobileHeader,
   );
+  const [mobileNavMode, setMobileNavMode] = useState<MobileNavMode>(
+    loadMobileNavMode,
+  );
 
   useEffect(() => {
     return subscribeShowMobileHeader(setShowMobileHeader);
+  }, []);
+  useEffect(() => {
+    return subscribeMobileNavMode(setMobileNavMode);
   }, []);
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
@@ -5263,6 +5275,66 @@ export const SettingsSyncModal: React.FC<SettingsSyncModalProps> = ({
                 </button>
               </div>
 
+              {/* Mobile-Only Navigation Mode (Local Device Only) */}
+              <div
+                className="lg:hidden flex items-center justify-between gap-4 pt-4 border-t"
+                style={{ borderColor: "var(--border-subtle)" }}
+              >
+                <div className="min-w-0">
+                  <div className="text-sm font-semibold">
+                    Mobile Navigation
+                  </div>
+                  <div
+                    className="text-xs"
+                    style={{ color: "var(--text-muted)" }}
+                  >
+                    Choose between the bottom tab bar or a slide-out navigation
+                    drawer. Stored on this device only.
+                  </div>
+                </div>
+                <div
+                  role="radiogroup"
+                  aria-label="Mobile navigation mode"
+                  className="inline-flex p-0.5 rounded-lg border shrink-0"
+                  style={{
+                    backgroundColor: "var(--bg-surface-subtle)",
+                    borderColor: "var(--border-subtle)",
+                  }}
+                >
+                  {(
+                    [
+                      { id: "bottom-bar", label: "Bottom bar" },
+                      { id: "top-drawer", label: "Top drawer" },
+                    ] as const
+                  ).map((opt) => {
+                    const active = mobileNavMode === opt.id;
+                    return (
+                      <button
+                        key={opt.id}
+                        type="button"
+                        role="radio"
+                        aria-checked={active}
+                        onClick={() => {
+                          const next = saveMobileNavMode(opt.id);
+                          setMobileNavMode(next);
+                        }}
+                        className="h-7 px-2.5 rounded-md text-xs font-medium whitespace-nowrap transition-colors cursor-pointer"
+                        style={{
+                          backgroundColor: active
+                            ? "var(--bg-elevated)"
+                            : "transparent",
+                          color: active
+                            ? "var(--text-primary)"
+                            : "var(--text-muted)",
+                        }}
+                      >
+                        {opt.label}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
               {/* Mobile-Only Top Header Visibility (Local Device Only) */}
               <div
                 className="lg:hidden flex items-center justify-between gap-4 pt-4 border-t"
@@ -5277,7 +5349,8 @@ export const SettingsSyncModal: React.FC<SettingsSyncModalProps> = ({
                     style={{ color: "var(--text-muted)" }}
                   >
                     Show the Kanso logo, quick sync, and settings bar at the top
-                    on mobile. Stored on this device only.
+                    on mobile. In Top drawer mode, the menu button moves into
+                    this bar. Stored on this device only.
                   </div>
                 </div>
                 <button

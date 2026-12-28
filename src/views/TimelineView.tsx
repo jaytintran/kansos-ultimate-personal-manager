@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
+import { MobileNavDrawerTrigger } from "../components/MobileNavContext";
 import {
   AlertTriangle,
   AlignLeft,
@@ -2312,6 +2313,7 @@ export const TimelineView: React.FC<TimelineViewProps> = ({
           {subview === "day" ? (
             <div className="order-1 basis-full sm:basis-auto relative flex items-center justify-between sm:justify-start gap-1 sm:gap-1.5 shrink-0 min-w-0">
               <div className="flex items-center gap-0.5 min-w-0">
+                <MobileNavDrawerTrigger className="mr-0.5" />
                 <button
                   type="button"
                   onClick={() =>
@@ -2564,7 +2566,8 @@ export const TimelineView: React.FC<TimelineViewProps> = ({
               )}
             </div>
           ) : (
-            <div className="order-1 basis-full sm:basis-auto flex items-baseline gap-2.5 min-w-0">
+            <div className="order-1 basis-full sm:basis-auto flex items-center gap-2 min-w-0">
+              <MobileNavDrawerTrigger />
               <h1 className="font-display text-lg sm:text-[20px] font-semibold tracking-tight leading-tight whitespace-nowrap">
                 All Dates
               </h1>

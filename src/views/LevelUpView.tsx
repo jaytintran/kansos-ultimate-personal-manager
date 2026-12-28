@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useState } from "react";
+import { MobileNavDrawerTrigger } from "../components/MobileNavContext";
 import {
   Archive,
   ArrowRight,
@@ -1678,7 +1679,8 @@ export const LevelUpView: React.FC<LevelUpViewProps> = ({
           backgroundColor: "var(--bg-surface)",
         }}
       >
-        <div className="flex items-center gap-2.5 sm:gap-3 min-w-0 flex-1">
+        <div className="flex items-center gap-2 sm:gap-3 min-w-0 flex-1">
+          <MobileNavDrawerTrigger />
           <h1
             className="hidden sm:block text-base font-semibold tracking-tight shrink-0"
             style={{ color: "var(--text-primary)" }}

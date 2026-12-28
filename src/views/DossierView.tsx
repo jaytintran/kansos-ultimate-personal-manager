@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useState } from "react";
+import { MobileNavDrawerTrigger } from "../components/MobileNavContext";
 import { Briefcase, FileText, Layers, UserCheck } from "lucide-react";
 import { useWorkspace } from "../context/WorkspaceContext";
 import {
@@ -170,6 +171,7 @@ export const DossierView: React.FC = () => {
         >
           <div className="flex items-center gap-3 min-w-0">
             <div className="flex items-center gap-2 min-w-0">
+              <MobileNavDrawerTrigger />
               <Briefcase
                 className="w-4 h-4 shrink-0"
                 style={{ color: "var(--accent)" }}

@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
+import { MobileNavDrawerTrigger } from "../components/MobileNavContext";
 import {
   ArrowUpDown,
   BookMarked,
@@ -494,9 +495,12 @@ export const LanguagesView: React.FC = () => {
               <Languages className="w-6 h-6" />
             </div>
             <div className="space-y-1">
-              <h1 className="text-2xl font-bold tracking-tight">
-                Languages Absorption Studio
-              </h1>
+              <div className="flex items-center gap-2">
+                <MobileNavDrawerTrigger />
+                <h1 className="text-2xl font-bold tracking-tight">
+                  Languages Absorption Studio
+                </h1>
+              </div>
               <p
                 className="text-sm leading-relaxed max-w-2xl"
                 style={{ color: "var(--text-secondary)" }}

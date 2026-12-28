@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { MobileNavDrawerTrigger } from "../components/MobileNavContext";
 import {
   ArrowDown,
   ArrowUp,
@@ -5476,6 +5477,7 @@ export const ListsView: React.FC<ListsViewProps> = ({
             {currentSpace && currentSpaceResolved ? (
               <>
                 <div className="flex items-start gap-2.5 min-w-0 flex-1">
+                  <MobileNavDrawerTrigger />
                   <span
                     aria-hidden="true"
                     className="h-8 w-8 rounded-lg border flex items-center justify-center shrink-0 mt-0.5"
@@ -5597,6 +5599,7 @@ export const ListsView: React.FC<ListsViewProps> = ({
             ) : currentList ? (
               <>
                 <div className="flex items-center gap-2 min-w-0 flex-1">
+                  <MobileNavDrawerTrigger />
                   <div className="relative shrink-0">
                     <button
                       type="button"
@@ -5845,6 +5848,7 @@ export const ListsView: React.FC<ListsViewProps> = ({
             ) : activeSmartMeta && SmartHeaderIcon ? (
               <>
                 <div className="flex items-center gap-2 min-w-0">
+                  <MobileNavDrawerTrigger />
                   <span
                     className="h-8 w-8 rounded-xl flex items-center justify-center shrink-0"
                     style={{
@@ -5928,6 +5932,7 @@ export const ListsView: React.FC<ListsViewProps> = ({
             ) : (
               <div className="flex items-center justify-between w-full gap-2">
                 <div className="flex items-center gap-2">
+                  <MobileNavDrawerTrigger />
                   <h1 className="font-display text-lg sm:text-[20px] font-semibold tracking-tight leading-tight">
                     Lists
                   </h1>

@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { MobileNavDrawerTrigger } from "../components/MobileNavContext";
 import {
   Archive,
   BarChart3,
@@ -17,6 +18,7 @@ import {
   Plus,
   Rows3,
   Search,
+  SlidersHorizontal,
   Sun,
   Sunrise,
   Sunset,
@@ -196,6 +198,29 @@ export const HabitsView: React.FC<HabitsViewProps> = ({ onOpenDetail }) => {
       window.removeEventListener("drop", clearHabitDragState);
     };
   }, [clearHabitDragState]);
+
+  const [mobileDisplayOpen, setMobileDisplayOpen] = useState(false);
+  const mobileDisplayRef = useRef<HTMLDivElement | null>(null);
+  useEffect(() => {
+    if (!mobileDisplayOpen) return;
+    const onPointerDown = (e: PointerEvent) => {
+      if (
+        mobileDisplayRef.current &&
+        !mobileDisplayRef.current.contains(e.target as Node)
+      ) {
+        setMobileDisplayOpen(false);
+      }
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setMobileDisplayOpen(false);
+    };
+    window.addEventListener("pointerdown", onPointerDown);
+    window.addEventListener("keydown", onKeyDown);
+    return () => {
+      window.removeEventListener("pointerdown", onPointerDown);
+      window.removeEventListener("keydown", onKeyDown);
+    };
+  }, [mobileDisplayOpen]);
 
   useEffect(() => {
     try {
@@ -1140,25 +1165,152 @@ export const HabitsView: React.FC<HabitsViewProps> = ({ onOpenDetail }) => {
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 pt-0 pb-20 space-y-4">
           {/* Header */}
           <header
-            className="sticky top-0 z-20 -mx-4 px-4 sm:-mx-6 sm:px-6 lg:-mx-8 lg:px-8 pt-4 sm:pt-5 pb-3 border-b bg-[var(--bg-canvas)] flex flex-wrap items-center justify-between gap-2.5"
+            className="sticky top-0 z-20 -mx-4 px-4 sm:-mx-6 sm:px-6 lg:-mx-8 lg:px-8 pt-4 sm:pt-5 pb-3 border-b bg-[var(--bg-canvas)] flex items-center justify-between gap-2"
             style={{ borderColor: "var(--border-subtle)" }}
           >
-            <div className="flex items-baseline gap-2.5 min-w-0">
-              <h1 className="font-display text-lg sm:text-[20px] font-semibold tracking-tight leading-tight">
+            <div className="flex items-center gap-2 min-w-0">
+              <MobileNavDrawerTrigger />
+              <h1 className="font-display text-lg sm:text-[20px] font-semibold tracking-tight leading-tight truncate">
                 Habits
               </h1>
-              <span
-                className="text-xs font-mono tabular-nums shrink-0"
-                style={{ color: "var(--text-muted)" }}
-              >
-                {summaryStats.activeCount} active
-              </span>
             </div>
 
-            <div className="flex flex-wrap items-center gap-2">
+            <div className="flex items-center gap-2 shrink-0">
+              {/* Mobile-only Display Popover (tucks 5 Display Modes + 7D/14D/1M) */}
+              <div className="relative md:hidden" ref={mobileDisplayRef}>
+                <button
+                  type="button"
+                  onClick={() => setMobileDisplayOpen((prev) => !prev)}
+                  aria-expanded={mobileDisplayOpen}
+                  aria-haspopup="menu"
+                  aria-label="Display options"
+                  className="h-8 px-2.5 rounded-lg border text-xs font-medium inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer transition-colors hover:bg-[var(--bg-surface-hover)]"
+                  style={{
+                    backgroundColor: mobileDisplayOpen
+                      ? "var(--accent-soft)"
+                      : "var(--bg-surface)",
+                    borderColor: mobileDisplayOpen
+                      ? "var(--accent)"
+                      : "var(--border-subtle)",
+                    color: mobileDisplayOpen
+                      ? "var(--accent)"
+                      : "var(--text-secondary)",
+                  }}
+                >
+                  <SlidersHorizontal className="w-3.5 h-3.5 shrink-0" />
+                  <span>Display</span>
+                </button>
+
+                {mobileDisplayOpen && (
+                  <div
+                    role="menu"
+                    aria-label="Habits display options"
+                    className="absolute right-0 top-full mt-1.5 z-40 w-[236px] rounded-xl border p-2.5 space-y-3"
+                    style={{
+                      backgroundColor: "var(--bg-elevated)",
+                      borderColor: "var(--border-strong)",
+                      boxShadow: "var(--shadow-popover)",
+                    }}
+                  >
+                    <div className="space-y-1.5">
+                      <div
+                        className="px-1 text-[10.5px] font-semibold uppercase tracking-wider"
+                        style={{ color: "var(--text-muted)" }}
+                      >
+                        View Mode
+                      </div>
+                      <div className="grid grid-cols-2 gap-1">
+                        {modeTabs.map((tab) => {
+                          const Icon = tab.icon;
+                          const active = viewMode === tab.id;
+                          return (
+                            <button
+                              key={tab.id}
+                              type="button"
+                              role="menuitemradio"
+                              aria-checked={active}
+                              onClick={() => {
+                                setViewMode(tab.id);
+                                setMobileDisplayOpen(false);
+                              }}
+                              className="h-8 px-2 rounded-lg text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer transition-colors"
+                              style={{
+                                backgroundColor: active
+                                  ? "var(--accent-soft)"
+                                  : "var(--bg-surface)",
+                                color: active
+                                  ? "var(--accent)"
+                                  : "var(--text-secondary)",
+                              }}
+                            >
+                              <Icon className="w-3.5 h-3.5 shrink-0" />
+                              <span className="truncate">{tab.label}</span>
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+
+                    {showRangeSwitcher && (
+                      <div
+                        className="space-y-1.5 pt-2.5 border-t"
+                        style={{ borderColor: "var(--border-subtle)" }}
+                      >
+                        <div
+                          className="px-1 text-[10.5px] font-semibold uppercase tracking-wider"
+                          style={{ color: "var(--text-muted)" }}
+                        >
+                          Range
+                        </div>
+                        <div
+                          className="grid grid-cols-3 p-0.5 rounded-lg border gap-0.5"
+                          style={{
+                            backgroundColor: "var(--bg-surface)",
+                            borderColor: "var(--border-subtle)",
+                          }}
+                        >
+                          {(
+                            [
+                              { id: "7d", label: "7D" },
+                              { id: "14d", label: "14D" },
+                              { id: "1m", label: "1M" },
+                            ] as { id: HabitsRange; label: string }[]
+                          ).map((opt) => {
+                            const active = range === opt.id;
+                            return (
+                              <button
+                                key={opt.id}
+                                type="button"
+                                role="menuitemradio"
+                                aria-checked={active}
+                                onClick={() => {
+                                  setRange(opt.id);
+                                  setMobileDisplayOpen(false);
+                                }}
+                                className="h-7 rounded-md text-xs tabular-nums font-semibold transition-colors cursor-pointer"
+                                style={{
+                                  backgroundColor: active
+                                    ? "var(--accent-soft)"
+                                    : "transparent",
+                                  color: active
+                                    ? "var(--accent)"
+                                    : "var(--text-muted)",
+                                }}
+                              >
+                                {opt.label}
+                              </button>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                )}
+              </div>
+
               {showRangeSwitcher && (
                 <div
-                  className="inline-flex items-center h-8 p-0.5 rounded-lg border"
+                  className="hidden md:inline-flex items-center h-8 p-0.5 rounded-lg border"
                   style={{
                     backgroundColor: "var(--bg-surface)",
                     borderColor: "var(--border-subtle)",
@@ -1192,9 +1344,9 @@ export const HabitsView: React.FC<HabitsViewProps> = ({ onOpenDetail }) => {
                 </div>
               )}
 
-              {/* 5 Display Mode Switcher */}
+              {/* 5 Display Mode Switcher (Desktop) */}
               <div
-                className="inline-flex items-center h-8 p-0.5 rounded-lg border overflow-x-auto max-w-full"
+                className="hidden md:inline-flex items-center h-8 p-0.5 rounded-lg border overflow-x-auto max-w-full"
                 style={{
                   backgroundColor: "var(--bg-surface)",
                   borderColor: "var(--border-subtle)",
@@ -1226,13 +1378,13 @@ export const HabitsView: React.FC<HabitsViewProps> = ({ onOpenDetail }) => {
               <button
                 type="button"
                 onClick={() => setCreateOpen(true)}
-                className="h-8 px-3 rounded-lg text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer transition-opacity hover:opacity-90"
+                className="h-8 px-3 rounded-lg text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer transition-opacity hover:opacity-90"
                 style={{
                   backgroundColor: "var(--accent)",
                   color: "var(--accent-fg)",
                 }}
               >
-                <Plus className="w-3.5 h-3.5" />
+                <Plus className="w-3.5 h-3.5 shrink-0" />
                 <span>New Habit</span>
               </button>
             </div>

@@ -21,6 +21,7 @@ import {
   Headphones,
   Info,
   Loader2,
+  Menu,
   MonitorPlay,
   Moon,
   MoreHorizontal,
@@ -90,6 +91,12 @@ import {
   loadShowMobileHeader,
   subscribeShowMobileHeader,
 } from "./lib/mobileHeaderPref";
+import {
+  loadMobileNavMode,
+  subscribeMobileNavMode,
+  type MobileNavMode,
+} from "./lib/mobileNavModePref";
+import { MobileNavProvider } from "./components/MobileNavContext";
 import {
   resolveNavigationConfig,
   VIEW_META_MAP,
@@ -432,6 +439,39 @@ const KansoShell: React.FC = () => {
   useEffect(() => {
     return subscribeShowMobileHeader(setShowMobileHeader);
   }, []);
+  const [mobileNavMode, setMobileNavMode] = useState<MobileNavMode>(
+    loadMobileNavMode,
+  );
+  const [mobileDrawerOpen, setMobileDrawerOpen] = useState(false);
+  useEffect(() => {
+    return subscribeMobileNavMode(setMobileNavMode);
+  }, []);
+  useEffect(() => {
+    if (mobileNavMode !== "top-drawer") {
+      setMobileDrawerOpen(false);
+    } else {
+      setMoreSheetOpen(false);
+    }
+  }, [mobileNavMode]);
+  useEffect(() => {
+    if (!mobileDrawerOpen) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        setMobileDrawerOpen(false);
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [mobileDrawerOpen]);
+  const mobileNavContextValue = useMemo(
+    () => ({
+      navMode: mobileNavMode,
+      showMobileHeader,
+      shouldShowInViewHeader: mobileNavMode === "top-drawer" && !showMobileHeader,
+      openDrawer: () => setMobileDrawerOpen(true),
+    }),
+    [mobileNavMode, showMobileHeader],
+  );
 
   const isAndroidApp = isAndroidCapacitor();
   const isAndroidBackgrounded = useAndroidBackgroundState();
@@ -1394,6 +1434,7 @@ const KansoShell: React.FC = () => {
     activeView === "contacts";
 
   return (
+    <MobileNavProvider value={mobileNavContextValue}>
     <EditorWikiLinkProvider value={editorWikiLinkValue}>
     <div
       className="h-dvh overflow-hidden overscroll-none flex flex-col lg:h-auto lg:min-h-dvh lg:overflow-visible lg:flex-row"
@@ -2398,6 +2439,18 @@ const KansoShell: React.FC = () => {
         >
           <div className="h-12 px-1 px-safe flex items-center justify-between">
             <div className="flex items-center gap-2 min-w-0">
+              {mobileNavMode === "top-drawer" && (
+                <button
+                  type="button"
+                  onClick={() => setMobileDrawerOpen(true)}
+                  className="h-8 w-8 -ml-1 flex items-center justify-center rounded-lg shrink-0 transition-colors hover:bg-[var(--bg-surface-hover)] cursor-pointer"
+                  style={{ color: "var(--text-primary)" }}
+                  aria-label="Open navigation menu"
+                  title="Menu"
+                >
+                  <Menu className="w-5 h-5" />
+                </button>
+              )}
               <KansoLogo size={22} />
               <span className="font-display text-base font-bold tracking-tight whitespace-nowrap">
                 Kanso
@@ -3378,7 +3431,7 @@ const KansoShell: React.FC = () => {
       })()}
 
       {/* Mobile Bottom Thumb-Zone Navigation */}
-      {(() => {
+      {mobileNavMode === "bottom-bar" && (() => {
         const isIconOnlyMobileNav =
           navConfig.mobilePrimaryVisible.length + 2 >= 7;
         const iconSizeClass = isIconOnlyMobileNav
@@ -3521,7 +3574,7 @@ const KansoShell: React.FC = () => {
       })()}
 
       {/* Mobile "More" Slide-Up Bottom Sheet */}
-      {moreSheetOpen && (
+      {mobileNavMode === "bottom-bar" && moreSheetOpen && (
         <div
           className="lg:hidden fixed inset-0 z-40 flex items-end"
           role="dialog"
@@ -4051,6 +4104,435 @@ const KansoShell: React.FC = () => {
               </button>
             </div>
           </div>
+        </div>
+      )}
+
+      {/* Mobile Left Slide-Out Navigation Drawer (Top drawer mode) */}
+      {mobileNavMode === "top-drawer" && mobileDrawerOpen && (
+        <div
+          className="lg:hidden fixed inset-0 z-50 flex"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Workspace navigation drawer"
+        >
+          <div
+            className="fixed inset-0 bg-black/45 backdrop-blur-[2px]"
+            onClick={() => setMobileDrawerOpen(false)}
+            aria-hidden="true"
+          />
+          <aside
+            className="relative z-10 w-[min(296px,84vw)] h-full flex flex-col border-r pt-safe pb-safe overscroll-none"
+            style={{
+              backgroundColor: "var(--bg-elevated)",
+              borderColor: "var(--border-subtle)",
+              boxShadow: "var(--shadow-popover)",
+            }}
+          >
+            {/* Drawer Header */}
+            <div
+              className="px-4 py-3 flex items-center justify-between gap-2 border-b shrink-0"
+              style={{ borderColor: "var(--border-subtle)" }}
+            >
+              <div className="flex items-center gap-2 min-w-0">
+                <KansoLogo size={24} />
+                <span className="font-display text-base font-bold tracking-tight truncate">
+                  Kanso
+                </span>
+              </div>
+              <button
+                type="button"
+                onClick={() => setMobileDrawerOpen(false)}
+                className="h-8 w-8 flex items-center justify-center rounded-lg cursor-pointer hover:bg-[var(--bg-surface-hover)]"
+                style={{ color: "var(--text-muted)" }}
+                aria-label="Close navigation menu"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            {/* Master Search */}
+            <div className="px-3 pt-3 pb-2 shrink-0">
+              <button
+                type="button"
+                onClick={() => {
+                  setMobileDrawerOpen(false);
+                  setGlobalSearchOpen(true);
+                }}
+                className="w-full h-9 px-3 rounded-lg border flex items-center gap-2 text-xs transition-colors cursor-pointer hover:bg-[var(--bg-surface-hover)]"
+                style={{
+                  backgroundColor: "var(--bg-surface)",
+                  borderColor: "var(--border-subtle)",
+                  color: "var(--text-muted)",
+                }}
+              >
+                <Search className="w-3.5 h-3.5 shrink-0" />
+                <span className="truncate font-medium">Search workspace...</span>
+              </button>
+            </div>
+
+            {/* Grouped View List (matches desktop sidebar, respects hidden views) */}
+            <nav
+              className="flex-1 min-h-0 overflow-y-auto px-3 py-2 space-y-3"
+              aria-label="Mobile drawer views"
+            >
+              {navConfig.desktopGroupsVisible.map((groupIds, groupIdx) => (
+                <div
+                  key={groupIdx}
+                  className={
+                    groupIdx > 0 ? "pt-3 border-t space-y-0.5" : "space-y-0.5"
+                  }
+                  style={
+                    groupIdx > 0
+                      ? { borderColor: "var(--border-subtle)" }
+                      : undefined
+                  }
+                >
+                  {groupIds.map((viewId) => {
+                    const item = VIEW_META_MAP[viewId];
+                    const Icon = item.icon;
+                    const active = activeView === item.id;
+                    const count = navCounts[item.id] ?? 0;
+
+                    return (
+                      <button
+                        key={item.id}
+                        type="button"
+                        onTouchStart={() => preloadView(item.id)}
+                        onClick={() => {
+                          navigateToView(item.id);
+                          setMobileDrawerOpen(false);
+                        }}
+                        className="w-full min-h-[38px] px-2.5 py-2 rounded-lg flex items-center justify-between gap-2 text-sm transition-colors cursor-pointer"
+                        style={{
+                          backgroundColor: active
+                            ? "var(--accent-soft)"
+                            : "transparent",
+                          color: active
+                            ? "var(--accent)"
+                            : "var(--text-primary)",
+                          fontWeight: active ? 600 : 500,
+                        }}
+                      >
+                        <span className="flex items-center gap-2.5 min-w-0">
+                          <Icon
+                            className="w-4 h-4 shrink-0"
+                            style={{
+                              color: active
+                                ? "var(--accent)"
+                                : "var(--text-secondary)",
+                            }}
+                          />
+                          <span className="truncate">{item.label}</span>
+                        </span>
+                        {showNavCounts && count > 0 && (
+                          <span
+                            className="text-[11px] font-mono tabular-nums shrink-0"
+                            style={{
+                              color: active
+                                ? "var(--accent)"
+                                : "var(--text-muted)",
+                            }}
+                          >
+                            {count > 99 ? "99+" : count}
+                          </span>
+                        )}
+                      </button>
+                    );
+                  })}
+                </div>
+              ))}
+            </nav>
+
+            {/* Quick Active Streamer / Audio Playback Controls */}
+            {(showStreamerAudioControls || showAudioStudioControls) && (
+              <div
+                className="px-3 py-2.5 border-t space-y-2 shrink-0"
+                style={{ borderColor: "var(--border-subtle)" }}
+              >
+                {showStreamerAudioControls && (
+                  <div
+                    className="px-2.5 py-2 rounded-lg border flex items-center justify-between gap-2"
+                    style={{
+                      backgroundColor: "var(--bg-surface)",
+                      borderColor: "var(--border-subtle)",
+                    }}
+                  >
+                    <button
+                      type="button"
+                      onClick={() => {
+                        navigateToView("streamer");
+                        setMobileDrawerOpen(false);
+                      }}
+                      className="flex items-center gap-2 min-w-0 flex-1 text-left cursor-pointer"
+                    >
+                      <MonitorPlay
+                        className="w-4 h-4 shrink-0"
+                        style={{ color: "var(--accent)" }}
+                      />
+                      <div className="min-w-0">
+                        <div className="text-xs font-semibold truncate">
+                          Streamer
+                        </div>
+                        <div
+                          className="text-[10.5px] truncate"
+                          style={{ color: "var(--text-muted)" }}
+                        >
+                          {streamerPlayback.isViewMuted
+                            ? "Muted"
+                            : streamerPlayback.isAllPaused
+                              ? "Paused"
+                              : "Playing"}
+                        </div>
+                      </div>
+                    </button>
+                    <div className="flex items-center gap-1 shrink-0">
+                      <button
+                        type="button"
+                        onClick={() =>
+                          streamerControllerRef.current?.togglePauseAll()
+                        }
+                        className="h-8 w-8 rounded-lg border flex items-center justify-center cursor-pointer"
+                        style={{
+                          backgroundColor: "var(--bg-surface-subtle)",
+                          borderColor: "var(--border-subtle)",
+                          color: streamerPlayback.isAllPaused
+                            ? "var(--accent)"
+                            : "var(--text-secondary)",
+                        }}
+                        aria-label={
+                          streamerPlayback.isAllPaused
+                            ? "Resume all streams"
+                            : "Pause all streams"
+                        }
+                      >
+                        {streamerPlayback.isAllPaused ? (
+                          <Play className="w-3.5 h-3.5 fill-current" />
+                        ) : (
+                          <Pause className="w-3.5 h-3.5 fill-current" />
+                        )}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          streamerControllerRef.current?.toggleViewMute()
+                        }
+                        className="h-8 w-8 rounded-lg border flex items-center justify-center cursor-pointer"
+                        style={{
+                          backgroundColor: "var(--bg-surface-subtle)",
+                          borderColor: streamerPlayback.isViewMuted
+                            ? "var(--danger)"
+                            : "var(--border-subtle)",
+                          color: streamerPlayback.isViewMuted
+                            ? "var(--danger)"
+                            : "var(--text-secondary)",
+                        }}
+                        aria-label={
+                          streamerPlayback.isViewMuted
+                            ? "Unmute all streams"
+                            : "Mute all streams"
+                        }
+                      >
+                        {streamerPlayback.isViewMuted ? (
+                          <VolumeX className="w-3.5 h-3.5" />
+                        ) : (
+                          <Volume2 className="w-3.5 h-3.5" />
+                        )}
+                      </button>
+                    </div>
+                  </div>
+                )}
+
+                {showAudioStudioControls && (
+                  <div
+                    className="px-2.5 py-2 rounded-lg border flex items-center justify-between gap-2"
+                    style={{
+                      backgroundColor: "var(--bg-surface)",
+                      borderColor: "var(--border-subtle)",
+                    }}
+                  >
+                    <button
+                      type="button"
+                      onClick={() => {
+                        navigateToView("audio");
+                        setMobileDrawerOpen(false);
+                      }}
+                      className="flex items-center gap-2 min-w-0 flex-1 text-left cursor-pointer"
+                    >
+                      <Headphones
+                        className="w-4 h-4 shrink-0"
+                        style={{ color: "var(--accent)" }}
+                      />
+                      <div className="min-w-0">
+                        <div className="text-xs font-semibold truncate">
+                          Audio
+                        </div>
+                        <div
+                          className="text-[10.5px] truncate"
+                          style={{ color: "var(--text-muted)" }}
+                        >
+                          {audioPlayback.isViewMuted
+                            ? "Muted"
+                            : audioPlayback.isAllPaused
+                              ? "Paused"
+                              : "Playing"}
+                        </div>
+                      </div>
+                    </button>
+                    <div className="flex items-center gap-1 shrink-0">
+                      <button
+                        type="button"
+                        onClick={() =>
+                          audioControllerRef.current?.togglePauseAll()
+                        }
+                        className="h-8 w-8 rounded-lg border flex items-center justify-center cursor-pointer"
+                        style={{
+                          backgroundColor: "var(--bg-surface-subtle)",
+                          borderColor: "var(--border-subtle)",
+                          color: audioPlayback.isAllPaused
+                            ? "var(--accent)"
+                            : "var(--text-secondary)",
+                        }}
+                        aria-label={
+                          audioPlayback.isAllPaused
+                            ? "Resume audio"
+                            : "Pause audio"
+                        }
+                      >
+                        {audioPlayback.isAllPaused ? (
+                          <Play className="w-3.5 h-3.5 fill-current" />
+                        ) : (
+                          <Pause className="w-3.5 h-3.5 fill-current" />
+                        )}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          audioControllerRef.current?.toggleViewMute()
+                        }
+                        className="h-8 w-8 rounded-lg border flex items-center justify-center cursor-pointer"
+                        style={{
+                          backgroundColor: "var(--bg-surface-subtle)",
+                          borderColor: audioPlayback.isViewMuted
+                            ? "var(--danger)"
+                            : "var(--border-subtle)",
+                          color: audioPlayback.isViewMuted
+                            ? "var(--danger)"
+                            : "var(--text-secondary)",
+                        }}
+                        aria-label={
+                          audioPlayback.isViewMuted
+                            ? "Unmute audio"
+                            : "Mute audio"
+                        }
+                      >
+                        {audioPlayback.isViewMuted ? (
+                          <VolumeX className="w-3.5 h-3.5" />
+                        ) : (
+                          <Volume2 className="w-3.5 h-3.5" />
+                        )}
+                      </button>
+                    </div>
+                  </div>
+                )}
+              </div>
+            )}
+
+            {/* Drawer Footer: Sync + Settings */}
+            <div
+              className="px-3 py-3 border-t space-y-2 shrink-0"
+              style={{ borderColor: "var(--border-subtle)" }}
+            >
+              {isActiveSyncConfigured ? (
+                <div className="grid grid-cols-2 gap-2">
+                  <button
+                    type="button"
+                    disabled={gistSyncBusy !== null || !canPushActiveSync}
+                    onClick={() => {
+                      setMobileDrawerOpen(false);
+                      void quickPushWorkspace();
+                    }}
+                    className="h-9 px-2.5 rounded-lg text-xs font-semibold inline-flex items-center justify-center gap-1.5 disabled:opacity-40 cursor-pointer"
+                    style={{
+                      backgroundColor:
+                        showPushButtonIndicator &&
+                        (isAutoPushConflict || isAutoPushError)
+                          ? "var(--danger)"
+                          : "var(--accent)",
+                      color: "var(--accent-fg)",
+                    }}
+                  >
+                    {isAutoPushWorking ? (
+                      <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" />
+                    ) : (
+                      <CloudUpload className="w-3.5 h-3.5 shrink-0" />
+                    )}
+                    <span>Push</span>
+                  </button>
+                  <button
+                    type="button"
+                    disabled={gistSyncBusy !== null || !canPullActiveSync}
+                    onClick={() => {
+                      setMobileDrawerOpen(false);
+                      void quickPullWorkspace();
+                    }}
+                    className="h-9 px-2.5 rounded-lg border text-xs font-semibold inline-flex items-center justify-center gap-1.5 disabled:opacity-40 cursor-pointer"
+                    style={{
+                      backgroundColor: "var(--bg-surface)",
+                      borderColor: "var(--border-subtle)",
+                      color: "var(--text-primary)",
+                    }}
+                  >
+                    {isAutoPullWorking ? (
+                      <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" />
+                    ) : (
+                      <CloudDownload className="w-3.5 h-3.5 shrink-0" />
+                    )}
+                    <span>Pull</span>
+                  </button>
+                </div>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMobileDrawerOpen(false);
+                    openModal("sync");
+                  }}
+                  className="w-full h-9 px-3 rounded-lg border text-xs font-semibold inline-flex items-center justify-center gap-1.5 cursor-pointer"
+                  style={{
+                    backgroundColor: "var(--bg-surface)",
+                    borderColor: "var(--border-subtle)",
+                    color: "var(--text-primary)",
+                  }}
+                >
+                  <RefreshCw className="w-3.5 h-3.5" />
+                  <span>Sync</span>
+                </button>
+              )}
+
+              <button
+                type="button"
+                onClick={() => {
+                  setMobileDrawerOpen(false);
+                  openModal("appearance");
+                }}
+                className="w-full h-9 px-3 rounded-lg border flex items-center justify-between text-xs font-semibold cursor-pointer hover:bg-[var(--bg-surface-hover)]"
+                style={{
+                  backgroundColor: "var(--bg-surface)",
+                  borderColor: "var(--border-subtle)",
+                  color: "var(--text-primary)",
+                }}
+              >
+                <span className="flex items-center gap-2">
+                  <Settings className="w-3.5 h-3.5" />
+                  <span>Settings</span>
+                </span>
+                <ChevronRight
+                  className="w-3.5 h-3.5"
+                  style={{ color: "var(--text-muted)" }}
+                />
+              </button>
+            </div>
+          </aside>
         </div>
       )}
 
@@ -4721,6 +5203,7 @@ const KansoShell: React.FC = () => {
       <ToastViewport />
     </div>
     </EditorWikiLinkProvider>
+    </MobileNavProvider>
   );
 };
 

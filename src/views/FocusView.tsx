@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { MobileNavDrawerTrigger } from "../components/MobileNavContext";
 import {
   ArrowUpRight,
   Calendar,
@@ -881,7 +882,8 @@ export const FocusView: React.FC<FocusViewProps> = ({
             >
             <header className="px-4 sm:px-6 lg:px-8 pt-3 sm:pt-4 pb-2 bg-[var(--bg-canvas)]">
               <div className="flex flex-wrap items-center justify-between gap-2">
-                <div className="flex items-baseline gap-2 min-w-0">
+                <div className="flex items-center gap-2 min-w-0">
+                  <MobileNavDrawerTrigger />
                   <h1 className="font-display text-lg sm:text-[20px] font-semibold tracking-tight leading-tight">
                     Focus
                   </h1>

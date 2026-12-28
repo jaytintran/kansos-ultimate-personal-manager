@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
+import { MobileNavDrawerTrigger } from "../components/MobileNavContext";
 import {
   ArrowRightLeft,
   CalendarDays,
@@ -465,6 +466,7 @@ export const FinanceView: React.FC = () => {
           >
           <div className="min-w-0">
             <div className="flex items-center gap-2 flex-wrap">
+              <MobileNavDrawerTrigger />
               <h1 className="font-display text-2xl font-bold tracking-tight">
                 Finance
               </h1>

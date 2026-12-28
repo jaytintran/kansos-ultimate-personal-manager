@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { MobileNavDrawerTrigger } from "../components/MobileNavContext";
 import {
   ArrowDown,
   ArrowLeft,
@@ -5099,6 +5100,7 @@ export const AiVaultView: React.FC<AiVaultViewProps> = ({
             <UnifiedViewHeaderBlock>
               <header className="flex flex-wrap items-center justify-between gap-3 py-2.5">
                 <div className="flex items-center gap-2 min-w-0">
+                  <MobileNavDrawerTrigger />
                   {(() => {
                     const HeaderIcon =
                       displayScope.kind === "favorites"

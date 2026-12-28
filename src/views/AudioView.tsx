@@ -1,3 +1,4 @@
+import { MobileNavDrawerTrigger } from "../components/MobileNavContext";
 import {
   ArrowDownWideNarrow,
   ArrowUpNarrowWide,
@@ -2391,6 +2392,7 @@ export const AudioView = React.forwardRef<AudioControllerHandle, AudioViewProps>
 
                 <div className="min-w-0">
                   <div className="flex items-center gap-2">
+                    <MobileNavDrawerTrigger />
                     <h1 className="font-display text-base sm:text-xl font-bold tracking-tight truncate">
                       {viewHeading}
                     </h1>

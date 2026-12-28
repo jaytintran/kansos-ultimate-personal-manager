@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useState } from "react";
+import { MobileNavDrawerTrigger } from "../components/MobileNavContext";
 import {
   Calendar,
   CalendarDays,
@@ -522,7 +523,8 @@ export const EventsView: React.FC<EventsViewProps> = ({
         >
           {/* Header */}
           <header className="flex flex-wrap items-center justify-between gap-3">
-          <div className="flex items-baseline gap-2.5 min-w-0">
+          <div className="flex items-center gap-2 min-w-0">
+            <MobileNavDrawerTrigger />
             <h1 className="font-display text-lg sm:text-[20px] font-semibold tracking-tight leading-tight">
               Events
             </h1>

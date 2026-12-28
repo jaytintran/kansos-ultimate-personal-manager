@@ -1,9 +1,11 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
+import { MobileNavDrawerTrigger } from "../components/MobileNavContext";
 import {
   Award,
   CalendarDays,
   Check,
   FileText,
+  Filter,
   Info,
   LayoutGrid,
   List as ListIcon,
@@ -171,6 +173,7 @@ export const AchievementsView: React.FC<AchievementsViewProps> = ({
 
   const [infoOpen, setInfoOpen] = useState(false);
   const [fieldsMenuOpen, setFieldsMenuOpen] = useState(false);
+  const [filtersMenuOpen, setFiltersMenuOpen] = useState(false);
   const [splitOpen, setSplitOpen] = useState<boolean>(() => {
     try {
       const saved = localStorage.getItem(ACHIEVEMENTS_SPLIT_STORAGE_KEY);
@@ -185,6 +188,7 @@ export const AchievementsView: React.FC<AchievementsViewProps> = ({
 
   const infoPopoverRef = useRef<HTMLDivElement | null>(null);
   const fieldsPopoverRef = useRef<HTMLDivElement | null>(null);
+  const filtersPopoverRef = useRef<HTMLDivElement | null>(null);
 
   const noteBodiesMap = useNoteBodiesSearchCache(true);
   const listBodiesMap = useListItemBodiesSearchCache(true);
@@ -197,6 +201,9 @@ export const AchievementsView: React.FC<AchievementsViewProps> = ({
   });
   useBackHandler(fieldsMenuOpen, BACK_PRIORITY.POPOVER, () => {
     setFieldsMenuOpen(false);
+  });
+  useBackHandler(filtersMenuOpen, BACK_PRIORITY.POPOVER, () => {
+    setFiltersMenuOpen(false);
   });
   useBackHandler(Boolean(selectedAchievementId), BACK_PRIORITY.SUBSCREEN, () => {
     setSelectedAchievementId(null);
@@ -230,7 +237,7 @@ export const AchievementsView: React.FC<AchievementsViewProps> = ({
   }, [cardVisibility]);
 
   useEffect(() => {
-    if (!infoOpen && !fieldsMenuOpen) return;
+    if (!infoOpen && !fieldsMenuOpen && !filtersMenuOpen) return;
     const handlePointerDown = (e: MouseEvent | TouchEvent) => {
       const target = e.target as Node;
       if (
@@ -247,11 +254,19 @@ export const AchievementsView: React.FC<AchievementsViewProps> = ({
       ) {
         setFieldsMenuOpen(false);
       }
+      if (
+        filtersMenuOpen &&
+        filtersPopoverRef.current &&
+        !filtersPopoverRef.current.contains(target)
+      ) {
+        setFiltersMenuOpen(false);
+      }
     };
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.key === "Escape") {
         setInfoOpen(false);
         setFieldsMenuOpen(false);
+        setFiltersMenuOpen(false);
       }
     };
     document.addEventListener("mousedown", handlePointerDown);
@@ -262,7 +277,7 @@ export const AchievementsView: React.FC<AchievementsViewProps> = ({
       document.removeEventListener("touchstart", handlePointerDown);
       document.removeEventListener("keydown", handleKeyDown);
     };
-  }, [infoOpen, fieldsMenuOpen]);
+  }, [infoOpen, fieldsMenuOpen, filtersMenuOpen]);
 
   // Deep-link jump from Global Search (switch filters/mode to reveal and pulse without opening modal)
   useEffect(() => {
@@ -586,18 +601,19 @@ export const AchievementsView: React.FC<AchievementsViewProps> = ({
               className="sticky top-0 z-20 -mx-4 px-4 sm:-mx-6 sm:px-6 lg:-mx-8 lg:px-8 pt-4 sm:pt-5 pb-3 border-b bg-[var(--bg-canvas)] space-y-2.5"
               style={{ borderColor: "var(--border-subtle)" }}
             >
-              {/* Row 1: Title, View Mode Switcher & Display/Inspector Controls */}
-              <div className="flex flex-wrap items-center justify-between gap-2.5">
-                <div className="flex items-center gap-2 min-w-0">
-                  <h1 className="font-display text-lg sm:text-[20px] font-semibold tracking-tight leading-tight inline-flex items-center gap-2">
+              {/* Row 1: Title, Info & Right Control Group */}
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-1.5 min-w-0">
+                  <MobileNavDrawerTrigger />
+                  <h1 className="font-display text-lg sm:text-[20px] font-semibold tracking-tight leading-tight inline-flex items-center gap-2 min-w-0">
                     <Trophy
                       className="w-4 h-4 shrink-0"
                       style={{ color: "var(--warning)" }}
                     />
-                    <span>Achievements</span>
+                    <span className="truncate">Achievements</span>
                   </h1>
 
-                  <div className="relative flex items-center" ref={infoPopoverRef}>
+                  <div className="relative flex items-center shrink-0" ref={infoPopoverRef}>
                     <button
                       type="button"
                       onClick={() => setInfoOpen((v) => !v)}
@@ -673,134 +689,175 @@ export const AchievementsView: React.FC<AchievementsViewProps> = ({
                       </div>
                     )}
                   </div>
-
-                  <span
-                    className="text-xs font-mono tabular-nums shrink-0"
-                    style={{ color: "var(--text-muted)" }}
-                  >
-                    {filteredItems.length}
-                  </span>
                 </div>
 
-                {/* Right Controls: Card Field Visibility + Inspector Toggle + New Achievement */}
-                <div className="flex items-center gap-1.5 flex-wrap">
-                  <button
-                    type="button"
-                    onClick={() => setComposerOpen(true)}
-                    className="inline-flex items-center gap-1.5 h-8 px-3 rounded-lg text-xs font-semibold whitespace-nowrap shrink-0 transition-opacity hover:opacity-90 cursor-pointer"
-                    style={{
-                      backgroundColor: "var(--accent)",
-                      color: "var(--accent-fg)",
-                    }}
+                {/* Right Controls: Control + Inspector Toggle (desktop) + New */}
+                <div className="flex items-center gap-1.5 shrink-0">
+                  <div
+                    className={
+                      cardViewSupportsFieldConfig(viewMode)
+                        ? "relative"
+                        : "relative md:hidden"
+                    }
+                    ref={fieldsPopoverRef}
                   >
-                    <Plus className="w-3.5 h-3.5 shrink-0" />
-                    <span>New Achievement</span>
-                  </button>
-
-                  {cardViewSupportsFieldConfig(viewMode) && (
-                    <div className="relative" ref={fieldsPopoverRef}>
-                      <button
-                        type="button"
-                        onClick={() => setFieldsMenuOpen((v) => !v)}
-                        aria-expanded={fieldsMenuOpen}
-                        className="inline-flex items-center gap-1.5 h-8 px-2.5 rounded-lg border text-xs font-medium whitespace-nowrap shrink-0 transition-colors hover:bg-[var(--bg-surface-hover)] cursor-pointer"
-                        style={{
-                          backgroundColor:
-                            fieldsMenuOpen || hiddenCardFieldCount > 0
-                              ? "var(--accent-soft)"
-                              : "var(--bg-surface)",
-                          borderColor:
-                            fieldsMenuOpen || hiddenCardFieldCount > 0
-                              ? "var(--accent)"
-                              : "var(--border-subtle)",
-                          color:
-                            fieldsMenuOpen || hiddenCardFieldCount > 0
-                              ? "var(--accent)"
-                              : "var(--text-secondary)",
-                        }}
-                      >
-                        <SlidersHorizontal className="w-3.5 h-3.5" />
-                        <span>Card Fields</span>
-                        {hiddenCardFieldCount > 0 && (
-                          <span className="font-mono tabular-nums text-[11px]">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setFieldsMenuOpen((v) => !v);
+                        setFiltersMenuOpen(false);
+                      }}
+                      aria-expanded={fieldsMenuOpen}
+                      className="inline-flex items-center gap-1.5 h-8 px-2.5 rounded-lg border text-xs font-medium whitespace-nowrap shrink-0 transition-colors hover:bg-[var(--bg-surface-hover)] cursor-pointer"
+                      style={{
+                        backgroundColor:
+                          fieldsMenuOpen ||
+                          (cardViewSupportsFieldConfig(viewMode) &&
+                            hiddenCardFieldCount > 0)
+                            ? "var(--accent-soft)"
+                            : "var(--bg-surface)",
+                        borderColor:
+                          fieldsMenuOpen ||
+                          (cardViewSupportsFieldConfig(viewMode) &&
+                            hiddenCardFieldCount > 0)
+                            ? "var(--accent)"
+                            : "var(--border-subtle)",
+                        color:
+                          fieldsMenuOpen ||
+                          (cardViewSupportsFieldConfig(viewMode) &&
+                            hiddenCardFieldCount > 0)
+                            ? "var(--accent)"
+                            : "var(--text-secondary)",
+                      }}
+                    >
+                      <SlidersHorizontal className="w-3.5 h-3.5 shrink-0" />
+                      <span>Control</span>
+                      {cardViewSupportsFieldConfig(viewMode) &&
+                        hiddenCardFieldCount > 0 && (
+                          <span className="hidden sm:inline font-mono tabular-nums text-[11px]">
                             ({6 - hiddenCardFieldCount}/6)
                           </span>
                         )}
-                      </button>
+                    </button>
 
-                      {fieldsMenuOpen && (
-                        <div
-                          role="dialog"
-                          aria-label="Configure visible card fields"
-                          className="absolute right-0 top-full mt-2 z-40 w-56 rounded-xl border p-2 space-y-1"
-                          style={{
-                            backgroundColor: "var(--bg-elevated)",
-                            borderColor: "var(--border-strong)",
-                            boxShadow: "var(--shadow-popover)",
-                          }}
-                        >
-                          <div className="flex items-center justify-between px-2 py-1">
-                            <span
-                              className="text-[11px] font-semibold"
-                              style={{ color: "var(--text-secondary)" }}
-                            >
-                              Show on Cards
-                            </span>
-                            {hiddenCardFieldCount > 0 && (
-                              <button
-                                type="button"
-                                onClick={() =>
-                                  setCardVisibility(
-                                    DEFAULT_EVIDENCE_CARD_VISIBILITY,
-                                  )
-                                }
-                                className="text-[11px] hover:underline cursor-pointer"
-                                style={{ color: "var(--accent)" }}
-                              >
-                                Show all
-                              </button>
-                            )}
+                    {fieldsMenuOpen && (
+                      <div
+                        role="dialog"
+                        aria-label="Achievements display controls"
+                        className="absolute right-0 top-full mt-2 z-40 w-[248px] max-h-[75dvh] overflow-y-auto rounded-xl border p-2.5 space-y-2.5"
+                        style={{
+                          backgroundColor: "var(--bg-elevated)",
+                          borderColor: "var(--border-strong)",
+                          boxShadow: "var(--shadow-popover)",
+                        }}
+                      >
+                        {/* Mobile-only View Mode Switcher */}
+                        <div className="md:hidden space-y-1.5">
+                          <div
+                            className="px-1 text-[10.5px] font-semibold uppercase tracking-wider"
+                            style={{ color: "var(--text-muted)" }}
+                          >
+                            View Mode
                           </div>
-
-                          {CARD_FIELD_LABELS.map(({ key, label }) => {
-                            const enabled = cardVisibility[key];
-                            return (
-                              <button
-                                key={key}
-                                type="button"
-                                onClick={() =>
-                                  setCardVisibility((prev) => ({
-                                    ...prev,
-                                    [key]: !prev[key],
-                                  }))
-                                }
-                                className="w-full flex items-center justify-between gap-2 px-2 py-1.5 rounded-lg text-xs transition-colors hover:bg-[var(--bg-surface-subtle)] cursor-pointer"
-                                style={{ color: "var(--text-primary)" }}
-                              >
-                                <span>{label}</span>
-                                <span
-                                  className="h-4 w-4 rounded flex items-center justify-center border"
+                          <div className="grid grid-cols-2 gap-1">
+                            {VIEW_MODE_OPTIONS.map((opt) => {
+                              const Icon = opt.icon;
+                              const active = viewMode === opt.id;
+                              return (
+                                <button
+                                  key={opt.id}
+                                  type="button"
+                                  aria-pressed={active}
+                                  onClick={() => {
+                                    setViewMode(opt.id);
+                                    setFieldsMenuOpen(false);
+                                  }}
+                                  className="h-8 px-2 rounded-lg text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer transition-colors"
                                   style={{
-                                    backgroundColor: enabled
+                                    backgroundColor: active
+                                      ? "var(--accent-soft)"
+                                      : "var(--bg-surface)",
+                                    color: active
                                       ? "var(--accent)"
-                                      : "transparent",
-                                    borderColor: enabled
-                                      ? "var(--accent)"
-                                      : "var(--border-strong)",
-                                    color: enabled
-                                      ? "var(--accent-fg)"
-                                      : "transparent",
+                                      : "var(--text-secondary)",
                                   }}
                                 >
-                                  <Check className="w-3 h-3" />
-                                </span>
-                              </button>
-                            );
-                          })}
+                                  <Icon className="w-3.5 h-3.5 shrink-0" />
+                                  <span className="truncate">{opt.label}</span>
+                                </button>
+                              );
+                            })}
+                          </div>
                         </div>
-                      )}
-                    </div>
-                  )}
+
+                        {cardViewSupportsFieldConfig(viewMode) && (
+                          <div
+                            className="space-y-1 md:pt-0 pt-2.5 md:border-t-0 border-t"
+                            style={{ borderColor: "var(--border-subtle)" }}
+                          >
+                            <div className="flex items-center justify-between px-1.5 py-0.5">
+                              <span
+                                className="text-[10.5px] font-semibold uppercase tracking-wider"
+                                style={{ color: "var(--text-muted)" }}
+                              >
+                                Show on Cards
+                              </span>
+                              {hiddenCardFieldCount > 0 && (
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    setCardVisibility(
+                                      DEFAULT_EVIDENCE_CARD_VISIBILITY,
+                                    )
+                                  }
+                                  className="text-[11px] hover:underline cursor-pointer"
+                                  style={{ color: "var(--accent)" }}
+                                >
+                                  Show all
+                                </button>
+                              )}
+                            </div>
+
+                            {CARD_FIELD_LABELS.map(({ key, label }) => {
+                              const enabled = cardVisibility[key];
+                              return (
+                                <button
+                                  key={key}
+                                  type="button"
+                                  onClick={() =>
+                                    setCardVisibility((prev) => ({
+                                      ...prev,
+                                      [key]: !prev[key],
+                                    }))
+                                  }
+                                  className="w-full flex items-center justify-between gap-2 px-1.5 py-1.5 rounded-lg text-xs transition-colors hover:bg-[var(--bg-surface-subtle)] cursor-pointer"
+                                  style={{ color: "var(--text-primary)" }}
+                                >
+                                  <span>{label}</span>
+                                  <span
+                                    className="h-4 w-4 rounded flex items-center justify-center border"
+                                    style={{
+                                      backgroundColor: enabled
+                                        ? "var(--accent)"
+                                        : "transparent",
+                                      borderColor: enabled
+                                        ? "var(--accent)"
+                                        : "var(--border-strong)",
+                                      color: enabled
+                                        ? "var(--accent-fg)"
+                                        : "transparent",
+                                    }}
+                                  >
+                                    <Check className="w-3 h-3" />
+                                  </span>
+                                </button>
+                              );
+                            })}
+                          </div>
+                        )}
+                      </div>
+                    )}
+                  </div>
 
                   {!inSplitViewMode && (
                     <button
@@ -826,12 +883,27 @@ export const AchievementsView: React.FC<AchievementsViewProps> = ({
                       <span>Inspector</span>
                     </button>
                   )}
+
+                  <button
+                    type="button"
+                    onClick={() => setComposerOpen(true)}
+                    className="inline-flex items-center gap-1.5 h-8 px-2.5 sm:px-3 rounded-lg text-xs font-semibold whitespace-nowrap shrink-0 transition-opacity hover:opacity-90 cursor-pointer"
+                    style={{
+                      backgroundColor: "var(--accent)",
+                      color: "var(--accent-fg)",
+                    }}
+                  >
+                    <Plus className="w-3.5 h-3.5 shrink-0" />
+                    <span>
+                      New<span className="hidden sm:inline"> Achievement</span>
+                    </span>
+                  </button>
                 </div>
               </div>
 
-              {/* Row 2: View Switcher Tabs (matches Focus View browser-style strip) */}
+              {/* Row 2: View Switcher Tabs (Desktop; tucked into Control on mobile) */}
               <div
-                className="flex h-8 items-center gap-1 overflow-x-auto no-scrollbar select-none shrink-0"
+                className="hidden md:flex h-8 items-center gap-1 overflow-x-auto no-scrollbar select-none shrink-0"
                 role="tablist"
                 aria-label="Achievements display modes"
               >
@@ -885,170 +957,284 @@ export const AchievementsView: React.FC<AchievementsViewProps> = ({
                 })}
               </div>
 
-              {/* Row 3: Search & Filters */}
-              <div className="flex flex-wrap items-center gap-1.5">
-                {/* Keyword Search */}
-                <div
-                  className="relative flex-1 min-w-[180px] max-w-xs"
-                >
-                  <Search
-                    className="w-3.5 h-3.5 absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none"
-                    style={{ color: "var(--text-muted)" }}
-                  />
-                  <input
-                    type="text"
-                    value={searchQuery}
-                    onChange={(e) => setSearchQuery(e.target.value)}
-                    placeholder="Search wins, takeaways, tags..."
-                    aria-label="Search achievements"
-                    className="w-full h-8 pl-8 pr-7 rounded-lg border text-xs outline-none focus:border-[var(--accent)]"
-                    style={{
-                      backgroundColor: "var(--bg-surface)",
-                      borderColor: "var(--border-subtle)",
-                      color: "var(--text-primary)",
-                    }}
-                  />
-                  {searchQuery && (
-                    <button
-                      type="button"
-                      onClick={() => setSearchQuery("")}
-                      aria-label="Clear search"
-                      className="absolute right-1.5 top-1/2 -translate-y-1/2 h-5 w-5 rounded flex items-center justify-center hover:bg-[var(--bg-surface-hover)] cursor-pointer"
-                      style={{ color: "var(--text-muted)" }}
-                    >
-                      <X className="w-3 h-3" />
-                    </button>
-                  )}
-                </div>
+              {/* Row 3: Search + Consolidated Filters Popover (Mobile & Desktop) */}
+              {(() => {
+                const activePopoverFilterCount =
+                  (identityFilter !== "all" ? 1 : 0) +
+                  (timeFilter !== "all" ? 1 : 0) +
+                  (sourceFilter !== "all" ? 1 : 0) +
+                  (coreProofOnly ? 1 : 0) +
+                  (withProofOnly ? 1 : 0);
 
-                {/* Identity / Tag Filter */}
-                <select
-                  value={identityFilter}
-                  onChange={(e) => setIdentityFilter(e.target.value)}
-                  aria-label="Filter by identity or tag"
-                  className="h-8 px-2.5 rounded-lg border text-xs font-medium outline-none max-w-[180px]"
-                  style={{
-                    backgroundColor:
-                      identityFilter !== "all"
-                        ? "var(--accent-soft)"
-                        : "var(--bg-surface)",
-                    borderColor:
-                      identityFilter !== "all"
-                        ? "var(--accent)"
-                        : "var(--border-subtle)",
-                    color:
-                      identityFilter !== "all"
-                        ? "var(--accent)"
-                        : "var(--text-secondary)",
-                  }}
-                >
-                  <option value="all">All Identities &amp; Tags</option>
-                  {availableIdentities.map((key) => (
-                    <option key={key} value={key}>
-                      {formatIdentityDisplayLabel(key)}
-                    </option>
-                  ))}
-                </select>
+                return (
+                  <div className="flex items-center gap-1.5">
+                    {/* Keyword Search */}
+                    <div className="relative flex-1 min-w-0 max-w-md">
+                      <Search
+                        className="w-3.5 h-3.5 absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none"
+                        style={{ color: "var(--text-muted)" }}
+                      />
+                      <input
+                        type="text"
+                        value={searchQuery}
+                        onChange={(e) => setSearchQuery(e.target.value)}
+                        placeholder="Search wins, takeaways, tags..."
+                        aria-label="Search achievements"
+                        className="w-full h-8 pl-8 pr-7 rounded-lg border text-xs outline-none focus:border-[var(--accent)]"
+                        style={{
+                          backgroundColor: "var(--bg-surface)",
+                          borderColor: "var(--border-subtle)",
+                          color: "var(--text-primary)",
+                        }}
+                      />
+                      {searchQuery && (
+                        <button
+                          type="button"
+                          onClick={() => setSearchQuery("")}
+                          aria-label="Clear search"
+                          className="absolute right-1.5 top-1/2 -translate-y-1/2 h-5 w-5 rounded flex items-center justify-center hover:bg-[var(--bg-surface-hover)] cursor-pointer"
+                          style={{ color: "var(--text-muted)" }}
+                        >
+                          <X className="w-3 h-3" />
+                        </button>
+                      )}
+                    </div>
 
-                {/* Timeframe Filter */}
-                <select
-                  value={timeFilter}
-                  onChange={(e) =>
-                    setTimeFilter(e.target.value as AchievementTimeFilter)
-                  }
-                  aria-label="Filter by timeframe"
-                  className="h-8 px-2.5 rounded-lg border text-xs font-medium outline-none"
-                  style={{
-                    backgroundColor: "var(--bg-surface)",
-                    borderColor: "var(--border-subtle)",
-                    color: "var(--text-secondary)",
-                  }}
-                >
-                  <option value="all">All Time</option>
-                  <option value="week">This Week</option>
-                  <option value="month">This Month</option>
-                  <option value="year">This Year</option>
-                </select>
+                    {/* Single Filters Popover (Identity, Timeframe, Source, Core Proof, With Proof) */}
+                    <div className="relative shrink-0" ref={filtersPopoverRef}>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setFiltersMenuOpen((v) => !v);
+                          setFieldsMenuOpen(false);
+                        }}
+                        aria-expanded={filtersMenuOpen}
+                        className="h-8 px-2.5 rounded-lg border text-xs font-medium inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 transition-colors hover:bg-[var(--bg-surface-hover)] cursor-pointer"
+                        style={{
+                          backgroundColor:
+                            filtersMenuOpen || activePopoverFilterCount > 0
+                              ? "var(--accent-soft)"
+                              : "var(--bg-surface)",
+                          borderColor:
+                            filtersMenuOpen || activePopoverFilterCount > 0
+                              ? "var(--accent)"
+                              : "var(--border-subtle)",
+                          color:
+                            filtersMenuOpen || activePopoverFilterCount > 0
+                              ? "var(--accent)"
+                              : "var(--text-secondary)",
+                        }}
+                      >
+                        <Filter className="w-3.5 h-3.5 shrink-0" />
+                        <span>Filters</span>
+                        {activePopoverFilterCount > 0 && (
+                          <span
+                            className="h-4 min-w-[16px] px-1 rounded-full text-[10px] font-mono tabular-nums font-semibold inline-flex items-center justify-center"
+                            style={{
+                              backgroundColor: "var(--accent)",
+                              color: "var(--accent-fg)",
+                            }}
+                          >
+                            {activePopoverFilterCount}
+                          </span>
+                        )}
+                      </button>
 
-                {/* Source Filter */}
-                <select
-                  value={sourceFilter}
-                  onChange={(e) =>
-                    setSourceFilter(e.target.value as AchievementSourceFilter)
-                  }
-                  aria-label="Filter by source"
-                  className="h-8 px-2.5 rounded-lg border text-xs font-medium outline-none"
-                  style={{
-                    backgroundColor: "var(--bg-surface)",
-                    borderColor: "var(--border-subtle)",
-                    color: "var(--text-secondary)",
-                  }}
-                >
-                  <option value="all">All Sources</option>
-                  <option value="lists">Lists</option>
-                  <option value="events">Events</option>
-                  <option value="logs">Logs</option>
-                  <option value="focus">Focus</option>
-                </select>
+                      {filtersMenuOpen && (
+                        <div
+                          role="dialog"
+                          aria-label="Achievement filters"
+                          className="absolute right-0 top-full mt-2 z-40 w-[264px] rounded-xl border p-3 space-y-3"
+                          style={{
+                            backgroundColor: "var(--bg-elevated)",
+                            borderColor: "var(--border-strong)",
+                            boxShadow: "var(--shadow-popover)",
+                          }}
+                        >
+                          <div className="flex items-center justify-between">
+                            <span
+                              className="text-[11px] font-semibold uppercase tracking-wider"
+                              style={{ color: "var(--text-muted)" }}
+                            >
+                              Filters
+                            </span>
+                            {activePopoverFilterCount > 0 && (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setIdentityFilter("all");
+                                  setTimeFilter("all");
+                                  setSourceFilter("all");
+                                  setCoreProofOnly(false);
+                                  setWithProofOnly(false);
+                                }}
+                                className="text-[11px] font-medium hover:underline cursor-pointer"
+                                style={{ color: "var(--accent)" }}
+                              >
+                                Reset all
+                              </button>
+                            )}
+                          </div>
 
-                {/* Pinned Core Proof Toggle */}
-                <button
-                  type="button"
-                  onClick={() => setCoreProofOnly((v) => !v)}
-                  aria-pressed={coreProofOnly}
-                  className="h-8 px-2.5 rounded-lg border text-xs font-medium inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 transition-colors hover:bg-[var(--bg-surface-hover)] cursor-pointer"
-                  style={{
-                    backgroundColor: coreProofOnly
-                      ? "rgba(217, 119, 6, 0.14)"
-                      : "var(--bg-surface)",
-                    borderColor: coreProofOnly
-                      ? "var(--warning)"
-                      : "var(--border-subtle)",
-                    color: coreProofOnly
-                      ? "var(--warning)"
-                      : "var(--text-secondary)",
-                  }}
-                >
-                  <Star
-                    className="w-3.5 h-3.5 shrink-0"
-                    fill={coreProofOnly ? "currentColor" : "none"}
-                  />
-                  <span>Core Proof</span>
-                </button>
+                          <div className="space-y-2">
+                            <label className="block space-y-1">
+                              <span
+                                className="text-[11px] font-medium"
+                                style={{ color: "var(--text-secondary)" }}
+                              >
+                                Identity / Tag
+                              </span>
+                              <select
+                                value={identityFilter}
+                                onChange={(e) =>
+                                  setIdentityFilter(e.target.value)
+                                }
+                                aria-label="Filter by identity or tag"
+                                className="w-full h-8 px-2.5 rounded-lg border text-xs font-medium outline-none"
+                                style={{
+                                  backgroundColor: "var(--bg-surface)",
+                                  borderColor: "var(--border-subtle)",
+                                  color: "var(--text-primary)",
+                                }}
+                              >
+                                <option value="all">
+                                  All Identities &amp; Tags
+                                </option>
+                                {availableIdentities.map((key) => (
+                                  <option key={key} value={key}>
+                                    {formatIdentityDisplayLabel(key)}
+                                  </option>
+                                ))}
+                              </select>
+                            </label>
 
-                {/* Has Media / Reflection Toggle */}
-                <button
-                  type="button"
-                  onClick={() => setWithProofOnly((v) => !v)}
-                  aria-pressed={withProofOnly}
-                  className="h-8 px-2.5 rounded-lg border text-xs font-medium inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 transition-colors hover:bg-[var(--bg-surface-hover)] cursor-pointer"
-                  style={{
-                    backgroundColor: withProofOnly
-                      ? "var(--accent-soft)"
-                      : "var(--bg-surface)",
-                    borderColor: withProofOnly
-                      ? "var(--accent)"
-                      : "var(--border-subtle)",
-                    color: withProofOnly
-                      ? "var(--accent)"
-                      : "var(--text-secondary)",
-                  }}
-                >
-                  <Award className="w-3.5 h-3.5 shrink-0" />
-                  <span>With Proof</span>
-                </button>
+                            <div className="grid grid-cols-2 gap-2">
+                              <label className="block space-y-1">
+                                <span
+                                  className="text-[11px] font-medium"
+                                  style={{ color: "var(--text-secondary)" }}
+                                >
+                                  Timeframe
+                                </span>
+                                <select
+                                  value={timeFilter}
+                                  onChange={(e) =>
+                                    setTimeFilter(
+                                      e.target.value as AchievementTimeFilter,
+                                    )
+                                  }
+                                  aria-label="Filter by timeframe"
+                                  className="w-full h-8 px-2 rounded-lg border text-xs font-medium outline-none"
+                                  style={{
+                                    backgroundColor: "var(--bg-surface)",
+                                    borderColor: "var(--border-subtle)",
+                                    color: "var(--text-primary)",
+                                  }}
+                                >
+                                  <option value="all">All Time</option>
+                                  <option value="week">This Week</option>
+                                  <option value="month">This Month</option>
+                                  <option value="year">This Year</option>
+                                </select>
+                              </label>
 
-                {hasActiveFilters && (
-                  <button
-                    type="button"
-                    onClick={clearAllFilters}
-                    className="h-8 px-2 rounded-lg text-xs font-medium hover:underline whitespace-nowrap shrink-0 cursor-pointer"
-                    style={{ color: "var(--text-muted)" }}
-                  >
-                    Reset
-                  </button>
-                )}
-              </div>
+                              <label className="block space-y-1">
+                                <span
+                                  className="text-[11px] font-medium"
+                                  style={{ color: "var(--text-secondary)" }}
+                                >
+                                  Source
+                                </span>
+                                <select
+                                  value={sourceFilter}
+                                  onChange={(e) =>
+                                    setSourceFilter(
+                                      e.target.value as AchievementSourceFilter,
+                                    )
+                                  }
+                                  aria-label="Filter by source"
+                                  className="w-full h-8 px-2 rounded-lg border text-xs font-medium outline-none"
+                                  style={{
+                                    backgroundColor: "var(--bg-surface)",
+                                    borderColor: "var(--border-subtle)",
+                                    color: "var(--text-primary)",
+                                  }}
+                                >
+                                  <option value="all">All Sources</option>
+                                  <option value="lists">Lists</option>
+                                  <option value="events">Events</option>
+                                  <option value="logs">Logs</option>
+                                  <option value="focus">Focus</option>
+                                </select>
+                              </label>
+                            </div>
+                          </div>
+
+                          <div
+                            className="pt-2.5 border-t space-y-1.5"
+                            style={{ borderColor: "var(--border-subtle)" }}
+                          >
+                            <button
+                              type="button"
+                              onClick={() => setCoreProofOnly((v) => !v)}
+                              aria-pressed={coreProofOnly}
+                              className="w-full h-8 px-2.5 rounded-lg border text-xs font-medium flex items-center justify-between gap-2 transition-colors cursor-pointer"
+                              style={{
+                                backgroundColor: coreProofOnly
+                                  ? "rgba(217, 119, 6, 0.14)"
+                                  : "var(--bg-surface)",
+                                borderColor: coreProofOnly
+                                  ? "var(--warning)"
+                                  : "var(--border-subtle)",
+                                color: coreProofOnly
+                                  ? "var(--warning)"
+                                  : "var(--text-secondary)",
+                              }}
+                            >
+                              <span className="inline-flex items-center gap-1.5">
+                                <Star
+                                  className="w-3.5 h-3.5 shrink-0"
+                                  fill={coreProofOnly ? "currentColor" : "none"}
+                                />
+                                <span>Core Proof only</span>
+                              </span>
+                              {coreProofOnly && (
+                                <Check className="w-3.5 h-3.5 shrink-0" />
+                              )}
+                            </button>
+
+                            <button
+                              type="button"
+                              onClick={() => setWithProofOnly((v) => !v)}
+                              aria-pressed={withProofOnly}
+                              className="w-full h-8 px-2.5 rounded-lg border text-xs font-medium flex items-center justify-between gap-2 transition-colors cursor-pointer"
+                              style={{
+                                backgroundColor: withProofOnly
+                                  ? "var(--accent-soft)"
+                                  : "var(--bg-surface)",
+                                borderColor: withProofOnly
+                                  ? "var(--accent)"
+                                  : "var(--border-subtle)",
+                                color: withProofOnly
+                                  ? "var(--accent)"
+                                  : "var(--text-secondary)",
+                              }}
+                            >
+                              <span className="inline-flex items-center gap-1.5">
+                                <Award className="w-3.5 h-3.5 shrink-0" />
+                                <span>With Proof only</span>
+                              </span>
+                              {withProofOnly && (
+                                <Check className="w-3.5 h-3.5 shrink-0" />
+                              )}
+                            </button>
+                          </div>
+                        </div>
+                      )}
+                    </div>
+                  </div>
+                );
+              })()}
             </header>
 
             {/* Main View Canvas */}
@@ -1165,7 +1351,9 @@ export const AchievementsView: React.FC<AchievementsViewProps> = ({
           onClose={() => setComposerOpen(false)}
           baseDateKey={todayKey}
           availableTags={availableTags}
+          availableIdentities={availableIdentities}
           activeIdentityLabel={identityFilter !== "all" ? identityFilter : null}
+          onAddCustomIdentity={addAchievementIdentity}
           onSubmitEntry={addAchievementEntry}
         />
       </div>

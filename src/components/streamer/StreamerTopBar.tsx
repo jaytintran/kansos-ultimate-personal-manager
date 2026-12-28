@@ -1,5 +1,6 @@
 import React, { useState } from "react";
 import { FolderKanban, Headphones, History, LayoutGrid, Loader2, Plus } from "lucide-react";
+import { MobileNavDrawerTrigger } from "../MobileNavContext";
 
 export type StreamerSubView = "grid" | "vault" | "history";
 
@@ -43,16 +44,18 @@ export const StreamerTopBar: React.FC<StreamerTopBarProps> = ({
         borderColor: "var(--border-subtle)",
       }}
     >
-      {/* Mobile-only Full-Width Segmented Pill Switcher: Streamer | Vault | History */}
-      <div
-        className="md:hidden grid grid-cols-3 p-0.5 rounded-lg border gap-0.5 w-full"
-        style={{
-          backgroundColor: "var(--bg-surface)",
-          borderColor: "var(--border-subtle)",
-        }}
-        role="tablist"
-        aria-label="Streamer subview"
-      >
+      {/* Mobile-only Drawer Trigger + Full-Width Segmented Pill Switcher: Streamer | Vault | History */}
+      <div className="md:hidden flex items-center gap-2 w-full">
+        <MobileNavDrawerTrigger />
+        <div
+          className="grid grid-cols-3 p-0.5 rounded-lg border gap-0.5 flex-1 min-w-0"
+          style={{
+            backgroundColor: "var(--bg-surface)",
+            borderColor: "var(--border-subtle)",
+          }}
+          role="tablist"
+          aria-label="Streamer subview"
+        >
         <button
           type="button"
           role="tab"
@@ -103,6 +106,7 @@ export const StreamerTopBar: React.FC<StreamerTopBarProps> = ({
           <History className="w-3.5 h-3.5 shrink-0" />
           <span>History</span>
         </button>
+        </div>
       </div>
 
       {/* Desktop-only Title-as-tabs — "Streamer | Vault" (unchanged) */}

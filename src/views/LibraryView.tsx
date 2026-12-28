@@ -1,3 +1,4 @@
+import { MobileNavDrawerTrigger } from "../components/MobileNavContext";
 import {
   ArrowDownWideNarrow,
   ArrowLeft,
@@ -3355,7 +3356,8 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
                   <PanelLeftOpen className="w-4 h-4" />
                 </button>
               )}
-              <div className="flex items-baseline gap-2.5 min-w-0">
+              <div className="flex items-center gap-2 min-w-0">
+                <MobileNavDrawerTrigger />
                 <h1 className="font-display text-lg sm:text-[20px] font-semibold tracking-tight leading-tight text-[var(--text-primary)] truncate">
                   {drilledViewFolder ? drilledViewFolder.name : activeViewLabel}
                 </h1>

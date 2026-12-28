@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
+import { MobileNavDrawerTrigger } from "../components/MobileNavContext";
 import {
   Archive,
   ArchiveRestore,
@@ -781,7 +782,8 @@ export const ContactsView: React.FC<ContactsViewProps> = ({
               )}
 
               <div className="min-w-0">
-                <div className="flex items-baseline gap-2">
+                <div className="flex items-center gap-2">
+                  <MobileNavDrawerTrigger />
                   <h1 className="font-display text-lg sm:text-2xl font-bold tracking-tight truncate">
                     {activeScopeTitle}
                   </h1>
