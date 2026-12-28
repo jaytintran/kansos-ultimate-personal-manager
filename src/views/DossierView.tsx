@@ -172,11 +172,7 @@ export const DossierView: React.FC = () => {
           <div className="flex items-center gap-3 min-w-0">
             <div className="flex items-center gap-2 min-w-0">
               <MobileNavDrawerTrigger />
-              <Briefcase
-                className="w-4 h-4 shrink-0"
-                style={{ color: "var(--accent)" }}
-              />
-              <h1 className="font-display text-sm font-bold tracking-tight whitespace-nowrap">
+              <h1 className="font-display text-lg sm:text-[20px] font-semibold tracking-tight leading-tight whitespace-nowrap">
                 Dossier
               </h1>
             </div>

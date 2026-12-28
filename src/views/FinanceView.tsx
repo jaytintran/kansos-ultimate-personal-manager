@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { MobileNavDrawerTrigger } from "../components/MobileNavContext";
+import { ThemedSelect } from "../components/ui/ThemedSelect";
 import {
   ArrowRightLeft,
   CalendarDays,
@@ -467,7 +468,7 @@ export const FinanceView: React.FC = () => {
           <div className="min-w-0">
             <div className="flex items-center gap-2 flex-wrap">
               <MobileNavDrawerTrigger />
-              <h1 className="font-display text-2xl font-bold tracking-tight">
+              <h1 className="font-display text-lg sm:text-[20px] font-semibold tracking-tight leading-tight">
                 Finance
               </h1>
               <button
@@ -538,14 +539,14 @@ export const FinanceView: React.FC = () => {
             <button
               type="button"
               onClick={() => handleOpenNewDrawer()}
-              className="h-9 px-3.5 rounded-xl text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer"
+              className="h-8 px-3 rounded-lg text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer"
               style={{
                 backgroundColor: "var(--accent)",
                 color: "var(--accent-fg)",
               }}
             >
-              <Plus className="w-4 h-4" />
-              <span>Add Entry</span>
+              <Plus className="w-3.5 h-3.5" />
+              <span>New Entry</span>
             </button>
           </div>
         </header>
@@ -892,42 +893,34 @@ export const FinanceView: React.FC = () => {
                   )}
                 </div>
 
-                <select
+                <ThemedSelect
                   value={accountFilter}
-                  onChange={(e) => setAccountFilter(e.target.value)}
-                  className="h-8 px-2.5 rounded-xl border text-xs outline-none focus:border-[var(--accent)]"
-                  style={{
-                    backgroundColor: "var(--bg-surface)",
-                    borderColor: "var(--border-subtle)",
-                  }}
-                  aria-label="Filter by account"
-                >
-                  <option value="all">All Accounts</option>
-                  {accounts.map((a) => (
-                    <option key={a.id} value={a.id}>
-                      {a.name} ({a.currency})
-                    </option>
-                  ))}
-                </select>
+                  onChange={setAccountFilter}
+                  options={[
+                    { value: "all", label: "All Accounts" },
+                    ...accounts.map((a) => ({
+                      value: a.id,
+                      label: `${a.name} (${a.currency})`,
+                    })),
+                  ]}
+                  ariaLabel="Filter by account"
+                  menuTitle="Filter by Account"
+                />
 
-                <select
+                <ThemedSelect
                   value={categoryFilter}
-                  onChange={(e) => setCategoryFilter(e.target.value)}
-                  className="h-8 px-2.5 rounded-xl border text-xs outline-none focus:border-[var(--accent)]"
-                  style={{
-                    backgroundColor: "var(--bg-surface)",
-                    borderColor: "var(--border-subtle)",
-                  }}
-                  aria-label="Filter by category"
-                >
-                  <option value="all">All Categories</option>
-                  {categories.map((c) => (
-                    <option key={c.id} value={c.id}>
-                      {c.name}
-                    </option>
-                  ))}
-                  <option value="uncategorized">Uncategorized</option>
-                </select>
+                  onChange={setCategoryFilter}
+                  options={[
+                    { value: "all", label: "All Categories" },
+                    ...categories.map((c) => ({
+                      value: c.id,
+                      label: c.name,
+                    })),
+                    { value: "uncategorized", label: "Uncategorized" },
+                  ]}
+                  ariaLabel="Filter by category"
+                  menuTitle="Filter by Category"
+                />
 
                 {hasActiveFilters && (
                   <button
@@ -969,7 +962,7 @@ export const FinanceView: React.FC = () => {
                   No {activeCurrency} transactions in {periodBounds.label}
                 </p>
                 <p className="text-xs" style={{ color: "var(--text-muted)" }}>
-                  Use the quick-add bar above, click Add Entry, or switch
+                  Use the quick-add bar above, click New Entry, or switch
                   currencies / periods.
                 </p>
               </div>

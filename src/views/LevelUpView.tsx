@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useState } from "react";
 import { MobileNavDrawerTrigger } from "../components/MobileNavContext";
+import { ThemedSelect } from "../components/ui/ThemedSelect";
 import {
   Archive,
   ArrowRight,
@@ -1064,7 +1065,7 @@ export const LevelUpView: React.FC<LevelUpViewProps> = ({
                   }}
                 >
                   <Plus className="w-3 h-3" />
-                  <span>Add Resource</span>
+                  <span>New Resource</span>
                 </button>
               </div>
             </div>
@@ -1314,7 +1315,7 @@ export const LevelUpView: React.FC<LevelUpViewProps> = ({
                         type="text"
                         value={searchQuery}
                         onChange={(e) => setSearchQuery(e.target.value)}
-                        placeholder="Filter backlog..."
+                        placeholder="Search backlog..."
                         className="h-7 pl-8 pr-2.5 w-40 sm:w-48 rounded-lg border text-xs bg-transparent focus:outline-none focus:border-[var(--accent)]"
                         style={{
                           borderColor: "var(--border-subtle)",
@@ -1324,24 +1325,19 @@ export const LevelUpView: React.FC<LevelUpViewProps> = ({
                       />
                     </div>
 
-                    <select
+                    <ThemedSelect
                       value={backlogFormatFilter}
-                      onChange={(e) => setBacklogFormatFilter(e.target.value)}
-                      className="h-7 px-2 rounded-lg border text-xs bg-transparent focus:outline-none cursor-pointer"
-                      style={{
-                        borderColor: "var(--border-subtle)",
-                        backgroundColor: "var(--bg-surface)",
-                        color: "var(--text-secondary)",
-                      }}
-                      aria-label="Filter by format"
-                    >
-                      <option value="all">All formats</option>
-                      {formats.map((f) => (
-                        <option key={f} value={f}>
-                          {formatResourceKindLabel(f)}
-                        </option>
-                      ))}
-                    </select>
+                      onChange={setBacklogFormatFilter}
+                      options={[
+                        { value: "all", label: "All formats" },
+                        ...formats.map((f) => ({
+                          value: f,
+                          label: formatResourceKindLabel(f),
+                        })),
+                      ]}
+                      ariaLabel="Filter by format"
+                      menuTitle="Filter by Format"
+                    />
 
                     <div
                       className="flex items-center p-0.5 rounded-lg border"
@@ -1796,11 +1792,11 @@ export const LevelUpView: React.FC<LevelUpViewProps> = ({
               }
               className="hidden sm:inline-flex h-8 px-3 rounded-lg text-xs font-medium items-center justify-center gap-1.5 cursor-pointer"
               style={{ backgroundColor: "var(--accent)", color: "var(--accent-fg)" }}
-              aria-label="Add Resource"
-              title="Add Resource"
+              aria-label="New Resource"
+              title="New Resource"
             >
               <Plus className="w-3.5 h-3.5 shrink-0" />
-              <span>Add Resource</span>
+              <span>New Resource</span>
             </button>
           )}
 
@@ -2054,8 +2050,8 @@ export const LevelUpView: React.FC<LevelUpViewProps> = ({
                 color: "var(--accent-fg)",
                 boxShadow: "var(--shadow-popover)",
               }}
-              aria-label={subView === "skill-tree" ? "New Skill" : "Add Resource"}
-              title={subView === "skill-tree" ? "New Skill" : "Add Resource"}
+              aria-label={subView === "skill-tree" ? "New Skill" : "New Resource"}
+              title={subView === "skill-tree" ? "New Skill" : "New Resource"}
             >
               <Plus className="w-5 h-5" />
             </button>

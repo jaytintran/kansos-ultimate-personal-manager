@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { MobileNavDrawerTrigger } from "../components/MobileNavContext";
+import { ThemedSelect } from "../components/ui/ThemedSelect";
 import {
   ArrowUpDown,
   BookMarked,
@@ -497,7 +498,7 @@ export const LanguagesView: React.FC = () => {
             <div className="space-y-1">
               <div className="flex items-center gap-2">
                 <MobileNavDrawerTrigger />
-                <h1 className="text-2xl font-bold tracking-tight">
+                <h1 className="font-display text-lg sm:text-[20px] font-semibold tracking-tight leading-tight">
                   Languages Absorption Studio
                 </h1>
               </div>
@@ -604,28 +605,16 @@ export const LanguagesView: React.FC = () => {
       >
         {/* Left: Language Switcher & Add/Edit Language */}
         <div className="flex flex-wrap items-center gap-2 min-w-0">
-          <div className="relative">
-            <select
-              value={activeLanguage.id}
-              onChange={(e) => setActiveLanguageId(e.target.value)}
-              aria-label="Select active study language"
-              className="appearance-none h-9 pl-3 pr-8 rounded-xl border text-sm font-semibold cursor-pointer"
-              style={{
-                borderColor: "var(--border-subtle)",
-                backgroundColor: "var(--bg-surface-subtle)",
-              }}
-            >
-              {languages.map((lang) => (
-                <option key={lang.id} value={lang.id}>
-                  {lang.code} · {lang.name} ({lang.nativeName})
-                </option>
-              ))}
-            </select>
-            <ChevronDown
-              className="w-3.5 h-3.5 pointer-events-none absolute right-2.5 top-1/2 -translate-y-1/2"
-              style={{ color: "var(--text-muted)" }}
-            />
-          </div>
+          <ThemedSelect
+            value={activeLanguage.id}
+            onChange={setActiveLanguageId}
+            options={languages.map((lang) => ({
+              value: lang.id,
+              label: `${lang.code} · ${lang.name} (${lang.nativeName})`,
+            }))}
+            ariaLabel="Select active study language"
+            menuTitle="Active Language"
+          />
 
           <button
             type="button"
@@ -641,7 +630,7 @@ export const LanguagesView: React.FC = () => {
             title="Add another language"
           >
             <Plus className="w-3.5 h-3.5" />
-            Add Language
+            New Language
           </button>
 
           <button
@@ -801,72 +790,56 @@ export const LanguagesView: React.FC = () => {
               borderColor: "var(--border-subtle)",
             }}
           >
-            <select
+            <ThemedSelect
               value={captureType}
-              onChange={(e) =>
-                setCaptureType(e.target.value as LanguageItemType)
-              }
-              aria-label="Pickup type"
-              className="h-9 px-2.5 rounded-xl border text-xs font-semibold shrink-0"
-              style={{
-                borderColor: "var(--border-subtle)",
-                backgroundColor: "var(--bg-surface-subtle)",
-              }}
-            >
-              <option value="vocab">Vocab / Noun</option>
-              <option value="grammar">Grammar [Slot]</option>
-              <option value="phrase">Phrase / Chunk</option>
-              <option value="block">Building Block</option>
-            </select>
+              onChange={(v) => setCaptureType(v as LanguageItemType)}
+              options={[
+                { value: "vocab", label: "Vocab / Noun" },
+                { value: "grammar", label: "Grammar [Slot]" },
+                { value: "phrase", label: "Phrase / Chunk" },
+                { value: "block", label: "Building Block" },
+              ]}
+              ariaLabel="Pickup type"
+              menuTitle="Pickup Type"
+            />
 
             <input
               type="text"
               value={captureInput}
               onChange={(e) => setCaptureInput(e.target.value)}
               placeholder={`Quick capture in ${activeLanguage.name}: word (reading) = meaning #tag @A2 or [Slot] formula = meaning`}
-              className="flex-1 min-w-[220px] h-9 px-3 rounded-xl border text-sm"
+              className="flex-1 min-w-[220px] h-8 px-3 rounded-lg border text-sm"
               style={{
                 borderColor: "var(--border-subtle)",
                 backgroundColor: "var(--bg-surface-subtle)",
               }}
             />
 
-            <select
-              value={captureTopic}
-              onChange={(e) => setCaptureTopic(e.target.value)}
-              aria-label="Quick capture topic"
-              className="h-9 px-2.5 rounded-xl border text-xs hidden sm:block"
-              style={{
-                borderColor: "var(--border-subtle)",
-                backgroundColor: "var(--bg-surface-subtle)",
-              }}
-            >
-              {availableTopics.map((tp) => (
-                <option key={tp} value={tp}>
-                  {tp}
-                </option>
-              ))}
-            </select>
+            <div className="hidden sm:block">
+              <ThemedSelect
+                value={captureTopic}
+                onChange={setCaptureTopic}
+                options={availableTopics.map((tp) => ({ value: tp, label: tp }))}
+                ariaLabel="Quick capture topic"
+                menuTitle="Topic"
+              />
+            </div>
 
-            <select
-              value={captureCefr}
-              onChange={(e) =>
-                setCaptureCefr(e.target.value as LanguageCefrLevel)
-              }
-              aria-label="Quick capture CEFR level"
-              className="h-9 px-2 rounded-xl border text-xs font-mono hidden md:block"
-              style={{
-                borderColor: "var(--border-subtle)",
-                backgroundColor: "var(--bg-surface-subtle)",
-              }}
-            >
-              <option value="">Level</option>
-              {LANGUAGE_CEFR_LEVELS.map((lvl) => (
-                <option key={lvl} value={lvl}>
-                  {lvl}
-                </option>
-              ))}
-            </select>
+            <div className="hidden md:block">
+              <ThemedSelect
+                value={captureCefr}
+                onChange={(v) => setCaptureCefr(v as LanguageCefrLevel)}
+                options={[
+                  { value: "", label: "Level" },
+                  ...LANGUAGE_CEFR_LEVELS.map((lvl) => ({
+                    value: lvl,
+                    label: lvl,
+                  })),
+                ]}
+                ariaLabel="Quick capture CEFR level"
+                menuTitle="CEFR Level"
+              />
+            </div>
 
             <button
               type="submit"
@@ -996,32 +969,24 @@ export const LanguagesView: React.FC = () => {
                   Starred
                 </button>
 
-                <div className="relative">
-                  <select
-                    value={prefs.sortBy}
-                    onChange={(e) =>
-                      setPrefs((p) => ({
-                        ...p,
-                        sortBy: e.target.value as VaultSortKey,
-                      }))
-                    }
-                    aria-label="Sort language items"
-                    className="h-9 pl-7 pr-3 rounded-xl border text-xs font-medium"
-                    style={{
-                      borderColor: "var(--border-subtle)",
-                      backgroundColor: "var(--bg-surface-subtle)",
-                    }}
-                  >
-                    <option value="recent">Newest</option>
-                    <option value="due">Due First</option>
-                    <option value="alpha">A–Z</option>
-                    <option value="mastery">Mastery</option>
-                  </select>
-                  <ArrowUpDown
-                    className="w-3 h-3 pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2"
-                    style={{ color: "var(--text-muted)" }}
-                  />
-                </div>
+                <ThemedSelect
+                  value={prefs.sortBy}
+                  onChange={(v) =>
+                    setPrefs((p) => ({
+                      ...p,
+                      sortBy: v as VaultSortKey,
+                    }))
+                  }
+                  options={[
+                    { value: "recent", label: "Sort: Newest" },
+                    { value: "due", label: "Sort: Due First" },
+                    { value: "alpha", label: "Sort: A-Z" },
+                    { value: "mastery", label: "Sort: Mastery" },
+                  ]}
+                  ariaLabel="Sort language items"
+                  menuTitle="Sort Items"
+                  align="right"
+                />
 
                 <div
                   className="flex items-center gap-0.5 p-1 rounded-xl border"
@@ -1078,83 +1043,64 @@ export const LanguagesView: React.FC = () => {
 
             {/* Secondary Filter Row: Topic, Mastery, CEFR, Deck, Tag */}
             <div className="flex flex-wrap items-center gap-2 text-xs">
-              <select
+              <ThemedSelect
                 value={topicFilter}
-                onChange={(e) => setTopicFilter(e.target.value)}
-                className="h-8 px-2.5 rounded-lg border text-xs"
-                style={{
-                  borderColor: "var(--border-subtle)",
-                  backgroundColor: "var(--bg-surface-subtle)",
-                }}
-                aria-label="Filter by topic"
-              >
-                <option value="all">All Topics</option>
-                {availableTopics.map((tp) => (
-                  <option key={tp} value={tp}>
-                    {tp}
-                  </option>
-                ))}
-              </select>
+                onChange={setTopicFilter}
+                options={[
+                  { value: "all", label: "All Topics" },
+                  ...availableTopics.map((tp) => ({ value: tp, label: tp })),
+                ]}
+                ariaLabel="Filter by topic"
+                menuTitle="Topic"
+              />
 
-              <select
+              <ThemedSelect
                 value={masteryFilter}
-                onChange={(e) =>
-                  setMasteryFilter(
-                    e.target.value as LanguageMasteryStage | "all",
-                  )
+                onChange={(v) =>
+                  setMasteryFilter(v as LanguageMasteryStage | "all")
                 }
-                className="h-8 px-2.5 rounded-lg border text-xs"
-                style={{
-                  borderColor: "var(--border-subtle)",
-                  backgroundColor: "var(--bg-surface-subtle)",
-                }}
-                aria-label="Filter by mastery stage"
-              >
-                <option value="all">All Mastery</option>
-                <option value="new">New</option>
-                <option value="learning">Learning</option>
-                <option value="familiar">Familiar</option>
-                <option value="mastered">Mastered</option>
-              </select>
+                options={[
+                  { value: "all", label: "All Mastery" },
+                  { value: "new", label: "New" },
+                  { value: "learning", label: "Learning" },
+                  { value: "familiar", label: "Familiar" },
+                  { value: "mastered", label: "Mastered" },
+                ]}
+                ariaLabel="Filter by mastery stage"
+                menuTitle="Mastery Stage"
+              />
 
-              <select
+              <ThemedSelect
                 value={cefrFilter}
-                onChange={(e) =>
-                  setCefrFilter(e.target.value as LanguageCefrLevel | "all")
-                }
-                className="h-8 px-2.5 rounded-lg border text-xs font-mono"
-                style={{
-                  borderColor: "var(--border-subtle)",
-                  backgroundColor: "var(--bg-surface-subtle)",
-                }}
-                aria-label="Filter by CEFR level"
-              >
-                <option value="all">All CEFR</option>
-                {LANGUAGE_CEFR_LEVELS.map((lvl) => (
-                  <option key={lvl} value={lvl}>
-                    {lvl}
-                  </option>
-                ))}
-              </select>
+                onChange={(v) => setCefrFilter(v as LanguageCefrLevel | "all")}
+                options={[
+                  { value: "all", label: "All CEFR" },
+                  ...LANGUAGE_CEFR_LEVELS.map((lvl) => ({
+                    value: lvl,
+                    label: lvl,
+                  })),
+                ]}
+                ariaLabel="Filter by CEFR level"
+                menuTitle="CEFR Level"
+              />
 
               <div className="flex items-center gap-1">
-                <select
+                <ThemedSelect
                   value={deckFilter}
-                  onChange={(e) => setDeckFilter(e.target.value)}
-                  className="h-8 px-2.5 rounded-lg border text-xs"
-                  style={{
-                    borderColor: "var(--border-subtle)",
-                    backgroundColor: "var(--bg-surface-subtle)",
-                  }}
-                  aria-label="Filter by custom deck"
-                >
-                  <option value="all">All Decks ({languageDecks.length})</option>
-                  {languageDecks.map((d) => (
-                    <option key={d.id} value={d.id}>
-                      {d.name}
-                    </option>
-                  ))}
-                </select>
+                  onChange={setDeckFilter}
+                  options={[
+                    {
+                      value: "all",
+                      label: `All Decks (${languageDecks.length})`,
+                    },
+                    ...languageDecks.map((d) => ({
+                      value: d.id,
+                      label: d.name,
+                    })),
+                  ]}
+                  ariaLabel="Filter by custom deck"
+                  menuTitle="Deck"
+                />
 
                 {deckFilter !== "all" && (
                   <button
@@ -1191,23 +1137,16 @@ export const LanguagesView: React.FC = () => {
               </div>
 
               {availableTags.length > 0 && (
-                <select
+                <ThemedSelect
                   value={tagFilter}
-                  onChange={(e) => setTagFilter(e.target.value)}
-                  className="h-8 px-2.5 rounded-lg border text-xs font-mono"
-                  style={{
-                    borderColor: "var(--border-subtle)",
-                    backgroundColor: "var(--bg-surface-subtle)",
-                  }}
-                  aria-label="Filter by tag"
-                >
-                  <option value="all">All Tags</option>
-                  {availableTags.map((t) => (
-                    <option key={t} value={t}>
-                      #{t}
-                    </option>
-                  ))}
-                </select>
+                  onChange={setTagFilter}
+                  options={[
+                    { value: "all", label: "All Tags" },
+                    ...availableTags.map((t) => ({ value: t, label: `#${t}` })),
+                  ]}
+                  ariaLabel="Filter by tag"
+                  menuTitle="Tag"
+                />
               )}
 
               {(typeFilter !== "all" ||

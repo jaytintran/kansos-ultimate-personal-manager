@@ -357,46 +357,55 @@ export const ListsQuickSwitcherModal: React.FC<ListsQuickSwitcherModalProps> = (
           }
         }}
       >
-        {/* Search Input (bottom-pinned on mobile, top on desktop) */}
+        {/* Search Input (inset rounded dock on mobile, top on desktop) */}
         <div
-          className="px-3.5 py-2.5 sm:py-0 sm:h-12 pb-[calc(0.625rem+env(safe-area-inset-bottom))] sm:pb-0 flex items-center gap-2.5 border-t sm:border-t-0 sm:border-b shrink-0"
+          className="px-3.5 pt-2.5 pb-[calc(0.625rem+env(safe-area-inset-bottom,0px))] sm:px-4 sm:py-0 sm:h-12 sm:pb-0 flex items-center gap-2 border-t sm:border-t-0 sm:border-b shrink-0"
           style={{
             borderColor: "var(--border-subtle)",
             backgroundColor: "var(--bg-surface)",
           }}
         >
-          <Search
-            className="w-4 h-4 shrink-0"
-            style={{ color: "var(--accent)" }}
-          />
-          <input
-            ref={inputRef}
-            type="text"
-            value={query}
-            onChange={(e) => {
-              setQuery(e.target.value);
-              setSelectedIndex(0);
-            }}
-            placeholder="Master Search: list items, notes, spaces, lists..."
-            className="flex-1 min-w-0 bg-transparent text-base sm:text-sm outline-none"
-            style={{ color: "var(--text-primary)" }}
-          />
-          {query && (
-            <button
-              type="button"
-              onClick={() => setQuery("")}
-              aria-label="Clear search"
-              className="h-8 sm:h-6 px-2.5 sm:px-2 rounded-md text-xs sm:text-[11px] font-medium hover:bg-[var(--bg-surface-hover)] cursor-pointer shrink-0"
+          <div className="flex-1 min-w-0 h-11 sm:h-auto px-3 sm:px-0 rounded-xl sm:rounded-none border sm:border-0 border-[var(--border-subtle)] bg-[var(--bg-canvas)] sm:bg-transparent flex items-center gap-2.5 transition-colors focus-within:border-[var(--accent)]">
+            <Search
+              className="w-4 h-4 shrink-0"
               style={{ color: "var(--text-muted)" }}
-            >
-              Clear
-            </button>
-          )}
+            />
+            <input
+              ref={inputRef}
+              type="text"
+              value={query}
+              onChange={(e) => {
+                setQuery(e.target.value);
+                setSelectedIndex(0);
+              }}
+              placeholder="Search lists..."
+              aria-label="Search list items, spaces, and lists"
+              className="flex-1 min-w-0 bg-transparent text-[15px] sm:text-sm outline-none placeholder:text-[var(--text-muted)]"
+              style={{ color: "var(--text-primary)" }}
+            />
+            {query && (
+              <button
+                type="button"
+                onClick={() => {
+                  setQuery("");
+                  inputRef.current?.focus();
+                }}
+                aria-label="Clear search"
+                className="h-7 w-7 sm:h-6 sm:w-6 rounded-full inline-flex items-center justify-center hover:bg-[var(--bg-surface-hover)] cursor-pointer shrink-0"
+                style={{
+                  backgroundColor: "var(--bg-surface-subtle)",
+                  color: "var(--text-secondary)",
+                }}
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
+            )}
+          </div>
           <button
             type="button"
             onClick={onClose}
             aria-label="Close Master List Search"
-            className="h-9 w-9 sm:h-7 sm:w-7 flex items-center justify-center rounded-md hover:bg-[var(--bg-surface-hover)] cursor-pointer shrink-0"
+            className="hidden sm:flex h-8 w-8 items-center justify-center rounded-lg hover:bg-[var(--bg-surface-hover)] cursor-pointer shrink-0"
             style={{ color: "var(--text-muted)" }}
           >
             <X className="w-4 h-4" />
@@ -523,38 +532,36 @@ export const ListsQuickSwitcherModal: React.FC<ListsQuickSwitcherModalProps> = (
 
         {/* Mobile Top Bar / Desktop Footer Hint */}
         <div
-          className="px-4 py-3 sm:px-3.5 sm:py-2 border-b sm:border-b-0 sm:border-t flex items-center justify-between gap-2 shrink-0"
+          className="px-4 h-[52px] sm:h-auto sm:px-4 sm:py-2 border-b sm:border-b-0 sm:border-t flex items-center justify-between gap-2 shrink-0"
           style={{
             borderColor: "var(--border-subtle)",
-            backgroundColor: "var(--bg-surface)",
+            backgroundColor: "var(--bg-elevated)",
             color: "var(--text-muted)",
           }}
         >
-          <div className="flex sm:hidden items-center justify-between w-full gap-2">
-            <div className="flex items-center gap-2 min-w-0">
-              <Search
-                className="w-4 h-4 shrink-0"
-                style={{ color: "var(--accent)" }}
-              />
-              <span
-                className="font-display text-sm font-semibold truncate"
-                style={{ color: "var(--text-primary)" }}
-              >
-                Master List Search
-              </span>
-              <span className="text-[11px] font-mono tabular-nums">
-                {results.length}
-              </span>
-            </div>
-            <button
-              type="button"
-              onClick={onClose}
-              aria-label="Close Master List Search"
-              className="h-8 w-8 flex items-center justify-center rounded-lg hover:bg-[var(--bg-surface-hover)] cursor-pointer shrink-0"
-              style={{ color: "var(--text-secondary)" }}
+          <div className="flex sm:hidden items-center justify-between w-full gap-3">
+            <h2
+              className="font-display text-lg font-semibold tracking-tight truncate"
+              style={{ color: "var(--text-primary)" }}
             >
-              <X className="w-4 h-4" />
-            </button>
+              Search Lists
+            </h2>
+            <div className="flex items-center gap-2 shrink-0">
+              {rawQuery && (
+                <span className="text-xs tabular-nums">
+                  {results.length} {results.length === 1 ? "result" : "results"}
+                </span>
+              )}
+              <button
+                type="button"
+                onClick={onClose}
+                aria-label="Close Master List Search"
+                className="h-9 w-9 flex items-center justify-center rounded-lg hover:bg-[var(--bg-surface-hover)] cursor-pointer shrink-0"
+                style={{ color: "var(--text-secondary)" }}
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
           </div>
 
           <div className="hidden sm:flex items-center justify-between w-full text-[11px]">

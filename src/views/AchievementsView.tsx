@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { MobileNavDrawerTrigger } from "../components/MobileNavContext";
+import { ThemedSelect } from "../components/ui/ThemedSelect";
 import {
   Award,
   CalendarDays,
@@ -638,12 +639,8 @@ export const AchievementsView: React.FC<AchievementsViewProps> = ({
               <div className="flex items-center justify-between gap-2">
                 <div className="flex items-center gap-1.5 min-w-0">
                   <MobileNavDrawerTrigger />
-                  <h1 className="font-display text-lg sm:text-[20px] font-semibold tracking-tight leading-tight inline-flex items-center gap-2 min-w-0">
-                    <Trophy
-                      className="w-4 h-4 shrink-0"
-                      style={{ color: "var(--warning)" }}
-                    />
-                    <span className="truncate">Achievements</span>
+                  <h1 className="font-display text-lg sm:text-[20px] font-semibold tracking-tight leading-tight truncate">
+                    Achievements
                   </h1>
 
                   <div className="relative flex items-center shrink-0" ref={infoPopoverRef}>
@@ -769,11 +766,11 @@ export const AchievementsView: React.FC<AchievementsViewProps> = ({
                       }}
                     >
                       <SlidersHorizontal className="w-3.5 h-3.5 shrink-0" />
-                      <span>Control</span>
+                      <span>Display</span>
                       {cardViewSupportsFieldConfig(viewMode) &&
                         hiddenCardFieldCount > 0 && (
-                          <span className="hidden sm:inline font-mono tabular-nums text-[11px]">
-                            ({6 - hiddenCardFieldCount}/6)
+                          <span className="hidden sm:inline-flex items-center justify-center min-w-[18px] h-[18px] px-1 rounded-full text-[10px] font-semibold tabular-nums" style={{ backgroundColor: "var(--accent)", color: "var(--accent-fg)" }}>
+                            {hiddenCardFieldCount}
                           </span>
                         )}
                     </button>
@@ -1122,28 +1119,20 @@ export const AchievementsView: React.FC<AchievementsViewProps> = ({
                               >
                                 Identity / Tag
                               </span>
-                              <select
+                              <ThemedSelect
                                 value={identityFilter}
-                                onChange={(e) =>
-                                  setIdentityFilter(e.target.value)
-                                }
-                                aria-label="Filter by identity or tag"
-                                className="w-full h-8 px-2.5 rounded-lg border text-xs font-medium outline-none"
-                                style={{
-                                  backgroundColor: "var(--bg-surface)",
-                                  borderColor: "var(--border-subtle)",
-                                  color: "var(--text-primary)",
-                                }}
-                              >
-                                <option value="all">
-                                  All Identities &amp; Tags
-                                </option>
-                                {availableIdentities.map((key) => (
-                                  <option key={key} value={key}>
-                                    {formatIdentityDisplayLabel(key)}
-                                  </option>
-                                ))}
-                              </select>
+                                onChange={setIdentityFilter}
+                                options={[
+                                  { value: "all", label: "All Identities & Tags" },
+                                  ...availableIdentities.map((key) => ({
+                                    value: key,
+                                    label: formatIdentityDisplayLabel(key),
+                                  })),
+                                ]}
+                                ariaLabel="Filter by identity or tag"
+                                menuTitle="Identity / Tag"
+                                fullWidth
+                              />
                             </label>
 
                             <div className="grid grid-cols-2 gap-2">
@@ -1154,26 +1143,21 @@ export const AchievementsView: React.FC<AchievementsViewProps> = ({
                                 >
                                   Timeframe
                                 </span>
-                                <select
+                                <ThemedSelect
                                   value={timeFilter}
-                                  onChange={(e) =>
-                                    setTimeFilter(
-                                      e.target.value as AchievementTimeFilter,
-                                    )
+                                  onChange={(v) =>
+                                    setTimeFilter(v as AchievementTimeFilter)
                                   }
-                                  aria-label="Filter by timeframe"
-                                  className="w-full h-8 px-2 rounded-lg border text-xs font-medium outline-none"
-                                  style={{
-                                    backgroundColor: "var(--bg-surface)",
-                                    borderColor: "var(--border-subtle)",
-                                    color: "var(--text-primary)",
-                                  }}
-                                >
-                                  <option value="all">All Time</option>
-                                  <option value="week">This Week</option>
-                                  <option value="month">This Month</option>
-                                  <option value="year">This Year</option>
-                                </select>
+                                  options={[
+                                    { value: "all", label: "All Time" },
+                                    { value: "week", label: "This Week" },
+                                    { value: "month", label: "This Month" },
+                                    { value: "year", label: "This Year" },
+                                  ]}
+                                  ariaLabel="Filter by timeframe"
+                                  menuTitle="Timeframe"
+                                  fullWidth
+                                />
                               </label>
 
                               <label className="block space-y-1">
@@ -1183,27 +1167,22 @@ export const AchievementsView: React.FC<AchievementsViewProps> = ({
                                 >
                                   Source
                                 </span>
-                                <select
+                                <ThemedSelect
                                   value={sourceFilter}
-                                  onChange={(e) =>
-                                    setSourceFilter(
-                                      e.target.value as AchievementSourceFilter,
-                                    )
+                                  onChange={(v) =>
+                                    setSourceFilter(v as AchievementSourceFilter)
                                   }
-                                  aria-label="Filter by source"
-                                  className="w-full h-8 px-2 rounded-lg border text-xs font-medium outline-none"
-                                  style={{
-                                    backgroundColor: "var(--bg-surface)",
-                                    borderColor: "var(--border-subtle)",
-                                    color: "var(--text-primary)",
-                                  }}
-                                >
-                                  <option value="all">All Sources</option>
-                                  <option value="lists">Lists</option>
-                                  <option value="events">Events</option>
-                                  <option value="logs">Logs</option>
-                                  <option value="focus">Focus</option>
-                                </select>
+                                  options={[
+                                    { value: "all", label: "All Sources" },
+                                    { value: "lists", label: "Lists" },
+                                    { value: "events", label: "Events" },
+                                    { value: "logs", label: "Logs" },
+                                    { value: "focus", label: "Focus" },
+                                  ]}
+                                  ariaLabel="Filter by source"
+                                  menuTitle="Source"
+                                  fullWidth
+                                />
                               </label>
                             </div>
                           </div>
@@ -1586,24 +1565,21 @@ export const AchievementsView: React.FC<AchievementsViewProps> = ({
                   >
                     Identity / Tag
                   </span>
-                  <select
+                  <ThemedSelect
                     value={identityFilter}
-                    onChange={(e) => setIdentityFilter(e.target.value)}
-                    aria-label="Filter by identity or tag"
-                    className="w-full h-10 px-3 rounded-xl border text-xs font-medium outline-none"
-                    style={{
-                      backgroundColor: "var(--bg-surface)",
-                      borderColor: "var(--border-subtle)",
-                      color: "var(--text-primary)",
-                    }}
-                  >
-                    <option value="all">All Identities &amp; Tags</option>
-                    {availableIdentities.map((key) => (
-                      <option key={key} value={key}>
-                        {formatIdentityDisplayLabel(key)}
-                      </option>
-                    ))}
-                  </select>
+                    onChange={setIdentityFilter}
+                    options={[
+                      { value: "all", label: "All Identities & Tags" },
+                      ...availableIdentities.map((key) => ({
+                        value: key,
+                        label: formatIdentityDisplayLabel(key),
+                      })),
+                    ]}
+                    ariaLabel="Filter by identity or tag"
+                    menuTitle="Identity / Tag"
+                    fullWidth
+                    size="md"
+                  />
                 </label>
 
                 <div className="grid grid-cols-2 gap-2.5">
@@ -1614,24 +1590,22 @@ export const AchievementsView: React.FC<AchievementsViewProps> = ({
                     >
                       Timeframe
                     </span>
-                    <select
+                    <ThemedSelect
                       value={timeFilter}
-                      onChange={(e) =>
-                        setTimeFilter(e.target.value as AchievementTimeFilter)
+                      onChange={(v) =>
+                        setTimeFilter(v as AchievementTimeFilter)
                       }
-                      aria-label="Filter by timeframe"
-                      className="w-full h-10 px-3 rounded-xl border text-xs font-medium outline-none"
-                      style={{
-                        backgroundColor: "var(--bg-surface)",
-                        borderColor: "var(--border-subtle)",
-                        color: "var(--text-primary)",
-                      }}
-                    >
-                      <option value="all">All Time</option>
-                      <option value="week">This Week</option>
-                      <option value="month">This Month</option>
-                      <option value="year">This Year</option>
-                    </select>
+                      options={[
+                        { value: "all", label: "All Time" },
+                        { value: "week", label: "This Week" },
+                        { value: "month", label: "This Month" },
+                        { value: "year", label: "This Year" },
+                      ]}
+                      ariaLabel="Filter by timeframe"
+                      menuTitle="Timeframe"
+                      fullWidth
+                      size="md"
+                    />
                   </label>
 
                   <label className="block space-y-1.5">
@@ -1641,25 +1615,23 @@ export const AchievementsView: React.FC<AchievementsViewProps> = ({
                     >
                       Source
                     </span>
-                    <select
+                    <ThemedSelect
                       value={sourceFilter}
-                      onChange={(e) =>
-                        setSourceFilter(e.target.value as AchievementSourceFilter)
+                      onChange={(v) =>
+                        setSourceFilter(v as AchievementSourceFilter)
                       }
-                      aria-label="Filter by source"
-                      className="w-full h-10 px-3 rounded-xl border text-xs font-medium outline-none"
-                      style={{
-                        backgroundColor: "var(--bg-surface)",
-                        borderColor: "var(--border-subtle)",
-                        color: "var(--text-primary)",
-                      }}
-                    >
-                      <option value="all">All Sources</option>
-                      <option value="lists">Lists</option>
-                      <option value="events">Events</option>
-                      <option value="logs">Logs</option>
-                      <option value="focus">Focus</option>
-                    </select>
+                      options={[
+                        { value: "all", label: "All Sources" },
+                        { value: "lists", label: "Lists" },
+                        { value: "events", label: "Events" },
+                        { value: "logs", label: "Logs" },
+                        { value: "focus", label: "Focus" },
+                      ]}
+                      ariaLabel="Filter by source"
+                      menuTitle="Source"
+                      fullWidth
+                      size="md"
+                    />
                   </label>
                 </div>
               </div>

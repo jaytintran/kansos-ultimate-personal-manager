@@ -1,4 +1,5 @@
 import { MobileNavDrawerTrigger } from "../components/MobileNavContext";
+import { ThemedSelect } from "../components/ui/ThemedSelect";
 import {
   ArrowDownWideNarrow,
   ArrowUpNarrowWide,
@@ -2366,7 +2367,7 @@ export const AudioView = React.forwardRef<AudioControllerHandle, AudioViewProps>
         {/* Center Main Column + Bottom Player Deck */}
         <div className="flex-1 min-w-0 min-h-0 flex flex-col">
           {/* Top Shelf Header */}
-          <header className="relative z-20 shrink-0 px-3 sm:px-5 lg:px-8 pt-2.5 sm:pt-3.5 pb-2.5 sm:pb-3 border-b border-[var(--border-subtle)] bg-[var(--bg-canvas)] space-y-2 sm:space-y-2.5">
+          <header className="relative z-20 shrink-0 px-4 sm:px-6 lg:px-8 pt-4 sm:pt-5 pb-3 border-b border-[var(--border-subtle)] bg-[var(--bg-canvas)] space-y-2 sm:space-y-2.5">
             <div className="flex items-center justify-between gap-2">
               <div className="flex items-center gap-2 min-w-0">
                 <button
@@ -2393,7 +2394,7 @@ export const AudioView = React.forwardRef<AudioControllerHandle, AudioViewProps>
                 <div className="min-w-0">
                   <div className="flex items-center gap-2">
                     <MobileNavDrawerTrigger />
-                    <h1 className="font-display text-base sm:text-xl font-bold tracking-tight truncate">
+                    <h1 className="font-display text-lg sm:text-[20px] font-semibold tracking-tight leading-tight truncate">
                       {viewHeading}
                     </h1>
                     <span className="font-mono tabular-nums text-[11px] sm:text-xs px-1.5 py-0.5 rounded-md bg-[var(--bg-surface)] border border-[var(--border-subtle)]/70 text-[var(--text-muted)] shrink-0">
@@ -2580,7 +2581,7 @@ export const AudioView = React.forwardRef<AudioControllerHandle, AudioViewProps>
                         }`}
                       >
                         <SlidersHorizontal className="w-3.5 h-3.5 shrink-0" />
-                        <span>Filter</span>
+                        <span>Filters</span>
                         {hasActiveFilters && (
                           <span className="w-1.5 h-1.5 rounded-full bg-[var(--accent)] shrink-0" />
                         )}
@@ -2588,25 +2589,21 @@ export const AudioView = React.forwardRef<AudioControllerHandle, AudioViewProps>
 
                       {/* Desktop Sort Controls */}
                       <div className="hidden lg:flex items-center gap-1">
-                        <div className="relative">
-                          <select
-                            value={prefs.sortField}
-                            onChange={(e) =>
-                              updateUiPrefs({
-                                sortField: e.target.value as AudioSortField,
-                              })
-                            }
-                            aria-label="Sort tracks by"
-                            className="h-9 pl-2.5 pr-7 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-xs text-[var(--text-primary)] appearance-none cursor-pointer focus:outline-none focus:border-[var(--accent)]"
-                          >
-                            {SORT_OPTIONS.map((opt) => (
-                              <option key={opt.id} value={opt.id}>
-                                Sort: {opt.label}
-                              </option>
-                            ))}
-                          </select>
-                          <ChevronDown className="w-3.5 h-3.5 text-[var(--text-muted)] absolute right-2 top-1/2 -translate-y-1/2 pointer-events-none" />
-                        </div>
+                        <ThemedSelect
+                          value={prefs.sortField}
+                          onChange={(v) =>
+                            updateUiPrefs({
+                              sortField: v as AudioSortField,
+                            })
+                          }
+                          options={SORT_OPTIONS.map((opt) => ({
+                            value: opt.id,
+                            label: `Sort: ${opt.label}`,
+                          }))}
+                          ariaLabel="Sort tracks by"
+                          menuTitle="Sort Tracks"
+                          align="right"
+                        />
 
                         {prefs.sortField !== "custom" && (
                           <button
@@ -2937,7 +2934,7 @@ export const AudioView = React.forwardRef<AudioControllerHandle, AudioViewProps>
                 ) : (
                   <>
                     {filteredTracks.length === 0 ? (
-                      <div className="max-w-lg mx-auto my-8 rounded-xl border border-dashed border-[var(--border-strong)] bg-[var(--bg-surface)] p-8 text-center space-y-4">
+                      <div className="max-w-lg mx-auto my-8 rounded-2xl border border-dashed border-[var(--border-strong)] bg-[var(--bg-surface)] py-14 px-6 text-center space-y-4">
                         <div className="w-12 h-12 rounded-xl bg-[var(--bg-accent-subtle)] text-[var(--accent)] flex items-center justify-center mx-auto">
                           <Headphones className="w-6 h-6" />
                         </div>

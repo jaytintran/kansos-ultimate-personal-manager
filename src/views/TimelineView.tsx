@@ -2813,7 +2813,7 @@ export const TimelineView: React.FC<TimelineViewProps> = ({
             {/* Search Bar + Mobile Control Button (below header on mobile, right of controls on desktop) */}
             <div className="order-3 basis-full sm:order-2 sm:basis-auto flex items-center gap-2 min-w-0">
               <div
-                className="flex-1 sm:flex-none flex items-center gap-1.5 h-9 sm:h-8 px-2.5 rounded-xl sm:rounded-lg border sm:w-44 md:w-52 min-w-0 transition-colors"
+                className="flex-1 sm:flex-none flex items-center gap-1.5 h-8 px-2.5 rounded-lg border sm:w-44 md:w-52 min-w-0 transition-colors"
                 style={{
                   backgroundColor: "var(--bg-surface)",
                   borderColor: searchQuery
@@ -2879,9 +2879,9 @@ export const TimelineView: React.FC<TimelineViewProps> = ({
                   setDisplayMenuOpen(false);
                   setMobileControlOpen(true);
                 }}
-                aria-label="Timeline controls"
+                aria-label="Timeline display controls"
                 aria-expanded={mobileControlOpen}
-                className="sm:hidden h-9 px-2.5 rounded-xl border text-xs font-medium inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 transition-colors hover:bg-[var(--bg-surface-hover)] cursor-pointer"
+                className="sm:hidden h-8 px-2.5 rounded-lg border text-xs font-medium inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 transition-colors hover:bg-[var(--bg-surface-hover)] cursor-pointer"
                 style={{
                   backgroundColor: "var(--bg-surface)",
                   borderColor: "var(--border-subtle)",
@@ -2889,7 +2889,7 @@ export const TimelineView: React.FC<TimelineViewProps> = ({
                 }}
               >
                 <SlidersHorizontal className="w-3.5 h-3.5 shrink-0" />
-                <span>Control</span>
+                <span>Display</span>
               </button>
             </div>
           </div>
@@ -3255,6 +3255,7 @@ export const TimelineView: React.FC<TimelineViewProps> = ({
               value: composerType,
               onChange: setComposerType,
             }}
+            alwaysShowTypeLabels
             secondaryInputRef={secondaryInputRef}
             composerFooterSlot={({ hasText, activeType, submit }) => {
               const revealed =

@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { MobileNavDrawerTrigger } from "../components/MobileNavContext";
+import { ThemedSelect } from "../components/ui/ThemedSelect";
 import {
   AlignLeft,
   Archive,
@@ -5410,24 +5411,20 @@ export const NotesView: React.FC<NotesViewProps> = ({
                             >
                               Tag
                             </label>
-                            <select
-                              id="notes-filter-tag"
+                            <ThemedSelect
                               value={selectedTag}
-                              onChange={(e) => setSelectedTag(e.target.value)}
-                              className="w-full h-8 px-2.5 rounded-lg border text-xs outline-none cursor-pointer"
-                              style={{
-                                backgroundColor: "var(--bg-surface)",
-                                borderColor: "var(--border-subtle)",
-                                color: "var(--text-primary)",
-                              }}
-                            >
-                              <option value="all">All Tags</option>
-                              {scopeTags.map((t) => (
-                                <option key={t} value={t}>
-                                  #{t}
-                                </option>
-                              ))}
-                            </select>
+                              onChange={setSelectedTag}
+                              options={[
+                                { value: "all", label: "All Tags" },
+                                ...scopeTags.map((t) => ({
+                                  value: t,
+                                  label: `#${t}`,
+                                })),
+                              ]}
+                              ariaLabel="Filter by tag"
+                              menuTitle="Filter by Tag"
+                              fullWidth
+                            />
                           </div>
 
                           {/* Group By */}
@@ -5435,75 +5432,67 @@ export const NotesView: React.FC<NotesViewProps> = ({
                             effectiveScope.kind !== "list_notes" && (
                               <div className="space-y-1">
                                 <label
-                                  htmlFor="notes-group-by"
                                   className="text-[11px] font-medium block"
                                   style={{ color: "var(--text-secondary)" }}
                                 >
                                   Group by
                                 </label>
-                                <select
-                                  id="notes-group-by"
+                                <ThemedSelect
                                   value={groupBy}
-                                  onChange={(e) =>
-                                    setGroupBy(e.target.value as NoteGroupBy)
-                                  }
-                                  className="w-full h-8 px-2.5 rounded-lg border text-xs outline-none cursor-pointer"
-                                  style={{
-                                    backgroundColor: "var(--bg-surface)",
-                                    borderColor: "var(--border-subtle)",
-                                    color: "var(--text-primary)",
-                                  }}
-                                >
-                                  <option value="none">None</option>
-                                  <option value="date">Date</option>
-                                  <option value="notebook">Notebook</option>
-                                  <option value="tag">Tag</option>
-                                </select>
+                                  onChange={(v) => setGroupBy(v as NoteGroupBy)}
+                                  options={[
+                                    { value: "none", label: "None" },
+                                    { value: "date", label: "Date" },
+                                    { value: "notebook", label: "Notebook" },
+                                    { value: "tag", label: "Tag" },
+                                  ]}
+                                  ariaLabel="Group by"
+                                  menuTitle="Group By"
+                                  fullWidth
+                                />
                               </div>
                             )}
 
                           {/* Sort By + Direction + Drag Order Toggle */}
                           <div className="space-y-1">
                             <label
-                              htmlFor="notes-sort-by"
                               className="text-[11px] font-medium block"
                               style={{ color: "var(--text-secondary)" }}
                             >
                               Sort by
                             </label>
                             <div className="flex items-center gap-1.5">
-                              <select
-                                id="notes-sort-by"
-                                value={sortBy}
-                                onChange={(e) => {
-                                  const next = e.target.value as NoteSort;
-                                  setSortBy(next);
-                                  if (
-                                    next === "title" ||
-                                    next === "context" ||
-                                    next === "tags"
-                                  ) {
-                                    setSortDir("asc");
-                                  } else if (next !== "custom") {
-                                    setSortDir("desc");
-                                  }
-                                }}
-                                className="flex-1 min-w-0 h-8 px-2.5 rounded-lg border text-xs outline-none cursor-pointer"
-                                style={{
-                                  backgroundColor: "var(--bg-surface)",
-                                  borderColor: "var(--border-subtle)",
-                                  color: "var(--text-primary)",
-                                }}
-                              >
-                                <option value="custom">Custom Order</option>
-                                <option value="pinned">Pinned First</option>
-                                <option value="updated">Updated Date</option>
-                                <option value="created">Created Date</option>
-                                <option value="title">Page Title</option>
-                                <option value="context">Notebook / Context</option>
-                                <option value="tags">Tags</option>
-                                <option value="words">Word Count</option>
-                              </select>
+                              <div className="flex-1 min-w-0">
+                                <ThemedSelect
+                                  value={sortBy}
+                                  onChange={(v) => {
+                                    const next = v as NoteSort;
+                                    setSortBy(next);
+                                    if (
+                                      next === "title" ||
+                                      next === "context" ||
+                                      next === "tags"
+                                    ) {
+                                      setSortDir("asc");
+                                    } else if (next !== "custom") {
+                                      setSortDir("desc");
+                                    }
+                                  }}
+                                  options={[
+                                    { value: "custom", label: "Custom Order" },
+                                    { value: "pinned", label: "Pinned First" },
+                                    { value: "updated", label: "Updated Date" },
+                                    { value: "created", label: "Created Date" },
+                                    { value: "title", label: "Page Title" },
+                                    { value: "context", label: "Notebook / Context" },
+                                    { value: "tags", label: "Tags" },
+                                    { value: "words", label: "Word Count" },
+                                  ]}
+                                  ariaLabel="Sort by"
+                                  menuTitle="Sort By"
+                                  fullWidth
+                                />
+                              </div>
                               {sortBy !== "custom" && sortBy !== "pinned" && (
                                 <button
                                   type="button"
@@ -6272,7 +6261,7 @@ export const NotesView: React.FC<NotesViewProps> = ({
                   <ExpandableRowSearch
                     value={search}
                     onChange={setSearch}
-                    placeholder="Search Here"
+                    placeholder="Search notes..."
                     ariaLabel="Search Current View"
                   />
                 }
@@ -7759,7 +7748,7 @@ export const NotesView: React.FC<NotesViewProps> = ({
                 <div className="space-y-6">
                   {shelfSection}
                   <div
-                    className="rounded-xl border border-dashed py-14 px-4 text-center space-y-2"
+                    className="rounded-2xl border border-dashed py-14 px-4 text-center space-y-2"
                     style={{
                       borderColor: "var(--border-subtle)",
                       color: "var(--text-muted)",
@@ -8989,44 +8978,45 @@ export const NotesView: React.FC<NotesViewProps> = ({
               >
                 Parent Notebook (optional)
               </label>
-              <select
+              <ThemedSelect
                 value={notebookModal.parentId ?? ""}
-                onChange={(e) =>
+                onChange={(v) =>
                   setNotebookModal({
                     ...notebookModal,
-                    parentId: e.target.value || null,
+                    parentId: v || null,
                   })
                 }
-                className="w-full h-10 sm:h-9 px-3 rounded-lg border text-sm outline-none"
-                style={{
-                  backgroundColor: "var(--bg-surface)",
-                  borderColor: "var(--border-subtle)",
-                  color: "var(--text-primary)",
-                }}
-              >
-                <option value="">None (Top-level notebook)</option>
-                {notebooks
-                  .filter((nb) => {
-                    if (notebookModal.mode === "edit" && notebookModal.notebook) {
-                      return !wouldCreateNotebookCycle(
-                        notebookModal.notebook.id,
-                        nb.id,
-                        notebooks,
-                      );
-                    }
-                    return true;
-                  })
-                  .map((nb) => {
-                    const path = [...getNotebookAncestorChain(nb.id, notebookMap), nb]
-                      .map((x) => x.name)
-                      .join(" / ");
-                    return (
-                      <option key={nb.id} value={nb.id}>
-                        {path}
-                      </option>
-                    );
-                  })}
-              </select>
+                options={[
+                  { value: "", label: "None (Top-level notebook)" },
+                  ...notebooks
+                    .filter((nb) => {
+                      if (
+                        notebookModal.mode === "edit" &&
+                        notebookModal.notebook
+                      ) {
+                        return !wouldCreateNotebookCycle(
+                          notebookModal.notebook.id,
+                          nb.id,
+                          notebooks,
+                        );
+                      }
+                      return true;
+                    })
+                    .map((nb) => {
+                      const path = [
+                        ...getNotebookAncestorChain(nb.id, notebookMap),
+                        nb,
+                      ]
+                        .map((x) => x.name)
+                        .join(" / ");
+                      return { value: nb.id, label: path };
+                    }),
+                ]}
+                ariaLabel="Parent notebook"
+                menuTitle="Parent Notebook"
+                fullWidth
+                size="md"
+              />
             </div>
 
             <div className="space-y-1.5">

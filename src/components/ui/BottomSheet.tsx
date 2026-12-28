@@ -13,6 +13,7 @@ interface BottomSheetProps {
   footer?: React.ReactNode;
   maxHeightClass?: string;
   maxWidthClass?: string;
+  zIndexClass?: string;
   responsiveModal?: boolean;
   children: React.ReactNode;
 }
@@ -28,24 +29,28 @@ export const BottomSheet: React.FC<BottomSheetProps> = ({
   footer,
   maxHeightClass = 'max-h-[85dvh]',
   maxWidthClass,
+  zIndexClass = 'z-50',
   responsiveModal = false,
   children,
 }) => {
   useEffect(() => {
     if (!isOpen) return;
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') onClose();
+      if (e.key === 'Escape') {
+        e.stopPropagation();
+        onClose();
+      }
     };
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
+    window.addEventListener('keydown', onKeyDown, true);
+    return () => window.removeEventListener('keydown', onKeyDown, true);
   }, [isOpen, onClose]);
 
   if (!isOpen) return null;
 
   const widthClass = maxWidthClass ?? (responsiveModal ? 'sm:max-w-md' : 'max-w-2xl');
   const overlayClass = responsiveModal
-    ? 'fixed inset-0 z-50 flex items-end sm:items-center justify-center sm:p-4 bg-black/50 backdrop-blur-[2px] overscroll-none'
-    : 'fixed inset-0 z-50 flex items-end justify-center bg-black/50 backdrop-blur-[2px] overscroll-none';
+    ? `fixed inset-0 ${zIndexClass} flex items-end sm:items-center justify-center sm:p-4 bg-black/50 backdrop-blur-[2px] overscroll-none`
+    : `fixed inset-0 ${zIndexClass} flex items-end justify-center bg-black/50 backdrop-blur-[2px] overscroll-none`;
   const panelClass = responsiveModal
     ? `w-full ${widthClass} ${maxHeightClass} rounded-t-2xl sm:rounded-2xl border-t border-x sm:border border-[var(--border-subtle)] bg-[var(--bg-elevated)] shadow-2xl flex flex-col overflow-hidden overscroll-none pb-safe sm:pb-0 animate-folio-sheet-up sm:animate-none`
     : `w-full ${widthClass} ${maxHeightClass} rounded-t-2xl border-t border-x border-[var(--border-subtle)] bg-[var(--bg-elevated)] shadow-2xl flex flex-col overflow-hidden overscroll-none pb-safe animate-folio-sheet-up`;

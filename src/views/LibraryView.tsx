@@ -1,4 +1,5 @@
 import { MobileNavDrawerTrigger } from "../components/MobileNavContext";
+import { ThemedSelect } from "../components/ui/ThemedSelect";
 import {
   ArrowDownWideNarrow,
   ArrowLeft,
@@ -3331,7 +3332,7 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
         {/* Center Library Workspace */}
         <div className="flex-1 min-w-0 flex flex-col overflow-hidden relative">
           {/* Bar 1: Compact Unified Header (52px) */}
-          <header className="h-[52px] px-4 sm:px-6 border-b border-[var(--border-subtle)] bg-[var(--bg-sidebar)] flex items-center justify-between gap-2 sm:gap-3 shrink-0">
+          <header className="h-[52px] px-4 sm:px-6 lg:px-8 border-b border-[var(--border-subtle)] bg-[var(--bg-canvas)] flex items-center justify-between gap-2 sm:gap-3 shrink-0">
             {/* Left: Mobile Workspace Trigger / Desktop Sidebar Reopen + Active View Title + Inline Count */}
             <div className="flex items-center gap-2.5 min-w-0">
               <button
@@ -3628,7 +3629,7 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
                     className="order-5 lg:order-2 inline-flex items-center gap-1 h-8 px-2 sm:px-2.5 text-xs font-medium rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-secondary)] hover:text-[var(--accent)] cursor-pointer shrink-0"
                   >
                     <FolderPlus className="w-3.5 h-3.5" />
-                    <span>Add Books</span>
+                    <span>New Books</span>
                   </button>
                 </>
               )}
@@ -3685,7 +3686,7 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
                       }
                     }
                   }}
-                  placeholder="Filter titles, authors, #tags…"
+                  placeholder="Search titles, authors, #tags..."
                   className="w-full h-8 pl-8 pr-8 sm:pr-12 text-xs rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-primary)] placeholder:text-[var(--text-muted)] outline-none focus:border-[var(--accent)]"
                 />
                 {searchQuery ? (
@@ -3869,28 +3870,30 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
               {/* Desktop Right: Sort · Options ▾ · Select */}
               <div className="hidden lg:flex items-center gap-1.5 shrink-0 lg:order-7">
                 <div className="flex items-center gap-1">
-                  <select
+                  <ThemedSelect
                     value={prefs.sortField}
-                    onChange={(e) => {
-                      const nextField = e.target.value as SortField;
+                    onChange={(v) => {
+                      const nextField = v as SortField;
                       updateUiPrefs(
                         nextField === "custom"
                           ? { sortField: "custom", sortDirection: "asc" }
                           : { sortField: nextField },
                       );
                     }}
-                    aria-label="Sort books by"
-                    className="h-8 px-2.5 text-xs rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] outline-none cursor-pointer"
-                  >
-                    <option value="custom">Sort: Custom Order</option>
-                    <option value="lastReadAt">Sort: Recently Read</option>
-                    <option value="addedAt">Sort: Date Added</option>
-                    <option value="title">Sort: Title</option>
-                    <option value="author">Sort: Author</option>
-                    <option value="progress">Sort: Progress</option>
-                    <option value="fileSize">Sort: File Size</option>
-                    <option value="year">Sort: Year</option>
-                  </select>
+                    options={[
+                      { value: "custom", label: "Sort: Custom Order" },
+                      { value: "lastReadAt", label: "Sort: Recently Read" },
+                      { value: "addedAt", label: "Sort: Date Added" },
+                      { value: "title", label: "Sort: Title" },
+                      { value: "author", label: "Sort: Author" },
+                      { value: "progress", label: "Sort: Progress" },
+                      { value: "fileSize", label: "Sort: File Size" },
+                      { value: "year", label: "Sort: Year" },
+                    ]}
+                    ariaLabel="Sort books by"
+                    menuTitle="Sort Books"
+                    align="right"
+                  />
 
                   <button
                     type="button"
@@ -4146,7 +4149,7 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
 
                 {/* Empty filtered state */}
                 {visibleBooks.length === 0 ? (
-                  <div className="py-16 text-center space-y-2 border border-dashed border-[var(--border-subtle)] rounded-xl">
+                  <div className="py-14 px-4 text-center space-y-2 border border-dashed border-[var(--border-subtle)] rounded-2xl">
                     <p className="font-display text-sm font-medium text-[var(--text-primary)]">
                       No books in this view
                     </p>
@@ -4154,7 +4157,7 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
                       {hasActiveFilters
                         ? "Try clearing search or format filters."
                         : drilledViewFolder
-                          ? 'Use "Add Books" above or drag covers onto this shelf.'
+                          ? 'Use "New Books" above or drag covers onto this shelf.'
                           : "Import EPUB, PDF, or MOBI files to grow this collection."}
                     </p>
                     {hasActiveFilters && (

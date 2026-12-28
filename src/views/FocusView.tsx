@@ -881,7 +881,7 @@ export const FocusView: React.FC<FocusViewProps> = ({
               className="border-b pb-2.5 bg-[var(--bg-canvas)]"
               style={{ borderColor: "var(--border-subtle)" }}
             >
-            <header className="px-4 sm:px-6 lg:px-8 pt-3 sm:pt-4 pb-2 bg-[var(--bg-canvas)]">
+            <header className="px-4 sm:px-6 lg:px-8 pt-4 sm:pt-5 pb-3 bg-[var(--bg-canvas)]">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div className="flex items-center gap-2 min-w-0">
                   <MobileNavDrawerTrigger />
@@ -1906,14 +1906,14 @@ export const FocusView: React.FC<FocusViewProps> = ({
                               text: "",
                             });
                           }}
-                          className="h-8 px-3 rounded-xl text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer"
+                          className="h-8 px-3 rounded-lg text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer"
                           style={{
                             backgroundColor: "var(--accent)",
                             color: "var(--accent-fg)",
                           }}
                         >
                           <Plus className="w-3.5 h-3.5" />
-                          <span>Add Active Task</span>
+                          <span>New Task</span>
                         </button>
                         {activeCustomTabs.length > 0 ? (
                           <button

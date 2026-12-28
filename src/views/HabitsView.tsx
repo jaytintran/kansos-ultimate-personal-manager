@@ -1430,7 +1430,7 @@ export const HabitsView: React.FC<HabitsViewProps> = ({ onOpenDetail }) => {
                           type="text"
                           value={searchQuery}
                           onChange={(e) => setSearchQuery(e.target.value)}
-                          placeholder="Search Habits..."
+                          placeholder="Search habits..."
                           aria-label="Search habits"
                           className="w-full h-8 pl-8 pr-7 rounded-lg border text-xs outline-none focus:border-[var(--accent)] placeholder:opacity-55"
                           style={{

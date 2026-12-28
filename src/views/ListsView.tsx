@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { MobileNavDrawerTrigger } from "../components/MobileNavContext";
+import { ThemedSelect } from "../components/ui/ThemedSelect";
 import {
   ArrowDown,
   ArrowUp,
@@ -3974,7 +3975,7 @@ export const ListsView: React.FC<ListsViewProps> = ({
     if (linkedNotes.length === 0) {
       return (
         <div
-          className="rounded-xl border border-dashed py-10 px-4 text-center text-xs space-y-2.5"
+          className="rounded-2xl border border-dashed py-14 px-4 text-center text-xs space-y-2.5"
           style={{
             borderColor: "var(--border-subtle)",
             color: "var(--text-muted)",
@@ -4086,7 +4087,7 @@ export const ListsView: React.FC<ListsViewProps> = ({
     if (linkedEvents.length === 0) {
       return (
         <div
-          className="rounded-xl border border-dashed py-10 px-4 text-center text-xs space-y-2.5"
+          className="rounded-2xl border border-dashed py-14 px-4 text-center text-xs space-y-2.5"
           style={{
             borderColor: "var(--border-subtle)",
             color: "var(--text-muted)",
@@ -5722,7 +5723,7 @@ export const ListsView: React.FC<ListsViewProps> = ({
                   {/* Unified Filter Popover (Items|Notes|Events + Sublist Scope + Status + Tags) */}
                   <div className="relative">
                     <DisplayDotButton
-                      label="Filter"
+                      label="Filters"
                       icon={ListFilter}
                       isOpen={filterMenuOpen}
                       hasChanges={listsFilterHasChanges}
@@ -5905,7 +5906,7 @@ export const ListsView: React.FC<ListsViewProps> = ({
                     className="hidden lg:inline-flex"
                   />
                   <DisplayDotButton
-                    label="Filter"
+                    label="Filters"
                     icon={ListFilter}
                     isOpen={filterMenuOpen}
                     hasChanges={listsFilterHasChanges}
@@ -5982,7 +5983,7 @@ export const ListsView: React.FC<ListsViewProps> = ({
                   <ExpandableRowSearch
                     value={search}
                     onChange={setSearch}
-                    placeholder="Search Here"
+                    placeholder="Search lists..."
                     ariaLabel="Search items in view"
                   />
                 ) : undefined
@@ -6628,30 +6629,25 @@ export const ListsView: React.FC<ListsViewProps> = ({
                             >
                               Board Columns
                             </label>
-                            <select
+                            <ThemedSelect
                               value={effectiveBoardBy}
-                              onChange={(e) =>
+                              onChange={(v) =>
                                 setLocalState((prev) => ({
                                   ...prev,
                                   boardByByScope: {
                                     ...prev.boardByByScope,
-                                    [scopeKey]: e.target.value as
-                                      | "status"
-                                      | "sublist",
+                                    [scopeKey]: v as "status" | "sublist",
                                   },
                                 }))
                               }
-                              aria-label="Board columns"
-                              className="w-full h-8 px-2.5 rounded-lg border text-xs outline-none cursor-pointer"
-                              style={{
-                                backgroundColor: "var(--bg-surface)",
-                                borderColor: "var(--border-subtle)",
-                                color: "var(--text-primary)",
-                              }}
-                            >
-                              <option value="sublist">Sublists</option>
-                              <option value="status">Status</option>
-                            </select>
+                              options={[
+                                { value: "sublist", label: "Sublists" },
+                                { value: "status", label: "Status" },
+                              ]}
+                              ariaLabel="Board columns"
+                              menuTitle="Board Columns"
+                              fullWidth
+                            />
                           </div>
                         ) : (
                           activeLayout.viewMode !== "board" && (
@@ -6666,31 +6662,28 @@ export const ListsView: React.FC<ListsViewProps> = ({
                                 >
                                   Group By
                                 </label>
-                                <select
+                                <ThemedSelect
                                   value={effectiveGroupBy}
-                                  onChange={(e) =>
+                                  onChange={(v) =>
                                     updateActiveLayout({
-                                      groupBy: e.target.value as ListsGroupBy,
+                                      groupBy: v as ListsGroupBy,
                                     })
                                   }
-                                  aria-label="Group by"
-                                  className="w-full h-8 px-2.5 rounded-lg border text-xs outline-none cursor-pointer"
-                                  style={{
-                                    backgroundColor: "var(--bg-surface)",
-                                    borderColor: "var(--border-subtle)",
-                                    color: "var(--text-primary)",
-                                  }}
-                                >
-                                  {effectiveHasSublists && includeNested && (
-                                    <option value="sublist">Sublist</option>
-                                  )}
-                                  {!isResourcesScope && (
-                                    <option value="status">Status</option>
-                                  )}
-                                  <option value="date">Due / Updated</option>
-                                  <option value="tag">Tag</option>
-                                  <option value="none">None</option>
-                                </select>
+                                  options={[
+                                    ...(effectiveHasSublists && includeNested
+                                      ? [{ value: "sublist", label: "Sublist" }]
+                                      : []),
+                                    ...(!isResourcesScope
+                                      ? [{ value: "status", label: "Status" }]
+                                      : []),
+                                    { value: "date", label: "Due / Updated" },
+                                    { value: "tag", label: "Tag" },
+                                    { value: "none", label: "None" },
+                                  ]}
+                                  ariaLabel="Group by"
+                                  menuTitle="Group By"
+                                  fullWidth
+                                />
                               </div>
 
                               {effectiveGroupBy !== "none" && (
@@ -6701,36 +6694,33 @@ export const ListsView: React.FC<ListsViewProps> = ({
                                   >
                                     Then By
                                   </label>
-                                  <select
+                                  <ThemedSelect
                                     value={effectiveThenBy}
-                                    onChange={(e) =>
+                                    onChange={(v) =>
                                       updateActiveLayout({
-                                        thenBy: e.target.value as ListsGroupBy,
+                                        thenBy: v as ListsGroupBy,
                                       })
                                     }
-                                    aria-label="Then by"
-                                    className="w-full h-8 px-2.5 rounded-lg border text-xs outline-none cursor-pointer"
-                                    style={{
-                                      backgroundColor: "var(--bg-surface)",
-                                      borderColor: "var(--border-subtle)",
-                                      color: "var(--text-primary)",
-                                    }}
-                                  >
-                                    <option value="none">None</option>
-                                    {effectiveHasSublists && includeNested && (
-                                      <option value="sublist">Sublist</option>
-                                    )}
-                                    {effectiveGroupBy !== "tag" && (
-                                      <option value="tag">Tag</option>
-                                    )}
-                                    {effectiveGroupBy !== "date" && (
-                                      <option value="date">Due / Updated</option>
-                                    )}
-                                    {!isResourcesScope &&
-                                      effectiveGroupBy !== "status" && (
-                                        <option value="status">Status</option>
-                                      )}
-                                  </select>
+                                    options={[
+                                      { value: "none", label: "None" },
+                                      ...(effectiveHasSublists && includeNested
+                                        ? [{ value: "sublist", label: "Sublist" }]
+                                        : []),
+                                      ...(effectiveGroupBy !== "tag"
+                                        ? [{ value: "tag", label: "Tag" }]
+                                        : []),
+                                      ...(effectiveGroupBy !== "date"
+                                        ? [{ value: "date", label: "Due / Updated" }]
+                                        : []),
+                                      ...(!isResourcesScope &&
+                                      effectiveGroupBy !== "status"
+                                        ? [{ value: "status", label: "Status" }]
+                                        : []),
+                                    ]}
+                                    ariaLabel="Then by"
+                                    menuTitle="Then By"
+                                    fullWidth
+                                  />
                                 </div>
                               )}
                             </div>
@@ -6744,39 +6734,38 @@ export const ListsView: React.FC<ListsViewProps> = ({
                           >
                             Sort Order
                           </label>
-                          <select
+                          <ThemedSelect
                             value={activeLayout.sortBy}
-                            onChange={(e) =>
+                            onChange={(v) =>
                               updateActiveLayout({
-                                sortBy: e.target.value as ListsSortMode,
+                                sortBy: v as ListsSortMode,
                               })
                             }
-                            aria-label="Sort items"
-                            className="w-full h-8 px-2.5 rounded-lg border text-xs outline-none cursor-pointer"
-                            style={{
-                              backgroundColor: "var(--bg-surface)",
-                              borderColor: "var(--border-subtle)",
-                              color: "var(--text-primary)",
-                            }}
-                          >
-                            <option value="custom">Custom Drag Order</option>
-                            <option value="newest">Recently Added</option>
-                            <option value="oldest">Oldest First</option>
-                            <option value="title">Title A–Z</option>
-                            <option value="title-desc">Title Z–A</option>
-                            {!isResourcesScope && (
-                              <>
-                                <option value="status">Status</option>
-                                <option value="status-desc">
-                                  Status (Reversed)
-                                </option>
-                              </>
-                            )}
-                            <option value="dueDate">Due Date (Soonest)</option>
-                            <option value="dueDate-desc">
-                              Due Date (Latest)
-                            </option>
-                          </select>
+                            options={[
+                              { value: "custom", label: "Custom Drag Order" },
+                              { value: "newest", label: "Recently Added" },
+                              { value: "oldest", label: "Oldest First" },
+                              { value: "title", label: "Title A-Z" },
+                              { value: "title-desc", label: "Title Z-A" },
+                              ...(!isResourcesScope
+                                ? [
+                                    { value: "status", label: "Status" },
+                                    {
+                                      value: "status-desc",
+                                      label: "Status (Reversed)",
+                                    },
+                                  ]
+                                : []),
+                              { value: "dueDate", label: "Due Date (Soonest)" },
+                              {
+                                value: "dueDate-desc",
+                                label: "Due Date (Latest)",
+                              },
+                            ]}
+                            ariaLabel="Sort items"
+                            menuTitle="Sort Order"
+                            fullWidth
+                          />
                         </div>
 
                         <div className="space-y-1">
@@ -7216,7 +7205,7 @@ export const ListsView: React.FC<ListsViewProps> = ({
                 type="text"
                 value={search}
                 onChange={(e) => setSearch(e.target.value)}
-                placeholder="Filter spaces, lists, tags, or items..."
+                placeholder="Search spaces, lists, tags, or items..."
                 className="flex-1 min-w-0 bg-transparent text-xs sm:text-sm outline-none"
                 style={{ color: "var(--text-primary)" }}
               />
@@ -7360,7 +7349,7 @@ export const ListsView: React.FC<ListsViewProps> = ({
                 </h2>
                 {pickerSearchResults.items.length === 0 ? (
                   <div
-                    className="rounded-xl border border-dashed px-4 py-10 text-center text-xs"
+                    className="rounded-2xl border border-dashed px-4 py-14 text-center text-xs"
                     style={{
                       backgroundColor: "var(--bg-surface)",
                       borderColor: "var(--border-subtle)",
@@ -9241,55 +9230,41 @@ export const ListsView: React.FC<ListsViewProps> = ({
 
                   <div className="flex flex-wrap items-center gap-1.5">
                     {!isResourcesScope && (
-                      <select
+                      <ThemedSelect
                         value=""
                         disabled={selectedIds.size === 0}
-                        onChange={(e) => {
-                          if (e.target.value) {
-                            handleBulkStatus(e.target.value as ListItemStatus);
+                        placeholder="Set status..."
+                        onChange={(v) => {
+                          if (v) {
+                            handleBulkStatus(v as ListItemStatus);
                           }
                         }}
-                        aria-label="Bulk set status"
-                        className="h-8 px-2 rounded-lg border text-xs outline-none disabled:opacity-45 cursor-pointer"
-                        style={{
-                          backgroundColor: "var(--bg-surface)",
-                          borderColor: "var(--border-subtle)",
-                          color: "var(--text-primary)",
-                        }}
-                      >
-                        <option value="">Set status…</option>
-                        {STATUS_ORDER.map((st) => (
-                          <option key={st} value={st}>
-                            {STATUS_META[st].label}
-                          </option>
-                        ))}
-                      </select>
+                        options={STATUS_ORDER.map((st) => ({
+                          value: st,
+                          label: STATUS_META[st].label,
+                        }))}
+                        ariaLabel="Bulk set status"
+                        menuTitle="Set Status"
+                      />
                     )}
 
                     {activeLists.length > 1 && (
-                      <select
+                      <ThemedSelect
                         value=""
                         disabled={selectedIds.size === 0}
-                        onChange={(e) => {
-                          if (e.target.value) {
-                            handleBulkMoveList(e.target.value);
+                        placeholder="Move to list..."
+                        onChange={(v) => {
+                          if (v) {
+                            handleBulkMoveList(v);
                           }
                         }}
-                        aria-label="Bulk move to list"
-                        className="h-8 px-2 rounded-lg border text-xs outline-none disabled:opacity-45 cursor-pointer"
-                        style={{
-                          backgroundColor: "var(--bg-surface)",
-                          borderColor: "var(--border-subtle)",
-                          color: "var(--text-primary)",
-                        }}
-                      >
-                        <option value="">Move to list…</option>
-                        {flattenedLists.map((node) => (
-                          <option key={node.list.id} value={node.list.id}>
-                            {formatIndentedListOptionLabel(node)}
-                          </option>
-                        ))}
-                      </select>
+                        options={flattenedLists.map((node) => ({
+                          value: node.list.id,
+                          label: formatIndentedListOptionLabel(node),
+                        }))}
+                        ariaLabel="Bulk move to list"
+                        menuTitle="Move to List"
+                      />
                     )}
 
                     {bulkTagOpen ? (

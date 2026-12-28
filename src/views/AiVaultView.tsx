@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { MobileNavDrawerTrigger } from "../components/MobileNavContext";
+import { ThemedSelect } from "../components/ui/ThemedSelect";
 import {
   ArrowDown,
   ArrowLeft,
@@ -4851,19 +4852,19 @@ export const AiVaultView: React.FC<AiVaultViewProps> = ({
                     className="h-4 w-px shrink-0"
                     style={{ backgroundColor: "var(--border-subtle)" }}
                   />
-                  <select
+                  <ThemedSelect
                     value={searchScope}
-                    onChange={(e) =>
-                      setSearchScope(e.target.value as AiVaultSearchScope)
-                    }
-                    aria-label="Search scope"
-                    className="h-7 px-1.5 rounded text-xs font-medium bg-transparent outline-none cursor-pointer shrink-0"
-                    style={{ color: "var(--text-secondary)" }}
-                  >
-                    <option value="all">All text</option>
-                    <option value="prompts">Prompts</option>
-                    <option value="replies">Replies</option>
-                  </select>
+                    onChange={(v) => setSearchScope(v as AiVaultSearchScope)}
+                    options={[
+                      { value: "all", label: "All text" },
+                      { value: "prompts", label: "Prompts" },
+                      { value: "replies", label: "Replies" },
+                    ]}
+                    ariaLabel="Search scope"
+                    menuTitle="Search Scope"
+                    align="right"
+                    className="!border-0 !bg-transparent !h-7"
+                  />
                 </div>
 
                 <button
@@ -4946,7 +4947,7 @@ export const AiVaultView: React.FC<AiVaultViewProps> = ({
                   </h2>
                   {pickerSearchResults.chats.length === 0 ? (
                     <div
-                      className="rounded-xl border border-dashed px-4 py-10 text-center text-xs"
+                      className="rounded-2xl border border-dashed px-4 py-14 text-center text-xs"
                       style={{
                         backgroundColor: "var(--bg-surface)",
                         borderColor: "var(--border-subtle)",
@@ -5270,10 +5271,10 @@ export const AiVaultView: React.FC<AiVaultViewProps> = ({
                             >
                               Group by
                             </span>
-                            <select
+                            <ThemedSelect
                               value={prefs.groupBy}
-                              onChange={(e) => {
-                                const nextGroup = e.target.value as AiVaultGroupBy;
+                              onChange={(v) => {
+                                const nextGroup = v as AiVaultGroupBy;
                                 updatePrefs((prev) => ({
                                   ...prev,
                                   groupBy: nextGroup,
@@ -5284,18 +5285,14 @@ export const AiVaultView: React.FC<AiVaultViewProps> = ({
                                       : prev.thenBy,
                                 }));
                               }}
-                              className="w-full h-8 px-2 rounded-lg border text-xs outline-none cursor-pointer"
-                              style={{
-                                backgroundColor: "var(--bg-canvas)",
-                                borderColor: "var(--border-subtle)",
-                              }}
-                            >
-                              {AI_VAULT_GROUP_OPTIONS.map((opt) => (
-                                <option key={opt.value} value={opt.value}>
-                                  {opt.label}
-                                </option>
-                              ))}
-                            </select>
+                              options={AI_VAULT_GROUP_OPTIONS.map((opt) => ({
+                                value: opt.value,
+                                label: opt.label,
+                              }))}
+                              ariaLabel="Group by"
+                              menuTitle="Group By"
+                              fullWidth
+                            />
                           </label>
                           <label className="space-y-1">
                             <span
@@ -5304,32 +5301,28 @@ export const AiVaultView: React.FC<AiVaultViewProps> = ({
                             >
                               Then by
                             </span>
-                            <select
+                            <ThemedSelect
                               value={
                                 prefs.groupBy === "none" ? "none" : prefs.thenBy
                               }
                               disabled={prefs.groupBy === "none"}
-                              onChange={(e) =>
+                              onChange={(v) =>
                                 updatePrefs({
-                                  thenBy: e.target.value as AiVaultGroupBy,
+                                  thenBy: v as AiVaultGroupBy,
                                 })
                               }
-                              className="w-full h-8 px-2 rounded-lg border text-xs outline-none cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed"
-                              style={{
-                                backgroundColor: "var(--bg-canvas)",
-                                borderColor: "var(--border-subtle)",
-                              }}
-                            >
-                              {AI_VAULT_GROUP_OPTIONS.filter(
+                              options={AI_VAULT_GROUP_OPTIONS.filter(
                                 (opt) =>
                                   opt.value === "none" ||
                                   opt.value !== prefs.groupBy,
-                              ).map((opt) => (
-                                <option key={opt.value} value={opt.value}>
-                                  {opt.label}
-                                </option>
-                              ))}
-                            </select>
+                              ).map((opt) => ({
+                                value: opt.value,
+                                label: opt.label,
+                              }))}
+                              ariaLabel="Then by"
+                              menuTitle="Then By"
+                              fullWidth
+                            />
                           </label>
                         </div>
                       </div>
@@ -5343,30 +5336,31 @@ export const AiVaultView: React.FC<AiVaultViewProps> = ({
                           Sort By
                         </label>
                         <div className="flex items-center gap-1.5">
-                          <select
-                            value={prefs.sortKey}
-                            onChange={(e) => {
-                              const nextKey = e.target.value as AiVaultSortKey;
-                              updatePrefs({
-                                sortKey: nextKey,
-                                sortDir:
-                                  nextKey === "title" || nextKey === "custom"
-                                    ? "asc"
-                                    : "desc",
-                              });
-                            }}
-                            className="flex-1 min-w-0 h-8 px-2 rounded-lg border text-xs outline-none cursor-pointer"
-                            style={{
-                              backgroundColor: "var(--bg-canvas)",
-                              borderColor: "var(--border-subtle)",
-                            }}
-                          >
-                            <option value="updated">Recently Updated</option>
-                            <option value="chatDate">Chat Date</option>
-                            <option value="turns">Turn Count</option>
-                            <option value="title">Title</option>
-                            <option value="custom">Custom Order</option>
-                          </select>
+                          <div className="flex-1 min-w-0">
+                            <ThemedSelect
+                              value={prefs.sortKey}
+                              onChange={(v) => {
+                                const nextKey = v as AiVaultSortKey;
+                                updatePrefs({
+                                  sortKey: nextKey,
+                                  sortDir:
+                                    nextKey === "title" || nextKey === "custom"
+                                      ? "asc"
+                                      : "desc",
+                                });
+                              }}
+                              options={[
+                                { value: "updated", label: "Recently Updated" },
+                                { value: "chatDate", label: "Chat Date" },
+                                { value: "turns", label: "Turn Count" },
+                                { value: "title", label: "Title" },
+                                { value: "custom", label: "Custom Order" },
+                              ]}
+                              ariaLabel="Sort by"
+                              menuTitle="Sort By"
+                              fullWidth
+                            />
+                          </div>
                           <button
                             type="button"
                             onClick={() =>
@@ -5407,25 +5401,22 @@ export const AiVaultView: React.FC<AiVaultViewProps> = ({
                         >
                           Filters
                         </span>
-                        <select
+                        <ThemedSelect
                           value={platformFilter}
-                          onChange={(e) =>
-                            setPlatformFilter(e.target.value as AiPlatform | "all")
+                          onChange={(v) =>
+                            setPlatformFilter(v as AiPlatform | "all")
                           }
-                          aria-label="Filter by platform"
-                          className="w-full h-8 px-2 rounded-lg border text-xs outline-none cursor-pointer"
-                          style={{
-                            backgroundColor: "var(--bg-canvas)",
-                            borderColor: "var(--border-subtle)",
-                          }}
-                        >
-                          <option value="all">All Platforms</option>
-                          {AI_PLATFORM_LIST.map((p) => (
-                            <option key={p.id} value={p.id}>
-                              {p.label}
-                            </option>
-                          ))}
-                        </select>
+                          options={[
+                            { value: "all", label: "All Platforms" },
+                            ...AI_PLATFORM_LIST.map((p) => ({
+                              value: p.id,
+                              label: p.label,
+                            })),
+                          ]}
+                          ariaLabel="Filter by platform"
+                          menuTitle="Platform"
+                          fullWidth
+                        />
                         <div className="space-y-1">
                           <button
                             type="button"
@@ -5657,7 +5648,7 @@ export const AiVaultView: React.FC<AiVaultViewProps> = ({
                   <ExpandableRowSearch
                     value={searchQuery}
                     onChange={setSearchQuery}
-                    placeholder="Search Here"
+                    placeholder="Search AI chats..."
                     ariaLabel="Search AI Vault"
                     scopeSlot={
                       <AiVaultSearchScopeDropdown

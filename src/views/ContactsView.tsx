@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { MobileNavDrawerTrigger } from "../components/MobileNavContext";
+import { ThemedSelect } from "../components/ui/ThemedSelect";
 import {
   Archive,
   ArchiveRestore,
@@ -784,7 +785,7 @@ export const ContactsView: React.FC<ContactsViewProps> = ({
               <div className="min-w-0">
                 <div className="flex items-center gap-2">
                   <MobileNavDrawerTrigger />
-                  <h1 className="font-display text-lg sm:text-2xl font-bold tracking-tight truncate">
+                  <h1 className="font-display text-lg sm:text-[20px] font-semibold tracking-tight leading-tight truncate">
                     {activeScopeTitle}
                   </h1>
                   <span
@@ -802,20 +803,20 @@ export const ContactsView: React.FC<ContactsViewProps> = ({
               <button
                 type="button"
                 onClick={() => setCreateModalOpen(true)}
-                className="h-9 px-3 rounded-xl text-xs font-semibold inline-flex items-center gap-1 whitespace-nowrap cursor-pointer"
+                className="h-8 px-3 rounded-lg text-xs font-semibold inline-flex items-center gap-1 whitespace-nowrap cursor-pointer"
                 style={{
                   backgroundColor: "var(--accent)",
                   color: "var(--accent-fg)",
                 }}
               >
                 <Plus className="w-3.5 h-3.5" />
-                <span>Add</span>
+                <span>New</span>
               </button>
 
               <button
                 type="button"
                 onClick={() => setMobileHeaderMenuOpen((v) => !v)}
-                className="h-9 w-9 rounded-xl border flex items-center justify-center cursor-pointer"
+                className="h-8 w-8 rounded-lg border flex items-center justify-center cursor-pointer"
                 style={{
                   backgroundColor: "var(--bg-surface)",
                   borderColor: "var(--border-subtle)",
@@ -824,7 +825,7 @@ export const ContactsView: React.FC<ContactsViewProps> = ({
                 aria-label="More contact actions"
                 aria-expanded={mobileHeaderMenuOpen}
               >
-                <MoreVertical className="w-4 h-4" />
+                <MoreHorizontal className="w-4 h-4" />
               </button>
 
               <BottomSheet
@@ -882,7 +883,7 @@ export const ContactsView: React.FC<ContactsViewProps> = ({
                   setSelectedIds(new Set());
                   setBulkPopover(null);
                 }}
-                className="h-9 px-3 rounded-xl border text-xs font-medium inline-flex items-center gap-1.5 hover:bg-[var(--bg-surface-subtle)] whitespace-nowrap cursor-pointer"
+                className="h-8 px-3 rounded-lg border text-xs font-medium inline-flex items-center gap-1.5 hover:bg-[var(--bg-surface-subtle)] whitespace-nowrap cursor-pointer"
                 style={{
                   backgroundColor: bulkMode
                     ? "var(--accent-soft)"
@@ -900,7 +901,7 @@ export const ContactsView: React.FC<ContactsViewProps> = ({
               <button
                 type="button"
                 onClick={() => setImportExportOpen(true)}
-                className="h-9 px-3 rounded-xl border text-xs font-medium inline-flex items-center gap-1.5 hover:bg-[var(--bg-surface-subtle)] whitespace-nowrap cursor-pointer"
+                className="h-8 px-3 rounded-lg border text-xs font-medium inline-flex items-center gap-1.5 hover:bg-[var(--bg-surface-subtle)] whitespace-nowrap cursor-pointer"
                 style={{
                   backgroundColor: "var(--bg-surface)",
                   borderColor: "var(--border-subtle)",
@@ -914,13 +915,13 @@ export const ContactsView: React.FC<ContactsViewProps> = ({
               <button
                 type="button"
                 onClick={() => setCreateModalOpen(true)}
-                className="h-9 px-3.5 rounded-xl text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer"
+                className="h-8 px-3 rounded-lg text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer"
                 style={{
                   backgroundColor: "var(--accent)",
                   color: "var(--accent-fg)",
                 }}
               >
-                <Plus className="w-4 h-4" />
+                <Plus className="w-3.5 h-3.5" />
                 <span>New Contact</span>
               </button>
             </div>
@@ -957,35 +958,25 @@ export const ContactsView: React.FC<ContactsViewProps> = ({
               )}
             </div>
 
-            <div
-              className="inline-flex items-center gap-1 h-9 px-2.5 rounded-xl border shrink-0"
-              style={{
-                backgroundColor: "var(--bg-surface)",
-                borderColor: "var(--border-subtle)",
-              }}
-            >
-              <ArrowUpDown
-                className="w-3.5 h-3.5 shrink-0"
-                style={{ color: "var(--text-muted)" }}
-              />
-              <select
-                value={prefs.sortBy}
-                onChange={(e) =>
-                  setPrefs((p) => ({
-                    ...p,
-                    sortBy: e.target.value as ContactsSortKey,
-                  }))
-                }
-                className="bg-transparent text-xs outline-none cursor-pointer"
-                aria-label="Sort contacts"
-              >
-                <option value="name">Name (A–Z)</option>
-                <option value="closeness">Closeness</option>
-                <option value="lastContacted">Freshness</option>
-                <option value="birthday">Upcoming Birthday</option>
-                <option value="recent">Recently Added</option>
-              </select>
-            </div>
+            <ThemedSelect
+              value={prefs.sortBy}
+              onChange={(v) =>
+                setPrefs((p) => ({
+                  ...p,
+                  sortBy: v as ContactsSortKey,
+                }))
+              }
+              options={[
+                { value: "name", label: "Sort: Name (A-Z)" },
+                { value: "closeness", label: "Sort: Closeness" },
+                { value: "lastContacted", label: "Sort: Freshness" },
+                { value: "birthday", label: "Sort: Upcoming Birthday" },
+                { value: "recent", label: "Sort: Recently Added" },
+              ]}
+              ariaLabel="Sort contacts"
+              menuTitle="Sort Contacts"
+              align="right"
+            />
           </div>
 
           {/* Compact Scope Bar + Active Filter Chip (Q17) */}

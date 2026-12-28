@@ -700,10 +700,16 @@ export const EventsView: React.FC<EventsViewProps> = ({
               }}
             >
               <Filter className="w-3.5 h-3.5" />
-              <span>Filter &amp; Sort</span>
+              <span>Filters</span>
               {activeFilterCount > 0 && (
-                <span className="tabular-nums text-[11px]">
-                  ({activeFilterCount})
+                <span
+                  className="inline-flex items-center justify-center min-w-[18px] h-[18px] px-1 rounded-full text-[10px] font-semibold tabular-nums"
+                  style={{
+                    backgroundColor: "var(--accent)",
+                    color: "var(--accent-fg)",
+                  }}
+                >
+                  {activeFilterCount}
                 </span>
               )}
             </button>
@@ -712,7 +718,7 @@ export const EventsView: React.FC<EventsViewProps> = ({
               isOpen={filterOpen}
               onClose={() => setFilterOpen(false)}
               isMobile={!isDesktop}
-              title="Filter & Sort"
+              title="Filters"
               ariaLabel="Event filters and sorting"
               desktopBackdrop
               desktopBackdropClassName="fixed inset-0 z-20"
@@ -999,7 +1005,7 @@ export const EventsView: React.FC<EventsViewProps> = ({
           />
         ) : filteredEvents.length === 0 ? (
           <div
-            className="rounded-xl border border-dashed py-14 px-4 text-center space-y-2"
+            className="rounded-2xl border border-dashed py-14 px-4 text-center space-y-2"
             style={{
               borderColor: "var(--border-subtle)",
               color: "var(--text-muted)",

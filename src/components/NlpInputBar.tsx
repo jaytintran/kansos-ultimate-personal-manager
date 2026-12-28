@@ -583,7 +583,9 @@ export const NlpInputBar: React.FC<NlpInputBarProps> = ({
         {typeSwitcher && (
           <div className="flex items-center justify-between gap-2 overflow-x-auto no-scrollbar">
             <div
-              className="inline-flex items-center gap-0.5 p-0.5 rounded-lg"
+              className={`inline-flex items-center gap-0.5 p-0.5 rounded-lg ${
+                alwaysShowTypeLabels ? 'w-full sm:w-auto justify-between sm:justify-start' : ''
+              }`}
               style={{ backgroundColor: 'var(--bg-surface-subtle)' }}
               role="tablist"
               aria-label="Entry type"
@@ -598,7 +600,11 @@ export const NlpInputBar: React.FC<NlpInputBarProps> = ({
                     role="tab"
                     aria-selected={active}
                     onClick={() => handleToggleTypeClick(opt.id)}
-                    className="h-7 px-2.5 rounded-md text-xs font-medium inline-flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                    className={`h-7 rounded-md font-medium inline-flex items-center justify-center transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                      alwaysShowTypeLabels
+                        ? 'flex-1 sm:flex-none px-1.5 sm:px-2.5 gap-1 sm:gap-1.5 text-[11px] sm:text-xs'
+                        : 'px-2.5 gap-1.5 text-xs'
+                    }`}
                     style={{
                       backgroundColor: active ? 'var(--bg-surface)' : 'transparent',
                       color: active ? 'var(--text-primary)' : 'var(--text-muted)',
@@ -658,9 +664,7 @@ export const NlpInputBar: React.FC<NlpInputBarProps> = ({
                 : 'var(--text-muted)',
             }}
           >
-            <span className={alwaysShowTypeLabels ? 'inline' : 'hidden sm:inline'}>
-              {submitLabel}
-            </span>
+            <span className="hidden sm:inline">{submitLabel}</span>
             <CornerDownLeft className="w-3.5 h-3.5" />
           </button>
         </div>

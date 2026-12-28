@@ -1,10 +1,10 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import {
+  Check,
+  ChevronDown,
   Clock,
   CornerDownLeft,
-  History,
   Search,
-  Sparkles,
   X,
 } from "lucide-react";
 import {
@@ -31,6 +31,7 @@ import { VIEW_META_MAP } from "../lib/viewNavigation";
 import type { KansoWorkspace, ViewId } from "../types";
 import { BACK_PRIORITY, useBackHandler } from "../utils/androidBackNav";
 import { DynamicIcon, ListIcon, NotePageIcon } from "./IconLibrary";
+import { BottomSheet } from "./ui/BottomSheet";
 import { HighlightedText } from "./ui/HighlightedText";
 
 interface GlobalSearchModalProps {
@@ -63,11 +64,15 @@ export const GlobalSearchModal: React.FC<GlobalSearchModalProps> = ({
   const [expandedSnippetNoteIds, setExpandedSnippetNoteIds] = useState<
     Set<string>
   >(() => new Set());
+  const [scopeSheetOpen, setScopeSheetOpen] = useState(false);
 
   const inputRef = useRef<HTMLInputElement | null>(null);
   const listRef = useRef<HTMLDivElement | null>(null);
 
-  useBackHandler(open, BACK_PRIORITY.MODAL, onClose);
+  useBackHandler(open && !scopeSheetOpen, BACK_PRIORITY.MODAL, onClose);
+  useBackHandler(scopeSheetOpen, BACK_PRIORITY.MODAL + 1, () =>
+    setScopeSheetOpen(false),
+  );
 
   // Lazy IndexedDB hydration: strictly loaded while modal is open
   const noteBodiesMap = useNoteBodiesSearchCache(open);
@@ -79,6 +84,7 @@ export const GlobalSearchModal: React.FC<GlobalSearchModalProps> = ({
     if (!open) return;
     setQuery("");
     setScope("all");
+    setScopeSheetOpen(false);
     setSelectedIndex(0);
     setExpandedSnippetNoteIds(new Set());
     setRecentSearches(loadRecentGlobalSearches());
@@ -245,7 +251,7 @@ export const GlobalSearchModal: React.FC<GlobalSearchModalProps> = ({
         data-gs-idx={idx}
         onMouseEnter={() => setSelectedIndex(idx)}
         onClick={(e) => activateItem(item, e.ctrlKey || e.metaKey)}
-        className="w-full px-2.5 py-2 rounded-xl flex flex-col gap-1 text-left transition-colors cursor-pointer"
+        className="w-full min-h-[44px] sm:min-h-0 px-3 sm:px-2.5 py-2.5 sm:py-2 rounded-xl flex flex-col justify-center gap-1 text-left transition-colors cursor-pointer"
         style={{
           backgroundColor: isSelected ? "var(--accent-soft)" : "transparent",
         }}
@@ -343,55 +349,85 @@ export const GlobalSearchModal: React.FC<GlobalSearchModalProps> = ({
           }
         }}
       >
-        {/* 1. Search Input (bottom-pinned on mobile for thumb reach, top on desktop) */}
+        {/* 1. Search Input Dock (inset rounded box + compact scope picker on mobile; top bar on desktop) */}
         <div
-          className="px-3.5 py-2.5 sm:py-0 sm:h-13 pb-[calc(0.625rem+env(safe-area-inset-bottom,0px))] sm:pb-0 flex items-center gap-2.5 border-t sm:border-t-0 sm:border-b shrink-0"
+          className="px-3.5 pt-2.5 pb-[calc(0.625rem+env(safe-area-inset-bottom,0px))] sm:px-4 sm:py-0 sm:h-13 sm:pb-0 flex items-center gap-2 border-t sm:border-t-0 sm:border-b shrink-0"
           style={{
             borderColor: "var(--border-subtle)",
             backgroundColor: "var(--bg-surface)",
           }}
         >
-          <Search
-            className="w-4 h-4 shrink-0"
-            style={{ color: "var(--accent)" }}
-          />
-          <input
-            ref={inputRef}
-            type="text"
-            value={query}
-            onChange={(e) => setQuery(e.target.value)}
-            placeholder="Search everything across Kanso: notes, lists, tasks, books, contacts..."
-            className="flex-1 min-w-0 bg-transparent text-base sm:text-sm outline-none"
-            style={{ color: "var(--text-primary)" }}
-          />
-          {query && (
-            <button
-              type="button"
-              onClick={() => {
-                setQuery("");
-                inputRef.current?.focus();
-              }}
-              aria-label="Clear search query"
-              className="h-9 sm:h-7 px-2.5 sm:px-2 rounded-lg text-xs sm:text-[11px] font-medium hover:bg-[var(--bg-surface-hover)] cursor-pointer shrink-0"
+          <div className="flex-1 min-w-0 h-11 sm:h-auto px-3 sm:px-0 rounded-xl sm:rounded-none border sm:border-0 border-[var(--border-subtle)] bg-[var(--bg-canvas)] sm:bg-transparent flex items-center gap-2.5 transition-colors focus-within:border-[var(--accent)]">
+            <Search
+              className="w-4 h-4 shrink-0"
               style={{ color: "var(--text-muted)" }}
-            >
-              Clear
-            </button>
-          )}
+            />
+            <input
+              ref={inputRef}
+              type="text"
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+              placeholder="Search Kanso..."
+              aria-label="Search across Kanso"
+              className="flex-1 min-w-0 bg-transparent text-[15px] sm:text-sm outline-none placeholder:text-[var(--text-muted)]"
+              style={{ color: "var(--text-primary)" }}
+            />
+            {query && (
+              <button
+                type="button"
+                onClick={() => {
+                  setQuery("");
+                  inputRef.current?.focus();
+                }}
+                aria-label="Clear search query"
+                className="h-7 w-7 sm:h-6 sm:w-6 rounded-full inline-flex items-center justify-center hover:bg-[var(--bg-surface-hover)] cursor-pointer shrink-0"
+                style={{
+                  backgroundColor: "var(--bg-surface-subtle)",
+                  color: "var(--text-secondary)",
+                }}
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
+            )}
+          </div>
+
+          {/* Mobile compact scope picker trigger (replaces long overflowing horizontal chip row) */}
+          <button
+            type="button"
+            onClick={() => setScopeSheetOpen(true)}
+            aria-label={`Search scope: ${visibleScopes.find((s) => s.id === scope)?.label ?? "All"}`}
+            aria-haspopup="dialog"
+            aria-expanded={scopeSheetOpen}
+            className="sm:hidden h-11 px-3 rounded-xl border text-xs font-medium inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer transition-colors"
+            style={{
+              backgroundColor:
+                scope !== "all" ? "var(--accent-soft)" : "var(--bg-canvas)",
+              borderColor:
+                scope !== "all" ? "var(--accent)" : "var(--border-subtle)",
+              color:
+                scope !== "all" ? "var(--accent)" : "var(--text-primary)",
+            }}
+          >
+            <span className="max-w-[92px] truncate">
+              {visibleScopes.find((s) => s.id === scope)?.label ?? "All"}
+            </span>
+            <ChevronDown className="w-3.5 h-3.5 shrink-0 opacity-70" />
+          </button>
+
           <button
             type="button"
             onClick={onClose}
             aria-label="Close Global Search"
-            className="hidden sm:flex h-7 w-7 items-center justify-center rounded-md hover:bg-[var(--bg-surface-hover)] cursor-pointer shrink-0"
+            className="hidden sm:flex h-8 w-8 items-center justify-center rounded-lg hover:bg-[var(--bg-surface-hover)] cursor-pointer shrink-0"
             style={{ color: "var(--text-muted)" }}
           >
             <X className="w-4 h-4" />
           </button>
         </div>
 
-        {/* 2. Scope Tabs (right above input on mobile, right below input on desktop) */}
+        {/* 2. Desktop Scope Tabs (hidden on mobile where the compact bottom sheet picker is used) */}
         <div
-          className="px-3 py-1.5 flex items-center gap-1 overflow-x-auto border-t sm:border-t-0 sm:border-b shrink-0"
+          className="hidden sm:flex px-3.5 py-1.5 items-center gap-1 overflow-x-auto no-scrollbar border-b shrink-0"
           style={{
             borderColor: "var(--border-subtle)",
             backgroundColor: "var(--bg-surface)",
@@ -407,7 +443,7 @@ export const GlobalSearchModal: React.FC<GlobalSearchModalProps> = ({
                   setScope(opt.id);
                   inputRef.current?.focus();
                 }}
-                className="h-8 sm:h-7 px-2.5 rounded-lg text-xs sm:text-[11.5px] font-medium whitespace-nowrap shrink-0 transition-colors cursor-pointer"
+                className="h-7 px-2.5 rounded-lg text-[11.5px] font-medium whitespace-nowrap shrink-0 transition-colors cursor-pointer"
                 style={{
                   backgroundColor: active ? "var(--accent-soft)" : "transparent",
                   color: active ? "var(--accent)" : "var(--text-secondary)",
@@ -422,25 +458,24 @@ export const GlobalSearchModal: React.FC<GlobalSearchModalProps> = ({
         {/* 3. Scrollable Results & Empty State */}
         <div
           ref={listRef}
-          className="flex-1 min-h-0 sm:max-h-[58vh] overflow-y-auto p-2.5 sm:p-2.5 space-y-3"
+          className="flex-1 min-h-0 sm:max-h-[58vh] overflow-y-auto px-3 py-3 sm:p-2.5 space-y-5 sm:space-y-4"
         >
           {!hasActiveQuery ? (
             <>
               {/* Recent Searches */}
               {recentSearches.length > 0 && (
-                <section className="space-y-1.5">
+                <section className="space-y-2">
                   <div className="px-2 flex items-center justify-between">
                     <span
-                      className="text-[10.5px] font-semibold uppercase tracking-wider flex items-center gap-1.5"
+                      className="text-xs font-medium"
                       style={{ color: "var(--text-muted)" }}
                     >
-                      <History className="w-3 h-3" />
-                      Recent Searches
+                      Recent searches
                     </span>
                     <button
                       type="button"
                       onClick={() => setRecentSearches(clearRecentGlobalSearches())}
-                      className="text-[11px] hover:underline cursor-pointer"
+                      className="text-xs hover:underline cursor-pointer"
                       style={{ color: "var(--text-muted)" }}
                     >
                       Clear
@@ -450,7 +485,7 @@ export const GlobalSearchModal: React.FC<GlobalSearchModalProps> = ({
                     {recentSearches.map((term) => (
                       <div
                         key={term}
-                        className="inline-flex items-center rounded-lg border transition-colors"
+                        className="inline-flex items-center rounded-xl border transition-colors"
                         style={{
                           backgroundColor: "var(--bg-surface)",
                           borderColor: "var(--border-subtle)",
@@ -462,7 +497,7 @@ export const GlobalSearchModal: React.FC<GlobalSearchModalProps> = ({
                             setQuery(term);
                             inputRef.current?.focus();
                           }}
-                          className="pl-2.5 pr-1.5 py-1.5 sm:py-1 text-xs flex items-center gap-1.5 cursor-pointer"
+                          className="pl-2.5 pr-1.5 py-2 sm:py-1 text-xs flex items-center gap-1.5 cursor-pointer"
                           style={{ color: "var(--text-primary)" }}
                         >
                           <Clock
@@ -477,7 +512,7 @@ export const GlobalSearchModal: React.FC<GlobalSearchModalProps> = ({
                             setRecentSearches(removeRecentGlobalSearch(term))
                           }
                           aria-label={`Remove recent search ${term}`}
-                          className="pr-2 pl-0.5 py-1.5 sm:py-1 hover:text-[var(--text-primary)] cursor-pointer"
+                          className="pr-2.5 pl-1 py-2 sm:py-1 hover:text-[var(--text-primary)] cursor-pointer"
                           style={{ color: "var(--text-muted)" }}
                         >
                           <X className="w-3 h-3" />
@@ -491,13 +526,12 @@ export const GlobalSearchModal: React.FC<GlobalSearchModalProps> = ({
               {/* Recent Items */}
               {emptyState.recentItems.length > 0 && (
                 <section className="space-y-1">
-                  <div className="px-2 flex items-center justify-between">
+                  <div className="px-2">
                     <span
-                      className="text-[10.5px] font-semibold uppercase tracking-wider flex items-center gap-1.5"
+                      className="text-xs font-medium"
                       style={{ color: "var(--text-muted)" }}
                     >
-                      <Sparkles className="w-3 h-3" />
-                      Recently Updated
+                      Recently updated
                     </span>
                   </div>
                   <div className="space-y-0.5">
@@ -513,10 +547,10 @@ export const GlobalSearchModal: React.FC<GlobalSearchModalProps> = ({
                 <section className="space-y-1">
                   <div className="px-2">
                     <span
-                      className="text-[10.5px] font-semibold uppercase tracking-wider"
+                      className="text-xs font-medium"
                       style={{ color: "var(--text-muted)" }}
                     >
-                      Quick View Shortcuts
+                      Jump to view
                     </span>
                   </div>
                   <div className="space-y-0.5">
@@ -677,40 +711,37 @@ export const GlobalSearchModal: React.FC<GlobalSearchModalProps> = ({
 
         {/* 4. Mobile Top Header Bar / Desktop Footer Hints */}
         <div
-          className="px-4 py-3 sm:px-3.5 sm:py-2 border-b sm:border-b-0 sm:border-t flex items-center justify-between gap-2 shrink-0"
+          className="px-4 h-[52px] sm:h-auto sm:px-4 sm:py-2 border-b sm:border-b-0 sm:border-t flex items-center justify-between gap-2 shrink-0"
           style={{
             borderColor: "var(--border-subtle)",
-            backgroundColor: "var(--bg-surface)",
+            backgroundColor: "var(--bg-elevated)",
             color: "var(--text-muted)",
           }}
         >
-          <div className="flex sm:hidden items-center justify-between w-full gap-2">
-            <div className="flex items-center gap-2 min-w-0">
-              <Search
-                className="w-4 h-4 shrink-0"
-                style={{ color: "var(--accent)" }}
-              />
-              <span
-                className="font-display text-sm font-semibold truncate"
-                style={{ color: "var(--text-primary)" }}
-              >
-                Global Search
-              </span>
+          <div className="flex sm:hidden items-center justify-between w-full gap-3">
+            <h2
+              className="font-display text-lg font-semibold tracking-tight truncate"
+              style={{ color: "var(--text-primary)" }}
+            >
+              Search
+            </h2>
+            <div className="flex items-center gap-2 shrink-0">
               {hasActiveQuery && (
-                <span className="text-[11px] font-mono tabular-nums">
-                  {searchResults.length}
+                <span className="text-xs tabular-nums">
+                  {searchResults.length}{" "}
+                  {searchResults.length === 1 ? "result" : "results"}
                 </span>
               )}
+              <button
+                type="button"
+                onClick={onClose}
+                aria-label="Close Global Search"
+                className="h-9 w-9 flex items-center justify-center rounded-lg hover:bg-[var(--bg-surface-hover)] cursor-pointer shrink-0"
+                style={{ color: "var(--text-secondary)" }}
+              >
+                <X className="w-5 h-5" />
+              </button>
             </div>
-            <button
-              type="button"
-              onClick={onClose}
-              aria-label="Close Global Search"
-              className="h-9 w-9 flex items-center justify-center rounded-lg hover:bg-[var(--bg-surface-hover)] cursor-pointer shrink-0"
-              style={{ color: "var(--text-secondary)" }}
-            >
-              <X className="w-4 h-4" />
-            </button>
           </div>
 
           <div className="hidden sm:flex items-center justify-between w-full text-[11px] tabular-nums">
@@ -723,6 +754,42 @@ export const GlobalSearchModal: React.FC<GlobalSearchModalProps> = ({
           </div>
         </div>
       </div>
+
+      {/* Mobile Scope Filter Bottom Sheet */}
+      <BottomSheet
+        isOpen={scopeSheetOpen}
+        onClose={() => setScopeSheetOpen(false)}
+        title="Search In"
+        ariaLabel="Choose search scope"
+        zIndexClass="z-[85]"
+      >
+        <div className="p-3 space-y-1">
+          {visibleScopes.map((opt) => {
+            const active = scope === opt.id;
+            return (
+              <button
+                key={opt.id}
+                type="button"
+                role="option"
+                aria-selected={active}
+                onClick={() => {
+                  setScope(opt.id);
+                  setScopeSheetOpen(false);
+                  window.setTimeout(() => inputRef.current?.focus(), 40);
+                }}
+                className="w-full h-11 px-3.5 rounded-xl text-sm font-medium flex items-center justify-between gap-3 text-left transition-colors hover:bg-[var(--bg-surface-subtle)] cursor-pointer"
+                style={{
+                  backgroundColor: active ? "var(--accent-soft)" : "transparent",
+                  color: active ? "var(--accent)" : "var(--text-primary)",
+                }}
+              >
+                <span className="truncate">{opt.label}</span>
+                {active && <Check className="w-4 h-4 shrink-0" />}
+              </button>
+            );
+          })}
+        </div>
+      </BottomSheet>
     </div>
   );
 };

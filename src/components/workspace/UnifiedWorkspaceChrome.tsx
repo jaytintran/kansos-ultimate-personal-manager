@@ -500,7 +500,7 @@ export interface ExpandableRowSearchProps {
 export const ExpandableRowSearch: React.FC<ExpandableRowSearchProps> = ({
   value,
   onChange,
-  placeholder = "Search Here",
+  placeholder = "Search...",
   ariaLabel,
   scopeSlot,
   inputRef: externalRef,
