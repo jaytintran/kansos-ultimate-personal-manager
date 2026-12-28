@@ -24,6 +24,7 @@ import {
   RotateCcw,
   SkipBack,
   SkipForward,
+  Square,
   Volume2,
   VolumeX,
   WifiOff,
@@ -74,6 +75,7 @@ interface StreamSlotCardProps {
   simultaneousPlayingCount?: number;
   onQueuePrev?: () => void;
   onQueueNext?: () => void;
+  onStopQueue?: () => void;
   onOpenQueueDrawer?: () => void;
   cardRef?: (el: HTMLElement | null) => void;
   iframeRef: (el: HTMLIFrameElement | null) => void;
@@ -163,6 +165,7 @@ export const StreamSlotCard: React.FC<StreamSlotCardProps> = ({
   simultaneousPlayingCount = 0,
   onQueuePrev,
   onQueueNext,
+  onStopQueue,
   onOpenQueueDrawer,
   cardRef,
   iframeRef,
@@ -292,6 +295,14 @@ export const StreamSlotCard: React.FC<StreamSlotCardProps> = ({
           showOfflinePoster ||
           !displayPlaying ||
           peekQueueMosaic)));
+  const showActiveQueueCenterCover = Boolean(
+    showQueueMosaicOverlay && !isCompactQueueThumb && displayPlaying && queueCount > 1,
+  );
+  const handleStopQueueClick = (e: React.MouseEvent) => {
+    e.stopPropagation();
+    setPeekQueueMosaic(false);
+    onStopQueue?.();
+  };
 
   const watchUrl = getYouTubeWatchUrl(stream);
   const cachedThumbUrl = useCachedStreamThumb(isAudioStream ? null : stream);
@@ -1986,7 +1997,7 @@ export const StreamSlotCard: React.FC<StreamSlotCardProps> = ({
       <div
         className={
           isTable
-            ? 'px-2.5 py-2 md:px-3 md:py-2 grid grid-cols-[64px_minmax(0,1fr)_auto] md:grid-cols-[72px_minmax(0,1fr)_32px_32px_92px_98px_58px] items-center gap-x-2.5 md:gap-x-2 gap-y-1.5'
+            ? 'px-2.5 py-2 md:px-3 md:py-2 grid grid-cols-[64px_minmax(0,1fr)_auto] md:grid-cols-[72px_minmax(0,1fr)_minmax(32px,auto)_32px_92px_98px_58px] items-center gap-x-2.5 md:gap-x-2 gap-y-1.5'
             : isMixer
               ? `grid grid-cols-[72px_minmax(0,1fr)] items-center gap-x-2.5 gap-y-2 p-2.5 md:p-0 md:gap-0 md:flex md:flex-row ${isQueue ? 'rounded-tl-none rounded-tr-[11px] rounded-b-[11px]' : 'rounded-[11px]'} overflow-hidden`
               : isAudioMode
@@ -2275,6 +2286,10 @@ export const StreamSlotCard: React.FC<StreamSlotCardProps> = ({
                     maxCovers={queueCoverLimit}
                     compact={(isTable && !isTableExpanded) || isMobileMixer}
                     lowPowerMode={lowPowerMode}
+                    isPlaying={displayPlaying}
+                    activeItem={isQueue ? { stream, matchedAudioTrack } : null}
+                    activeIndex={queueIndex}
+                    totalCount={queueCount}
                   />
                   {!isCompactQueueThumb && (
                     <div
@@ -2336,12 +2351,18 @@ export const StreamSlotCard: React.FC<StreamSlotCardProps> = ({
                   }}
                   title={`Open queue folder: ${effectiveQueueLabel}`}
                   aria-label={`Open queue folder ${effectiveQueueLabel}`}
-                  className="group/mosaic absolute inset-0 z-10 flex items-center justify-center bg-black/0 hover:bg-black/30 transition-colors cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-[var(--accent)]"
+                  className={`group/mosaic absolute inset-0 z-10 flex items-center justify-center transition-colors cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-[var(--accent)] ${
+                    showActiveQueueCenterCover
+                      ? 'bg-black/0 hover:bg-black/15'
+                      : 'bg-black/0 hover:bg-black/30'
+                  }`}
                 >
-                  <span className="opacity-0 group-hover/mosaic:opacity-100 transition-opacity inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-black/75 text-white border border-white/20 text-[11px] font-medium shadow-md">
-                    <Folder className="w-3 h-3 shrink-0" />
-                    <span>Open queue</span>
-                  </span>
+                  {!showActiveQueueCenterCover && (
+                    <span className="opacity-0 group-hover/mosaic:opacity-100 transition-opacity inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-black/75 text-white border border-white/20 text-[11px] font-medium shadow-md">
+                      <Folder className="w-3 h-3 shrink-0" />
+                      <span>Open queue</span>
+                    </span>
+                  )}
                 </button>
               ) : isAudioMode ? (
                 isQueue && onOpenQueueDrawer ? (
@@ -2791,6 +2812,21 @@ export const StreamSlotCard: React.FC<StreamSlotCardProps> = ({
                     <Play className="w-3.5 h-3.5 fill-current ml-0.5" />
                   )}
                 </button>
+                {isQueue && onStopQueue && (
+                  <button
+                    type="button"
+                    disabled={!displayPlaying}
+                    onClick={handleStopQueueClick}
+                    className="h-6 w-6 rounded-md flex items-center justify-center shrink-0 transition-colors cursor-pointer hover:bg-[var(--bg-surface-hover)] disabled:opacity-35 disabled:cursor-not-allowed"
+                    style={{
+                      color: displayPlaying ? 'var(--text-secondary)' : 'var(--text-muted)',
+                    }}
+                    title={displayPlaying ? 'Stop queue' : 'Queue stopped'}
+                    aria-label={`Stop ${effectiveQueueLabel}`}
+                  >
+                    <Square className="w-2.5 h-2.5 fill-current" />
+                  </button>
+                )}
                 {isQueue && onQueueNext && queueCount > 1 && (
                   <button
                     type="button"
@@ -2872,6 +2908,21 @@ export const StreamSlotCard: React.FC<StreamSlotCardProps> = ({
                   <ExternalLink className="w-3.5 h-3.5" />
                 </a>
               ) : null}
+              {isQueue && onStopQueue && (
+                <button
+                  type="button"
+                  disabled={!displayPlaying}
+                  onClick={handleStopQueueClick}
+                  className="md:hidden h-7 w-7 flex items-center justify-center rounded-lg transition-colors hover:bg-[var(--bg-surface-hover)] shrink-0 cursor-pointer disabled:opacity-35 disabled:cursor-not-allowed"
+                  style={{
+                    color: displayPlaying ? 'var(--text-secondary)' : 'var(--text-muted)',
+                  }}
+                  title={displayPlaying ? 'Stop queue' : 'Queue stopped'}
+                  aria-label={`Stop ${effectiveQueueLabel}`}
+                >
+                  <Square className="w-2.5 h-2.5 fill-current" />
+                </button>
+              )}
               <button
                 type="button"
                 onClick={onRemove}
@@ -3083,6 +3134,24 @@ export const StreamSlotCard: React.FC<StreamSlotCardProps> = ({
                   <Play className="w-3.5 h-3.5 fill-current ml-0.5" />
                 )}
               </button>
+
+              {isQueue && onStopQueue && (
+                <button
+                  type="button"
+                  disabled={!displayPlaying}
+                  onClick={handleStopQueueClick}
+                  className="h-8 w-8 md:h-7 md:w-7 rounded-lg border flex items-center justify-center shrink-0 transition-colors cursor-pointer hover:bg-[var(--bg-surface-hover)] disabled:opacity-35 disabled:cursor-not-allowed"
+                  style={{
+                    backgroundColor: 'var(--bg-surface-subtle)',
+                    borderColor: 'var(--border-subtle)',
+                    color: displayPlaying ? 'var(--text-secondary)' : 'var(--text-muted)',
+                  }}
+                  title={displayPlaying ? 'Stop queue' : 'Queue stopped'}
+                  aria-label={`Stop ${effectiveQueueLabel}`}
+                >
+                  <Square className="w-2.5 h-2.5 fill-current" />
+                </button>
+              )}
 
               {isQueue && onQueueNext && queueCount > 1 && (
                 <button
@@ -3361,7 +3430,7 @@ export const StreamSlotCard: React.FC<StreamSlotCardProps> = ({
                   backgroundColor: 'var(--bg-surface)',
                 }}
               >
-                {(cleanPlayer || isAudioStream || showOfflinePoster) && (
+                {(isQueue || cleanPlayer || isAudioStream || showOfflinePoster) && (
                   <button
                     type="button"
                     disabled={audioMissing}
@@ -3379,6 +3448,22 @@ export const StreamSlotCard: React.FC<StreamSlotCardProps> = ({
                     ) : (
                       <Play className="w-3.5 h-3.5 fill-current ml-0.5" />
                     )}
+                  </button>
+                )}
+
+                {isQueue && onStopQueue && (
+                  <button
+                    type="button"
+                    disabled={!displayPlaying}
+                    onClick={handleStopQueueClick}
+                    className="h-6.5 w-6.5 rounded-md flex items-center justify-center shrink-0 transition-colors cursor-pointer hover:bg-[var(--bg-surface-hover)] disabled:opacity-35 disabled:cursor-not-allowed"
+                    style={{
+                      color: displayPlaying ? 'var(--text-secondary)' : 'var(--text-muted)',
+                    }}
+                    title={displayPlaying ? 'Stop queue' : 'Queue stopped'}
+                    aria-label={`Stop ${effectiveQueueLabel}`}
+                  >
+                    <Square className="w-2.5 h-2.5 fill-current" />
                   </button>
                 )}
 
@@ -3439,6 +3524,24 @@ export const StreamSlotCard: React.FC<StreamSlotCardProps> = ({
                       <Play className="w-3.5 h-3.5 fill-current ml-0.5" />
                     )}
                   </button>
+
+                  {isQueue && onStopQueue && (
+                    <button
+                      type="button"
+                      disabled={!displayPlaying}
+                      onClick={handleStopQueueClick}
+                      className="h-8 w-8 rounded-lg border flex items-center justify-center shrink-0 transition-colors cursor-pointer disabled:opacity-35 disabled:cursor-not-allowed"
+                      style={{
+                        backgroundColor: 'var(--bg-surface-subtle)',
+                        borderColor: 'var(--border-subtle)',
+                        color: displayPlaying ? 'var(--text-secondary)' : 'var(--text-muted)',
+                      }}
+                      title={displayPlaying ? 'Stop queue' : 'Queue stopped'}
+                      aria-label={`Stop ${effectiveQueueLabel}`}
+                    >
+                      <Square className="w-2.5 h-2.5 fill-current" />
+                    </button>
+                  )}
 
                   <button
                     type="button"
@@ -3586,6 +3689,22 @@ export const StreamSlotCard: React.FC<StreamSlotCardProps> = ({
                     ) : (
                       <Play className={`${compactDense ? 'w-3.5 h-3.5' : 'w-4 h-4'} fill-current ml-0.5`} />
                     )}
+                  </button>
+                )}
+
+                {isQueue && onStopQueue && (
+                  <button
+                    type="button"
+                    disabled={!displayPlaying}
+                    onClick={handleStopQueueClick}
+                    className={`${compactDense ? 'h-6 w-6' : 'h-7 w-7'} rounded-md flex items-center justify-center shrink-0 transition-colors cursor-pointer hover:bg-[var(--bg-surface-hover)] disabled:opacity-35 disabled:cursor-not-allowed`}
+                    style={{
+                      color: displayPlaying ? 'var(--text-secondary)' : 'var(--text-muted)',
+                    }}
+                    title={displayPlaying ? 'Stop queue' : 'Queue stopped'}
+                    aria-label={`Stop ${effectiveQueueLabel}`}
+                  >
+                    <Square className={`${compactDense ? 'w-2.5 h-2.5' : 'w-3 h-3'} fill-current`} />
                   </button>
                 )}
 

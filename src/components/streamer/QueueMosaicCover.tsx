@@ -17,6 +17,10 @@ interface QueueMosaicCoverProps {
   maxCovers?: QueueCoverLimit;
   compact?: boolean;
   lowPowerMode?: boolean;
+  isPlaying?: boolean;
+  activeItem?: QueueCoverItem | null;
+  activeIndex?: number;
+  totalCount?: number;
   className?: string;
 }
 
@@ -103,10 +107,17 @@ export const QueueMosaicCover: React.FC<QueueMosaicCoverProps> = ({
   maxCovers = 4,
   compact = false,
   lowPowerMode = false,
+  isPlaying = false,
+  activeItem = null,
+  activeIndex = 0,
+  totalCount,
   className = '',
 }) => {
   const tiles = maxCovers === 'auto' ? items : items.slice(0, maxCovers);
   const gapClass = compact || tiles.length > 9 ? 'gap-px' : 'gap-[1.5px]';
+  const showActiveOverlay = Boolean(
+    isPlaying && activeItem && !compact && (totalCount ?? items.length) > 1,
+  );
 
   if (tiles.length === 0) {
     return (
@@ -123,27 +134,10 @@ export const QueueMosaicCover: React.FC<QueueMosaicCoverProps> = ({
     );
   }
 
-  if (tiles.length === 1) {
-    return (
-      <div className={`w-full h-full overflow-hidden bg-neutral-950 select-none ${className}`}>
-        <MosaicTile
-          item={tiles[0]}
-          index={0}
-          compact={compact}
-          lowPowerMode={lowPowerMode}
-        />
-      </div>
-    );
-  }
-
-  if (tiles.length === 3) {
-    return (
-      <div
-        aria-hidden="true"
-        className={`w-full h-full grid grid-cols-2 grid-rows-2 ${gapClass} overflow-hidden select-none ${className}`}
-        style={{ backgroundColor: 'var(--bg-surface)' }}
-      >
-        <div className="row-span-2 min-h-0 min-w-0">
+  const renderMosaicContent = () => {
+    if (tiles.length === 1) {
+      return (
+        <div className="w-full h-full overflow-hidden bg-neutral-950">
           <MosaicTile
             item={tiles[0]}
             index={0}
@@ -151,48 +145,93 @@ export const QueueMosaicCover: React.FC<QueueMosaicCoverProps> = ({
             lowPowerMode={lowPowerMode}
           />
         </div>
-        <div className="min-h-0 min-w-0">
-          <MosaicTile
-            item={tiles[1]}
-            index={1}
-            compact={compact}
-            lowPowerMode={lowPowerMode}
-          />
+      );
+    }
+
+    if (tiles.length === 3) {
+      return (
+        <div
+          className={`w-full h-full grid grid-cols-2 grid-rows-2 ${gapClass} overflow-hidden`}
+          style={{ backgroundColor: 'var(--bg-surface)' }}
+        >
+          <div className="row-span-2 min-h-0 min-w-0">
+            <MosaicTile
+              item={tiles[0]}
+              index={0}
+              compact={compact}
+              lowPowerMode={lowPowerMode}
+            />
+          </div>
+          <div className="min-h-0 min-w-0">
+            <MosaicTile
+              item={tiles[1]}
+              index={1}
+              compact={compact}
+              lowPowerMode={lowPowerMode}
+            />
+          </div>
+          <div className="min-h-0 min-w-0">
+            <MosaicTile
+              item={tiles[2]}
+              index={2}
+              compact={compact}
+              lowPowerMode={lowPowerMode}
+            />
+          </div>
         </div>
-        <div className="min-h-0 min-w-0">
-          <MosaicTile
-            item={tiles[2]}
-            index={2}
-            compact={compact}
-            lowPowerMode={lowPowerMode}
-          />
-        </div>
+      );
+    }
+
+    const { cols, rows } = computeMosaicGrid(tiles.length);
+
+    return (
+      <div
+        className={`w-full h-full grid ${gapClass} overflow-hidden`}
+        style={{
+          backgroundColor: 'var(--bg-surface)',
+          gridTemplateColumns: `repeat(${cols}, minmax(0, 1fr))`,
+          gridTemplateRows: `repeat(${rows}, minmax(0, 1fr))`,
+        }}
+      >
+        {tiles.map((item, idx) => (
+          <div key={`${item.stream.id}-${idx}`} className="min-h-0 min-w-0">
+            <MosaicTile
+              item={item}
+              index={idx}
+              compact={compact || tiles.length > 6}
+              lowPowerMode={lowPowerMode}
+            />
+          </div>
+        ))}
       </div>
     );
-  }
-
-  const { cols, rows } = computeMosaicGrid(tiles.length);
+  };
 
   return (
     <div
       aria-hidden="true"
-      className={`w-full h-full grid ${gapClass} overflow-hidden select-none ${className}`}
-      style={{
-        backgroundColor: 'var(--bg-surface)',
-        gridTemplateColumns: `repeat(${cols}, minmax(0, 1fr))`,
-        gridTemplateRows: `repeat(${rows}, minmax(0, 1fr))`,
-      }}
+      className={`relative w-full h-full overflow-hidden bg-neutral-950 select-none ${className}`}
     >
-      {tiles.map((item, idx) => (
-        <div key={`${item.stream.id}-${idx}`} className="min-h-0 min-w-0">
-          <MosaicTile
-            item={item}
-            index={idx}
-            compact={compact || tiles.length > 6}
-            lowPowerMode={lowPowerMode}
-          />
+      <div
+        className={`w-full h-full transition-[filter,transform] duration-200 ${
+          showActiveOverlay ? 'blur-[3px] brightness-[0.62] scale-[1.06]' : ''
+        }`}
+      >
+        {renderMosaicContent()}
+      </div>
+
+      {showActiveOverlay && activeItem && (
+        <div className="pointer-events-none absolute inset-0 z-[2] flex items-center justify-center p-3">
+          <div className="w-[54%] max-h-[82%] aspect-video rounded-lg overflow-hidden bg-neutral-900">
+            <MosaicTile
+              item={activeItem}
+              index={activeIndex}
+              compact={false}
+              lowPowerMode={lowPowerMode}
+            />
+          </div>
         </div>
-      ))}
+      )}
     </div>
   );
 };

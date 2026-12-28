@@ -2505,6 +2505,40 @@ export const StreamerTabCanvas: React.FC<StreamerTabCanvasProps> = ({
     ],
   );
 
+  // Stop queue playback (pauses all layers in Simultaneous mode; pauses, resets to 0, and sets state stopped otherwise)
+  const handleStopQueue = useCallback(
+    (slot: StackSlot) => {
+      onCanvasInteractRef.current?.();
+      if (isQueueSlot(slot) && slotPlayModes[slot.slotId] === "simultaneous") {
+        const qIds = getSlotQueueStreamIds(slot);
+        patchAllQueueLayersForSlot(slot.slotId, qIds, (cur) => ({
+          ...cur,
+          playing: false,
+        }));
+        return;
+      }
+      intentionalPauseUntilRef.current = Date.now() + 1200;
+      playingIntentsRef.current.delete(slot.slotId);
+      preBackgroundPlayingRef.current.delete(slot.slotId);
+      controlSlotPause(slot.slotId);
+      controlSlotSeek(slot.slotId, 0);
+      const prevProg = latestProgressRef.current[slot.slotId];
+      latestProgressRef.current[slot.slotId] = {
+        currentTime: 0,
+        duration: prevProg?.duration ?? 0,
+      };
+      setPlaybackProgress((prev) => {
+        const cur = prev[slot.slotId] ?? { currentTime: 0, duration: 0 };
+        return {
+          ...prev,
+          [slot.slotId]: { ...cur, currentTime: 0 },
+        };
+      });
+      setPlayerStates((prev) => ({ ...prev, [slot.slotId]: 0 }));
+    },
+    [controlSlotPause, controlSlotSeek, slotPlayModes],
+  );
+
   // Pause single-slot active media whenever a Queue Folder switches into Simultaneous mode
   useEffect(() => {
     const prev = prevSlotPlayModesRef.current;
@@ -3564,7 +3598,7 @@ export const StreamerTabCanvas: React.FC<StreamerTabCanvasProps> = ({
 
           {viewMode === "table" && (
             <div
-              className="hidden md:grid md:grid-cols-[72px_minmax(0,1fr)_32px_32px_92px_98px_58px] items-center gap-x-2 sticky top-0 z-20 px-3 py-2 rounded-t-[11px] border-b text-[11px] font-semibold uppercase tracking-wider select-none"
+              className="hidden md:grid md:grid-cols-[72px_minmax(0,1fr)_minmax(32px,auto)_32px_92px_98px_58px] items-center gap-x-2 sticky top-0 z-20 px-3 py-2 rounded-t-[11px] border-b text-[11px] font-semibold uppercase tracking-wider select-none"
               style={{
                 order: -1,
                 backgroundColor: "var(--bg-surface-subtle)",
@@ -3707,6 +3741,7 @@ export const StreamerTabCanvas: React.FC<StreamerTabCanvasProps> = ({
                 simultaneousPlayingCount={simultaneousPlayingCount}
                 onQueuePrev={() => handleQueuePrev(slot)}
                 onQueueNext={() => handleQueueNext(slot)}
+                onStopQueue={isQueue ? () => handleStopQueue(slot) : undefined}
                 onOpenQueueDrawer={
                   onOpenQueueDrawer ? () => onOpenQueueDrawer(slot.slotId) : undefined
                 }
