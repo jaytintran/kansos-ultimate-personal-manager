@@ -18,6 +18,7 @@ import {
   X,
 } from "lucide-react";
 import { InlineTitleEdit } from "../components/InlineTitleEdit";
+import { BottomSheet } from "../components/ui/BottomSheet";
 import { FocusAnchorsSection } from "../components/focus/FocusAnchorsSection";
 import { FocusAutofocusGuideModal } from "../components/focus/FocusAutofocusGuideModal";
 import {
@@ -2131,47 +2132,28 @@ export const FocusView: React.FC<FocusViewProps> = ({
       )}
 
       {/* Custom Tab Create / Edit Modal */}
-      {tabModal && (
-        <div
-          className="fixed inset-0 z-50 flex items-end sm:items-center justify-center p-0 sm:p-4"
-          role="dialog"
-          aria-modal="true"
-        >
-          <div
-            className="fixed inset-0 bg-black/45 backdrop-blur-[2px]"
-            onClick={() => setTabModal(null)}
-          />
-          <form
-            onSubmit={handleSaveTabModal}
-            className="relative z-10 w-full max-w-sm rounded-t-2xl sm:rounded-2xl border p-5 pb-[calc(1.25rem+env(safe-area-inset-bottom,0px))] sm:pb-5 space-y-4 animate-in slide-in-from-bottom-4 sm:fade-in sm:zoom-in-95 duration-200"
-            style={{
-              backgroundColor: "var(--bg-elevated)",
-              borderColor: "var(--border-strong)",
-              boxShadow: "var(--shadow-popover)",
-            }}
-          >
-            <div className="sm:hidden flex justify-center -mt-2 mb-1">
-              <div
-                className="w-10 h-1 rounded-full"
-                style={{ backgroundColor: "var(--border-strong)" }}
-              />
-            </div>
-            <div className="flex items-center justify-between">
-              <h3 className="font-display text-sm font-bold">
-                {tabModal.mode === "create"
-                  ? "New Focus Tab"
-                  : "Edit Focus Tab"}
-              </h3>
-              <button
-                type="button"
-                onClick={() => setTabModal(null)}
-                className="h-9 w-9 sm:h-7 sm:w-7 flex items-center justify-center rounded-md cursor-pointer"
-                style={{ color: "var(--text-muted)" }}
-                aria-label="Close"
-              >
-                <X className="w-4 h-4" />
-              </button>
-            </div>
+      <BottomSheet
+        isOpen={Boolean(tabModal)}
+        onClose={() => setTabModal(null)}
+        responsiveModal
+        maxWidthClass="sm:max-w-sm"
+        title={
+          tabModal
+            ? tabModal.mode === "create"
+              ? "New Focus Tab"
+              : "Edit Focus Tab"
+            : ""
+        }
+        ariaLabel={
+          tabModal
+            ? tabModal.mode === "create"
+              ? "New Focus Tab"
+              : "Edit Focus Tab"
+            : "Focus Tab"
+        }
+      >
+        {tabModal && (
+          <form onSubmit={handleSaveTabModal} className="p-5 space-y-4">
 
             <div className="space-y-1.5">
               <label
@@ -2247,8 +2229,8 @@ export const FocusView: React.FC<FocusViewProps> = ({
               </button>
             </div>
           </form>
-        </div>
-      )}
+        )}
+      </BottomSheet>
 
       {/* Google Keep Scratchpad Single-Note Modal (Create & Edit) */}
       <ScratchpadKeepModal

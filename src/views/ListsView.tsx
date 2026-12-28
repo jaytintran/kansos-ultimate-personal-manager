@@ -135,6 +135,8 @@ import {
   UnifiedHeaderBreadcrumbRow,
   UnifiedViewHeaderBlock,
 } from "../components/workspace/UnifiedWorkspaceChrome";
+import { BottomSheet } from "../components/ui/BottomSheet";
+import { ResponsivePopoverSheet } from "../components/ui/ResponsivePopoverSheet";
 import {
   buildListTreeIndex,
   computeRecursiveListCounts,
@@ -5755,21 +5757,22 @@ export const ListsView: React.FC<ListsViewProps> = ({
                       <MoreHorizontal className="w-4 h-4" />
                     </button>
 
-                    {headerMenuOpen && (
-                      <>
-                        <div
-                          className="fixed inset-0 z-30"
-                          onClick={() => setHeaderMenuOpen(false)}
-                        />
-                        <div
-                          role="menu"
-                          className="absolute right-0 top-9 z-40 w-44 rounded-xl border p-1 space-y-0.5"
-                          style={{
-                            backgroundColor: "var(--bg-elevated)",
-                            borderColor: "var(--border-strong)",
-                            boxShadow: "var(--shadow-popover)",
-                          }}
-                        >
+                    <ResponsivePopoverSheet
+                      isOpen={headerMenuOpen}
+                      onClose={() => setHeaderMenuOpen(false)}
+                      isMobile={!isDesktop}
+                      title="List Actions"
+                      ariaLabel="List actions"
+                      desktopRole="menu"
+                      desktopBackdrop
+                      desktopBackdropClassName="fixed inset-0 z-30"
+                      desktopClassName="absolute right-0 top-9 z-40 w-44 rounded-xl border p-1 space-y-0.5"
+                      desktopStyle={{
+                        backgroundColor: "var(--bg-elevated)",
+                        borderColor: "var(--border-strong)",
+                        boxShadow: "var(--shadow-popover)",
+                      }}
+                    >
                           <button
                             type="button"
                             role="menuitem"
@@ -5826,9 +5829,7 @@ export const ListsView: React.FC<ListsViewProps> = ({
                             <Trash2 className="w-3.5 h-3.5" />
                             <span>Delete List</span>
                           </button>
-                        </div>
-                      </>
-                    )}
+                    </ResponsivePopoverSheet>
                   </div>
 
                   <button
@@ -6097,22 +6098,22 @@ export const ListsView: React.FC<ListsViewProps> = ({
           {/* Anchored Popovers (Filter + Display) */}
           {(currentList || isSmartScope) && (
             <div className="relative h-0">
-              {filterMenuOpen && (
-                <>
-                  <div
-                    className="fixed inset-0 z-30"
-                    onClick={() => setFilterMenuOpen(false)}
-                  />
-                  <div
-                    role="dialog"
-                    aria-label="Filter items"
-                    className="absolute right-0 sm:right-20 top-0 z-40 w-[300px] rounded-2xl border p-3 space-y-3 max-h-[75dvh] overflow-y-auto"
-                    style={{
-                      backgroundColor: "var(--bg-elevated)",
-                      borderColor: "var(--border-strong)",
-                      boxShadow: "var(--shadow-popover)",
-                    }}
-                  >
+              <ResponsivePopoverSheet
+                isOpen={filterMenuOpen}
+                onClose={() => setFilterMenuOpen(false)}
+                isMobile={!isDesktop}
+                title="Filters"
+                ariaLabel="Filter items"
+                desktopBackdrop
+                desktopBackdropClassName="fixed inset-0 z-30"
+                desktopClassName="absolute right-0 sm:right-20 top-0 z-40 w-[300px] rounded-2xl border p-3 space-y-3 max-h-[75dvh] overflow-y-auto"
+                desktopStyle={{
+                  backgroundColor: "var(--bg-elevated)",
+                  borderColor: "var(--border-strong)",
+                  boxShadow: "var(--shadow-popover)",
+                }}
+              >
+                <div className="space-y-3">
                     <div className="flex items-center justify-between gap-2">
                       <span
                         className="text-xs font-semibold"
@@ -6460,29 +6461,27 @@ export const ListsView: React.FC<ListsViewProps> = ({
                         </div>
                       </div>
                     )}
-                  </div>
-                </>
-              )}
+                </div>
+              </ResponsivePopoverSheet>
 
-              {/* Desktop Display Popover Anchor */}
-              <div className="hidden lg:block relative">
-
-                  {displayMenuOpen && (
-                    <>
-                      <div
-                        className="fixed inset-0 z-30"
-                        onClick={() => setDisplayMenuOpen(false)}
-                      />
-                      <div
-                        role="dialog"
-                        aria-label="Display options"
-                        className="absolute right-0 top-0 z-40 w-[300px] rounded-2xl border p-3 space-y-3 max-h-[75dvh] overflow-y-auto"
-                        style={{
-                          backgroundColor: "var(--bg-elevated)",
-                          borderColor: "var(--border-strong)",
-                          boxShadow: "var(--shadow-popover)",
-                        }}
-                      >
+              {/* Display Popover (Desktop) / BottomSheet (Mobile) */}
+              <div className="relative">
+                <ResponsivePopoverSheet
+                  isOpen={displayMenuOpen}
+                  onClose={() => setDisplayMenuOpen(false)}
+                  isMobile={!isDesktop}
+                  title="Display"
+                  ariaLabel="Display options"
+                  desktopBackdrop
+                  desktopBackdropClassName="fixed inset-0 z-30"
+                  desktopClassName="absolute right-0 top-0 z-40 w-[300px] rounded-2xl border p-3 space-y-3 max-h-[75dvh] overflow-y-auto"
+                  desktopStyle={{
+                    backgroundColor: "var(--bg-elevated)",
+                    borderColor: "var(--border-strong)",
+                    boxShadow: "var(--shadow-popover)",
+                  }}
+                >
+                  <div className="space-y-3">
                         {/* Layout Switcher: Grid | Table | Kanban */}
                         <div className="space-y-1.5">
                           <span
@@ -6987,9 +6986,8 @@ export const ListsView: React.FC<ListsViewProps> = ({
                             </button>
                           </div>
                         )}
-                      </div>
-                    </>
-                  )}
+                  </div>
+                </ResponsivePopoverSheet>
               </div>
             </div>
           )}
@@ -9715,56 +9713,36 @@ export const ListsView: React.FC<ListsViewProps> = ({
       />
 
       {/* Create / Edit List Modal */}
-      {listModal && (
-        <div
-          className="fixed inset-0 z-50 flex items-end sm:items-center justify-center p-0 sm:p-4 overscroll-none"
-          role="dialog"
-          aria-modal="true"
-          aria-label={
-            listModal.mode === "create"
+      <BottomSheet
+        isOpen={Boolean(listModal)}
+        onClose={() => setListModal(null)}
+        responsiveModal
+        maxWidthClass="sm:max-w-md"
+        maxHeightClass="max-h-[90dvh]"
+        title={
+          listModal
+            ? listModal.mode === "create"
               ? listModal.parentId
                 ? "New Sublist"
                 : "New List"
               : "Edit List"
-          }
-        >
-          <div
-            className="fixed inset-0 bg-black/45 backdrop-blur-[2px]"
-            onClick={() => setListModal(null)}
-          />
+            : ""
+        }
+        ariaLabel={
+          listModal
+            ? listModal.mode === "create"
+              ? listModal.parentId
+                ? "New Sublist"
+                : "New List"
+              : "Edit List"
+            : "List"
+        }
+      >
+        {listModal && (
           <form
             onSubmit={handleSaveListModal}
-            className="relative z-10 w-full sm:max-w-md rounded-t-2xl sm:rounded-2xl border-t sm:border px-5 pt-3 pb-[calc(1.25rem+env(safe-area-inset-bottom,0px))] sm:p-5 space-y-4 max-h-[90dvh] overflow-y-auto animate-folio-sheet-up sm:animate-none"
-            style={{
-              backgroundColor: "var(--bg-elevated)",
-              borderColor: "var(--border-strong)",
-              boxShadow: "var(--shadow-popover)",
-            }}
+            className="px-5 py-4 space-y-4"
           >
-            <div className="sm:hidden flex justify-center pb-0.5">
-              <div
-                className="w-10 h-1 rounded-full"
-                style={{ backgroundColor: "var(--border-strong)" }}
-              />
-            </div>
-            <div className="flex items-center justify-between">
-              <h3 className="font-display text-sm font-bold">
-                {listModal.mode === "create"
-                  ? listModal.parentId
-                    ? "New Sublist"
-                    : "New List"
-                  : "Edit List"}
-              </h3>
-              <button
-                type="button"
-                onClick={() => setListModal(null)}
-                className="h-9 w-9 sm:h-7 sm:w-7 flex items-center justify-center rounded-md cursor-pointer"
-                style={{ color: "var(--text-muted)" }}
-                aria-label="Close"
-              >
-                <X className="w-4 h-4" />
-              </button>
-            </div>
 
             <div className="space-y-1.5">
               <label
@@ -10023,8 +10001,8 @@ export const ListsView: React.FC<ListsViewProps> = ({
               </button>
             </div>
           </form>
-        </div>
-      )}
+        )}
+      </BottomSheet>
 
       {/* Create / Edit List Space Modal */}
       <ListSpaceModal

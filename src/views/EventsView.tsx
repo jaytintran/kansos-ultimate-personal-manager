@@ -25,6 +25,7 @@ import { EventInspector } from "../components/events/EventInspector";
 import { EventsMonthCalendar } from "../components/events/EventsMonthCalendar";
 import { NewEventComposer } from "../components/events/NewEventComposer";
 import { BottomSheet } from "../components/ui/BottomSheet";
+import { ResponsivePopoverSheet } from "../components/ui/ResponsivePopoverSheet";
 import { useWorkspace } from "../context/WorkspaceContext";
 import {
   getEffectiveEntryContent,
@@ -707,20 +708,22 @@ export const EventsView: React.FC<EventsViewProps> = ({
               )}
             </button>
 
-            {filterOpen && (
-              <>
-                <div
-                  className="fixed inset-0 z-20"
-                  onClick={() => setFilterOpen(false)}
-                />
-                <div
-                  className="absolute right-0 top-10 z-30 w-64 rounded-2xl border p-4 space-y-4"
-                  style={{
-                    backgroundColor: "var(--bg-elevated)",
-                    borderColor: "var(--border-strong)",
-                    boxShadow: "var(--shadow-popover)",
-                  }}
-                >
+            <ResponsivePopoverSheet
+              isOpen={filterOpen}
+              onClose={() => setFilterOpen(false)}
+              isMobile={!isDesktop}
+              title="Filter & Sort"
+              ariaLabel="Event filters and sorting"
+              desktopBackdrop
+              desktopBackdropClassName="fixed inset-0 z-20"
+              desktopClassName="absolute right-0 top-10 z-30 w-64 rounded-2xl border p-4 space-y-4"
+              desktopStyle={{
+                backgroundColor: "var(--bg-elevated)",
+                borderColor: "var(--border-strong)",
+                boxShadow: "var(--shadow-popover)",
+              }}
+            >
+              <div className="space-y-4">
                   {/* Category */}
                   <div className="space-y-1.5">
                     <div
@@ -895,9 +898,8 @@ export const EventsView: React.FC<EventsViewProps> = ({
                       ))}
                     </div>
                   </div>
-                </div>
-              </>
-            )}
+              </div>
+            </ResponsivePopoverSheet>
           </div>
 
           {/* Month Calendar / Card Grid / Quiet List Toggle */}

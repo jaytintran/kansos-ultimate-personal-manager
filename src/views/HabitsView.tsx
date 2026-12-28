@@ -9,6 +9,7 @@ import {
   ChevronLeft,
   ChevronRight,
   Clock,
+  Filter,
   Flame,
   GripVertical,
   LayoutGrid,
@@ -28,6 +29,7 @@ import {
   X,
 } from "lucide-react";
 import { HabitIcon } from "../components/IconLibrary";
+import { BottomSheet } from "../components/ui/BottomSheet";
 import { CreateHabitModal } from "../components/habits/CreateHabitModal";
 import {
   HabitsHeatmapMode,
@@ -36,6 +38,7 @@ import {
 } from "../components/habits/HabitsExtraModes";
 import { useWorkspace } from "../context/WorkspaceContext";
 import { DetailSheetTarget, Habit, HabitTimeOfDay } from "../types";
+import { BACK_PRIORITY, useBackHandler } from "../utils/androidBackNav";
 import { getContrastTextColor } from "../utils/color";
 import {
   addDaysToKey,
@@ -199,20 +202,49 @@ export const HabitsView: React.FC<HabitsViewProps> = ({ onOpenDetail }) => {
     };
   }, [clearHabitDragState]);
 
-  const [mobileDisplayOpen, setMobileDisplayOpen] = useState(false);
-  const mobileDisplayRef = useRef<HTMLDivElement | null>(null);
+  const [isMobile, setIsMobile] = useState<boolean>(() =>
+    typeof window !== "undefined" && typeof window.matchMedia === "function"
+      ? window.matchMedia("(max-width: 767px)").matches
+      : false,
+  );
   useEffect(() => {
-    if (!mobileDisplayOpen) return;
+    if (typeof window === "undefined" || typeof window.matchMedia !== "function") {
+      return;
+    }
+    const mq = window.matchMedia("(max-width: 767px)");
+    const onChange = () => setIsMobile(mq.matches);
+    onChange();
+    mq.addEventListener("change", onChange);
+    return () => mq.removeEventListener("change", onChange);
+  }, []);
+
+  const [mobileDisplayOpen, setMobileDisplayOpen] = useState(false);
+  const [filtersOpen, setFiltersOpen] = useState(false);
+  const filtersRef = useRef<HTMLDivElement | null>(null);
+
+  useBackHandler(mobileDisplayOpen && isMobile, BACK_PRIORITY.SHEET, () => {
+    setMobileDisplayOpen(false);
+  });
+  useBackHandler(
+    filtersOpen,
+    isMobile ? BACK_PRIORITY.SHEET : BACK_PRIORITY.POPOVER,
+    () => {
+      setFiltersOpen(false);
+    },
+  );
+
+  useEffect(() => {
+    if (!filtersOpen || isMobile) return;
     const onPointerDown = (e: PointerEvent) => {
       if (
-        mobileDisplayRef.current &&
-        !mobileDisplayRef.current.contains(e.target as Node)
+        filtersRef.current &&
+        !filtersRef.current.contains(e.target as Node)
       ) {
-        setMobileDisplayOpen(false);
+        setFiltersOpen(false);
       }
     };
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape") setMobileDisplayOpen(false);
+      if (e.key === "Escape") setFiltersOpen(false);
     };
     window.addEventListener("pointerdown", onPointerDown);
     window.addEventListener("keydown", onKeyDown);
@@ -220,7 +252,7 @@ export const HabitsView: React.FC<HabitsViewProps> = ({ onOpenDetail }) => {
       window.removeEventListener("pointerdown", onPointerDown);
       window.removeEventListener("keydown", onKeyDown);
     };
-  }, [mobileDisplayOpen]);
+  }, [filtersOpen, isMobile]);
 
   useEffect(() => {
     try {
@@ -1176,13 +1208,16 @@ export const HabitsView: React.FC<HabitsViewProps> = ({ onOpenDetail }) => {
             </div>
 
             <div className="flex items-center gap-2 shrink-0">
-              {/* Mobile-only Display Popover (tucks 5 Display Modes + 7D/14D/1M) */}
-              <div className="relative md:hidden" ref={mobileDisplayRef}>
+              {/* Mobile-only Display Sheet Trigger (tucks 5 Display Modes + 7D/14D/1M) */}
+              <div className="relative md:hidden">
                 <button
                   type="button"
-                  onClick={() => setMobileDisplayOpen((prev) => !prev)}
+                  onClick={() => {
+                    setMobileDisplayOpen((prev) => !prev);
+                    setFiltersOpen(false);
+                  }}
                   aria-expanded={mobileDisplayOpen}
-                  aria-haspopup="menu"
+                  aria-haspopup="dialog"
                   aria-label="Display options"
                   className="h-8 px-2.5 rounded-lg border text-xs font-medium inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer transition-colors hover:bg-[var(--bg-surface-hover)]"
                   style={{
@@ -1200,112 +1235,6 @@ export const HabitsView: React.FC<HabitsViewProps> = ({ onOpenDetail }) => {
                   <SlidersHorizontal className="w-3.5 h-3.5 shrink-0" />
                   <span>Display</span>
                 </button>
-
-                {mobileDisplayOpen && (
-                  <div
-                    role="menu"
-                    aria-label="Habits display options"
-                    className="absolute right-0 top-full mt-1.5 z-40 w-[236px] rounded-xl border p-2.5 space-y-3"
-                    style={{
-                      backgroundColor: "var(--bg-elevated)",
-                      borderColor: "var(--border-strong)",
-                      boxShadow: "var(--shadow-popover)",
-                    }}
-                  >
-                    <div className="space-y-1.5">
-                      <div
-                        className="px-1 text-[10.5px] font-semibold uppercase tracking-wider"
-                        style={{ color: "var(--text-muted)" }}
-                      >
-                        View Mode
-                      </div>
-                      <div className="grid grid-cols-2 gap-1">
-                        {modeTabs.map((tab) => {
-                          const Icon = tab.icon;
-                          const active = viewMode === tab.id;
-                          return (
-                            <button
-                              key={tab.id}
-                              type="button"
-                              role="menuitemradio"
-                              aria-checked={active}
-                              onClick={() => {
-                                setViewMode(tab.id);
-                                setMobileDisplayOpen(false);
-                              }}
-                              className="h-8 px-2 rounded-lg text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer transition-colors"
-                              style={{
-                                backgroundColor: active
-                                  ? "var(--accent-soft)"
-                                  : "var(--bg-surface)",
-                                color: active
-                                  ? "var(--accent)"
-                                  : "var(--text-secondary)",
-                              }}
-                            >
-                              <Icon className="w-3.5 h-3.5 shrink-0" />
-                              <span className="truncate">{tab.label}</span>
-                            </button>
-                          );
-                        })}
-                      </div>
-                    </div>
-
-                    {showRangeSwitcher && (
-                      <div
-                        className="space-y-1.5 pt-2.5 border-t"
-                        style={{ borderColor: "var(--border-subtle)" }}
-                      >
-                        <div
-                          className="px-1 text-[10.5px] font-semibold uppercase tracking-wider"
-                          style={{ color: "var(--text-muted)" }}
-                        >
-                          Range
-                        </div>
-                        <div
-                          className="grid grid-cols-3 p-0.5 rounded-lg border gap-0.5"
-                          style={{
-                            backgroundColor: "var(--bg-surface)",
-                            borderColor: "var(--border-subtle)",
-                          }}
-                        >
-                          {(
-                            [
-                              { id: "7d", label: "7D" },
-                              { id: "14d", label: "14D" },
-                              { id: "1m", label: "1M" },
-                            ] as { id: HabitsRange; label: string }[]
-                          ).map((opt) => {
-                            const active = range === opt.id;
-                            return (
-                              <button
-                                key={opt.id}
-                                type="button"
-                                role="menuitemradio"
-                                aria-checked={active}
-                                onClick={() => {
-                                  setRange(opt.id);
-                                  setMobileDisplayOpen(false);
-                                }}
-                                className="h-7 rounded-md text-xs tabular-nums font-semibold transition-colors cursor-pointer"
-                                style={{
-                                  backgroundColor: active
-                                    ? "var(--accent-soft)"
-                                    : "transparent",
-                                  color: active
-                                    ? "var(--accent)"
-                                    : "var(--text-muted)",
-                                }}
-                              >
-                                {opt.label}
-                              </button>
-                            );
-                          })}
-                        </div>
-                      </div>
-                    )}
-                  </div>
-                )}
               </div>
 
               {showRangeSwitcher && (
@@ -1476,131 +1405,263 @@ export const HabitsView: React.FC<HabitsViewProps> = ({ onOpenDetail }) => {
                 </div>
               </div>
 
-              {/* Filters, Search, Sort & Group Toolbar */}
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <div className="flex flex-wrap items-center gap-1.5">
-                  {filterChips.map((chip) => {
-                    const active = filterChip === chip.id;
-                    return (
-                      <button
-                        key={chip.id}
-                        type="button"
-                        onClick={() => setFilterChip(chip.id)}
-                        className="h-7 px-2.5 rounded-lg border text-[11.5px] font-medium transition-colors cursor-pointer whitespace-nowrap"
-                        style={{
-                          backgroundColor: active
-                            ? "var(--accent-soft)"
-                            : "var(--bg-surface)",
-                          borderColor: active
-                            ? "var(--accent)"
-                            : "var(--border-subtle)",
-                          color: active ? "var(--accent)" : "var(--text-secondary)",
-                        }}
-                      >
-                        {chip.label}
-                      </button>
-                    );
-                  })}
-                </div>
+              {/* Search, Filters Popover, Group & Sync Dates Toolbar */}
+              {(() => {
+                const activeFilterCount =
+                  (filterChip !== "all" ? 1 : 0) +
+                  (sortMode !== "manual" ? 1 : 0);
+                const sortOptions: { id: HabitSortMode; label: string }[] = [
+                  { id: "manual", label: "Manual Order" },
+                  { id: "streak", label: "Streak" },
+                  { id: "adherence", label: "Adherence" },
+                  { id: "name", label: "Name" },
+                ];
 
-                <div className="flex flex-wrap items-center gap-1.5">
-                  {/* Search */}
-                  <div
-                    className="h-7 px-2 rounded-lg border flex items-center gap-1.5 w-36 sm:w-44"
-                    style={{
-                      backgroundColor: "var(--bg-surface)",
-                      borderColor: "var(--border-subtle)",
-                    }}
-                  >
-                    <Search className="w-3 h-3 shrink-0" style={{ color: "var(--text-muted)" }} />
-                    <input
-                      type="text"
-                      value={searchQuery}
-                      onChange={(e) => setSearchQuery(e.target.value)}
-                      placeholder="Filter habits..."
-                      className="w-full bg-transparent text-[11.5px] outline-none placeholder:opacity-55"
-                      style={{ color: "var(--text-primary)" }}
-                    />
-                    {searchQuery && (
-                      <button
-                        type="button"
-                        onClick={() => setSearchQuery("")}
-                        aria-label="Clear filter"
-                        className="cursor-pointer opacity-60 hover:opacity-100"
-                      >
-                        <X className="w-3 h-3" />
-                      </button>
+                return (
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex items-center gap-1.5 flex-1 min-w-0 sm:flex-none">
+                      {/* Search */}
+                      <div className="relative flex-1 min-w-0 sm:flex-none sm:w-64">
+                        <Search
+                          className="w-3.5 h-3.5 absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none"
+                          style={{ color: "var(--text-muted)" }}
+                        />
+                        <input
+                          type="text"
+                          value={searchQuery}
+                          onChange={(e) => setSearchQuery(e.target.value)}
+                          placeholder="Search Habits..."
+                          aria-label="Search habits"
+                          className="w-full h-8 pl-8 pr-7 rounded-lg border text-xs outline-none focus:border-[var(--accent)] placeholder:opacity-55"
+                          style={{
+                            backgroundColor: "var(--bg-surface)",
+                            borderColor: "var(--border-subtle)",
+                            color: "var(--text-primary)",
+                          }}
+                        />
+                        {searchQuery && (
+                          <button
+                            type="button"
+                            onClick={() => setSearchQuery("")}
+                            aria-label="Clear search"
+                            className="absolute right-1.5 top-1/2 -translate-y-1/2 h-5 w-5 rounded flex items-center justify-center hover:bg-[var(--bg-surface-hover)] cursor-pointer"
+                            style={{ color: "var(--text-muted)" }}
+                          >
+                            <X className="w-3 h-3" />
+                          </button>
+                        )}
+                      </div>
+
+                      {/* Filters Popover (Status + Sort) */}
+                      <div className="relative shrink-0" ref={filtersRef}>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setFiltersOpen((v) => !v);
+                            setMobileDisplayOpen(false);
+                          }}
+                          aria-expanded={filtersOpen}
+                          aria-haspopup="dialog"
+                          className="h-8 px-2.5 rounded-lg border text-xs font-medium inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 transition-colors hover:bg-[var(--bg-surface-hover)] cursor-pointer"
+                          style={{
+                            backgroundColor:
+                              filtersOpen || activeFilterCount > 0
+                                ? "var(--accent-soft)"
+                                : "var(--bg-surface)",
+                            borderColor:
+                              filtersOpen || activeFilterCount > 0
+                                ? "var(--accent)"
+                                : "var(--border-subtle)",
+                            color:
+                              filtersOpen || activeFilterCount > 0
+                                ? "var(--accent)"
+                                : "var(--text-secondary)",
+                          }}
+                        >
+                          <Filter className="w-3.5 h-3.5 shrink-0" />
+                          <span>Filters</span>
+                          {activeFilterCount > 0 && (
+                            <span
+                              className="h-4 min-w-[16px] px-1 rounded-full text-[10px] font-mono tabular-nums font-semibold inline-flex items-center justify-center"
+                              style={{
+                                backgroundColor: "var(--accent)",
+                                color: "var(--accent-fg)",
+                              }}
+                            >
+                              {activeFilterCount}
+                            </span>
+                          )}
+                        </button>
+
+                        {filtersOpen && !isMobile && (
+                          <div
+                            role="dialog"
+                            aria-label="Habit filters"
+                            className="absolute right-0 sm:left-0 sm:right-auto top-full mt-1.5 z-40 w-[264px] rounded-xl border p-3 space-y-3"
+                            style={{
+                              backgroundColor: "var(--bg-elevated)",
+                              borderColor: "var(--border-strong)",
+                              boxShadow: "var(--shadow-popover)",
+                            }}
+                          >
+                            <div className="flex items-center justify-between">
+                              <span
+                                className="text-[10.5px] font-semibold uppercase tracking-wider"
+                                style={{ color: "var(--text-muted)" }}
+                              >
+                                Filters
+                              </span>
+                              {activeFilterCount > 0 && (
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setFilterChip("all");
+                                    setSortMode("manual");
+                                  }}
+                                  className="text-[11px] font-medium hover:underline cursor-pointer"
+                                  style={{ color: "var(--accent)" }}
+                                >
+                                  Reset all
+                                </button>
+                              )}
+                            </div>
+
+                            <div className="space-y-1.5">
+                              <div
+                                className="text-[10.5px] font-semibold uppercase tracking-wider"
+                                style={{ color: "var(--text-muted)" }}
+                              >
+                                Status
+                              </div>
+                              <div className="flex flex-wrap gap-1.5">
+                                {filterChips.map((chip) => {
+                                  const active = filterChip === chip.id;
+                                  return (
+                                    <button
+                                      key={chip.id}
+                                      type="button"
+                                      onClick={() => setFilterChip(chip.id)}
+                                      aria-pressed={active}
+                                      className="h-7 px-2.5 rounded-lg border text-[11.5px] font-medium transition-colors cursor-pointer whitespace-nowrap"
+                                      style={{
+                                        backgroundColor: active
+                                          ? "var(--accent-soft)"
+                                          : "var(--bg-surface)",
+                                        borderColor: active
+                                          ? "var(--accent)"
+                                          : "var(--border-subtle)",
+                                        color: active
+                                          ? "var(--accent)"
+                                          : "var(--text-secondary)",
+                                      }}
+                                    >
+                                      {chip.label}
+                                    </button>
+                                  );
+                                })}
+                              </div>
+                            </div>
+
+                            <div
+                              className="space-y-1.5 pt-2.5 border-t"
+                              style={{ borderColor: "var(--border-subtle)" }}
+                            >
+                              <div
+                                className="text-[10.5px] font-semibold uppercase tracking-wider"
+                                style={{ color: "var(--text-muted)" }}
+                              >
+                                Sort
+                              </div>
+                              <div className="grid grid-cols-2 gap-1.5">
+                                {sortOptions.map((opt) => {
+                                  const active = sortMode === opt.id;
+                                  return (
+                                    <button
+                                      key={opt.id}
+                                      type="button"
+                                      onClick={() => setSortMode(opt.id)}
+                                      aria-pressed={active}
+                                      className="h-8 px-2.5 rounded-lg border text-[11.5px] font-medium text-left transition-colors cursor-pointer truncate"
+                                      style={{
+                                        backgroundColor: active
+                                          ? "var(--accent-soft)"
+                                          : "var(--bg-surface)",
+                                        borderColor: active
+                                          ? "var(--accent)"
+                                          : "var(--border-subtle)",
+                                        color: active
+                                          ? "var(--accent)"
+                                          : "var(--text-secondary)",
+                                      }}
+                                    >
+                                      {opt.label}
+                                    </button>
+                                  );
+                                })}
+                              </div>
+                            </div>
+                          </div>
+                        )}
+                      </div>
+                    </div>
+
+                    {(viewMode === "cards" || viewMode === "matrix") && (
+                      <div className="flex items-center gap-1.5 shrink-0">
+                        {/* Group by Routine toggle (for Cards & Matrix) */}
+                        <button
+                          type="button"
+                          onClick={() => setGroupByRoutine((v) => !v)}
+                          aria-pressed={groupByRoutine}
+                          className="h-8 px-2.5 rounded-lg border text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer transition-colors hover:bg-[var(--bg-surface-hover)]"
+                          style={{
+                            backgroundColor: groupByRoutine
+                              ? "var(--accent-soft)"
+                              : "var(--bg-surface)",
+                            borderColor: groupByRoutine
+                              ? "var(--accent)"
+                              : "var(--border-subtle)",
+                            color: groupByRoutine
+                              ? "var(--accent)"
+                              : "var(--text-secondary)",
+                          }}
+                        >
+                          <Clock className="w-3.5 h-3.5" />
+                          <span>Group</span>
+                        </button>
+
+                        {/* Sync all cards offset toggle */}
+                        {viewMode === "cards" && (
+                          <button
+                            type="button"
+                            onClick={() => setSyncCardOffsets((v) => !v)}
+                            aria-pressed={syncCardOffsets}
+                            title="Sync date navigation across all habit cards"
+                            className="h-8 px-2.5 rounded-lg border text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer transition-colors hover:bg-[var(--bg-surface-hover)]"
+                            style={{
+                              backgroundColor: syncCardOffsets
+                                ? "var(--accent-soft)"
+                                : "var(--bg-surface)",
+                              borderColor: syncCardOffsets
+                                ? "var(--accent)"
+                                : "var(--border-subtle)",
+                              color: syncCardOffsets
+                                ? "var(--accent)"
+                                : "var(--text-secondary)",
+                            }}
+                          >
+                            {syncCardOffsets ? (
+                              <Link2 className="w-3.5 h-3.5" />
+                            ) : (
+                              <Unlink2 className="w-3.5 h-3.5" />
+                            )}
+                            <span className="hidden sm:inline">Sync Dates</span>
+                          </button>
+                        )}
+                      </div>
                     )}
                   </div>
-
-                  {/* Sort */}
-                  <select
-                    value={sortMode}
-                    onChange={(e) => setSortMode(e.target.value as HabitSortMode)}
-                    aria-label="Sort habits"
-                    className="h-7 px-2 rounded-lg border text-[11.5px] font-medium outline-none cursor-pointer"
-                    style={{
-                      backgroundColor: "var(--bg-surface)",
-                      borderColor: "var(--border-subtle)",
-                      color: "var(--text-secondary)",
-                    }}
-                  >
-                    <option value="manual">Manual order</option>
-                    <option value="streak">Sort: Streak</option>
-                    <option value="adherence">Sort: Adherence</option>
-                    <option value="name">Sort: Name</option>
-                  </select>
-
-                  {/* Group by Routine toggle (for Cards & Matrix) */}
-                  {(viewMode === "cards" || viewMode === "matrix") && (
-                    <button
-                      type="button"
-                      onClick={() => setGroupByRoutine((v) => !v)}
-                      aria-pressed={groupByRoutine}
-                      className="h-7 px-2.5 rounded-lg border text-[11.5px] font-medium inline-flex items-center gap-1 cursor-pointer transition-colors"
-                      style={{
-                        backgroundColor: groupByRoutine
-                          ? "var(--accent-soft)"
-                          : "var(--bg-surface)",
-                        borderColor: groupByRoutine
-                          ? "var(--accent)"
-                          : "var(--border-subtle)",
-                        color: groupByRoutine ? "var(--accent)" : "var(--text-secondary)",
-                      }}
-                    >
-                      <Clock className="w-3 h-3" />
-                      <span>Group</span>
-                    </button>
-                  )}
-
-                  {/* Sync all cards offset toggle */}
-                  {viewMode === "cards" && (
-                    <button
-                      type="button"
-                      onClick={() => setSyncCardOffsets((v) => !v)}
-                      aria-pressed={syncCardOffsets}
-                      title="Sync date navigation across all habit cards"
-                      className="h-7 px-2.5 rounded-lg border text-[11.5px] font-medium inline-flex items-center gap-1 cursor-pointer transition-colors"
-                      style={{
-                        backgroundColor: syncCardOffsets
-                          ? "var(--accent-soft)"
-                          : "var(--bg-surface)",
-                        borderColor: syncCardOffsets
-                          ? "var(--accent)"
-                          : "var(--border-subtle)",
-                        color: syncCardOffsets ? "var(--accent)" : "var(--text-secondary)",
-                      }}
-                    >
-                      {syncCardOffsets ? (
-                        <Link2 className="w-3 h-3" />
-                      ) : (
-                        <Unlink2 className="w-3 h-3" />
-                      )}
-                      <span className="hidden sm:inline">Sync dates</span>
-                    </button>
-                  )}
-                </div>
-              </div>
+                );
+              })()}
 
               {displayedHabits.length === 0 ? (
                 <div
@@ -2292,6 +2353,214 @@ export const HabitsView: React.FC<HabitsViewProps> = ({ onOpenDetail }) => {
           )}
         </div>
       </div>
+
+      {isMobile && (
+        <BottomSheet
+          isOpen={mobileDisplayOpen}
+          onClose={() => setMobileDisplayOpen(false)}
+          title="Display"
+          ariaLabel="Habits display options"
+        >
+          <div className="p-4 space-y-4">
+            <div className="space-y-2">
+              <div
+                className="text-[11px] font-semibold uppercase tracking-wider"
+                style={{ color: "var(--text-muted)" }}
+              >
+                View Mode
+              </div>
+              <div className="grid grid-cols-2 gap-2">
+                {modeTabs.map((tab) => {
+                  const Icon = tab.icon;
+                  const active = viewMode === tab.id;
+                  return (
+                    <button
+                      key={tab.id}
+                      type="button"
+                      aria-pressed={active}
+                      onClick={() => {
+                        setViewMode(tab.id);
+                        setMobileDisplayOpen(false);
+                      }}
+                      className="h-10 px-3 rounded-xl border text-xs font-medium inline-flex items-center gap-2 cursor-pointer transition-colors"
+                      style={{
+                        backgroundColor: active
+                          ? "var(--accent-soft)"
+                          : "var(--bg-surface)",
+                        borderColor: active
+                          ? "var(--accent)"
+                          : "var(--border-subtle)",
+                        color: active ? "var(--accent)" : "var(--text-secondary)",
+                      }}
+                    >
+                      <Icon className="w-4 h-4 shrink-0" />
+                      <span className="truncate">{tab.label}</span>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            {showRangeSwitcher && (
+              <div
+                className="space-y-2 pt-3 border-t"
+                style={{ borderColor: "var(--border-subtle)" }}
+              >
+                <div
+                  className="text-[11px] font-semibold uppercase tracking-wider"
+                  style={{ color: "var(--text-muted)" }}
+                >
+                  Range
+                </div>
+                <div
+                  className="grid grid-cols-3 p-1 rounded-xl border gap-1"
+                  style={{
+                    backgroundColor: "var(--bg-surface)",
+                    borderColor: "var(--border-subtle)",
+                  }}
+                >
+                  {(
+                    [
+                      { id: "7d", label: "7D" },
+                      { id: "14d", label: "14D" },
+                      { id: "1m", label: "1M" },
+                    ] as { id: HabitsRange; label: string }[]
+                  ).map((opt) => {
+                    const active = range === opt.id;
+                    return (
+                      <button
+                        key={opt.id}
+                        type="button"
+                        aria-pressed={active}
+                        onClick={() => {
+                          setRange(opt.id);
+                          setMobileDisplayOpen(false);
+                        }}
+                        className="h-9 rounded-lg text-xs tabular-nums font-semibold transition-colors cursor-pointer"
+                        style={{
+                          backgroundColor: active
+                            ? "var(--accent-soft)"
+                            : "transparent",
+                          color: active ? "var(--accent)" : "var(--text-muted)",
+                        }}
+                      >
+                        {opt.label}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
+          </div>
+        </BottomSheet>
+      )}
+
+      {isMobile && (() => {
+        const activeFilterCount =
+          (filterChip !== "all" ? 1 : 0) + (sortMode !== "manual" ? 1 : 0);
+        const sortOptions: { id: HabitSortMode; label: string }[] = [
+          { id: "manual", label: "Manual Order" },
+          { id: "streak", label: "Streak" },
+          { id: "adherence", label: "Adherence" },
+          { id: "name", label: "Name" },
+        ];
+        return (
+          <BottomSheet
+            isOpen={filtersOpen}
+            onClose={() => setFiltersOpen(false)}
+            title="Filters"
+            ariaLabel="Habit filters"
+            headerActions={
+              activeFilterCount > 0 ? (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setFilterChip("all");
+                    setSortMode("manual");
+                  }}
+                  className="px-2 h-8 rounded-md text-xs font-medium hover:bg-[var(--bg-surface-hover)] cursor-pointer"
+                  style={{ color: "var(--accent)" }}
+                >
+                  Reset all
+                </button>
+              ) : undefined
+            }
+          >
+            <div className="p-4 space-y-4">
+              <div className="space-y-2">
+                <div
+                  className="text-[11px] font-semibold uppercase tracking-wider"
+                  style={{ color: "var(--text-muted)" }}
+                >
+                  Status
+                </div>
+                <div className="flex flex-wrap gap-2">
+                  {filterChips.map((chip) => {
+                    const active = filterChip === chip.id;
+                    return (
+                      <button
+                        key={chip.id}
+                        type="button"
+                        onClick={() => setFilterChip(chip.id)}
+                        aria-pressed={active}
+                        className="h-9 px-3 rounded-xl border text-xs font-medium transition-colors cursor-pointer whitespace-nowrap"
+                        style={{
+                          backgroundColor: active
+                            ? "var(--accent-soft)"
+                            : "var(--bg-surface)",
+                          borderColor: active
+                            ? "var(--accent)"
+                            : "var(--border-subtle)",
+                          color: active ? "var(--accent)" : "var(--text-secondary)",
+                        }}
+                      >
+                        {chip.label}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              <div
+                className="space-y-2 pt-3 border-t"
+                style={{ borderColor: "var(--border-subtle)" }}
+              >
+                <div
+                  className="text-[11px] font-semibold uppercase tracking-wider"
+                  style={{ color: "var(--text-muted)" }}
+                >
+                  Sort
+                </div>
+                <div className="grid grid-cols-2 gap-2">
+                  {sortOptions.map((opt) => {
+                    const active = sortMode === opt.id;
+                    return (
+                      <button
+                        key={opt.id}
+                        type="button"
+                        onClick={() => setSortMode(opt.id)}
+                        aria-pressed={active}
+                        className="h-10 px-3 rounded-xl border text-xs font-medium text-left transition-colors cursor-pointer truncate"
+                        style={{
+                          backgroundColor: active
+                            ? "var(--accent-soft)"
+                            : "var(--bg-surface)",
+                          borderColor: active
+                            ? "var(--accent)"
+                            : "var(--border-subtle)",
+                          color: active ? "var(--accent)" : "var(--text-secondary)",
+                        }}
+                      >
+                        {opt.label}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            </div>
+          </BottomSheet>
+        );
+      })()}
 
       <CreateHabitModal
         open={createOpen}

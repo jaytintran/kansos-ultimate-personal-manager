@@ -827,59 +827,50 @@ export const ContactsView: React.FC<ContactsViewProps> = ({
                 <MoreVertical className="w-4 h-4" />
               </button>
 
-              {mobileHeaderMenuOpen && (
-                <>
-                  <div
-                    className="fixed inset-0 z-30"
-                    onClick={() => setMobileHeaderMenuOpen(false)}
-                    aria-hidden="true"
-                  />
-                  <div
-                    className="absolute right-0 top-11 z-40 w-48 rounded-xl border p-1.5 space-y-0.5"
-                    style={{
-                      backgroundColor: "var(--bg-elevated)",
-                      borderColor: "var(--border-strong)",
-                      boxShadow: "var(--shadow-popover)",
+              <BottomSheet
+                isOpen={mobileHeaderMenuOpen}
+                onClose={() => setMobileHeaderMenuOpen(false)}
+                title="Contact Actions"
+                ariaLabel="More contact actions"
+              >
+                <div className="p-3 space-y-1">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setMobileHeaderMenuOpen(false);
+                      setBulkMode((v) => !v);
+                      setSelectedIds(new Set());
+                      setBulkPopover(null);
                     }}
+                    className="w-full h-11 flex items-center gap-3 px-3 rounded-xl text-sm font-medium hover:bg-[var(--bg-surface-subtle)] text-left cursor-pointer"
                   >
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setMobileHeaderMenuOpen(false);
-                        setBulkMode((v) => !v);
-                        setSelectedIds(new Set());
-                        setBulkPopover(null);
-                      }}
-                      className="w-full flex items-center gap-2 px-2.5 py-2 rounded-lg text-xs font-medium hover:bg-[var(--bg-surface-subtle)] text-left cursor-pointer"
-                    >
-                      <CheckSquare className="w-3.5 h-3.5" />
-                      <span>{bulkMode ? "Exit Select Mode" : "Select Multiple"}</span>
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setMobileHeaderMenuOpen(false);
-                        setCirclesModalOpen(true);
-                      }}
-                      className="w-full flex items-center gap-2 px-2.5 py-2 rounded-lg text-xs font-medium hover:bg-[var(--bg-surface-subtle)] text-left cursor-pointer"
-                    >
-                      <Users className="w-3.5 h-3.5" />
-                      <span>Manage Circles</span>
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setMobileHeaderMenuOpen(false);
-                        setImportExportOpen(true);
-                      }}
-                      className="w-full flex items-center gap-2 px-2.5 py-2 rounded-lg text-xs font-medium hover:bg-[var(--bg-surface-subtle)] text-left cursor-pointer"
-                    >
-                      <FileUp className="w-3.5 h-3.5" />
-                      <span>Import / Export</span>
-                    </button>
-                  </div>
-                </>
-              )}
+                    <CheckSquare className="w-4 h-4" />
+                    <span>{bulkMode ? "Exit Select Mode" : "Select Multiple"}</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setMobileHeaderMenuOpen(false);
+                      setCirclesModalOpen(true);
+                    }}
+                    className="w-full h-11 flex items-center gap-3 px-3 rounded-xl text-sm font-medium hover:bg-[var(--bg-surface-subtle)] text-left cursor-pointer"
+                  >
+                    <Users className="w-4 h-4" />
+                    <span>Manage Circles</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setMobileHeaderMenuOpen(false);
+                      setImportExportOpen(true);
+                    }}
+                    className="w-full h-11 flex items-center gap-3 px-3 rounded-xl text-sm font-medium hover:bg-[var(--bg-surface-subtle)] text-left cursor-pointer"
+                  >
+                    <FileUp className="w-4 h-4" />
+                    <span>Import / Export</span>
+                  </button>
+                </div>
+              </BottomSheet>
             </div>
 
             {/* Desktop Header Actions */}
@@ -1947,48 +1938,16 @@ export const ContactsView: React.FC<ContactsViewProps> = ({
       />
 
       {/* Circles Manager Modal */}
-      {circlesModalOpen && (
-        <div
-          className="fixed inset-0 z-50 flex items-end sm:items-center justify-center sm:p-4 overscroll-none"
-          role="dialog"
-          aria-modal="true"
-          aria-label="Manage relationship circles"
-        >
-          <div
-            className="fixed inset-0 bg-black/45 backdrop-blur-[2px]"
-            onClick={() => setCirclesModalOpen(false)}
-            aria-hidden="true"
-          />
-          <div
-            className="relative z-10 w-full sm:max-w-md rounded-t-2xl sm:rounded-2xl border overflow-hidden pb-safe sm:pb-0"
-            style={{
-              backgroundColor: "var(--bg-elevated)",
-              borderColor: "var(--border-subtle)",
-              boxShadow: "var(--shadow-popover)",
-            }}
-          >
-            <div
-              className="flex items-center justify-between px-4 py-3.5 border-b"
-              style={{
-                backgroundColor: "var(--bg-surface)",
-                borderColor: "var(--border-subtle)",
-              }}
-            >
-              <h2 className="font-display text-base font-bold">
-                Relationship Circles
-              </h2>
-              <button
-                type="button"
-                onClick={() => setCirclesModalOpen(false)}
-                className="h-9 w-9 sm:h-8 sm:w-8 flex items-center justify-center rounded-lg hover:bg-[var(--bg-surface-subtle)] cursor-pointer"
-                style={{ color: "var(--text-muted)" }}
-                aria-label="Close"
-              >
-                <X className="w-4 h-4" />
-              </button>
-            </div>
-
-            <div className="p-4 space-y-4 max-h-[70dvh] overflow-y-auto">
+      <BottomSheet
+        isOpen={circlesModalOpen}
+        onClose={() => setCirclesModalOpen(false)}
+        responsiveModal
+        maxWidthClass="sm:max-w-md"
+        maxHeightClass="max-h-[85dvh]"
+        title="Relationship Circles"
+        ariaLabel="Manage relationship circles"
+      >
+        <div className="p-4 space-y-4">
               <form
                 onSubmit={handleCreateCircleInModal}
                 className="space-y-2.5"
@@ -2098,10 +2057,8 @@ export const ContactsView: React.FC<ContactsViewProps> = ({
                   );
                 })}
               </div>
-            </div>
-          </div>
         </div>
-      )}
+      </BottomSheet>
 
       {/* Consolidated Contact Quick Action Bottom Sheet (Mobile Long-Press / ... Button) */}
       {(() => {

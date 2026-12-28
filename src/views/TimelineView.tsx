@@ -48,6 +48,7 @@ import { TimelineHabitStrip } from "../components/timeline/TimelineHabitStrip";
 import { TimelineInspector } from "../components/timeline/TimelineInspector";
 import { TimestampFieldFocus } from "../components/TimestampsModal";
 import { BottomSheet } from "../components/ui/BottomSheet";
+import { ResponsivePopoverSheet } from "../components/ui/ResponsivePopoverSheet";
 import { useWorkspace } from "../context/WorkspaceContext";
 import {
   canHoldTaskChecklist,
@@ -461,9 +462,13 @@ export const TimelineView: React.FC<TimelineViewProps> = ({
   useBackHandler(calendarPopoverOpen, BACK_PRIORITY.POPOVER, () => {
     setCalendarPopoverOpen(false);
   });
-  useBackHandler(filterMenuOpen, BACK_PRIORITY.POPOVER, () => {
-    setFilterMenuOpen(false);
-  });
+  useBackHandler(
+    filterMenuOpen,
+    isSmallViewport ? BACK_PRIORITY.SHEET : BACK_PRIORITY.POPOVER,
+    () => {
+      setFilterMenuOpen(false);
+    },
+  );
   useBackHandler(Boolean(editingBodyId), BACK_PRIORITY.SUBSCREEN, () => {
     setEditingBodyId(null);
   });
@@ -599,7 +604,7 @@ export const TimelineView: React.FC<TimelineViewProps> = ({
   }, [selectedEntryId, selectedEntry]);
 
   useEffect(() => {
-    if (!filterMenuOpen) return;
+    if (!filterMenuOpen || isSmallViewport) return;
     const handlePointerDown = (e: MouseEvent | TouchEvent) => {
       const target = e.target as Node;
       if (filterMenuRef.current && !filterMenuRef.current.contains(target)) {
@@ -619,7 +624,7 @@ export const TimelineView: React.FC<TimelineViewProps> = ({
       document.removeEventListener("touchstart", handlePointerDown);
       document.removeEventListener("keydown", handleKey);
     };
-  }, [filterMenuOpen]);
+  }, [filterMenuOpen, isSmallViewport]);
 
   // Keyboard shortcuts: Cmd/Ctrl+K or '/' focuses search, Escape clears, A/D steps days
   useEffect(() => {
@@ -2740,17 +2745,21 @@ export const TimelineView: React.FC<TimelineViewProps> = ({
                       />
                     </button>
 
-                    {filterMenuOpen && (
-                      <div
-                        role="listbox"
-                        aria-label="Timeline record types"
-                        className="absolute right-0 top-full mt-1.5 w-44 rounded-xl border p-1 space-y-0.5 z-40"
-                        style={{
-                          backgroundColor: "var(--bg-elevated)",
-                          borderColor: "var(--border-strong)",
-                          boxShadow: "var(--shadow-popover)",
-                        }}
-                      >
+                    <ResponsivePopoverSheet
+                      isOpen={filterMenuOpen}
+                      onClose={() => setFilterMenuOpen(false)}
+                      isMobile={isSmallViewport}
+                      title="Record Type"
+                      ariaLabel="Timeline record types"
+                      desktopRole="listbox"
+                      desktopClassName="absolute right-0 top-full mt-1.5 w-44 rounded-xl border p-1 space-y-0.5 z-40"
+                      desktopStyle={{
+                        backgroundColor: "var(--bg-elevated)",
+                        borderColor: "var(--border-strong)",
+                        boxShadow: "var(--shadow-popover)",
+                      }}
+                    >
+                      <div className="space-y-0.5">
                         {FILTER_OPTIONS.filter(
                           (opt) =>
                             showCompletedHabitsOnTimeline || opt.id !== "habit",
@@ -2795,7 +2804,7 @@ export const TimelineView: React.FC<TimelineViewProps> = ({
                           );
                         })}
                       </div>
-                    )}
+                    </ResponsivePopoverSheet>
                   </div>
                 );
               })()}

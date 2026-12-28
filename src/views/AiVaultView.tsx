@@ -107,6 +107,8 @@ import {
   UnifiedHeaderBreadcrumbRow,
   UnifiedViewHeaderBlock,
 } from "../components/workspace/UnifiedWorkspaceChrome";
+import { BottomSheet } from "../components/ui/BottomSheet";
+import { ResponsivePopoverSheet } from "../components/ui/ResponsivePopoverSheet";
 import type { VaultTagOption } from "../components/ai-vault/AiVaultPropertiesCard";
 import {
   AiVaultSmartHubPane,
@@ -937,7 +939,7 @@ export const AiVaultView: React.FC<AiVaultViewProps> = ({
 
   // Dismiss unified view popover on outside click / Escape
   useEffect(() => {
-    if (!viewPopoverOpen) return;
+    if (!viewPopoverOpen || !isDesktop) return;
     const onDown = (e: MouseEvent | TouchEvent) => {
       const target = e.target as Node;
       if (
@@ -960,7 +962,7 @@ export const AiVaultView: React.FC<AiVaultViewProps> = ({
       document.removeEventListener("touchstart", onDown);
       window.removeEventListener("keydown", onKey);
     };
-  }, [viewPopoverOpen]);
+  }, [viewPopoverOpen, isDesktop]);
 
   const chatById = useMemo(() => new Map(chats.map((c) => [c.id, c])), [chats]);
   const folderById = useMemo(
@@ -1275,9 +1277,13 @@ export const AiVaultView: React.FC<AiVaultViewProps> = ({
     [navigateAiTab],
   );
 
-  useBackHandler(viewPopoverOpen, BACK_PRIORITY.POPOVER, () => {
-    setViewPopoverOpen(false);
-  });
+  useBackHandler(
+    viewPopoverOpen,
+    isDesktop ? BACK_PRIORITY.POPOVER : BACK_PRIORITY.SHEET,
+    () => {
+      setViewPopoverOpen(false);
+    },
+  );
   useBackHandler(Boolean(mobileActionChat), BACK_PRIORITY.POPOVER, () => {
     setMobileActionChat(null);
   });
@@ -5170,16 +5176,21 @@ export const AiVaultView: React.FC<AiVaultViewProps> = ({
                       title="Layout, Filters, Grouping, Sort, and Display"
                     />
 
-                  {viewPopoverOpen && (
-                    <div
-                      data-no-preview-promote="true"
-                      className="absolute right-0 top-full mt-1.5 z-40 w-[292px] max-h-[75vh] overflow-y-auto rounded-xl border p-3.5 space-y-3.5"
-                      style={{
-                        backgroundColor: "var(--bg-elevated)",
-                        borderColor: "var(--border-strong)",
-                        boxShadow: "var(--shadow-popover)",
-                      }}
-                    >
+                  <ResponsivePopoverSheet
+                    isOpen={viewPopoverOpen}
+                    onClose={() => setViewPopoverOpen(false)}
+                    isMobile={!isDesktop}
+                    title="Display & Filters"
+                    ariaLabel="Display and filters"
+                    desktopDataNoPreviewPromote
+                    desktopClassName="absolute right-0 top-full mt-1.5 z-40 w-[292px] max-h-[75vh] overflow-y-auto rounded-xl border p-3.5 space-y-3.5"
+                    desktopStyle={{
+                      backgroundColor: "var(--bg-elevated)",
+                      borderColor: "var(--border-strong)",
+                      boxShadow: "var(--shadow-popover)",
+                    }}
+                  >
+                    <div className="space-y-3.5">
                       {/* Layout Mode Switcher */}
                       <div className="space-y-1.5">
                         <span
@@ -5582,7 +5593,7 @@ export const AiVaultView: React.FC<AiVaultViewProps> = ({
                         </button>
                       )}
                     </div>
-                  )}
+                  </ResponsivePopoverSheet>
                   </div>
 
                   {/* Secondary Tool: Select */}
@@ -6500,16 +6511,28 @@ export const AiVaultView: React.FC<AiVaultViewProps> = ({
         />
       )}
 
-      {folderModal && (
-        <div
-          className="fixed inset-0 z-50 flex items-end sm:items-center justify-center p-0 sm:p-4"
-          role="dialog"
-          aria-modal="true"
-        >
-          <div
-            className="fixed inset-0 bg-black/45 backdrop-blur-[2px]"
-            onClick={() => setFolderModal(null)}
-          />
+      <BottomSheet
+        isOpen={Boolean(folderModal)}
+        onClose={() => setFolderModal(null)}
+        responsiveModal
+        maxWidthClass="sm:max-w-sm"
+        maxHeightClass="max-h-[90dvh]"
+        title={
+          folderModal
+            ? folderModal.mode === "create"
+              ? "New AI Vault Folder"
+              : "Edit Folder"
+            : ""
+        }
+        ariaLabel={
+          folderModal
+            ? folderModal.mode === "create"
+              ? "New AI Vault Folder"
+              : "Edit Folder"
+            : "Folder"
+        }
+      >
+        {folderModal && (
           <form
             onSubmit={(e) => {
               e.preventDefault();
@@ -6531,35 +6554,8 @@ export const AiVaultView: React.FC<AiVaultViewProps> = ({
               }
               setFolderModal(null);
             }}
-            className="relative z-10 w-full max-w-sm rounded-t-2xl sm:rounded-2xl border p-5 pb-[calc(1.25rem+env(safe-area-inset-bottom,0px))] sm:pb-5 space-y-4 max-h-[90dvh] overflow-y-auto animate-in slide-in-from-bottom-4 sm:fade-in sm:zoom-in-95 duration-200"
-            style={{
-              backgroundColor: "var(--bg-elevated)",
-              borderColor: "var(--border-strong)",
-              boxShadow: "var(--shadow-popover)",
-            }}
+            className="p-5 space-y-4"
           >
-            <div className="sm:hidden flex justify-center -mt-2 mb-1">
-              <div
-                className="w-10 h-1 rounded-full"
-                style={{ backgroundColor: "var(--border-strong)" }}
-              />
-            </div>
-            <div className="flex items-center justify-between">
-              <h2 className="text-sm font-semibold">
-                {folderModal.mode === "create"
-                  ? "New AI Vault Folder"
-                  : "Edit Folder"}
-              </h2>
-              <button
-                type="button"
-                onClick={() => setFolderModal(null)}
-                className="h-9 w-9 sm:h-7 sm:w-7 flex items-center justify-center rounded-md hover:bg-[var(--bg-surface-hover)] cursor-pointer"
-                style={{ color: "var(--text-muted)" }}
-                aria-label="Close"
-              >
-                <X className="w-4 h-4" />
-              </button>
-            </div>
 
             <div className="space-y-2">
               <label
@@ -6640,40 +6636,27 @@ export const AiVaultView: React.FC<AiVaultViewProps> = ({
               </button>
             </div>
           </form>
-        </div>
-      )}
+        )}
+      </BottomSheet>
 
-      {confirmDelete && (
-        <div
-          className="fixed inset-0 z-50 flex items-end sm:items-center justify-center p-0 sm:p-4"
-          role="dialog"
-          aria-modal="true"
-        >
-          <div
-            className="fixed inset-0 bg-black/45 backdrop-blur-[2px]"
-            onClick={() => setConfirmDelete(null)}
-          />
-          <div
-            className="relative z-10 w-full max-w-sm rounded-t-2xl sm:rounded-2xl border p-5 pb-[calc(1.25rem+env(safe-area-inset-bottom,0px))] sm:pb-5 space-y-4 animate-in slide-in-from-bottom-4 sm:fade-in sm:zoom-in-95 duration-200"
-            style={{
-              backgroundColor: "var(--bg-elevated)",
-              borderColor: "var(--border-strong)",
-              boxShadow: "var(--shadow-popover)",
-            }}
-          >
-            <div className="sm:hidden flex justify-center -mt-2 mb-1">
-              <div
-                className="w-10 h-1 rounded-full"
-                style={{ backgroundColor: "var(--border-strong)" }}
-              />
-            </div>
-            <h2 className="text-sm font-semibold">
-              {confirmDelete.kind === "chat"
-                ? "Delete AI Conversation?"
-                : confirmDelete.kind === "bulk_chats"
-                  ? `Delete ${confirmDelete.chatIds.length} Conversations?`
-                  : "Delete Folder?"}
-            </h2>
+      <BottomSheet
+        isOpen={Boolean(confirmDelete)}
+        onClose={() => setConfirmDelete(null)}
+        responsiveModal
+        maxWidthClass="sm:max-w-sm"
+        title={
+          confirmDelete
+            ? confirmDelete.kind === "chat"
+              ? "Delete AI Conversation?"
+              : confirmDelete.kind === "bulk_chats"
+                ? `Delete ${confirmDelete.chatIds.length} Conversations?`
+                : "Delete Folder?"
+            : ""
+        }
+        ariaLabel="Confirm delete"
+      >
+        {confirmDelete && (
+          <div className="p-5 space-y-4">
             <p
               className="text-xs leading-relaxed"
               style={{ color: "var(--text-secondary)" }}
@@ -6732,8 +6715,8 @@ export const AiVaultView: React.FC<AiVaultViewProps> = ({
               </button>
             </div>
           </div>
-        </div>
-      )}
+        )}
+      </BottomSheet>
       <AiVaultMoveDestinationModal
         open={Boolean(moveModalChatIds && moveModalChatIds.length > 0)}
         chatIds={moveModalChatIds ?? []}

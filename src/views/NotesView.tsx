@@ -132,6 +132,8 @@ import {
   UnifiedHeaderBreadcrumbRow,
   UnifiedViewHeaderBlock,
 } from "../components/workspace/UnifiedWorkspaceChrome";
+import { BottomSheet } from "../components/ui/BottomSheet";
+import { ResponsivePopoverSheet } from "../components/ui/ResponsivePopoverSheet";
 import type { TimestampFieldFocus } from "../components/TimestampsModal";
 import type { NoteTemplateDef } from "../utils/noteTemplates";
 import { useWorkspace } from "../context/WorkspaceContext";
@@ -4058,7 +4060,11 @@ export const NotesView: React.FC<NotesViewProps> = ({
     }
     const onDown = (e: MouseEvent) => {
       const target = e.target as Element | null;
-      if (displayPopoverOpen && !displayPopoverRef.current?.contains(target)) {
+      if (
+        isDesktop &&
+        displayPopoverOpen &&
+        !displayPopoverRef.current?.contains(target)
+      ) {
         setDisplayPopoverOpen(false);
       }
       if (headerMoreOpen && !headerMoreRef.current?.contains(target)) {
@@ -4094,6 +4100,7 @@ export const NotesView: React.FC<NotesViewProps> = ({
       window.removeEventListener("keydown", onEsc);
     };
   }, [
+    isDesktop,
     displayPopoverOpen,
     headerMoreOpen,
     spaceNewNotePickerOpen,
@@ -5221,15 +5228,20 @@ export const NotesView: React.FC<NotesViewProps> = ({
                         ariaLabel="Display and Filters"
                       />
 
-                      {displayPopoverOpen && (
-                        <div
-                          className="fixed sm:absolute inset-x-3 sm:inset-x-auto sm:right-0 bottom-3 sm:bottom-auto sm:top-full sm:mt-1.5 sm:w-[312px] max-h-[75dvh] overflow-y-auto rounded-xl border p-3 space-y-3 z-50"
-                          style={{
-                            backgroundColor: "var(--bg-elevated)",
-                            borderColor: "var(--border-strong)",
-                            boxShadow: "var(--shadow-popover)",
-                          }}
-                        >
+                      <ResponsivePopoverSheet
+                        isOpen={displayPopoverOpen}
+                        onClose={() => setDisplayPopoverOpen(false)}
+                        isMobile={!isDesktop}
+                        title="Display & Filters"
+                        ariaLabel="Display and filters"
+                        desktopClassName="absolute right-0 top-full mt-1.5 w-[312px] max-h-[75dvh] overflow-y-auto rounded-xl border p-3 space-y-3 z-50"
+                        desktopStyle={{
+                          backgroundColor: "var(--bg-elevated)",
+                          borderColor: "var(--border-strong)",
+                          boxShadow: "var(--shadow-popover)",
+                        }}
+                      >
+                        <div className="space-y-3">
                           <div className="flex items-center justify-between gap-2">
                             <span
                               className="text-[11px] font-semibold uppercase tracking-[0.06em]"
@@ -5889,7 +5901,7 @@ export const NotesView: React.FC<NotesViewProps> = ({
                             )}
                           </div>
                         </div>
-                      )}
+                      </ResponsivePopoverSheet>
                     </div>
                   );
                 })()}
@@ -8922,47 +8934,29 @@ export const NotesView: React.FC<NotesViewProps> = ({
       />
 
       {/* Create / Edit Notebook Modal */}
-      {notebookModal && (
-        <div
-          className="fixed inset-0 z-50 flex items-end sm:items-center justify-center p-0 sm:p-4"
-          role="dialog"
-          aria-modal="true"
-        >
-          <div
-            className="fixed inset-0 bg-black/45 backdrop-blur-[2px]"
-            onClick={() => setNotebookModal(null)}
-          />
-          <form
-            onSubmit={handleSaveNotebookModal}
-            className="relative z-10 w-full max-w-md max-h-[90dvh] overflow-y-auto rounded-t-2xl sm:rounded-2xl border p-5 pb-[calc(1.25rem+env(safe-area-inset-bottom,0px))] sm:pb-5 space-y-4 animate-in slide-in-from-bottom-4 sm:fade-in sm:zoom-in-95 duration-200"
-            style={{
-              backgroundColor: "var(--bg-elevated)",
-              borderColor: "var(--border-strong)",
-              boxShadow: "var(--shadow-popover)",
-            }}
-          >
-            <div className="sm:hidden flex justify-center -mt-2 mb-1">
-              <div
-                className="w-10 h-1 rounded-full"
-                style={{ backgroundColor: "var(--border-strong)" }}
-              />
-            </div>
-            <div className="flex items-center justify-between">
-              <h3 className="font-display text-sm font-bold">
-                {notebookModal.mode === "create"
-                  ? "New Notebook"
-                  : "Edit Notebook"}
-              </h3>
-              <button
-                type="button"
-                onClick={() => setNotebookModal(null)}
-                className="h-9 w-9 sm:h-7 sm:w-7 flex items-center justify-center rounded-md"
-                style={{ color: "var(--text-muted)" }}
-                aria-label="Close"
-              >
-                <X className="w-4 h-4" />
-              </button>
-            </div>
+      <BottomSheet
+        isOpen={Boolean(notebookModal)}
+        onClose={() => setNotebookModal(null)}
+        responsiveModal
+        maxWidthClass="sm:max-w-md"
+        maxHeightClass="max-h-[90dvh]"
+        title={
+          notebookModal
+            ? notebookModal.mode === "create"
+              ? "New Notebook"
+              : "Edit Notebook"
+            : ""
+        }
+        ariaLabel={
+          notebookModal
+            ? notebookModal.mode === "create"
+              ? "New Notebook"
+              : "Edit Notebook"
+            : "Notebook"
+        }
+      >
+        {notebookModal && (
+          <form onSubmit={handleSaveNotebookModal} className="p-5 space-y-4">
 
             <div className="space-y-1.5">
               <label
@@ -9225,8 +9219,8 @@ export const NotesView: React.FC<NotesViewProps> = ({
               </button>
             </div>
           </form>
-        </div>
-      )}
+        )}
+      </BottomSheet>
 
       {/* Notebook Card Context Menu */}
       {notebookCardMenu && (

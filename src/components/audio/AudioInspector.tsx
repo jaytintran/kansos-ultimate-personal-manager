@@ -19,6 +19,7 @@ import {
   X,
 } from "lucide-react";
 import React, { useState } from "react";
+import { BottomSheet } from "../ui/BottomSheet";
 import {
   formatAudioDuration,
   getAudioFolderIds,
@@ -581,23 +582,16 @@ export const AudioInspector: React.FC<AudioInspectorProps> = ({
         </aside>
       </div>
 
-      <div
-        className="md:hidden fixed inset-0 z-50 flex items-end bg-black/50 backdrop-blur-[2px] overscroll-none"
-        onClick={onClose}
-      >
-        <aside
-          role="dialog"
-          aria-modal="true"
-          onClick={(e) => e.stopPropagation()}
-          className="w-full max-h-[88dvh] rounded-t-2xl border-t border-x border-[var(--border-subtle)] bg-[var(--bg-elevated)] shadow-2xl flex flex-col overflow-hidden overscroll-none pb-safe"
+      <div className="md:hidden">
+        <BottomSheet
+          isOpen={true}
+          onClose={onClose}
+          hideHeader
+          maxHeightClass="max-h-[88dvh]"
+          ariaLabel="Audio track inspector"
         >
-          <div className="pt-2.5 pb-1 flex justify-center shrink-0">
-            <div className="w-10 h-1 rounded-full bg-[var(--border-strong)]" />
-          </div>
-          <div className="flex-1 min-h-0 flex flex-col overflow-hidden">
-            {panelBody}
-          </div>
-        </aside>
+          <div className="flex flex-col">{panelBody}</div>
+        </BottomSheet>
       </div>
     </>
   );

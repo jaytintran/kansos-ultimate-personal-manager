@@ -1,7 +1,8 @@
-import { Check, HardDrive, Link2, X } from "lucide-react";
+import { Check, HardDrive, Link2 } from "lucide-react";
 import React, { useState } from "react";
 import { formatFileSize } from "../../lib/formatters";
 import type { AndroidImportStorageMode } from "../../utils/androidSaf";
+import { BottomSheet } from "../ui/BottomSheet";
 
 interface AudioAndroidImportChoiceModalProps {
   isOpen: boolean;
@@ -31,42 +32,19 @@ export const AudioAndroidImportChoiceModal: React.FC<
   const sizeLabel = totalBytes > 0 ? formatFileSize(totalBytes) : null;
 
   return (
-    <div
-      className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/50 backdrop-blur-xs p-0 sm:p-4"
-      onClick={onCancel}
+    <BottomSheet
+      isOpen={isOpen}
+      onClose={onCancel}
+      responsiveModal
+      maxWidthClass="sm:max-w-md"
+      title={
+        contextLabel ||
+        `Import ${fileCount} ${fileCount === 1 ? "track" : "tracks"}`
+      }
+      subtitle={`Choose whether to stream directly from device storage or copy into Kanso.${sizeLabel ? ` (${sizeLabel})` : ""}`}
+      ariaLabel="Choose Android audio storage mode"
     >
-      <div
-        role="dialog"
-        aria-modal="true"
-        aria-label="Choose Android audio storage mode"
-        onClick={(e) => e.stopPropagation()}
-        className="w-full sm:max-w-md rounded-t-3xl sm:rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] shadow-xl overflow-hidden"
-      >
-        <div className="sm:hidden w-10 h-1.5 rounded-full bg-[var(--border-strong)] mx-auto mt-3" />
-
-        <div className="px-5 py-4 border-b border-[var(--border-subtle)] flex items-start justify-between gap-3">
-          <div className="min-w-0">
-            <h2 className="font-display text-base font-semibold text-[var(--text-primary)]">
-              {contextLabel ||
-                `Import ${fileCount} ${fileCount === 1 ? "track" : "tracks"}`}
-            </h2>
-            <p className="mt-1 text-xs text-[var(--text-secondary)]">
-              Choose whether to stream directly from device storage or copy into
-              Kanso.
-              {sizeLabel ? ` (${sizeLabel})` : ""}
-            </p>
-          </div>
-          <button
-            type="button"
-            onClick={onCancel}
-            aria-label="Cancel import"
-            className="min-w-[40px] min-h-[40px] -mr-1.5 -mt-1 inline-flex items-center justify-center rounded-lg text-[var(--text-muted)] hover:text-[var(--text-primary)] cursor-pointer"
-          >
-            <X className="w-4 h-4" />
-          </button>
-        </div>
-
-        <div className="p-5 space-y-3">
+      <div className="p-5 space-y-3">
           <button
             type="button"
             onClick={() =>
@@ -138,8 +116,7 @@ export const AudioAndroidImportChoiceModal: React.FC<
               Remember this choice (change anytime in Settings)
             </span>
           </label>
-        </div>
       </div>
-    </div>
+    </BottomSheet>
   );
 };

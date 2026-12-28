@@ -20,6 +20,8 @@ import {
   X,
 } from "lucide-react";
 import { AchievementComposerModal } from "../components/achievements/AchievementComposerModal";
+import { BottomSheet } from "../components/ui/BottomSheet";
+import { ResponsivePopoverSheet } from "../components/ui/ResponsivePopoverSheet";
 import {
   AchievementInspector,
 } from "../components/achievements/AchievementInspector";
@@ -193,18 +195,46 @@ export const AchievementsView: React.FC<AchievementsViewProps> = ({
   const noteBodiesMap = useNoteBodiesSearchCache(true);
   const listBodiesMap = useListItemBodiesSearchCache(true);
 
+  const [isMobile, setIsMobile] = useState<boolean>(() =>
+    typeof window !== "undefined" && typeof window.matchMedia === "function"
+      ? window.matchMedia("(max-width: 767px)").matches
+      : false,
+  );
+  useEffect(() => {
+    if (typeof window === "undefined" || typeof window.matchMedia !== "function") {
+      return;
+    }
+    const mq = window.matchMedia("(max-width: 767px)");
+    const onChange = () => setIsMobile(mq.matches);
+    onChange();
+    mq.addEventListener("change", onChange);
+    return () => mq.removeEventListener("change", onChange);
+  }, []);
+
   const inSplitViewMode = isSplitPreviewMode(viewMode);
   const effectiveInspectorOpen = splitOpen && !inSplitViewMode;
 
-  useBackHandler(infoOpen, BACK_PRIORITY.POPOVER, () => {
-    setInfoOpen(false);
-  });
-  useBackHandler(fieldsMenuOpen, BACK_PRIORITY.POPOVER, () => {
-    setFieldsMenuOpen(false);
-  });
-  useBackHandler(filtersMenuOpen, BACK_PRIORITY.POPOVER, () => {
-    setFiltersMenuOpen(false);
-  });
+  useBackHandler(
+    infoOpen,
+    isMobile ? BACK_PRIORITY.SHEET : BACK_PRIORITY.POPOVER,
+    () => {
+      setInfoOpen(false);
+    },
+  );
+  useBackHandler(
+    fieldsMenuOpen,
+    isMobile ? BACK_PRIORITY.SHEET : BACK_PRIORITY.POPOVER,
+    () => {
+      setFieldsMenuOpen(false);
+    },
+  );
+  useBackHandler(
+    filtersMenuOpen,
+    isMobile ? BACK_PRIORITY.SHEET : BACK_PRIORITY.POPOVER,
+    () => {
+      setFiltersMenuOpen(false);
+    },
+  );
   useBackHandler(Boolean(selectedAchievementId), BACK_PRIORITY.SUBSCREEN, () => {
     setSelectedAchievementId(null);
   });
@@ -237,25 +267,28 @@ export const AchievementsView: React.FC<AchievementsViewProps> = ({
   }, [cardVisibility]);
 
   useEffect(() => {
-    if (!infoOpen && !fieldsMenuOpen && !filtersMenuOpen) return;
+    const desktopInfoOpen = infoOpen && !isMobile;
+    const desktopFieldsOpen = fieldsMenuOpen && !isMobile;
+    const desktopFiltersOpen = filtersMenuOpen && !isMobile;
+    if (!desktopInfoOpen && !desktopFieldsOpen && !desktopFiltersOpen) return;
     const handlePointerDown = (e: MouseEvent | TouchEvent) => {
       const target = e.target as Node;
       if (
-        infoOpen &&
+        desktopInfoOpen &&
         infoPopoverRef.current &&
         !infoPopoverRef.current.contains(target)
       ) {
         setInfoOpen(false);
       }
       if (
-        fieldsMenuOpen &&
+        desktopFieldsOpen &&
         fieldsPopoverRef.current &&
         !fieldsPopoverRef.current.contains(target)
       ) {
         setFieldsMenuOpen(false);
       }
       if (
-        filtersMenuOpen &&
+        desktopFiltersOpen &&
         filtersPopoverRef.current &&
         !filtersPopoverRef.current.contains(target)
       ) {
@@ -264,9 +297,9 @@ export const AchievementsView: React.FC<AchievementsViewProps> = ({
     };
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.key === "Escape") {
-        setInfoOpen(false);
-        setFieldsMenuOpen(false);
-        setFiltersMenuOpen(false);
+        if (desktopInfoOpen) setInfoOpen(false);
+        if (desktopFieldsOpen) setFieldsMenuOpen(false);
+        if (desktopFiltersOpen) setFiltersMenuOpen(false);
       }
     };
     document.addEventListener("mousedown", handlePointerDown);
@@ -277,7 +310,7 @@ export const AchievementsView: React.FC<AchievementsViewProps> = ({
       document.removeEventListener("touchstart", handlePointerDown);
       document.removeEventListener("keydown", handleKeyDown);
     };
-  }, [infoOpen, fieldsMenuOpen, filtersMenuOpen]);
+  }, [infoOpen, fieldsMenuOpen, filtersMenuOpen, isMobile]);
 
   // Deep-link jump from Global Search (switch filters/mode to reveal and pulse without opening modal)
   useEffect(() => {
@@ -631,34 +664,39 @@ export const AchievementsView: React.FC<AchievementsViewProps> = ({
                       <Info className="w-3.5 h-3.5" />
                     </button>
 
-                    {infoOpen && (
-                      <div
-                        role="dialog"
-                        aria-label="How achievements are created"
-                        className="absolute left-0 top-full mt-2 z-40 w-[290px] sm:w-[340px] rounded-xl border p-3.5 space-y-2.5"
-                        style={{
-                          backgroundColor: "var(--bg-elevated)",
-                          borderColor: "var(--border-strong)",
-                          boxShadow: "var(--shadow-popover)",
-                        }}
-                      >
-                        <div className="flex items-center justify-between gap-2">
-                          <span
-                            className="text-xs font-semibold"
-                            style={{ color: "var(--text-primary)" }}
-                          >
-                            How Achievements Are Created
-                          </span>
-                          <button
-                            type="button"
-                            onClick={() => setInfoOpen(false)}
-                            aria-label="Close guide"
-                            className="h-5 w-5 rounded flex items-center justify-center hover:bg-[var(--bg-surface-hover)] cursor-pointer"
-                            style={{ color: "var(--text-muted)" }}
-                          >
-                            <X className="w-3.5 h-3.5" />
-                          </button>
-                        </div>
+                    <ResponsivePopoverSheet
+                      isOpen={infoOpen}
+                      onClose={() => setInfoOpen(false)}
+                      isMobile={isMobile}
+                      title="How Achievements Are Created"
+                      ariaLabel="How achievements are created"
+                      desktopClassName="absolute left-0 top-full mt-2 z-40 w-[290px] sm:w-[340px] rounded-xl border p-3.5 space-y-2.5"
+                      desktopStyle={{
+                        backgroundColor: "var(--bg-elevated)",
+                        borderColor: "var(--border-strong)",
+                        boxShadow: "var(--shadow-popover)",
+                      }}
+                    >
+                      <div className="space-y-2.5">
+                        {!isMobile && (
+                          <div className="flex items-center justify-between gap-2">
+                            <span
+                              className="text-xs font-semibold"
+                              style={{ color: "var(--text-primary)" }}
+                            >
+                              How Achievements Are Created
+                            </span>
+                            <button
+                              type="button"
+                              onClick={() => setInfoOpen(false)}
+                              aria-label="Close guide"
+                              className="h-5 w-5 rounded flex items-center justify-center hover:bg-[var(--bg-surface-hover)] cursor-pointer"
+                              style={{ color: "var(--text-muted)" }}
+                            >
+                              <X className="w-3.5 h-3.5" />
+                            </button>
+                          </div>
+                        )}
 
                         <ul
                           className="space-y-2 text-xs leading-relaxed"
@@ -687,7 +725,7 @@ export const AchievementsView: React.FC<AchievementsViewProps> = ({
                           </li>
                         </ul>
                       </div>
-                    )}
+                    </ResponsivePopoverSheet>
                   </div>
                 </div>
 
@@ -740,7 +778,7 @@ export const AchievementsView: React.FC<AchievementsViewProps> = ({
                         )}
                     </button>
 
-                    {fieldsMenuOpen && (
+                    {fieldsMenuOpen && !isMobile && (
                       <div
                         role="dialog"
                         aria-label="Achievements display controls"
@@ -1040,7 +1078,7 @@ export const AchievementsView: React.FC<AchievementsViewProps> = ({
                         )}
                       </button>
 
-                      {filtersMenuOpen && (
+                      {filtersMenuOpen && !isMobile && (
                         <div
                           role="dialog"
                           aria-label="Achievement filters"
@@ -1395,6 +1433,296 @@ export const AchievementsView: React.FC<AchievementsViewProps> = ({
           )}
         </aside>
       )}
+      {isMobile && (
+        <BottomSheet
+          isOpen={fieldsMenuOpen}
+          onClose={() => setFieldsMenuOpen(false)}
+          title="Control"
+          ariaLabel="Achievements display controls"
+          headerActions={
+            cardViewSupportsFieldConfig(viewMode) && hiddenCardFieldCount > 0 ? (
+              <button
+                type="button"
+                onClick={() => setCardVisibility(DEFAULT_EVIDENCE_CARD_VISIBILITY)}
+                className="px-2 h-8 rounded-md text-xs font-medium hover:bg-[var(--bg-surface-hover)] cursor-pointer"
+                style={{ color: "var(--accent)" }}
+              >
+                Show all
+              </button>
+            ) : undefined
+          }
+        >
+          <div className="p-4 space-y-4">
+            <div className="space-y-2">
+              <div
+                className="text-[11px] font-semibold uppercase tracking-wider"
+                style={{ color: "var(--text-muted)" }}
+              >
+                View Mode
+              </div>
+              <div className="grid grid-cols-2 gap-2">
+                {VIEW_MODE_OPTIONS.map((opt) => {
+                  const Icon = opt.icon;
+                  const active = viewMode === opt.id;
+                  return (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      aria-pressed={active}
+                      onClick={() => {
+                        setViewMode(opt.id);
+                        setFieldsMenuOpen(false);
+                      }}
+                      className="h-10 px-3 rounded-xl border text-xs font-medium inline-flex items-center gap-2 cursor-pointer transition-colors"
+                      style={{
+                        backgroundColor: active
+                          ? "var(--accent-soft)"
+                          : "var(--bg-surface)",
+                        borderColor: active
+                          ? "var(--accent)"
+                          : "var(--border-subtle)",
+                        color: active ? "var(--accent)" : "var(--text-secondary)",
+                      }}
+                    >
+                      <Icon className="w-4 h-4 shrink-0" />
+                      <span className="truncate">{opt.label}</span>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            {cardViewSupportsFieldConfig(viewMode) && (
+              <div
+                className="space-y-1.5 pt-3 border-t"
+                style={{ borderColor: "var(--border-subtle)" }}
+              >
+                <div
+                  className="text-[11px] font-semibold uppercase tracking-wider pb-1"
+                  style={{ color: "var(--text-muted)" }}
+                >
+                  Show on Cards
+                </div>
+                {CARD_FIELD_LABELS.map(({ key, label }) => {
+                  const enabled = cardVisibility[key];
+                  return (
+                    <button
+                      key={key}
+                      type="button"
+                      onClick={() =>
+                        setCardVisibility((prev) => ({
+                          ...prev,
+                          [key]: !prev[key],
+                        }))
+                      }
+                      className="w-full h-10 flex items-center justify-between gap-2 px-3 rounded-xl border text-xs font-medium transition-colors hover:bg-[var(--bg-surface-subtle)] cursor-pointer"
+                      style={{
+                        backgroundColor: "var(--bg-surface)",
+                        borderColor: "var(--border-subtle)",
+                        color: "var(--text-primary)",
+                      }}
+                    >
+                      <span>{label}</span>
+                      <span
+                        className="h-4 w-4 rounded flex items-center justify-center border"
+                        style={{
+                          backgroundColor: enabled ? "var(--accent)" : "transparent",
+                          borderColor: enabled
+                            ? "var(--accent)"
+                            : "var(--border-strong)",
+                          color: enabled ? "var(--accent-fg)" : "transparent",
+                        }}
+                      >
+                        <Check className="w-3 h-3" />
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+        </BottomSheet>
+      )}
+
+      {isMobile && (() => {
+        const activePopoverFilterCount =
+          (identityFilter !== "all" ? 1 : 0) +
+          (timeFilter !== "all" ? 1 : 0) +
+          (sourceFilter !== "all" ? 1 : 0) +
+          (coreProofOnly ? 1 : 0) +
+          (withProofOnly ? 1 : 0);
+
+        return (
+          <BottomSheet
+            isOpen={filtersMenuOpen}
+            onClose={() => setFiltersMenuOpen(false)}
+            title="Filters"
+            ariaLabel="Achievement filters"
+            headerActions={
+              activePopoverFilterCount > 0 ? (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setIdentityFilter("all");
+                    setTimeFilter("all");
+                    setSourceFilter("all");
+                    setCoreProofOnly(false);
+                    setWithProofOnly(false);
+                  }}
+                  className="px-2 h-8 rounded-md text-xs font-medium hover:bg-[var(--bg-surface-hover)] cursor-pointer"
+                  style={{ color: "var(--accent)" }}
+                >
+                  Reset all
+                </button>
+              ) : undefined
+            }
+          >
+            <div className="p-4 space-y-4">
+              <div className="space-y-3">
+                <label className="block space-y-1.5">
+                  <span
+                    className="text-xs font-medium"
+                    style={{ color: "var(--text-secondary)" }}
+                  >
+                    Identity / Tag
+                  </span>
+                  <select
+                    value={identityFilter}
+                    onChange={(e) => setIdentityFilter(e.target.value)}
+                    aria-label="Filter by identity or tag"
+                    className="w-full h-10 px-3 rounded-xl border text-xs font-medium outline-none"
+                    style={{
+                      backgroundColor: "var(--bg-surface)",
+                      borderColor: "var(--border-subtle)",
+                      color: "var(--text-primary)",
+                    }}
+                  >
+                    <option value="all">All Identities &amp; Tags</option>
+                    {availableIdentities.map((key) => (
+                      <option key={key} value={key}>
+                        {formatIdentityDisplayLabel(key)}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+
+                <div className="grid grid-cols-2 gap-2.5">
+                  <label className="block space-y-1.5">
+                    <span
+                      className="text-xs font-medium"
+                      style={{ color: "var(--text-secondary)" }}
+                    >
+                      Timeframe
+                    </span>
+                    <select
+                      value={timeFilter}
+                      onChange={(e) =>
+                        setTimeFilter(e.target.value as AchievementTimeFilter)
+                      }
+                      aria-label="Filter by timeframe"
+                      className="w-full h-10 px-3 rounded-xl border text-xs font-medium outline-none"
+                      style={{
+                        backgroundColor: "var(--bg-surface)",
+                        borderColor: "var(--border-subtle)",
+                        color: "var(--text-primary)",
+                      }}
+                    >
+                      <option value="all">All Time</option>
+                      <option value="week">This Week</option>
+                      <option value="month">This Month</option>
+                      <option value="year">This Year</option>
+                    </select>
+                  </label>
+
+                  <label className="block space-y-1.5">
+                    <span
+                      className="text-xs font-medium"
+                      style={{ color: "var(--text-secondary)" }}
+                    >
+                      Source
+                    </span>
+                    <select
+                      value={sourceFilter}
+                      onChange={(e) =>
+                        setSourceFilter(e.target.value as AchievementSourceFilter)
+                      }
+                      aria-label="Filter by source"
+                      className="w-full h-10 px-3 rounded-xl border text-xs font-medium outline-none"
+                      style={{
+                        backgroundColor: "var(--bg-surface)",
+                        borderColor: "var(--border-subtle)",
+                        color: "var(--text-primary)",
+                      }}
+                    >
+                      <option value="all">All Sources</option>
+                      <option value="lists">Lists</option>
+                      <option value="events">Events</option>
+                      <option value="logs">Logs</option>
+                      <option value="focus">Focus</option>
+                    </select>
+                  </label>
+                </div>
+              </div>
+
+              <div
+                className="pt-3 border-t space-y-2"
+                style={{ borderColor: "var(--border-subtle)" }}
+              >
+                <button
+                  type="button"
+                  onClick={() => setCoreProofOnly((v) => !v)}
+                  aria-pressed={coreProofOnly}
+                  className="w-full h-10 px-3 rounded-xl border text-xs font-medium flex items-center justify-between gap-2 transition-colors cursor-pointer"
+                  style={{
+                    backgroundColor: coreProofOnly
+                      ? "rgba(217, 119, 6, 0.14)"
+                      : "var(--bg-surface)",
+                    borderColor: coreProofOnly
+                      ? "var(--warning)"
+                      : "var(--border-subtle)",
+                    color: coreProofOnly
+                      ? "var(--warning)"
+                      : "var(--text-secondary)",
+                  }}
+                >
+                  <span className="inline-flex items-center gap-2">
+                    <Star
+                      className="w-4 h-4 shrink-0"
+                      fill={coreProofOnly ? "currentColor" : "none"}
+                    />
+                    <span>Core Proof only</span>
+                  </span>
+                  {coreProofOnly && <Check className="w-4 h-4 shrink-0" />}
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => setWithProofOnly((v) => !v)}
+                  aria-pressed={withProofOnly}
+                  className="w-full h-10 px-3 rounded-xl border text-xs font-medium flex items-center justify-between gap-2 transition-colors cursor-pointer"
+                  style={{
+                    backgroundColor: withProofOnly
+                      ? "var(--accent-soft)"
+                      : "var(--bg-surface)",
+                    borderColor: withProofOnly
+                      ? "var(--accent)"
+                      : "var(--border-subtle)",
+                    color: withProofOnly
+                      ? "var(--accent)"
+                      : "var(--text-secondary)",
+                  }}
+                >
+                  <span className="inline-flex items-center gap-2">
+                    <Award className="w-4 h-4 shrink-0" />
+                    <span>With Proof only</span>
+                  </span>
+                  {withProofOnly && <Check className="w-4 h-4 shrink-0" />}
+                </button>
+              </div>
+            </div>
+          </BottomSheet>
+        );
+      })()}
     </div>
   );
 };

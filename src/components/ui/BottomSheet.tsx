@@ -1,5 +1,6 @@
-import {X} from 'lucide-react';
-import React, {useEffect} from 'react';
+import { X } from 'lucide-react';
+import React, { useEffect } from 'react';
+import { createPortal } from 'react-dom';
 
 interface BottomSheetProps {
   isOpen: boolean;
@@ -11,6 +12,8 @@ interface BottomSheetProps {
   headerActions?: React.ReactNode;
   footer?: React.ReactNode;
   maxHeightClass?: string;
+  maxWidthClass?: string;
+  responsiveModal?: boolean;
   children: React.ReactNode;
 }
 
@@ -24,6 +27,8 @@ export const BottomSheet: React.FC<BottomSheetProps> = ({
   headerActions,
   footer,
   maxHeightClass = 'max-h-[85dvh]',
+  maxWidthClass,
+  responsiveModal = false,
   children,
 }) => {
   useEffect(() => {
@@ -37,19 +42,26 @@ export const BottomSheet: React.FC<BottomSheetProps> = ({
 
   if (!isOpen) return null;
 
-  return (
-    <div
-      className="fixed inset-0 z-50 flex items-end justify-center bg-black/50 backdrop-blur-[2px] overscroll-none"
-      onClick={onClose}
-    >
+  const widthClass = maxWidthClass ?? (responsiveModal ? 'sm:max-w-md' : 'max-w-2xl');
+  const overlayClass = responsiveModal
+    ? 'fixed inset-0 z-50 flex items-end sm:items-center justify-center sm:p-4 bg-black/50 backdrop-blur-[2px] overscroll-none'
+    : 'fixed inset-0 z-50 flex items-end justify-center bg-black/50 backdrop-blur-[2px] overscroll-none';
+  const panelClass = responsiveModal
+    ? `w-full ${widthClass} ${maxHeightClass} rounded-t-2xl sm:rounded-2xl border-t border-x sm:border border-[var(--border-subtle)] bg-[var(--bg-elevated)] shadow-2xl flex flex-col overflow-hidden overscroll-none pb-safe sm:pb-0 animate-folio-sheet-up sm:animate-none`
+    : `w-full ${widthClass} ${maxHeightClass} rounded-t-2xl border-t border-x border-[var(--border-subtle)] bg-[var(--bg-elevated)] shadow-2xl flex flex-col overflow-hidden overscroll-none pb-safe animate-folio-sheet-up`;
+
+  const content = (
+    <div className={overlayClass} onClick={onClose}>
       <div
         role="dialog"
         aria-modal="true"
         aria-label={ariaLabel}
         onClick={(e) => e.stopPropagation()}
-        className={`w-full max-w-2xl ${maxHeightClass} rounded-t-2xl border-t border-x border-[var(--border-subtle)] bg-[var(--bg-elevated)] shadow-2xl flex flex-col overflow-hidden overscroll-none pb-safe animate-folio-sheet-up`}
+        className={panelClass}
       >
-        <div className="pt-2.5 pb-1 flex justify-center shrink-0">
+        <div
+          className={`pt-2.5 pb-1 flex justify-center shrink-0${responsiveModal ? ' sm:hidden' : ''}`}
+        >
           <div className="w-10 h-1 rounded-full bg-[var(--border-strong)]" />
         </div>
 
@@ -89,4 +101,9 @@ export const BottomSheet: React.FC<BottomSheetProps> = ({
       </div>
     </div>
   );
+
+  if (typeof document !== 'undefined') {
+    return createPortal(content, document.body);
+  }
+  return content;
 };

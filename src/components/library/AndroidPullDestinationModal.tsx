@@ -1,10 +1,11 @@
-import { Check, FolderOpen, HardDrive, Link2, X } from "lucide-react";
+import { Check, FolderOpen, HardDrive, Link2 } from "lucide-react";
 import React, { useState } from "react";
 import type { ResolvedAndroidPullDestination } from "../../lib/bookSync";
 import {
   pickAndroidAudioFolder,
   pickAndroidBookFolder,
 } from "../../utils/androidSaf";
+import { BottomSheet } from "../ui/BottomSheet";
 
 interface AndroidPullDestinationModalProps {
   isOpen: boolean;
@@ -89,49 +90,30 @@ export const AndroidPullDestinationModal: React.FC<
   };
 
   return (
-    <div
-      className="fixed inset-0 z-[90] flex items-end sm:items-center justify-center bg-black/50 backdrop-blur-xs p-0 sm:p-4"
-      onClick={onCancel}
+    <BottomSheet
+      isOpen={isOpen}
+      onClose={onCancel}
+      responsiveModal
+      maxWidthClass="sm:max-w-md"
+      title={
+        bookTitle
+          ? `Save "${bookTitle}" to...`
+          : isAudio
+            ? "Save Pulled Audio To..."
+            : "Save Pulled Books To..."
+      }
+      subtitle={
+        isAudio
+          ? "Choose where Kanso should store downloaded audio files on this Android device."
+          : "Choose where Kanso should store downloaded book files on this Android device."
+      }
+      ariaLabel={
+        isAudio
+          ? "Choose where to save pulled audio on Android"
+          : "Choose where to save pulled books on Android"
+      }
     >
-      <div
-        role="dialog"
-        aria-modal="true"
-        aria-label={
-          isAudio
-            ? "Choose where to save pulled audio on Android"
-            : "Choose where to save pulled books on Android"
-        }
-        onClick={(e) => e.stopPropagation()}
-        className="w-full sm:max-w-md rounded-t-3xl sm:rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] shadow-xl overflow-hidden"
-      >
-        <div className="sm:hidden w-10 h-1.5 rounded-full bg-[var(--border-strong)] mx-auto mt-3" />
-
-        <div className="px-5 py-4 border-b border-[var(--border-subtle)] flex items-start justify-between gap-3">
-          <div className="min-w-0">
-            <h2 className="font-display text-base font-semibold text-[var(--text-primary)]">
-              {bookTitle
-                ? `Save "${bookTitle}" to...`
-                : isAudio
-                  ? "Save Pulled Audio To..."
-                  : "Save Pulled Books To..."}
-            </h2>
-            <p className="mt-1 text-xs text-[var(--text-secondary)]">
-              {isAudio
-                ? "Choose where Kanso should store downloaded audio files on this Android device."
-                : "Choose where Kanso should store downloaded book files on this Android device."}
-            </p>
-          </div>
-          <button
-            type="button"
-            onClick={onCancel}
-            aria-label="Cancel download destination"
-            className="min-w-[40px] min-h-[40px] -mr-1.5 -mt-1 inline-flex items-center justify-center rounded-lg text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-surface-hover)] cursor-pointer"
-          >
-            <X className="w-4 h-4" />
-          </button>
-        </div>
-
-        <div className="p-5 space-y-3">
+      <div className="p-5 space-y-3">
           <button
             type="button"
             disabled={pickingFolder}
@@ -223,8 +205,7 @@ export const AndroidPullDestinationModal: React.FC<
                 : "Remember my choice in Book Sync settings"}
             </span>
           </label>
-        </div>
       </div>
-    </div>
+    </BottomSheet>
   );
 };

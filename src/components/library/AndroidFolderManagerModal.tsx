@@ -1,7 +1,8 @@
-import { FolderOpen, FolderPlus, RefreshCw, Trash2, X } from "lucide-react";
+import { FolderOpen, FolderPlus, RefreshCw, Trash2 } from "lucide-react";
 import React from "react";
 import { formatRelativeDate } from "../../lib/formatters";
 import type { AndroidLinkedFolder } from "../../utils/androidSaf";
+import { BottomSheet } from "../ui/BottomSheet";
 
 interface AndroidFolderManagerModalProps {
   isOpen: boolean;
@@ -29,40 +30,44 @@ export const AndroidFolderManagerModal: React.FC<
   if (!isOpen) return null;
 
   return (
-    <div
-      className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/50 backdrop-blur-xs p-0 sm:p-4"
-      onClick={onClose}
-    >
-      <div
-        role="dialog"
-        aria-modal="true"
-        aria-label="Linked Android device folders"
-        onClick={(e) => e.stopPropagation()}
-        className="w-full sm:max-w-lg max-h-[85vh] flex flex-col rounded-t-3xl sm:rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] shadow-xl overflow-hidden"
-      >
-        <div className="sm:hidden w-10 h-1.5 rounded-full bg-[var(--border-strong)] mx-auto mt-3" />
-
-        <div className="px-5 py-4 border-b border-[var(--border-subtle)] flex items-center justify-between gap-3 shrink-0">
-          <div className="min-w-0">
-            <h2 className="font-display text-base font-semibold text-[var(--text-primary)]">
-              Linked Device Folders
-            </h2>
-            <p className="mt-0.5 text-xs text-[var(--text-secondary)]">
-              Scan Android folders for EPUB, PDF, and MOBI files without copying
-              them.
-            </p>
-          </div>
+    <BottomSheet
+      isOpen={isOpen}
+      onClose={onClose}
+      responsiveModal
+      maxWidthClass="sm:max-w-lg"
+      maxHeightClass="max-h-[85dvh]"
+      title="Linked Device Folders"
+      subtitle="Scan Android folders for EPUB, PDF, and MOBI files without copying them."
+      ariaLabel="Linked Android device folders"
+      footer={
+        <div className="px-5 py-3.5 flex flex-wrap items-center justify-between gap-2">
           <button
             type="button"
-            onClick={onClose}
-            aria-label="Close folder manager"
-            className="min-w-[40px] min-h-[40px] inline-flex items-center justify-center rounded-lg text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-surface-hover)] cursor-pointer"
+            disabled={isScanning}
+            onClick={onAddFolder}
+            className="min-h-[44px] px-4 rounded-xl bg-[var(--accent)] text-[var(--accent-fg)] text-xs font-semibold inline-flex items-center gap-1.5 disabled:opacity-50 cursor-pointer whitespace-nowrap"
           >
-            <X className="w-4 h-4" />
+            <FolderPlus className="w-4 h-4" />
+            <span>Link Folder</span>
           </button>
-        </div>
 
-        <div className="flex-1 overflow-y-auto p-5 space-y-3">
+          {folders.length > 0 && (
+            <button
+              type="button"
+              disabled={isScanning}
+              onClick={onScanAll}
+              className="min-h-[44px] px-4 rounded-xl border border-[var(--border-strong)] bg-[var(--bg-surface)] text-xs font-medium text-[var(--text-primary)] inline-flex items-center gap-1.5 disabled:opacity-50 cursor-pointer whitespace-nowrap"
+            >
+              <RefreshCw
+                className={`w-3.5 h-3.5 ${isScanning ? "animate-spin" : ""}`}
+              />
+              <span>{isScanning ? "Scanning…" : "Rescan All"}</span>
+            </button>
+          )}
+        </div>
+      }
+    >
+      <div className="p-5 space-y-3">
           {folders.length === 0 ? (
             <div className="py-10 px-4 text-center rounded-xl border border-dashed border-[var(--border-subtle)] bg-[var(--bg-surface-subtle)] space-y-2.5">
               <FolderOpen className="w-6 h-6 text-[var(--text-muted)] mx-auto" />
@@ -127,34 +132,7 @@ export const AndroidFolderManagerModal: React.FC<
               ))}
             </div>
           )}
-        </div>
-
-        <div className="px-5 py-3.5 border-t border-[var(--border-subtle)] bg-[var(--bg-surface-subtle)] flex flex-wrap items-center justify-between gap-2 shrink-0">
-          <button
-            type="button"
-            disabled={isScanning}
-            onClick={onAddFolder}
-            className="min-h-[44px] px-4 rounded-xl bg-[var(--accent)] text-[var(--accent-fg)] text-xs font-semibold inline-flex items-center gap-1.5 disabled:opacity-50 cursor-pointer whitespace-nowrap"
-          >
-            <FolderPlus className="w-4 h-4" />
-            <span>Link Folder</span>
-          </button>
-
-          {folders.length > 0 && (
-            <button
-              type="button"
-              disabled={isScanning}
-              onClick={onScanAll}
-              className="min-h-[44px] px-4 rounded-xl border border-[var(--border-strong)] bg-[var(--bg-surface)] text-xs font-medium text-[var(--text-primary)] inline-flex items-center gap-1.5 disabled:opacity-50 cursor-pointer whitespace-nowrap"
-            >
-              <RefreshCw
-                className={`w-3.5 h-3.5 ${isScanning ? "animate-spin" : ""}`}
-              />
-              <span>{isScanning ? "Scanning…" : "Rescan All"}</span>
-            </button>
-          )}
-        </div>
       </div>
-    </div>
+    </BottomSheet>
   );
 };
