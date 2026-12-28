@@ -864,11 +864,23 @@ export const StreamSlotCard: React.FC<StreamSlotCardProps> = ({
     triggerCardPlayPause();
   };
 
-  // Seekable progress bar hover + pointer scrub state (supports pan-y vertical scrolling on touch)
+  // Seekable progress bar hover + precision pointer scrub state
+  // - Touch requires horizontal drag to seek (single-tap jump disabled to prevent accidental seeks)
+  // - Dragging vertically away from the bar gears down scrub speed (1x -> 0.5x -> 0.25x -> 0.1x)
   const trackRef = useRef<HTMLDivElement | null>(null);
   const [hoverFraction, setHoverFraction] = useState<number | null>(null);
   const [scrubFraction, setScrubFraction] = useState<number | null>(null);
+  const [scrubSpeed, setScrubSpeed] = useState<number>(1);
+  const [scrubStartSec, setScrubStartSec] = useState<number | null>(null);
   const activeScrubPointerIdRef = useRef<number | null>(null);
+  const scrubTouchLockCleanupRef = useRef<(() => void) | null>(null);
+  const scrubSessionRef = useRef<{
+    pointerType: string;
+    lastX: number;
+    startY: number;
+    frac: number;
+    speed: number;
+  } | null>(null);
   const pendingSeekTouchRef = useRef<{
     pointerId: number;
     startX: number;
@@ -883,12 +895,283 @@ export const StreamSlotCard: React.FC<StreamSlotCardProps> = ({
     return Math.max(0, Math.min(1, (clientX - rect.left) / rect.width));
   };
 
+  const resolveScrubSpeedFromDeltaY = (absDy: number): number => {
+    if (absDy >= 120) return 0.1;
+    if (absDy >= 70) return 0.25;
+    if (absDy >= 30) return 0.5;
+    return 1;
+  };
+
+  const detachScrubTouchLock = () => {
+    if (scrubTouchLockCleanupRef.current) {
+      scrubTouchLockCleanupRef.current();
+      scrubTouchLockCleanupRef.current = null;
+    }
+  };
+
+  const attachScrubTouchLock = () => {
+    detachScrubTouchLock();
+    const onWinTouchMove = (ev: TouchEvent) => {
+      if (activeScrubPointerIdRef.current !== null) {
+        ev.preventDefault();
+      }
+    };
+    window.addEventListener('touchmove', onWinTouchMove, { passive: false });
+    scrubTouchLockCleanupRef.current = () => {
+      window.removeEventListener('touchmove', onWinTouchMove);
+    };
+  };
+
+  useEffect(() => {
+    return () => {
+      detachScrubTouchLock();
+    };
+  }, []);
+
   const canSeek = duration > 0 && Number.isFinite(duration);
   const liveFraction = canSeek ? Math.max(0, Math.min(1, currentTime / duration)) : 0;
-  const displayedFraction = scrubFraction !== null ? scrubFraction : liveFraction;
-  const activeTooltipFraction = scrubFraction !== null ? scrubFraction : hoverFraction;
+  const isActivelyScrubbing = scrubFraction !== null;
+  const displayedFraction = isActivelyScrubbing ? scrubFraction : liveFraction;
+  const activeTooltipFraction = isActivelyScrubbing ? scrubFraction : hoverFraction;
   const tooltipSeconds =
     activeTooltipFraction !== null && canSeek ? activeTooltipFraction * duration : 0;
+  const scrubDeltaSec =
+    isActivelyScrubbing && scrubStartSec !== null && canSeek
+      ? tooltipSeconds - scrubStartSec
+      : null;
+
+  const formatSignedDelta = (delta: number): string => {
+    const sign = delta >= 0 ? '+' : '−';
+    return `${sign}${formatPlaybackTimestamp(Math.abs(delta))}`;
+  };
+
+  const endSeekScrub = (commit: boolean) => {
+    const finalFrac = scrubSessionRef.current?.frac ?? scrubFraction;
+    activeScrubPointerIdRef.current = null;
+    pendingSeekTouchRef.current = null;
+    scrubSessionRef.current = null;
+    detachScrubTouchLock();
+    setScrubFraction(null);
+    setScrubStartSec(null);
+    setScrubSpeed(1);
+    if (commit && canSeek && finalFrac !== null) {
+      onSeek(finalFrac * duration);
+    }
+  };
+
+  const seekHandlers = {
+    onPointerEnter: (e: React.PointerEvent<HTMLDivElement>) => {
+      if (!canSeek || e.pointerType !== 'mouse') return;
+      setHoverFraction(computeFraction(e.clientX));
+    },
+    onPointerMove: (e: React.PointerEvent<HTMLDivElement>) => {
+      if (!canSeek) return;
+      if (activeScrubPointerIdRef.current === e.pointerId && scrubSessionRef.current) {
+        const session = scrubSessionRef.current;
+        if (session.pointerType === 'mouse') {
+          const frac = computeFraction(e.clientX);
+          session.frac = frac;
+          session.lastX = e.clientX;
+          setScrubFraction(frac);
+          setHoverFraction(frac);
+          return;
+        }
+        const el = trackRef.current;
+        const width = el?.getBoundingClientRect().width || 1;
+        const speed = resolveScrubSpeedFromDeltaY(Math.abs(e.clientY - session.startY));
+        const dx = e.clientX - session.lastX;
+        const nextFrac = Math.max(0, Math.min(1, session.frac + (dx / width) * speed));
+        session.lastX = e.clientX;
+        session.frac = nextFrac;
+        if (speed !== session.speed) {
+          session.speed = speed;
+          setScrubSpeed(speed);
+        }
+        setScrubFraction(nextFrac);
+        setHoverFraction(nextFrac);
+        return;
+      }
+      const pending = pendingSeekTouchRef.current;
+      if (pending && pending.pointerId === e.pointerId) {
+        const dx = Math.abs(e.clientX - pending.startX);
+        const dy = Math.abs(e.clientY - pending.startY);
+        if (dy > 8 && dy > dx) {
+          pendingSeekTouchRef.current = null;
+          return;
+        }
+        if (dx >= 7 && dx >= dy) {
+          pendingSeekTouchRef.current = null;
+          activeScrubPointerIdRef.current = e.pointerId;
+          attachScrubTouchLock();
+          if (typeof navigator !== 'undefined' && 'vibrate' in navigator) {
+            try {
+              navigator.vibrate(10);
+            } catch {
+              // ignore
+            }
+          }
+          try {
+            e.currentTarget.setPointerCapture(e.pointerId);
+          } catch {
+            // ignore
+          }
+          const initialSpeed = resolveScrubSpeedFromDeltaY(Math.abs(e.clientY - pending.startY));
+          scrubSessionRef.current = {
+            pointerType: e.pointerType,
+            lastX: e.clientX,
+            startY: pending.startY,
+            frac: liveFraction,
+            speed: initialSpeed,
+          };
+          setScrubStartSec(liveFraction * duration);
+          setScrubSpeed(initialSpeed);
+          setScrubFraction(liveFraction);
+          setHoverFraction(liveFraction);
+        }
+        return;
+      }
+      if (e.pointerType === 'mouse') {
+        setHoverFraction(computeFraction(e.clientX));
+      }
+    },
+    onPointerLeave: () => {
+      if (activeScrubPointerIdRef.current === null) {
+        setHoverFraction(null);
+      }
+    },
+    onPointerDown: (e: React.PointerEvent<HTMLDivElement>) => {
+      if (!canSeek) return;
+      e.stopPropagation();
+      if (e.pointerType === 'mouse') {
+        activeScrubPointerIdRef.current = e.pointerId;
+        try {
+          e.currentTarget.setPointerCapture(e.pointerId);
+        } catch {
+          // ignore
+        }
+        const frac = computeFraction(e.clientX);
+        scrubSessionRef.current = {
+          pointerType: 'mouse',
+          lastX: e.clientX,
+          startY: e.clientY,
+          frac,
+          speed: 1,
+        };
+        setScrubStartSec(liveFraction * duration);
+        setScrubSpeed(1);
+        setScrubFraction(frac);
+        setHoverFraction(frac);
+      } else {
+        // Touch: arm drag only; single taps intentionally do NOT jump playback
+        pendingSeekTouchRef.current = {
+          pointerId: e.pointerId,
+          startX: e.clientX,
+          startY: e.clientY,
+        };
+      }
+    },
+    onPointerUp: (e: React.PointerEvent<HTMLDivElement>) => {
+      if (activeScrubPointerIdRef.current === e.pointerId) {
+        e.stopPropagation();
+        endSeekScrub(true);
+        return;
+      }
+      if (pendingSeekTouchRef.current?.pointerId === e.pointerId) {
+        // Mobile single-tap jump intentionally disabled to avoid accidental seeks
+        pendingSeekTouchRef.current = null;
+      }
+    },
+    onPointerCancel: (e: React.PointerEvent<HTMLDivElement>) => {
+      if (activeScrubPointerIdRef.current === e.pointerId) {
+        endSeekScrub(false);
+      }
+      if (pendingSeekTouchRef.current?.pointerId === e.pointerId) {
+        pendingSeekTouchRef.current = null;
+      }
+      setHoverFraction(null);
+    },
+    onKeyDown: (e: React.KeyboardEvent<HTMLDivElement>) => {
+      if (!canSeek) return;
+      if (e.key === 'ArrowLeft') {
+        e.preventDefault();
+        onSeek(Math.max(0, currentTime - 5));
+      } else if (e.key === 'ArrowRight') {
+        e.preventDefault();
+        onSeek(Math.min(duration, currentTime + 5));
+      }
+    },
+  };
+
+  const renderSeekPreviewPill = (positionClass: string) => {
+    if (activeTooltipFraction === null || !canSeek) return null;
+    const isTouchScrub =
+      isActivelyScrubbing && scrubSessionRef.current?.pointerType !== 'mouse';
+
+    const pillContent = (
+      <>
+        <span>
+          {formatPlaybackTimestamp(tooltipSeconds)}
+          <span style={{ color: 'var(--text-muted)' }}> / {formatPlaybackTimestamp(duration)}</span>
+        </span>
+        {scrubDeltaSec !== null && (
+          <span
+            className="text-[10.5px] font-semibold"
+            style={{ color: 'var(--accent)' }}
+          >
+            {formatSignedDelta(scrubDeltaSec)}
+          </span>
+        )}
+        {isTouchScrub && (
+          <span
+            className="px-1.5 py-0.5 rounded text-[10px] font-semibold"
+            style={{
+              backgroundColor: 'var(--accent-soft)',
+              color: 'var(--accent)',
+            }}
+          >
+            {scrubSpeed}×
+          </span>
+        )}
+      </>
+    );
+
+    if (isTouchScrub && typeof document !== 'undefined') {
+      return createPortal(
+        <div
+          aria-hidden="true"
+          className="pointer-events-none fixed left-1/2 -translate-x-1/2 z-[95] rounded-xl border font-mono tabular-nums whitespace-nowrap flex items-center gap-2 px-3.5 py-2 text-xs font-semibold"
+          style={{
+            top: 'max(14px, calc(env(safe-area-inset-top, 0px) + 10px))',
+            backgroundColor: 'var(--bg-elevated)',
+            borderColor: 'var(--accent)',
+            color: 'var(--text-primary)',
+            boxShadow: 'var(--shadow-popover)',
+          }}
+        >
+          {pillContent}
+        </div>,
+        document.body,
+      );
+    }
+
+    return (
+      <div
+        aria-hidden="true"
+        className={`pointer-events-none absolute ${positionClass} -translate-x-1/2 rounded-lg border font-mono tabular-nums whitespace-nowrap z-30 flex items-center gap-1.5 ${
+          isActivelyScrubbing ? 'px-2.5 py-1 text-[11px] font-semibold' : 'px-1.5 py-0.5 text-[10px]'
+        }`}
+        style={{
+          left: `${Math.min(84, Math.max(16, activeTooltipFraction * 100))}%`,
+          backgroundColor: 'var(--bg-elevated)',
+          borderColor: isActivelyScrubbing ? 'var(--accent)' : 'var(--border-strong)',
+          color: 'var(--text-primary)',
+          boxShadow: 'var(--shadow-popover)',
+        }}
+      >
+        {pillContent}
+      </div>
+    );
+  };
 
   // Thin custom volume bar state (supports pan-y vertical scrolling on touch; shows % tooltip strictly while adjusting)
   const volumeTrackRef = useRef<HTMLDivElement | null>(null);
@@ -941,138 +1224,20 @@ export const StreamSlotCard: React.FC<StreamSlotCardProps> = ({
       aria-valuemin={0}
       aria-valuemax={Math.round(duration || 0)}
       aria-valuenow={Math.round(currentTime || 0)}
-      onPointerEnter={(e) => {
-        if (!canSeek || e.pointerType !== 'mouse') return;
-        setHoverFraction(computeFraction(e.clientX));
-      }}
-      onPointerMove={(e) => {
-        if (!canSeek) return;
-        if (activeScrubPointerIdRef.current === e.pointerId) {
-          setScrubFraction(computeFraction(e.clientX));
-          return;
-        }
-        const pending = pendingSeekTouchRef.current;
-        if (pending && pending.pointerId === e.pointerId) {
-          const dx = Math.abs(e.clientX - pending.startX);
-          const dy = Math.abs(e.clientY - pending.startY);
-          if (dy > 6 && dy > dx) {
-            pendingSeekTouchRef.current = null;
-            return;
-          }
-          if (dx >= 6 && dx >= dy) {
-            pendingSeekTouchRef.current = null;
-            activeScrubPointerIdRef.current = e.pointerId;
-            try {
-              e.currentTarget.setPointerCapture(e.pointerId);
-            } catch {
-              // ignore
-            }
-            const frac = computeFraction(e.clientX);
-            setScrubFraction(frac);
-            setHoverFraction(frac);
-          }
-          return;
-        }
-        if (e.pointerType === 'mouse') {
-          setHoverFraction(computeFraction(e.clientX));
-        }
-      }}
-      onPointerLeave={() => {
-        if (activeScrubPointerIdRef.current === null) {
-          setHoverFraction(null);
-        }
-      }}
-      onPointerDown={(e) => {
-        if (!canSeek) return;
-        e.stopPropagation();
-        if (e.pointerType === 'mouse') {
-          activeScrubPointerIdRef.current = e.pointerId;
-          try {
-            e.currentTarget.setPointerCapture(e.pointerId);
-          } catch {
-            // ignore
-          }
-          const frac = computeFraction(e.clientX);
-          setScrubFraction(frac);
-          setHoverFraction(frac);
-        } else {
-          pendingSeekTouchRef.current = {
-            pointerId: e.pointerId,
-            startX: e.clientX,
-            startY: e.clientY,
-          };
-        }
-      }}
-      onPointerUp={(e) => {
-        if (activeScrubPointerIdRef.current === e.pointerId) {
-          e.stopPropagation();
-          const frac = computeFraction(e.clientX);
-          activeScrubPointerIdRef.current = null;
-          pendingSeekTouchRef.current = null;
-          setScrubFraction(null);
-          if (canSeek) {
-            onSeek(frac * duration);
-          }
-          return;
-        }
-        const pending = pendingSeekTouchRef.current;
-        if (pending && pending.pointerId === e.pointerId) {
-          const moved = Math.hypot(
-            e.clientX - pending.startX,
-            e.clientY - pending.startY,
-          );
-          pendingSeekTouchRef.current = null;
-          if (moved < 6 && canSeek) {
-            e.stopPropagation();
-            onSeek(computeFraction(e.clientX) * duration);
-          }
-        }
-      }}
-      onPointerCancel={(e) => {
-        if (activeScrubPointerIdRef.current === e.pointerId) {
-          activeScrubPointerIdRef.current = null;
-          setScrubFraction(null);
-        }
-        if (pendingSeekTouchRef.current?.pointerId === e.pointerId) {
-          pendingSeekTouchRef.current = null;
-        }
-        setHoverFraction(null);
-      }}
-      onKeyDown={(e) => {
-        if (!canSeek) return;
-        if (e.key === 'ArrowLeft') {
-          e.preventDefault();
-          onSeek(Math.max(0, currentTime - 5));
-        } else if (e.key === 'ArrowRight') {
-          e.preventDefault();
-          onSeek(Math.min(duration, currentTime + 5));
-        }
-      }}
-      className={`absolute inset-x-0 bottom-0 z-20 h-6 flex items-end touch-pan-y select-none group/scrub ${
+      {...seekHandlers}
+      className={`absolute inset-x-0 bottom-0 z-20 h-8 flex items-end touch-pan-y select-none group/scrub ${
         canSeek ? 'cursor-pointer' : 'cursor-default opacity-60'
       }`}
     >
-      {/* Hover / Scrubbing Timestamp Tooltip positioned cleanly above the 24px hit area */}
-      {activeTooltipFraction !== null && canSeek && (
-        <div
-          aria-hidden="true"
-          className="pointer-events-none absolute bottom-6 -translate-x-1/2 px-1.5 py-0.5 rounded-md border text-[10px] font-mono tabular-nums whitespace-nowrap z-30"
-          style={{
-            left: `${Math.min(88, Math.max(12, activeTooltipFraction * 100))}%`,
-            backgroundColor: 'var(--bg-elevated)',
-            borderColor: 'var(--border-strong)',
-            color: 'var(--text-primary)',
-            boxShadow: 'var(--shadow-popover)',
-          }}
-        >
-          {formatPlaybackTimestamp(tooltipSeconds)} / {formatPlaybackTimestamp(duration)}
-        </div>
-      )}
+      {/* Elevated preview pill kept clear above thumb while scrubbing */}
+      {renderSeekPreviewPill(isActivelyScrubbing ? 'bottom-12' : 'bottom-8')}
 
-      {/* Razor-slim 3px visual track flush at bottom edge of video */}
+      {/* Visual track flush at bottom edge of video; expands prominently while scrubbing */}
       <div
-        className="relative w-full h-[3px] group-hover/scrub:h-1 transition-[height]"
-        style={{ backgroundColor: 'rgba(255, 255, 255, 0.25)' }}
+        className={`relative w-full transition-[height] ${
+          isActivelyScrubbing ? 'h-2' : 'h-[3px] group-hover/scrub:h-1.5'
+        }`}
+        style={{ backgroundColor: 'rgba(255, 255, 255, 0.28)' }}
       >
         <div className="absolute inset-0 overflow-hidden">
           <div
@@ -1084,14 +1249,14 @@ export const StreamSlotCard: React.FC<StreamSlotCardProps> = ({
           />
         </div>
 
-        {/* Playhead Dot: 8px always visible on touch devices, hover-reveal on desktop, scales up on scrub */}
+        {/* Playhead Dot: visible on touch devices, expands with halo ring while scrubbing */}
         {canSeek && (
           <div
             aria-hidden="true"
-            className={`pointer-events-none absolute top-1/2 -translate-y-1/2 -translate-x-1/2 w-2 h-2 rounded-full shadow-xs transition-[opacity,transform] ${
-              scrubFraction !== null
-                ? '!opacity-100 scale-150'
-                : 'opacity-100 [@media(hover:hover)]:opacity-0 [@media(hover:hover)]:group-hover/scrub:opacity-100'
+            className={`pointer-events-none absolute top-1/2 -translate-y-1/2 -translate-x-1/2 rounded-full transition-[opacity,transform,width,height] ${
+              isActivelyScrubbing
+                ? '!opacity-100 w-4 h-4 ring-4 ring-black/30'
+                : 'w-2.5 h-2.5 opacity-100 [@media(hover:hover)]:opacity-0 [@media(hover:hover)]:group-hover/scrub:opacity-100 shadow-xs'
             }`}
             style={{
               left: `${displayedFraction * 100}%`,
@@ -1105,7 +1270,7 @@ export const StreamSlotCard: React.FC<StreamSlotCardProps> = ({
 
   const renderInlineAudioSeekBar = () => {
     const activeSec =
-      scrubFraction !== null && canSeek
+      isActivelyScrubbing && canSeek
         ? scrubFraction * duration
         : currentTime > 0
           ? currentTime
@@ -1114,7 +1279,7 @@ export const StreamSlotCard: React.FC<StreamSlotCardProps> = ({
       <div className="flex items-center gap-2 min-w-0">
         <span
           className="text-[10.5px] font-mono tabular-nums shrink-0"
-          style={{ color: isPlaying ? 'var(--accent)' : 'var(--text-muted)' }}
+          style={{ color: isPlaying || isActivelyScrubbing ? 'var(--accent)' : 'var(--text-muted)' }}
         >
           {formatPlaybackTimestamp(activeSec)}
         </span>
@@ -1127,134 +1292,16 @@ export const StreamSlotCard: React.FC<StreamSlotCardProps> = ({
           aria-valuemin={0}
           aria-valuemax={Math.round(duration || 0)}
           aria-valuenow={Math.round(currentTime || 0)}
-          onPointerEnter={(e) => {
-            if (!canSeek || e.pointerType !== 'mouse') return;
-            setHoverFraction(computeFraction(e.clientX));
-          }}
-          onPointerMove={(e) => {
-            if (!canSeek) return;
-            if (activeScrubPointerIdRef.current === e.pointerId) {
-              setScrubFraction(computeFraction(e.clientX));
-              return;
-            }
-            const pending = pendingSeekTouchRef.current;
-            if (pending && pending.pointerId === e.pointerId) {
-              const dx = Math.abs(e.clientX - pending.startX);
-              const dy = Math.abs(e.clientY - pending.startY);
-              if (dy > 6 && dy > dx) {
-                pendingSeekTouchRef.current = null;
-                return;
-              }
-              if (dx >= 6 && dx >= dy) {
-                pendingSeekTouchRef.current = null;
-                activeScrubPointerIdRef.current = e.pointerId;
-                try {
-                  e.currentTarget.setPointerCapture(e.pointerId);
-                } catch {
-                  // ignore
-                }
-                const frac = computeFraction(e.clientX);
-                setScrubFraction(frac);
-                setHoverFraction(frac);
-              }
-              return;
-            }
-            if (e.pointerType === 'mouse') {
-              setHoverFraction(computeFraction(e.clientX));
-            }
-          }}
-          onPointerLeave={() => {
-            if (activeScrubPointerIdRef.current === null) {
-              setHoverFraction(null);
-            }
-          }}
-          onPointerDown={(e) => {
-            if (!canSeek) return;
-            e.stopPropagation();
-            if (e.pointerType === 'mouse') {
-              activeScrubPointerIdRef.current = e.pointerId;
-              try {
-                e.currentTarget.setPointerCapture(e.pointerId);
-              } catch {
-                // ignore
-              }
-              const frac = computeFraction(e.clientX);
-              setScrubFraction(frac);
-              setHoverFraction(frac);
-            } else {
-              pendingSeekTouchRef.current = {
-                pointerId: e.pointerId,
-                startX: e.clientX,
-                startY: e.clientY,
-              };
-            }
-          }}
-          onPointerUp={(e) => {
-            if (activeScrubPointerIdRef.current === e.pointerId) {
-              e.stopPropagation();
-              const frac = computeFraction(e.clientX);
-              activeScrubPointerIdRef.current = null;
-              pendingSeekTouchRef.current = null;
-              setScrubFraction(null);
-              if (canSeek) {
-                onSeek(frac * duration);
-              }
-              return;
-            }
-            const pending = pendingSeekTouchRef.current;
-            if (pending && pending.pointerId === e.pointerId) {
-              const moved = Math.hypot(
-                e.clientX - pending.startX,
-                e.clientY - pending.startY,
-              );
-              pendingSeekTouchRef.current = null;
-              if (moved < 6 && canSeek) {
-                e.stopPropagation();
-                onSeek(computeFraction(e.clientX) * duration);
-              }
-            }
-          }}
-          onPointerCancel={(e) => {
-            if (activeScrubPointerIdRef.current === e.pointerId) {
-              activeScrubPointerIdRef.current = null;
-              setScrubFraction(null);
-            }
-            if (pendingSeekTouchRef.current?.pointerId === e.pointerId) {
-              pendingSeekTouchRef.current = null;
-            }
-            setHoverFraction(null);
-          }}
-          onKeyDown={(e) => {
-            if (!canSeek) return;
-            if (e.key === 'ArrowLeft') {
-              e.preventDefault();
-              onSeek(Math.max(0, currentTime - 5));
-            } else if (e.key === 'ArrowRight') {
-              e.preventDefault();
-              onSeek(Math.min(duration, currentTime + 5));
-            }
-          }}
-          className={`relative flex-1 min-w-0 h-5 flex items-center touch-pan-y select-none group/scrub ${
+          {...seekHandlers}
+          className={`relative flex-1 min-w-0 h-7 flex items-center touch-pan-y select-none group/scrub ${
             canSeek ? 'cursor-pointer' : 'cursor-default opacity-50'
           }`}
         >
-          {activeTooltipFraction !== null && canSeek && (
-            <div
-              aria-hidden="true"
-              className="pointer-events-none absolute -top-6 -translate-x-1/2 px-1.5 py-0.5 rounded-md border text-[10px] font-mono tabular-nums whitespace-nowrap z-30"
-              style={{
-                left: `${Math.min(88, Math.max(12, activeTooltipFraction * 100))}%`,
-                backgroundColor: 'var(--bg-elevated)',
-                borderColor: 'var(--border-strong)',
-                color: 'var(--text-primary)',
-                boxShadow: 'var(--shadow-popover)',
-              }}
-            >
-              {formatPlaybackTimestamp(tooltipSeconds)} / {formatPlaybackTimestamp(duration)}
-            </div>
-          )}
+          {renderSeekPreviewPill(isActivelyScrubbing ? '-top-12' : '-top-7')}
           <div
-            className="relative w-full h-1 group-hover/scrub:h-1.5 rounded-full overflow-hidden transition-[height]"
+            className={`relative w-full rounded-full overflow-hidden transition-[height] ${
+              isActivelyScrubbing ? 'h-2' : 'h-1 group-hover/scrub:h-1.5'
+            }`}
             style={{ backgroundColor: 'var(--border-strong)' }}
           >
             <div
@@ -1268,10 +1315,10 @@ export const StreamSlotCard: React.FC<StreamSlotCardProps> = ({
           {canSeek && (
             <div
               aria-hidden="true"
-              className={`pointer-events-none absolute top-1/2 -translate-y-1/2 -translate-x-1/2 w-2.5 h-2.5 rounded-full shadow-xs transition-[opacity,transform] ${
-                scrubFraction !== null
-                  ? '!opacity-100 scale-125'
-                  : 'opacity-100 [@media(hover:hover)]:opacity-0 [@media(hover:hover)]:group-hover/scrub:opacity-100'
+              className={`pointer-events-none absolute top-1/2 -translate-y-1/2 -translate-x-1/2 rounded-full transition-[opacity,transform,width,height] ${
+                isActivelyScrubbing
+                  ? '!opacity-100 w-4 h-4 ring-4 ring-black/20'
+                  : 'w-2.5 h-2.5 opacity-100 [@media(hover:hover)]:opacity-0 [@media(hover:hover)]:group-hover/scrub:opacity-100 shadow-xs'
               }`}
               style={{
                 left: `${displayedFraction * 100}%`,
