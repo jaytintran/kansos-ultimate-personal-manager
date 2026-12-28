@@ -79,6 +79,8 @@ export function useManagerPlaylistDrag({
   const pendingRef = useRef<PendingPlaylistDragState | null>(null);
   const activeDragRef = useRef<ActivePlaylistDragState | null>(null);
   const activeDropRef = useRef<PlaylistPointerDropTarget | null>(null);
+  const pointerPosRef = useRef<{ x: number; y: number }>({ x: 0, y: 0 });
+  const previewElRef = useRef<HTMLDivElement | null>(null);
   const justDraggedUntilRef = useRef(0);
   const onReorderRef = useRef(onReorderPlaylists);
   onReorderRef.current = onReorderPlaylists;
@@ -180,6 +182,18 @@ export function useManagerPlaylistDrag({
         document.body.style.userSelect = "none";
         document.body.style.webkitUserSelect = "none";
       }
+      if (
+        pending.pointerType === "touch" &&
+        typeof navigator !== "undefined" &&
+        "vibrate" in navigator
+      ) {
+        try {
+          navigator.vibrate(12);
+        } catch {
+          // Ignore haptics errors
+        }
+      }
+      pointerPosRef.current = { x: pending.lastX, y: pending.lastY };
       const nextState: ActivePlaylistDragState = {
         playlistId: pending.playlistId,
         playlistName: pending.playlistName,
@@ -229,13 +243,13 @@ export function useManagerPlaylistDrag({
       const active = activeDragRef.current;
       if (!active) return;
 
-      const updated: ActivePlaylistDragState = {
-        ...active,
-        clientX: e.clientX,
-        clientY: e.clientY,
-      };
-      activeDragRef.current = updated;
-      setDragState(updated);
+      pointerPosRef.current.x = e.clientX;
+      pointerPosRef.current.y = e.clientY;
+      if (previewElRef.current) {
+        const offsetY = active.pointerType === "touch" ? -46 : 14;
+        const offsetX = active.pointerType === "touch" ? -72 : 14;
+        previewElRef.current.style.transform = `translate3d(${Math.round(e.clientX + offsetX)}px, ${Math.round(e.clientY + offsetY)}px, 0)`;
+      }
       updateDropTarget(
         e.clientX,
         e.clientY,
@@ -310,6 +324,12 @@ export function useManagerPlaylistDrag({
       }
     };
 
+    const onTouchMove = (e: TouchEvent) => {
+      if (activeDragRef.current) {
+        e.preventDefault();
+      }
+    };
+
     const onWindowBlur = () => {
       if (activeDragRef.current) stopActiveDrag(false);
       else clearPending();
@@ -318,6 +338,7 @@ export function useManagerPlaylistDrag({
     window.addEventListener("pointermove", onPointerMove, { passive: true });
     window.addEventListener("pointerup", onPointerUp);
     window.addEventListener("pointercancel", onPointerCancel);
+    window.addEventListener("touchmove", onTouchMove, { passive: false });
     window.addEventListener("wheel", onWheel, { passive: false });
     window.addEventListener("keydown", onKeyDown, true);
     window.addEventListener("blur", onWindowBlur);
@@ -326,6 +347,7 @@ export function useManagerPlaylistDrag({
       window.removeEventListener("pointermove", onPointerMove);
       window.removeEventListener("pointerup", onPointerUp);
       window.removeEventListener("pointercancel", onPointerCancel);
+      window.removeEventListener("touchmove", onTouchMove);
       window.removeEventListener("wheel", onWheel);
       window.removeEventListener("keydown", onKeyDown, true);
       window.removeEventListener("blur", onWindowBlur);
@@ -352,15 +374,16 @@ export function useManagerPlaylistDrag({
       const active = activeDragRef.current;
       const scroller = scrollContainerRef.current;
       if (active && scroller && scroller.scrollHeight > scroller.clientHeight + 2) {
+        const { x: clientX, y: clientY } = pointerPosRef.current;
         const rect = scroller.getBoundingClientRect();
         if (
-          active.clientX >= rect.left - 24 &&
-          active.clientX <= rect.right + 24 &&
-          active.clientY >= rect.top - 36 &&
-          active.clientY <= rect.bottom + 36
+          clientX >= rect.left - 24 &&
+          clientX <= rect.right + 24 &&
+          clientY >= rect.top - 36 &&
+          clientY <= rect.bottom + 36
         ) {
           const vy = computeEdgeVelocity(
-            active.clientY,
+            clientY,
             rect.top,
             rect.bottom,
             56,
@@ -371,8 +394,8 @@ export function useManagerPlaylistDrag({
             scroller.scrollTop += vy * dt;
             if (scroller.scrollTop !== prevTop) {
               updateDropTarget(
-                active.clientX,
-                active.clientY,
+                clientX,
+                clientY,
                 active.playlistId,
                 active.pinned,
               );
@@ -447,12 +470,16 @@ export function useManagerPlaylistDrag({
     const offsetY = dragState.pointerType === "touch" ? -46 : 14;
     const offsetX = dragState.pointerType === "touch" ? -72 : 14;
 
+    const initialX = pointerPosRef.current.x || dragState.clientX;
+    const initialY = pointerPosRef.current.y || dragState.clientY;
+
     return createPortal(
       <div
+        ref={previewElRef}
         aria-hidden="true"
-        className="fixed top-0 left-0 z-[95] pointer-events-none select-none"
+        className="fixed top-0 left-0 z-[95] pointer-events-none select-none will-change-transform"
         style={{
-          transform: `translate3d(${Math.round(dragState.clientX + offsetX)}px, ${Math.round(dragState.clientY + offsetY)}px, 0)`,
+          transform: `translate3d(${Math.round(initialX + offsetX)}px, ${Math.round(initialY + offsetY)}px, 0)`,
         }}
       >
         <div

@@ -16,7 +16,6 @@ import {
   Play,
   Plus,
   RotateCcw,
-  Rows3,
   Settings2,
   SlidersHorizontal,
   Table2,
@@ -29,8 +28,10 @@ import {
   Zap,
 } from "lucide-react";
 import {
+  StreamGridDensity,
   StreamItem,
   StreamLayoutMode,
+  StreamMobileGridCols,
   StreamPlaylistFolder,
   StreamSizingMode,
   StreamViewMode,
@@ -59,6 +60,10 @@ interface StreamerTransportBarProps {
   sleepRemainingSeconds: number | null;
   viewMode: StreamViewMode;
   onChangeViewMode: (mode: StreamViewMode) => void;
+  gridDensity?: StreamGridDensity;
+  onChangeGridDensity?: (density: StreamGridDensity) => void;
+  mobileGridCols?: StreamMobileGridCols;
+  onChangeMobileGridCols?: (cols: StreamMobileGridCols) => void;
   playerMode: "clean" | "native";
   onChangePlayerMode: (mode: "clean" | "native") => void;
   layoutMode: StreamLayoutMode;
@@ -155,6 +160,10 @@ export const StreamerTransportBar: React.FC<StreamerTransportBarProps> = ({
   sleepRemainingSeconds,
   viewMode,
   onChangeViewMode,
+  gridDensity = "comfortable",
+  onChangeGridDensity,
+  mobileGridCols = 1,
+  onChangeMobileGridCols,
   playerMode,
   onChangePlayerMode,
   layoutMode,
@@ -724,7 +733,7 @@ export const StreamerTransportBar: React.FC<StreamerTransportBarProps> = ({
                 View Mode
               </div>
               <div
-                className="grid grid-cols-5 gap-1 p-1 rounded-xl border"
+                className="grid grid-cols-4 gap-1 p-1 rounded-xl border"
                 style={{
                   backgroundColor: "var(--bg-surface-subtle)",
                   borderColor: "var(--border-subtle)",
@@ -737,7 +746,6 @@ export const StreamerTransportBar: React.FC<StreamerTransportBarProps> = ({
                     { id: "grid", icon: LayoutGrid, label: "Grid" },
                     { id: "mixer", icon: SlidersHorizontal, label: "Mixer" },
                     { id: "audio", icon: Headphones, label: "Audio" },
-                    { id: "tiles", icon: Rows3, label: "Tiles" },
                     { id: "table", icon: Table2, label: "Table" },
                   ] as {
                     id: StreamViewMode;
@@ -1082,37 +1090,96 @@ export const StreamerTransportBar: React.FC<StreamerTransportBarProps> = ({
               className="pt-4 border-t space-y-3"
               style={{ borderColor: "var(--border-subtle)" }}
             >
+              {/* Mobile Grid Controls: Density + 1/2/3 cols max */}
+              {onChangeGridDensity && (
+                <div className="space-y-1.5">
+                  <div
+                    className="text-[11px] font-semibold uppercase tracking-wider"
+                    style={{ color: "var(--text-muted)" }}
+                  >
+                    Card Density
+                  </div>
+                  <div
+                    className="grid grid-cols-2 gap-1 p-1 rounded-xl border"
+                    style={{
+                      backgroundColor: "var(--bg-surface-subtle)",
+                      borderColor: "var(--border-subtle)",
+                    }}
+                    role="group"
+                    aria-label="Grid card density"
+                  >
+                    {(
+                      [
+                        { id: "comfortable", label: "Comfortable" },
+                        { id: "compact", label: "Compact" },
+                      ] as const
+                    ).map((opt) => {
+                      const active = gridDensity === opt.id;
+                      return (
+                        <button
+                          key={opt.id}
+                          type="button"
+                          onClick={() => onChangeGridDensity(opt.id)}
+                          aria-pressed={active}
+                          className="h-9 rounded-lg text-xs font-semibold inline-flex items-center justify-center transition-colors cursor-pointer"
+                          style={{
+                            backgroundColor: active
+                              ? "var(--bg-surface)"
+                              : "transparent",
+                            color: active
+                              ? "var(--accent)"
+                              : "var(--text-secondary)",
+                            boxShadow: active
+                              ? "0 1px 2px rgba(0,0,0,0.08)"
+                              : "none",
+                          }}
+                        >
+                          {opt.label}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
+
               <div className="space-y-1.5">
                 <div
                   className="text-[11px] font-semibold uppercase tracking-wider"
                   style={{ color: "var(--text-muted)" }}
                 >
-                  Grid Columns
+                  Columns (Mobile)
                 </div>
-                <div className="grid grid-cols-4 gap-1.5">
-                  {LAYOUT_PRESETS.map((opt) => {
-                    const active =
-                      layoutMode === opt.id ||
-                      (opt.id === "1" && layoutMode === "1x1");
+                <div
+                  className="grid grid-cols-3 gap-1 p-1 rounded-xl border"
+                  style={{
+                    backgroundColor: "var(--bg-surface-subtle)",
+                    borderColor: "var(--border-subtle)",
+                  }}
+                  role="group"
+                  aria-label="Mobile grid columns"
+                >
+                  {([1, 2, 3] as StreamMobileGridCols[]).map((col) => {
+                    const active = mobileGridCols === col;
                     return (
                       <button
-                        key={opt.id}
+                        key={col}
                         type="button"
-                        onClick={() => onChangeLayoutMode(opt.id)}
-                        className="h-8 rounded-lg border text-xs font-mono tabular-nums font-medium transition-colors cursor-pointer"
+                        onClick={() => onChangeMobileGridCols?.(col)}
+                        aria-pressed={active}
+                        className="h-9 rounded-lg text-xs font-mono tabular-nums font-semibold inline-flex items-center justify-center transition-colors cursor-pointer"
                         style={{
                           backgroundColor: active
-                            ? "var(--accent-soft)"
-                            : "var(--bg-surface)",
-                          borderColor: active
-                            ? "var(--accent)"
-                            : "var(--border-subtle)",
+                            ? "var(--bg-surface)"
+                            : "transparent",
                           color: active
                             ? "var(--accent)"
                             : "var(--text-secondary)",
+                          boxShadow: active
+                            ? "0 1px 2px rgba(0,0,0,0.08)"
+                            : "none",
                         }}
                       >
-                        {opt.label}
+                        {col} {col === 1 ? "Col" : "Cols"}
                       </button>
                     );
                   })}
@@ -1847,13 +1914,12 @@ export const StreamerTransportBar: React.FC<StreamerTransportBarProps> = ({
                   >
                     View Mode
                   </div>
-                  <div className="grid grid-cols-5 gap-1">
+                  <div className="grid grid-cols-4 gap-1">
                     {(
                       [
                         { id: "grid", icon: LayoutGrid, label: "Grid" },
                         { id: "mixer", icon: SlidersHorizontal, label: "Mixer" },
                         { id: "audio", icon: Headphones, label: "Audio" },
-                        { id: "tiles", icon: Rows3, label: "Tiles" },
                         { id: "table", icon: Table2, label: "Table" },
                       ] as const
                     ).map((opt) => {
@@ -2059,12 +2125,55 @@ export const StreamerTransportBar: React.FC<StreamerTransportBarProps> = ({
                   </div>
                 </div>
 
-                {/* Grid Columns & Sizing */}
+                {/* Grid Density, Columns & Sizing */}
                 {viewMode !== "mixer" && viewMode !== "audio" && viewMode !== "table" && (
                   <div
                     className="pt-2.5 border-t space-y-2.5"
                     style={{ borderColor: "var(--border-subtle)" }}
                   >
+                    {onChangeGridDensity && (
+                      <div className="space-y-1.5">
+                        <div
+                          className="text-[10.5px] font-semibold uppercase tracking-wider"
+                          style={{ color: "var(--text-muted)" }}
+                        >
+                          Card Density
+                        </div>
+                        <div className="grid grid-cols-2 gap-1">
+                          {(
+                            [
+                              { id: "comfortable", label: "Comfortable" },
+                              { id: "compact", label: "Compact" },
+                            ] as const
+                          ).map((opt) => {
+                            const active = gridDensity === opt.id;
+                            return (
+                              <button
+                                key={opt.id}
+                                type="button"
+                                onClick={() => onChangeGridDensity(opt.id)}
+                                aria-pressed={active}
+                                className="h-7.5 rounded-md border text-xs font-medium cursor-pointer transition-colors"
+                                style={{
+                                  backgroundColor: active
+                                    ? "var(--accent-soft)"
+                                    : "var(--bg-surface)",
+                                  borderColor: active
+                                    ? "var(--accent)"
+                                    : "var(--border-subtle)",
+                                  color: active
+                                    ? "var(--accent)"
+                                    : "var(--text-secondary)",
+                                }}
+                              >
+                                {opt.label}
+                              </button>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    )}
+
                     <div className="space-y-1.5">
                       <div className="flex items-center justify-between">
                         <span

@@ -1,6 +1,8 @@
 import type {
   StreamerState,
+  StreamGridDensity,
   StreamLayoutMode,
+  StreamMobileGridCols,
   StreamPreset,
   StreamSizingMode,
   StreamViewMode,
@@ -117,6 +119,8 @@ export function setStreamerQueueCoverLimit(
 
 export interface StreamerLocalTabLayout {
   viewMode: StreamViewMode;
+  gridDensity: StreamGridDensity;
+  mobileGridCols: StreamMobileGridCols;
   layoutMode: StreamLayoutMode;
   customRows: number;
   customCols: number;
@@ -127,6 +131,8 @@ export interface StreamerLocalTabLayout {
 
 export const DEFAULT_STREAMER_TAB_LAYOUT: StreamerLocalTabLayout = {
   viewMode: "grid",
+  gridDensity: "comfortable",
+  mobileGridCols: 1,
   layoutMode: "auto",
   customRows: 2,
   customCols: 2,
@@ -138,10 +144,14 @@ export const DEFAULT_STREAMER_TAB_LAYOUT: StreamerLocalTabLayout = {
 const VALID_VIEW_MODES = new Set<StreamViewMode>([
   "grid",
   "mixer",
-  "tiles",
   "table",
   "audio",
 ]);
+const VALID_GRID_DENSITIES = new Set<StreamGridDensity>([
+  "comfortable",
+  "compact",
+]);
+const VALID_MOBILE_GRID_COLS = new Set<StreamMobileGridCols>([1, 2, 3]);
 const VALID_SIZING_MODES = new Set<StreamSizingMode>(["fit", "canvas"]);
 const VALID_LAYOUT_MODES = new Set<StreamLayoutMode>([
   "auto",
@@ -161,12 +171,27 @@ const VALID_LAYOUT_MODES = new Set<StreamLayoutMode>([
 ]);
 
 function sanitizeLayoutPatch(
-  raw: Partial<StreamerLocalTabLayout> | undefined | null,
+  raw: (Partial<StreamerLocalTabLayout> & { viewMode?: string }) | undefined | null,
 ): Partial<StreamerLocalTabLayout> {
   if (!raw || typeof raw !== "object") return {};
   const clean: Partial<StreamerLocalTabLayout> = {};
-  if (raw.viewMode && VALID_VIEW_MODES.has(raw.viewMode)) {
-    clean.viewMode = raw.viewMode;
+  const rawViewMode: string | undefined = raw.viewMode;
+  if (rawViewMode === "tiles") {
+    // Migrate legacy "tiles" mode into unified Grid + compact density (+ 2 mobile cols)
+    clean.viewMode = "grid";
+    clean.gridDensity = "compact";
+    clean.mobileGridCols = 2;
+  } else if (rawViewMode && VALID_VIEW_MODES.has(rawViewMode as StreamViewMode)) {
+    clean.viewMode = rawViewMode as StreamViewMode;
+  }
+  if (raw.gridDensity && VALID_GRID_DENSITIES.has(raw.gridDensity)) {
+    clean.gridDensity = raw.gridDensity;
+  }
+  if (
+    raw.mobileGridCols &&
+    VALID_MOBILE_GRID_COLS.has(raw.mobileGridCols as StreamMobileGridCols)
+  ) {
+    clean.mobileGridCols = raw.mobileGridCols as StreamMobileGridCols;
   }
   if (raw.layoutMode && VALID_LAYOUT_MODES.has(raw.layoutMode)) {
     clean.layoutMode = raw.layoutMode;

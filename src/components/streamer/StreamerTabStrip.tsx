@@ -180,13 +180,205 @@ export const StreamerTabStrip: React.FC<StreamerTabStripProps> = ({
     el.scrollBy({ left: delta, behavior: "smooth" });
   };
 
+  const touchTabDragRef = useRef<{
+    pointerId: number;
+    tabId: string;
+    startX: number;
+    startY: number;
+    lastX: number;
+    lastY: number;
+    timerId: number | null;
+    activated: boolean;
+  } | null>(null);
+  const justTabDraggedUntilRef = useRef(0);
+  const dropTargetRef = useRef<{
+    tabId: string;
+    position: "before" | "after";
+  } | null>(null);
+  dropTargetRef.current = dropTarget;
+  const onReorderTabsRef = useRef(onReorderTabs);
+  onReorderTabsRef.current = onReorderTabs;
+
+  const resolveTouchTabDrop = useCallback(
+    (
+      clientX: number,
+      clientY: number,
+      draggedId: string,
+    ): { tabId: string; position: "before" | "after" } | null => {
+      if (typeof document === "undefined") return null;
+      const els = document.elementsFromPoint(clientX, clientY);
+      for (const el of els) {
+        if (!(el instanceof HTMLElement)) continue;
+        const tabEl = el.closest<HTMLElement>("[data-streamer-tab-reorder-id]");
+        if (!tabEl) continue;
+        const targetId = tabEl.dataset.streamerTabReorderId;
+        if (!targetId || targetId === draggedId) continue;
+        const rect = tabEl.getBoundingClientRect();
+        const position: "before" | "after" =
+          clientX < rect.left + rect.width / 2 ? "before" : "after";
+        return { tabId: targetId, position };
+      }
+      return null;
+    },
+    [],
+  );
+
   const clearDragState = useCallback(() => {
+    if (touchTabDragRef.current?.timerId !== null && touchTabDragRef.current?.timerId !== undefined) {
+      window.clearTimeout(touchTabDragRef.current.timerId);
+    }
+    touchTabDragRef.current = null;
     activeDragTabIdRef.current = null;
     setDraggingTabId(null);
     setDropTarget(null);
     setSlotDropTabKey(null);
     onSlotDropHoverChange?.(null);
+    if (typeof document !== "undefined") {
+      document.body.style.userSelect = "";
+      document.body.style.webkitUserSelect = "";
+    }
   }, [onSlotDropHoverChange]);
+
+  useEffect(() => {
+    const onWinPointerMove = (e: PointerEvent) => {
+      const state = touchTabDragRef.current;
+      if (!state || e.pointerId !== state.pointerId) return;
+      state.lastX = e.clientX;
+      state.lastY = e.clientY;
+      if (!state.activated) {
+        if (Math.hypot(e.clientX - state.startX, e.clientY - state.startY) > 9) {
+          if (state.timerId !== null) window.clearTimeout(state.timerId);
+          touchTabDragRef.current = null;
+        }
+        return;
+      }
+      const next = resolveTouchTabDrop(e.clientX, e.clientY, state.tabId);
+      const cur = dropTargetRef.current;
+      if (cur?.tabId !== next?.tabId || cur?.position !== next?.position) {
+        dropTargetRef.current = next;
+        setDropTarget(next);
+      }
+    };
+    const onWinTouchMove = (e: TouchEvent) => {
+      if (touchTabDragRef.current?.activated) {
+        e.preventDefault();
+      }
+    };
+    const onWinPointerUp = (e: PointerEvent) => {
+      const state = touchTabDragRef.current;
+      if (!state || e.pointerId !== state.pointerId) return;
+      if (state.timerId !== null) window.clearTimeout(state.timerId);
+      const wasActivated = state.activated;
+      const draggedId = state.tabId;
+      const resolved = wasActivated
+        ? resolveTouchTabDrop(e.clientX, e.clientY, draggedId) ?? dropTargetRef.current
+        : null;
+      clearDragState();
+      if (wasActivated) {
+        justTabDraggedUntilRef.current = Date.now() + 260;
+        if (resolved && resolved.tabId !== draggedId) {
+          onReorderTabsRef.current(draggedId, resolved.tabId, resolved.position);
+        }
+      }
+    };
+    const onWinPointerCancel = (e: PointerEvent) => {
+      const state = touchTabDragRef.current;
+      if (!state || e.pointerId !== state.pointerId) return;
+      clearDragState();
+    };
+    window.addEventListener("pointermove", onWinPointerMove, { passive: true });
+    window.addEventListener("touchmove", onWinTouchMove, { passive: false });
+    window.addEventListener("pointerup", onWinPointerUp);
+    window.addEventListener("pointercancel", onWinPointerCancel);
+    return () => {
+      window.removeEventListener("pointermove", onWinPointerMove);
+      window.removeEventListener("touchmove", onWinTouchMove);
+      window.removeEventListener("pointerup", onWinPointerUp);
+      window.removeEventListener("pointercancel", onWinPointerCancel);
+    };
+  }, [clearDragState, resolveTouchTabDrop]);
+
+  // Horizontal edge auto-scroll when dragging a tab by touch
+  useEffect(() => {
+    if (!draggingTabId) return;
+    let rafId = 0;
+    let lastTs = performance.now();
+    const tick = (now: number) => {
+      const dt = Math.min(0.05, Math.max(0.001, (now - lastTs) / 1000));
+      lastTs = now;
+      const state = touchTabDragRef.current;
+      const scroller = scrollerRef.current;
+      if (state?.activated && scroller && scroller.scrollWidth > scroller.clientWidth + 2) {
+        const rect = scroller.getBoundingClientRect();
+        const zonePx = 48;
+        const maxSpeed = 420;
+        let vx = 0;
+        if (state.lastX >= rect.left - 24 && state.lastX < rect.left + zonePx) {
+          const ratio = Math.min(zonePx, Math.max(0, rect.left + zonePx - state.lastX)) / zonePx;
+          vx = -Math.pow(ratio, 1.3) * maxSpeed;
+        } else if (state.lastX > rect.right - zonePx && state.lastX <= rect.right + 24) {
+          const ratio = Math.min(zonePx, Math.max(0, state.lastX - (rect.right - zonePx))) / zonePx;
+          vx = Math.pow(ratio, 1.3) * maxSpeed;
+        }
+        if (vx !== 0) {
+          const prevLeft = scroller.scrollLeft;
+          scroller.scrollLeft += vx * dt;
+          if (scroller.scrollLeft !== prevLeft) {
+            const next = resolveTouchTabDrop(state.lastX, state.lastY, state.tabId);
+            const cur = dropTargetRef.current;
+            if (cur?.tabId !== next?.tabId || cur?.position !== next?.position) {
+              dropTargetRef.current = next;
+              setDropTarget(next);
+            }
+          }
+        }
+      }
+      rafId = window.requestAnimationFrame(tick);
+    };
+    rafId = window.requestAnimationFrame(tick);
+    return () => window.cancelAnimationFrame(rafId);
+  }, [draggingTabId, resolveTouchTabDrop]);
+
+  const handleTabTouchPointerDown = useCallback(
+    (tabId: string, isRenaming: boolean, e: React.PointerEvent) => {
+      if (isRenaming || e.pointerType === "mouse") return;
+      if (openPresets.length <= 1) return;
+      const targetEl = e.target as HTMLElement | null;
+      if (targetEl?.closest("input, [data-no-tab-drag='true']")) return;
+      if (touchTabDragRef.current?.timerId !== null && touchTabDragRef.current?.timerId !== undefined) {
+        window.clearTimeout(touchTabDragRef.current.timerId);
+      }
+      const timerId = window.setTimeout(() => {
+        const cur = touchTabDragRef.current;
+        if (!cur || cur.pointerId !== e.pointerId || cur.activated) return;
+        cur.activated = true;
+        cur.timerId = null;
+        document.body.style.userSelect = "none";
+        document.body.style.webkitUserSelect = "none";
+        if (typeof navigator !== "undefined" && "vibrate" in navigator) {
+          try {
+            navigator.vibrate(12);
+          } catch {
+            // ignore
+          }
+        }
+        activeDragTabIdRef.current = tabId;
+        setDraggingTabId(tabId);
+        setDropTarget(null);
+      }, 220);
+      touchTabDragRef.current = {
+        pointerId: e.pointerId,
+        tabId,
+        startX: e.clientX,
+        startY: e.clientY,
+        lastX: e.clientX,
+        lastY: e.clientY,
+        timerId,
+        activated: false,
+      };
+    },
+    [openPresets.length],
+  );
 
   useEffect(() => {
     if (!activeTabKey) return;
@@ -725,9 +917,13 @@ export const StreamerTabStrip: React.FC<StreamerTabStripProps> = ({
                   }}
                   role="tab"
                   aria-selected={isActive}
+                  data-streamer-tab-reorder-id={preset.id}
                   data-stream-slot-drop-tab={preset.id}
                   data-stream-slot-drop-label={preset.name}
                   draggable={!isRenaming}
+                  onPointerDown={(e) =>
+                    handleTabTouchPointerDown(preset.id, isRenaming, e)
+                  }
                   onDragStart={(e) => {
                     if (isRenaming) {
                       e.preventDefault();
@@ -889,6 +1085,7 @@ export const StreamerTabStrip: React.FC<StreamerTabStripProps> = ({
                     <button
                       type="button"
                       onClick={() => {
+                        if (Date.now() < justTabDraggedUntilRef.current) return;
                         onSelectTab(preset.id);
                         if (isPreview) {
                           onPromotePreviewTab?.(preset.id);

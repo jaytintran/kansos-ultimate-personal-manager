@@ -25,8 +25,10 @@ import { resolveAudioPlaybackUrl } from "../../lib/audioFileLoader";
 import { emitDomainJump } from "../../lib/crossViewBacklinks";
 import {
   StackSlot,
+  StreamGridDensity,
   StreamItem,
   StreamLayoutMode,
+  StreamMobileGridCols,
   StreamPreset,
   StreamSizingMode,
   StreamViewMode,
@@ -119,6 +121,8 @@ interface StreamerTabCanvasProps {
   tabLabel: string;
   slots: StackSlot[];
   viewMode: StreamViewMode;
+  gridDensity?: StreamGridDensity;
+  mobileGridCols?: StreamMobileGridCols;
   layoutMode: StreamLayoutMode;
   customCols: number;
   sizingMode: StreamSizingMode;
@@ -254,6 +258,8 @@ export const StreamerTabCanvas: React.FC<StreamerTabCanvasProps> = ({
   tabLabel,
   slots,
   viewMode,
+  gridDensity = "comfortable",
+  mobileGridCols = 1,
   layoutMode,
   customCols,
   sizingMode,
@@ -659,6 +665,8 @@ export const StreamerTabCanvas: React.FC<StreamerTabCanvasProps> = ({
   const dragStartRafRef = useRef<number | null>(null);
   const slotElRefs = useRef<Map<string, HTMLElement>>(new Map());
   const slotsGridRef = useRef<HTMLDivElement | null>(null);
+  const canvasScrollRef = useRef<HTMLDivElement | null>(null);
+  const touchDragPointerRef = useRef<{ x: number; y: number } | null>(null);
   const [draggingSlotId, setDraggingSlotId] = useState<string | null>(null);
   const [slotDropTarget, setSlotDropTarget] = useState<{
     slotId: string;
@@ -671,6 +679,7 @@ export const StreamerTabCanvas: React.FC<StreamerTabCanvasProps> = ({
       dragStartRafRef.current = null;
     }
     activeDragSlotIdRef.current = null;
+    touchDragPointerRef.current = null;
     setDraggingSlotId(null);
     setSlotDropTarget(null);
     onSlotDragEnd?.();
@@ -2724,26 +2733,26 @@ export const StreamerTabCanvas: React.FC<StreamerTabCanvasProps> = ({
     [onUpdateSlot],
   );
 
+  const isCompactGrid = viewMode === "grid" && gridDensity === "compact";
+
   // Grid columns & Fit/Canvas style calculation
   const desktopColumns = useMemo(() => {
-    if (viewMode === "tiles" && layoutMode === "auto") {
+    if (isCompactGrid && layoutMode === "auto") {
       return Math.min(6, Math.max(2, activeSlots.length || 2));
     }
     return resolveGridColumns(layoutMode, activeSlots.length, customCols);
-  }, [viewMode, layoutMode, customCols, activeSlots.length]);
+  }, [isCompactGrid, layoutMode, customCols, activeSlots.length]);
 
   const gridContainerStyle = useMemo<React.CSSProperties | undefined>(() => {
     if (viewMode === "mixer" || viewMode === "table" || viewMode === "audio") return undefined;
     if (!isDesktopGridViewport) {
+      const clampedMobileCols = Math.min(3, Math.max(1, mobileGridCols));
       return {
-        gridTemplateColumns:
-          viewMode === "tiles"
-            ? "repeat(2, minmax(0, 1fr))"
-            : "repeat(1, minmax(0, 1fr))",
+        gridTemplateColumns: `repeat(${clampedMobileCols}, minmax(0, 1fr))`,
       };
     }
     if (sizingMode === "canvas") {
-      const minWidth = viewMode === "tiles" ? 200 : 280;
+      const minWidth = isCompactGrid ? 200 : 280;
       return {
         gridTemplateColumns: `repeat(${desktopColumns}, minmax(${minWidth}px, 1fr))`,
       };
@@ -2751,13 +2760,13 @@ export const StreamerTabCanvas: React.FC<StreamerTabCanvasProps> = ({
     return {
       gridTemplateColumns: `repeat(${desktopColumns}, minmax(0, 1fr))`,
     };
-  }, [viewMode, isDesktopGridViewport, sizingMode, desktopColumns]);
+  }, [viewMode, isCompactGrid, isDesktopGridViewport, mobileGridCols, sizingMode, desktopColumns]);
 
   const singleColDropAxis = useMemo(() => {
     if (viewMode === "mixer" || viewMode === "table" || viewMode === "audio") return true;
-    if (!isDesktopGridViewport) return viewMode !== "tiles";
+    if (!isDesktopGridViewport) return mobileGridCols <= 1;
     return desktopColumns <= 1;
-  }, [viewMode, isDesktopGridViewport, desktopColumns]);
+  }, [viewMode, isDesktopGridViewport, mobileGridCols, desktopColumns]);
 
   const handleReorderSlot = useCallback(
     (
@@ -2906,6 +2915,50 @@ export const StreamerTabCanvas: React.FC<StreamerTabCanvasProps> = ({
     viewMode !== "audio" &&
     desktopColumns >= 3;
 
+  // Smooth rAF edge auto-scroll when dragging a stream card by touch near top/bottom edge
+  useEffect(() => {
+    if (!draggingSlotId) return;
+    let rafId = 0;
+    let lastTs = performance.now();
+
+    const tick = (now: number) => {
+      const dt = Math.min(0.05, Math.max(0.001, (now - lastTs) / 1000));
+      lastTs = now;
+      const pt = touchDragPointerRef.current;
+      const scroller = canvasScrollRef.current;
+      const activeId = activeDragSlotIdRef.current;
+      if (pt && scroller && activeId && scroller.scrollHeight > scroller.clientHeight + 2) {
+        const rect = scroller.getBoundingClientRect();
+        const zonePx = 76;
+        const maxSpeed = 680;
+        let vy = 0;
+        if (pt.y >= rect.top - 32 && pt.y < rect.top + zonePx) {
+          const ratio = Math.min(zonePx, Math.max(0, rect.top + zonePx - pt.y)) / zonePx;
+          vy = -Math.pow(ratio, 1.3) * maxSpeed;
+        } else if (pt.y > rect.bottom - zonePx && pt.y <= rect.bottom + 32) {
+          const ratio = Math.min(zonePx, Math.max(0, pt.y - (rect.bottom - zonePx))) / zonePx;
+          vy = Math.pow(ratio, 1.3) * maxSpeed;
+        }
+        if (vy !== 0) {
+          const prevTop = scroller.scrollTop;
+          scroller.scrollTop += vy * dt;
+          if (scroller.scrollTop !== prevTop) {
+            const externalHover = resolveExternalTabTouchDrop(pt.x, pt.y);
+            if (externalHover) {
+              setSlotDropTarget(null);
+            } else {
+              setSlotDropTarget(resolveSlotTouchDrop(pt.x, pt.y, activeId));
+            }
+          }
+        }
+      }
+      rafId = window.requestAnimationFrame(tick);
+    };
+
+    rafId = window.requestAnimationFrame(tick);
+    return () => window.cancelAnimationFrame(rafId);
+  }, [draggingSlotId, resolveExternalTabTouchDrop, resolveSlotTouchDrop]);
+
   const handleSubmitEmptyQuickUrl = async (e: React.FormEvent) => {
     e.preventDefault();
     const raw = emptyQuickUrl.trim();
@@ -2922,6 +2975,7 @@ export const StreamerTabCanvas: React.FC<StreamerTabCanvasProps> = ({
 
   return (
     <div
+      ref={canvasScrollRef}
       aria-hidden={!isVisible}
       onDragOver={(e) => {
         if (onDropPlaylistToTab && isPlaylistDragEvent(e)) {
@@ -3281,7 +3335,7 @@ export const StreamerTabCanvas: React.FC<StreamerTabCanvasProps> = ({
                 ? "flex flex-col gap-2.5 max-w-[1400px] mx-auto"
                 : viewMode === "audio"
                   ? "flex flex-col gap-2.5 max-w-[1160px] mx-auto"
-                  : `grid ${viewMode === "tiles" ? "gap-2.5" : "gap-3.5"} ${
+                  : `grid ${isCompactGrid ? "gap-2.5" : "gap-3.5"} ${
                       sizingMode === "fit" && desktopColumns === 1
                         ? "max-w-4xl mx-auto"
                         : sizingMode === "fit"
@@ -3604,6 +3658,7 @@ export const StreamerTabCanvas: React.FC<StreamerTabCanvasProps> = ({
                 stream={stream}
                 index={visualIndex}
                 viewMode={viewMode}
+                gridDensity={gridDensity}
                 cleanPlayer={playerMode === "clean"}
                 lowPowerMode={lowPowerMode}
                 isDenseGrid={isDenseGrid}
@@ -3834,6 +3889,7 @@ export const StreamerTabCanvas: React.FC<StreamerTabCanvasProps> = ({
                     ? slot.queueLabel?.trim() || `Queue (${queueIds.length})`
                     : stream.customLabel || stream.title;
                   activeDragSlotIdRef.current = slot.slotId;
+                  touchDragPointerRef.current = { x: clientX, y: clientY };
                   setDraggingSlotId(slot.slotId);
                   setSlotDropTarget(null);
                   onSlotDragStart?.(
@@ -3852,6 +3908,7 @@ export const StreamerTabCanvas: React.FC<StreamerTabCanvasProps> = ({
                 }}
                 onHeaderTouchDragMove={(clientX, clientY) => {
                   if (activeDragSlotIdRef.current !== slot.slotId) return;
+                  touchDragPointerRef.current = { x: clientX, y: clientY };
                   const externalHover = resolveExternalTabTouchDrop(
                     clientX,
                     clientY,
@@ -3983,7 +4040,7 @@ export const StreamerTabCanvas: React.FC<StreamerTabCanvasProps> = ({
                 }}
                 style={{ order: activeSlots.length + 1 }}
                 className={`rounded-xl border border-dashed border-[var(--border-strong)] bg-[var(--bg-surface)]/40 hover:bg-[var(--bg-surface-hover)]/45 hover:border-[var(--accent)] flex flex-col items-center justify-center text-center gap-2 p-4 transition-colors cursor-pointer group ${
-                  viewMode === "tiles" || isDenseGrid
+                  isCompactGrid || isDenseGrid
                     ? "min-h-[148px]"
                     : "min-h-[200px]"
                 }`}

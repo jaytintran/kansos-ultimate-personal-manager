@@ -8,6 +8,7 @@ import {
   CloudDownload,
   ExternalLink,
   Folder,
+  GripVertical,
   Headphones,
   Infinity as InfinityIcon,
   Layers,
@@ -30,7 +31,7 @@ import {
 } from 'lucide-react';
 import { useWorkspace } from '../../context/WorkspaceContext';
 import { useOnlineStatus } from '../../hooks/useOnlineStatus';
-import { StackSlot, StreamItem, StreamViewMode } from '../../types';
+import { StackSlot, StreamGridDensity, StreamItem, StreamViewMode } from '../../types';
 import type { AudioTrackRecord } from '../../types/audio';
 import { isAudioStreamItem } from '../../utils/streamerAudio';
 import type { QueueCoverLimit } from '../../utils/streamerLocalLayout';
@@ -44,6 +45,7 @@ interface StreamSlotCardProps {
   stream: StreamItem;
   index: number;
   viewMode: StreamViewMode;
+  gridDensity?: StreamGridDensity;
   cleanPlayer: boolean;
   lowPowerMode?: boolean;
   isDenseGrid?: boolean;
@@ -132,6 +134,7 @@ export const StreamSlotCard: React.FC<StreamSlotCardProps> = ({
   stream,
   index,
   viewMode,
+  gridDensity = 'comfortable',
   cleanPlayer,
   lowPowerMode = false,
   isDenseGrid = false,
@@ -216,7 +219,7 @@ export const StreamSlotCard: React.FC<StreamSlotCardProps> = ({
       : `${completedLoops}/${slot.loopCount} loops`;
 
   const isMixer = viewMode === 'mixer';
-  const isTiles = viewMode === 'tiles';
+  const isTiles = viewMode === 'grid' && gridDensity === 'compact';
   const isTable = viewMode === 'table';
   const isAudioMode = viewMode === 'audio';
   const isMobileTable = isTable && !isDesktopGridViewport;
@@ -582,22 +585,132 @@ export const StreamSlotCard: React.FC<StreamSlotCardProps> = ({
     activated: boolean;
   } | null>(null);
 
+  const onHeaderTouchCallbacksRef = useRef({
+    onHeaderTouchDragMove,
+    onHeaderTouchDragEnd,
+    onHeaderTouchDragCancel,
+  });
+  onHeaderTouchCallbacksRef.current = {
+    onHeaderTouchDragMove,
+    onHeaderTouchDragEnd,
+    onHeaderTouchDragCancel,
+  };
+  const touchWindowCleanupRef = useRef<(() => void) | null>(null);
+
+  const detachTouchWindowListeners = () => {
+    if (touchWindowCleanupRef.current) {
+      touchWindowCleanupRef.current();
+      touchWindowCleanupRef.current = null;
+    }
+  };
+
+  const attachTouchWindowListeners = (pointerId: number) => {
+    detachTouchWindowListeners();
+    const onWinPointerMove = (ev: PointerEvent) => {
+      if (ev.pointerId !== pointerId) return;
+      const state = touchHoldRef.current;
+      if (!state || !state.activated) return;
+      onHeaderTouchCallbacksRef.current.onHeaderTouchDragMove(
+        ev.clientX,
+        ev.clientY,
+      );
+    };
+    const onWinTouchMove = (ev: TouchEvent) => {
+      if (touchHoldRef.current?.activated) {
+        ev.preventDefault();
+      }
+    };
+    const onWinPointerUp = (ev: PointerEvent) => {
+      if (ev.pointerId !== pointerId) return;
+      const state = touchHoldRef.current;
+      if (!state) return;
+      if (state.timerId !== null) window.clearTimeout(state.timerId);
+      const wasActivated = state.activated;
+      touchHoldRef.current = null;
+      detachTouchWindowListeners();
+      document.body.style.userSelect = '';
+      document.body.style.webkitUserSelect = '';
+      if (wasActivated) {
+        onHeaderTouchCallbacksRef.current.onHeaderTouchDragEnd(
+          ev.clientX,
+          ev.clientY,
+        );
+      }
+    };
+    const onWinPointerCancel = (ev: PointerEvent) => {
+      if (ev.pointerId !== pointerId) return;
+      const state = touchHoldRef.current;
+      if (!state) return;
+      if (state.timerId !== null) window.clearTimeout(state.timerId);
+      const wasActivated = state.activated;
+      touchHoldRef.current = null;
+      detachTouchWindowListeners();
+      document.body.style.userSelect = '';
+      document.body.style.webkitUserSelect = '';
+      if (wasActivated) {
+        onHeaderTouchCallbacksRef.current.onHeaderTouchDragCancel();
+      }
+    };
+    window.addEventListener('pointermove', onWinPointerMove, { passive: true });
+    window.addEventListener('touchmove', onWinTouchMove, { passive: false });
+    window.addEventListener('pointerup', onWinPointerUp);
+    window.addEventListener('pointercancel', onWinPointerCancel);
+    touchWindowCleanupRef.current = () => {
+      window.removeEventListener('pointermove', onWinPointerMove);
+      window.removeEventListener('touchmove', onWinTouchMove);
+      window.removeEventListener('pointerup', onWinPointerUp);
+      window.removeEventListener('pointercancel', onWinPointerCancel);
+    };
+  };
+
   useEffect(() => {
     return () => {
       if (touchHoldRef.current?.timerId !== null && touchHoldRef.current?.timerId !== undefined) {
         window.clearTimeout(touchHoldRef.current.timerId);
       }
       touchHoldRef.current = null;
+      detachTouchWindowListeners();
     };
   }, []);
 
   const allowSlotDrag = canDrag ?? canReorder;
 
+  const activateHeaderTouchDrag = (
+    headerEl: HTMLElement,
+    pointerId: number,
+    clientX: number,
+    clientY: number,
+  ) => {
+    try {
+      window.getSelection()?.removeAllRanges();
+    } catch {
+      // ignore
+    }
+    document.body.style.userSelect = 'none';
+    document.body.style.webkitUserSelect = 'none';
+    if (typeof navigator !== 'undefined' && 'vibrate' in navigator) {
+      try {
+        navigator.vibrate(12);
+      } catch {
+        // ignore
+      }
+    }
+    try {
+      headerEl.setPointerCapture(pointerId);
+    } catch {
+      // Window listeners still keep tracking even if capture is rejected on mobile
+    }
+    attachTouchWindowListeners(pointerId);
+    onHeaderTouchDragStart(clientX, clientY);
+  };
+
   const handleHeaderTouchPointerDown = (e: React.PointerEvent<HTMLElement>) => {
     if (!allowSlotDrag || e.pointerType === 'mouse') return;
+    const targetEl = e.target as Element | null;
+    const handleEl = targetEl?.closest('[data-slot-drag-handle="true"]');
     if (
-      e.target instanceof Element &&
-      e.target.closest('a, button, input, select, textarea')
+      !handleEl &&
+      targetEl?.closest('a, button, input, select, textarea')
     ) {
       return;
     }
@@ -611,6 +724,22 @@ export const StreamSlotCard: React.FC<StreamSlotCardProps> = ({
     const pointerId = e.pointerId;
     const startX = e.clientX;
     const startY = e.clientY;
+
+    // Dedicated grip handle starts touch drag immediately with zero hold delay
+    if (handleEl) {
+      e.stopPropagation();
+      touchHoldRef.current = {
+        pointerId,
+        startX,
+        startY,
+        timerId: null,
+        activated: true,
+      };
+      activateHeaderTouchDrag(headerEl, pointerId, startX, startY);
+      return;
+    }
+
+    // Long-press anywhere on the card header activates touch drag
     const timerId = window.setTimeout(() => {
       if (
         !touchHoldRef.current ||
@@ -620,12 +749,7 @@ export const StreamSlotCard: React.FC<StreamSlotCardProps> = ({
       }
       touchHoldRef.current.activated = true;
       touchHoldRef.current.timerId = null;
-      try {
-        headerEl.setPointerCapture(pointerId);
-      } catch {
-        // ignore
-      }
-      onHeaderTouchDragStart(startX, startY);
+      activateHeaderTouchDrag(headerEl, pointerId, startX, startY);
     }, 180);
 
     touchHoldRef.current = {
@@ -645,7 +769,7 @@ export const StreamSlotCard: React.FC<StreamSlotCardProps> = ({
         e.clientX - state.startX,
         e.clientY - state.startY,
       );
-      if (moved > 8) {
+      if (moved > 9) {
         if (state.timerId !== null) {
           window.clearTimeout(state.timerId);
         }
@@ -653,8 +777,7 @@ export const StreamSlotCard: React.FC<StreamSlotCardProps> = ({
       }
       return;
     }
-    e.preventDefault();
-    onHeaderTouchDragMove(e.clientX, e.clientY);
+    // Active drag moves are handled cleanly by the window pointermove listener
   };
 
   const handleHeaderTouchPointerUp = (e: React.PointerEvent<HTMLElement>) => {
@@ -665,6 +788,9 @@ export const StreamSlotCard: React.FC<StreamSlotCardProps> = ({
     }
     const wasActivated = state.activated;
     touchHoldRef.current = null;
+    detachTouchWindowListeners();
+    document.body.style.userSelect = '';
+    document.body.style.webkitUserSelect = '';
     if (wasActivated) {
       e.stopPropagation();
       onHeaderTouchDragEnd(e.clientX, e.clientY);
@@ -679,6 +805,9 @@ export const StreamSlotCard: React.FC<StreamSlotCardProps> = ({
     }
     const wasActivated = state.activated;
     touchHoldRef.current = null;
+    detachTouchWindowListeners();
+    document.body.style.userSelect = '';
+    document.body.style.webkitUserSelect = '';
     if (wasActivated) {
       onHeaderTouchDragCancel();
     }
@@ -2476,7 +2605,16 @@ export const StreamSlotCard: React.FC<StreamSlotCardProps> = ({
                   : displayTitle
               }
             >
-              <div className="text-[13px] font-medium leading-snug flex items-center gap-1.5 min-w-0">
+              <div className="text-[13px] font-medium leading-snug flex items-center gap-1 min-w-0">
+                {allowSlotDrag && (
+                  <span
+                    data-slot-drag-handle="true"
+                    className="lg:hidden touch-none select-none w-5 h-5 -ml-1 flex items-center justify-center rounded text-[var(--text-muted)] cursor-grab active:cursor-grabbing shrink-0"
+                    aria-label="Drag to reorder stream"
+                  >
+                    <GripVertical className="w-3.5 h-3.5" />
+                  </span>
+                )}
                 {isQueue && (
                   <Folder
                     className="w-3.5 h-3.5 shrink-0"
@@ -2727,9 +2865,18 @@ export const StreamSlotCard: React.FC<StreamSlotCardProps> = ({
               >
                 <div className="min-w-0 flex-1">
                   <div
-                    className="text-[13px] md:text-sm font-medium leading-snug flex items-center gap-1.5 min-w-0"
+                    className="text-[13px] md:text-sm font-medium leading-snug flex items-center gap-1 min-w-0"
                     title={isQueue ? effectiveQueueLabel : displayTitle}
                   >
+                    {allowSlotDrag && (
+                      <span
+                        data-slot-drag-handle="true"
+                        className="lg:hidden touch-none select-none w-5 h-5 -ml-1 flex items-center justify-center rounded text-[var(--text-muted)] cursor-grab active:cursor-grabbing shrink-0"
+                        aria-label="Drag to reorder stream"
+                      >
+                        <GripVertical className="w-3.5 h-3.5" />
+                      </span>
+                    )}
                     {isQueue && (
                       <Folder
                         className="w-3.5 h-3.5 shrink-0"
@@ -2958,7 +3105,7 @@ export const StreamSlotCard: React.FC<StreamSlotCardProps> = ({
                 : 'contents'
             }
           >
-            {/* Draggable Card Header (no grip icon; left-aligned title/subtitle; buttons excluded from drag) */}
+            {/* Draggable Card Header (dedicated touch-none grip on mobile + header long-press; buttons excluded from drag) */}
             <div
               data-slot-drag-header="true"
               onPointerDown={handleHeaderTouchPointerDown}
@@ -2999,6 +3146,17 @@ export const StreamSlotCard: React.FC<StreamSlotCardProps> = ({
                   : undefined
               }
             >
+              {allowSlotDrag && (
+                <span
+                  data-slot-drag-handle="true"
+                  className={`lg:hidden touch-none select-none flex items-center justify-center rounded text-[var(--text-muted)] cursor-grab active:cursor-grabbing shrink-0 ${
+                    isTiles || compactDense ? 'w-4 h-5 -ml-1' : 'w-5 h-6 -ml-1.5'
+                  }`}
+                  aria-label="Drag to reorder stream"
+                >
+                  <GripVertical className={isTiles || compactDense ? 'w-3 h-3' : 'w-3.5 h-3.5'} />
+                </span>
+              )}
               <div className="min-w-0 flex-1">
                 <div
                   className={`${

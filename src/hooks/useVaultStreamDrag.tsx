@@ -733,11 +733,7 @@ export function useVaultStreamDrag({
         return;
       }
 
-      const mobileMode = isMobileDragMode();
       const handleEl = targetEl?.closest('[data-stream-drag-handle="true"]');
-      if (mobileMode && !handleEl) {
-        return;
-      }
 
       clearPending();
       const dragIds =

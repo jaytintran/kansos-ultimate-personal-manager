@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import {
   AlertTriangle,
@@ -228,6 +228,212 @@ export const StreamQueueDrawer: React.FC<StreamQueueDrawerProps> = ({
   const [addQuery, setAddQuery] = useState("");
   const [dragIdx, setDragIdx] = useState<number | null>(null);
   const [hoverIdx, setHoverIdx] = useState<number | null>(null);
+  const queueListScrollRef = useRef<HTMLDivElement | null>(null);
+  const queuePointerDragRef = useRef<{
+    pointerId: number;
+    fromIdx: number;
+    startX: number;
+    startY: number;
+    lastY: number;
+    lastX: number;
+    timerId: number | null;
+    activated: boolean;
+  } | null>(null);
+  const justQueueDraggedUntilRef = useRef(0);
+  const onReorderQueueRef = useRef(onReorderQueueItem);
+  onReorderQueueRef.current = onReorderQueueItem;
+  const activeSlotIdRef = useRef(slot?.slotId ?? "");
+  activeSlotIdRef.current = slot?.slotId ?? "";
+  const dragIdxRef = useRef<number | null>(null);
+  dragIdxRef.current = dragIdx;
+  const hoverIdxRef = useRef<number | null>(null);
+  hoverIdxRef.current = hoverIdx;
+
+  const resolveQueueDropIdx = useCallback((clientX: number, clientY: number): number | null => {
+    if (typeof document === "undefined") return null;
+    const els = document.elementsFromPoint(clientX, clientY);
+    for (const el of els) {
+      if (!(el instanceof HTMLElement)) continue;
+      const row = el.closest<HTMLElement>("[data-queue-reorder-idx]");
+      if (!row) continue;
+      const parsed = Number(row.dataset.queueReorderIdx);
+      if (Number.isInteger(parsed) && parsed >= 0) return parsed;
+    }
+    return null;
+  }, []);
+
+  const endQueuePointerDrag = useCallback((commit: boolean, clientX?: number, clientY?: number) => {
+    const state = queuePointerDragRef.current;
+    if (!state) return;
+    if (state.timerId !== null) window.clearTimeout(state.timerId);
+    queuePointerDragRef.current = null;
+    document.body.style.userSelect = "";
+    document.body.style.webkitUserSelect = "";
+    const fromIdx = state.fromIdx;
+    const wasActivated = state.activated;
+    let toIdx: number | null = hoverIdxRef.current;
+    if (commit && wasActivated && clientX !== undefined && clientY !== undefined) {
+      toIdx = resolveQueueDropIdx(clientX, clientY) ?? toIdx;
+    }
+    setDragIdx(null);
+    setHoverIdx(null);
+    if (wasActivated) {
+      justQueueDraggedUntilRef.current = Date.now() + 260;
+      if (commit && toIdx !== null && toIdx !== fromIdx && activeSlotIdRef.current) {
+        onReorderQueueRef.current(activeSlotIdRef.current, fromIdx, toIdx);
+      }
+    }
+  }, [resolveQueueDropIdx]);
+
+  useEffect(() => {
+    const onWinPointerMove = (e: PointerEvent) => {
+      const state = queuePointerDragRef.current;
+      if (!state || e.pointerId !== state.pointerId) return;
+      state.lastX = e.clientX;
+      state.lastY = e.clientY;
+      if (!state.activated) {
+        if (Math.hypot(e.clientX - state.startX, e.clientY - state.startY) > 9) {
+          if (state.timerId !== null) window.clearTimeout(state.timerId);
+          queuePointerDragRef.current = null;
+        }
+        return;
+      }
+      const nextHover = resolveQueueDropIdx(e.clientX, e.clientY);
+      if (nextHover !== hoverIdxRef.current) {
+        hoverIdxRef.current = nextHover;
+        setHoverIdx(nextHover);
+      }
+    };
+    const onWinTouchMove = (e: TouchEvent) => {
+      if (queuePointerDragRef.current?.activated) {
+        e.preventDefault();
+      }
+    };
+    const onWinPointerUp = (e: PointerEvent) => {
+      const state = queuePointerDragRef.current;
+      if (!state || e.pointerId !== state.pointerId) return;
+      endQueuePointerDrag(true, e.clientX, e.clientY);
+    };
+    const onWinPointerCancel = (e: PointerEvent) => {
+      const state = queuePointerDragRef.current;
+      if (!state || e.pointerId !== state.pointerId) return;
+      endQueuePointerDrag(false);
+    };
+    window.addEventListener("pointermove", onWinPointerMove, { passive: true });
+    window.addEventListener("touchmove", onWinTouchMove, { passive: false });
+    window.addEventListener("pointerup", onWinPointerUp);
+    window.addEventListener("pointercancel", onWinPointerCancel);
+    return () => {
+      window.removeEventListener("pointermove", onWinPointerMove);
+      window.removeEventListener("touchmove", onWinTouchMove);
+      window.removeEventListener("pointerup", onWinPointerUp);
+      window.removeEventListener("pointercancel", onWinPointerCancel);
+      if (queuePointerDragRef.current?.timerId !== null && queuePointerDragRef.current?.timerId !== undefined) {
+        window.clearTimeout(queuePointerDragRef.current.timerId);
+      }
+      queuePointerDragRef.current = null;
+    };
+  }, [endQueuePointerDrag, resolveQueueDropIdx]);
+
+  // Edge auto-scroll while dragging a queue track
+  useEffect(() => {
+    if (dragIdx === null) return;
+    let rafId = 0;
+    let lastTs = performance.now();
+    const tick = (now: number) => {
+      const dt = Math.min(0.05, Math.max(0.001, (now - lastTs) / 1000));
+      lastTs = now;
+      const state = queuePointerDragRef.current;
+      const scroller = queueListScrollRef.current;
+      if (state?.activated && scroller && scroller.scrollHeight > scroller.clientHeight + 2) {
+        const rect = scroller.getBoundingClientRect();
+        const zonePx = 56;
+        const maxSpeed = 480;
+        let vy = 0;
+        if (state.lastY >= rect.top - 24 && state.lastY < rect.top + zonePx) {
+          const ratio = Math.min(zonePx, Math.max(0, rect.top + zonePx - state.lastY)) / zonePx;
+          vy = -Math.pow(ratio, 1.3) * maxSpeed;
+        } else if (state.lastY > rect.bottom - zonePx && state.lastY <= rect.bottom + 24) {
+          const ratio = Math.min(zonePx, Math.max(0, state.lastY - (rect.bottom - zonePx))) / zonePx;
+          vy = Math.pow(ratio, 1.3) * maxSpeed;
+        }
+        if (vy !== 0) {
+          const prevTop = scroller.scrollTop;
+          scroller.scrollTop += vy * dt;
+          if (scroller.scrollTop !== prevTop) {
+            const nextHover = resolveQueueDropIdx(state.lastX, state.lastY);
+            if (nextHover !== hoverIdxRef.current) {
+              hoverIdxRef.current = nextHover;
+              setHoverIdx(nextHover);
+            }
+          }
+        }
+      }
+      rafId = window.requestAnimationFrame(tick);
+    };
+    rafId = window.requestAnimationFrame(tick);
+    return () => window.cancelAnimationFrame(rafId);
+  }, [dragIdx, resolveQueueDropIdx]);
+
+  const queueIdsCountRef = useRef(0);
+
+  const handleQueueItemPointerDown = useCallback((idx: number, e: React.PointerEvent) => {
+    if (queueIdsCountRef.current <= 1) return;
+    if (e.pointerType === "mouse") return; // keep snappy HTML5 drag on desktop mouse
+    const targetEl = e.target as HTMLElement | null;
+    const handleEl = targetEl?.closest('[data-queue-drag-handle="true"]');
+    if (!handleEl && targetEl?.closest("button, a, input, select, textarea")) {
+      return;
+    }
+    if (queuePointerDragRef.current?.timerId !== null && queuePointerDragRef.current?.timerId !== undefined) {
+      window.clearTimeout(queuePointerDragRef.current.timerId);
+    }
+    const startDrag = (pointerId: number, x: number, y: number) => {
+      document.body.style.userSelect = "none";
+      document.body.style.webkitUserSelect = "none";
+      if (typeof navigator !== "undefined" && "vibrate" in navigator) {
+        try {
+          navigator.vibrate(12);
+        } catch {
+          // ignore
+        }
+      }
+      setDragIdx(idx);
+      setHoverIdx(idx);
+      queuePointerDragRef.current = {
+        pointerId,
+        fromIdx: idx,
+        startX: x,
+        startY: y,
+        lastX: x,
+        lastY: y,
+        timerId: null,
+        activated: true,
+      };
+    };
+    if (handleEl) {
+      e.stopPropagation();
+      startDrag(e.pointerId, e.clientX, e.clientY);
+      return;
+    }
+    const timerId = window.setTimeout(() => {
+      const cur = queuePointerDragRef.current;
+      if (cur && cur.pointerId === e.pointerId && !cur.activated) {
+        startDrag(e.pointerId, cur.startX, cur.startY);
+      }
+    }, 210);
+    queuePointerDragRef.current = {
+      pointerId: e.pointerId,
+      fromIdx: idx,
+      startX: e.clientX,
+      startY: e.clientY,
+      lastX: e.clientX,
+      lastY: e.clientY,
+      timerId,
+      activated: false,
+    };
+  }, []);
+
   const [drawerWidth, setDrawerWidth] = useState<number>(() => loadDrawerWidth());
   const [isDesktop, setIsDesktop] = useState<boolean>(() =>
     typeof window !== "undefined" ? window.innerWidth >= 1024 : true,
@@ -315,6 +521,7 @@ export const StreamQueueDrawer: React.FC<StreamQueueDrawerProps> = ({
   };
 
   const queueIds = useMemo(() => (slot ? getSlotQueueStreamIds(slot) : []), [slot]);
+  queueIdsCountRef.current = queueIds.length;
   const activeIdx = slot ? clampQueueIndex(slot) : 0;
   const activeStream = queueIds[activeIdx] ? streamById.get(queueIds[activeIdx]) : null;
   const displayTitle = slot ? getQueueDisplayTitle(slot, activeStream) : "";
@@ -967,7 +1174,7 @@ export const StreamQueueDrawer: React.FC<StreamQueueDrawerProps> = ({
         </div>
 
         {/* Track List / Layer Canvas */}
-        <div className="flex-1 min-h-0 overflow-y-auto px-2.5 py-2.5">
+        <div ref={queueListScrollRef} className="flex-1 min-h-0 overflow-y-auto px-2.5 py-2.5">
           {isSimultaneous && drawerViewMode === "cards" ? (
             <div
               className="grid gap-2.5"
@@ -1171,7 +1378,9 @@ export const StreamQueueDrawer: React.FC<StreamQueueDrawerProps> = ({
                 return (
                   <div
                     key={`${streamId}-${idx}`}
+                    data-queue-reorder-idx={idx}
                     draggable={queueIds.length > 1}
+                    onPointerDown={(e) => handleQueueItemPointerDown(idx, e)}
                     onDragStart={(e) => {
                       setDragIdx(idx);
                       e.dataTransfer.effectAllowed = "move";
@@ -1199,6 +1408,7 @@ export const StreamQueueDrawer: React.FC<StreamQueueDrawerProps> = ({
                       setHoverIdx(null);
                     }}
                     onClick={() => {
+                      if (Date.now() < justQueueDraggedUntilRef.current) return;
                       if (isSimultaneous) {
                         patchQueueLayerState(slot.slotId, streamId, {
                           playing: !layer.playing,
@@ -1237,7 +1447,8 @@ export const StreamQueueDrawer: React.FC<StreamQueueDrawerProps> = ({
                     >
                       {queueIds.length > 1 && (
                         <span
-                          className="cursor-grab active:cursor-grabbing opacity-35 group-hover:opacity-80 shrink-0"
+                          data-queue-drag-handle="true"
+                          className="touch-none select-none cursor-grab active:cursor-grabbing opacity-45 lg:opacity-35 group-hover:opacity-80 shrink-0 -ml-0.5 p-0.5"
                           style={{ color: "var(--text-muted)" }}
                         >
                           <GripVertical

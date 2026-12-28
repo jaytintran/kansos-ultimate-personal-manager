@@ -503,11 +503,7 @@ export function useVaultChannelDrag({
         return;
       }
 
-      const mobileMode = isMobileDragMode();
       const handleEl = targetEl?.closest('[data-channel-drag-handle="true"]');
-      if (mobileMode && !handleEl) {
-        return;
-      }
 
       e.stopPropagation();
       clearPending();

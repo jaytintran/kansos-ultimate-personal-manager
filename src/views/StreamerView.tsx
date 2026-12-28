@@ -68,8 +68,10 @@ import {
 } from "../lib/crossViewBacklinks";
 import {
   StackSlot,
+  StreamGridDensity,
   StreamItem,
   StreamLayoutMode,
+  StreamMobileGridCols,
   StreamPreset,
   StreamSizingMode,
   StreamViewMode,
@@ -167,6 +169,8 @@ interface TabCanvasDescriptor {
   tabLabel: string;
   slots: StackSlot[];
   viewMode: StreamViewMode;
+  gridDensity: StreamGridDensity;
+  mobileGridCols: StreamMobileGridCols;
   layoutMode: StreamLayoutMode;
   customCols: number;
   sizingMode: StreamSizingMode;
@@ -911,6 +915,8 @@ export const StreamerView = forwardRef<
               resolveStreamerLocalSlotAudio("scratch", sl, localAudioPrefs),
             ),
           viewMode: local.viewMode,
+          gridDensity: local.gridDensity,
+          mobileGridCols: local.mobileGridCols,
           layoutMode: local.layoutMode,
           customCols: local.customCols,
           sizingMode: local.sizingMode,
@@ -945,6 +951,8 @@ export const StreamerView = forwardRef<
             resolveStreamerLocalSlotAudio(preset.id, sl, localAudioPrefs),
           ),
         viewMode: local.viewMode,
+        gridDensity: local.gridDensity,
+        mobileGridCols: local.mobileGridCols,
         layoutMode: local.layoutMode,
         customCols: local.customCols,
         sizingMode: local.sizingMode,
@@ -2099,6 +2107,32 @@ export const StreamerView = forwardRef<
             promoteIfPreview(activeTabKey);
             updateActiveTabSettings({ viewMode: mode }, activeTabKey);
           }}
+          gridDensity={activeTabDescriptor?.gridDensity || "comfortable"}
+          onChangeGridDensity={(density) => {
+            if (!activeTabKey) return;
+            promoteIfPreview(activeTabKey);
+            const fallback =
+              activeTabKey === "scratch" ? streamerState : activePreset;
+            const nextMap = setStreamerTabLocalLayout(
+              activeTabKey,
+              { gridDensity: density },
+              fallback,
+            );
+            setLocalTabLayouts(nextMap);
+          }}
+          mobileGridCols={activeTabDescriptor?.mobileGridCols || 1}
+          onChangeMobileGridCols={(cols) => {
+            if (!activeTabKey) return;
+            promoteIfPreview(activeTabKey);
+            const fallback =
+              activeTabKey === "scratch" ? streamerState : activePreset;
+            const nextMap = setStreamerTabLocalLayout(
+              activeTabKey,
+              { mobileGridCols: cols },
+              fallback,
+            );
+            setLocalTabLayouts(nextMap);
+          }}
           playerMode={activeTabDescriptor?.playerMode || "clean"}
           onChangePlayerMode={(mode) => {
             promoteIfPreview(activeTabKey);
@@ -2324,6 +2358,8 @@ export const StreamerView = forwardRef<
                 tabLabel={tab.tabLabel}
                 slots={tab.slots}
                 viewMode={tab.viewMode}
+                gridDensity={tab.gridDensity}
+                mobileGridCols={tab.mobileGridCols}
                 layoutMode={tab.layoutMode}
                 customCols={tab.customCols}
                 sizingMode={tab.sizingMode}
