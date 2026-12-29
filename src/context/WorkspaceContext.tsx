@@ -3940,10 +3940,11 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
     runSafeAutoPullCheck,
   ]);
 
-  // Apply theme & light/dark mode to <html> and sync native Android StatusBar
+  // Apply theme, UI style & light/dark mode to <html> and sync native Android StatusBar
   useEffect(() => {
     const root = document.documentElement;
     root.setAttribute("data-theme", workspace.settings.theme);
+    root.setAttribute("data-ui-style", workspace.settings.uiStyle ?? "editorial");
     if (workspace.settings.colorMode === "dark") {
       root.classList.add("dark");
     } else {
@@ -3953,7 +3954,11 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
       workspace.settings.theme,
       workspace.settings.colorMode,
     );
-  }, [workspace.settings.theme, workspace.settings.colorMode]);
+  }, [
+    workspace.settings.theme,
+    workspace.settings.colorMode,
+    workspace.settings.uiStyle,
+  ]);
 
   // Apply typography CSS variables to <html>
   useEffect(() => {

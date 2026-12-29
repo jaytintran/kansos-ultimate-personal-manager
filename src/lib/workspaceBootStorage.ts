@@ -10,6 +10,7 @@ const MAX_PENDING_DELTA_BYTES = 512 * 1024;
 export interface CachedBootTheme {
   theme: WorkspaceSettings["theme"];
   colorMode: WorkspaceSettings["colorMode"];
+  uiStyle?: WorkspaceSettings["uiStyle"];
   fontBody?: WorkspaceSettings["fontBody"];
   fontDisplay?: WorkspaceSettings["fontDisplay"];
   fontNotes?: WorkspaceSettings["fontNotes"];
@@ -28,6 +29,7 @@ export function loadCachedBootTheme(
         return {
           theme: parsed.theme,
           colorMode: parsed.colorMode,
+          uiStyle: parsed.uiStyle,
           fontBody: parsed.fontBody,
           fontDisplay: parsed.fontDisplay,
           fontNotes: parsed.fontNotes,
@@ -45,6 +47,7 @@ export function loadCachedBootTheme(
         const boot: CachedBootTheme = {
           theme: parsedWs.settings.theme,
           colorMode: parsedWs.settings.colorMode,
+          uiStyle: parsedWs.settings.uiStyle,
           fontBody: parsedWs.settings.fontBody,
           fontDisplay: parsedWs.settings.fontDisplay,
           fontNotes: parsedWs.settings.fontNotes,
@@ -66,6 +69,7 @@ export function saveCachedBootTheme(settings: WorkspaceSettings): void {
     const payload: CachedBootTheme = {
       theme: settings.theme,
       colorMode: settings.colorMode,
+      uiStyle: settings.uiStyle,
       fontBody: settings.fontBody,
       fontDisplay: settings.fontDisplay,
       fontNotes: settings.fontNotes,
@@ -83,8 +87,10 @@ export function applyBootThemeToDocument(
   if (typeof document === "undefined") return;
   const theme = settings.theme ?? "paper";
   const colorMode = settings.colorMode ?? "light";
+  const uiStyle = settings.uiStyle ?? "editorial";
   const root = document.documentElement;
   root.setAttribute("data-theme", theme);
+  root.setAttribute("data-ui-style", uiStyle);
   if (colorMode === "dark") {
     root.classList.add("dark");
   } else {

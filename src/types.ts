@@ -713,9 +713,20 @@ export type KeyboardShortcutsMap = Partial<
   Record<KeyboardShortcutActionId, string | null>
 >;
 
+export type UiStyleId =
+  | "editorial"
+  | "swiss"
+  | "brutalist"
+  | "glass"
+  | "pixel"
+  | "chaos"
+  | "terminal"
+  | "bento";
+
 export interface WorkspaceSettings {
   theme: ThemeId;
   colorMode: ColorMode;
+  uiStyle?: UiStyleId;
   xActiveLimit: number;
   focusMode?: FocusMode;
   autofocusPageSize?: number;

@@ -1,7 +1,8 @@
 import React, { useState } from "react";
-import { Check, Clock, Moon, Palette, Sun, Type } from "lucide-react";
+import { Check, Clock, Moon, Palette, Sparkles, Sun, Type } from "lucide-react";
 import type { ColorMode, ThemeId, WorkspaceSettings } from "../../types";
 import { TypographySettingsPanel } from "./TypographySettingsPanel";
+import { UiStyleSettingsPanel } from "./UiStyleSettingsPanel";
 
 interface ThemePreviewPalette {
   canvas: string;
@@ -167,7 +168,7 @@ export const THEME_DESCRIPTORS: ThemeDescriptor[] = [
   },
 ];
 
-type ThemeSubTab = "palette" | "typography" | "format";
+type ThemeSubTab = "style" | "palette" | "typography" | "format";
 
 interface ThemeSettingsPanelProps {
   settings: WorkspaceSettings;
@@ -178,7 +179,7 @@ export const ThemeSettingsPanel: React.FC<ThemeSettingsPanelProps> = ({
   settings,
   onUpdateSettings,
 }) => {
-  const [subTab, setSubTab] = useState<ThemeSubTab>("palette");
+  const [subTab, setSubTab] = useState<ThemeSubTab>("style");
 
   const activeTheme =
     THEME_DESCRIPTORS.find((t) => t.id === settings.theme) ??
@@ -186,19 +187,20 @@ export const ThemeSettingsPanel: React.FC<ThemeSettingsPanelProps> = ({
 
   return (
     <div className="space-y-4">
-      {/* Segmented Sub-Tabs for Theme Settings */}
+      {/* Segmented Sub-Tabs for Appearance Settings */}
       <div
-        className="grid grid-cols-3 gap-1 p-1 rounded-xl border"
+        className="grid grid-cols-2 sm:grid-cols-4 gap-1 p-1 rounded-xl border"
         style={{
           backgroundColor: "var(--bg-surface-subtle)",
           borderColor: "var(--border-subtle)",
         }}
         role="tablist"
-        aria-label="Theme settings sections"
+        aria-label="Appearance settings sections"
       >
         {(
           [
-            { id: "palette", label: "Palette", icon: Palette },
+            { id: "style", label: "UI Style", icon: Sparkles },
+            { id: "palette", label: "Theme", icon: Palette },
             { id: "typography", label: "Typography", icon: Type },
             { id: "format", label: "Clock & Format", icon: Clock },
           ] as Array<{
@@ -231,7 +233,17 @@ export const ThemeSettingsPanel: React.FC<ThemeSettingsPanelProps> = ({
       </div>
 
       {/* ============================================================ */}
-      {/* PALETTE SUB-TAB                                              */}
+      {/* UI STYLE SUB-TAB                                             */}
+      {/* ============================================================ */}
+      {subTab === "style" && (
+        <UiStyleSettingsPanel
+          value={settings.uiStyle ?? "editorial"}
+          onChange={(nextStyle) => onUpdateSettings({ uiStyle: nextStyle })}
+        />
+      )}
+
+      {/* ============================================================ */}
+      {/* THEME SUB-TAB                                                */}
       {/* ============================================================ */}
       {subTab === "palette" && (
         <div className="space-y-4">

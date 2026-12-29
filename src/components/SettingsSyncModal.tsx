@@ -132,6 +132,7 @@ import {
 import { ViewsSettingsPanel } from "./settings/ViewsSettingsPanel";
 import { StorageSettingsPanel } from "./settings/StorageSettingsPanel";
 import { ShortcutsSettingsPanel } from "./settings/ShortcutsSettingsPanel";
+import { UI_STYLE_DESCRIPTORS } from "./settings/UiStyleSettingsPanel";
 import {
   EventComposerPreferences,
   loadEventComposerPrefs,
@@ -1487,7 +1488,13 @@ export const SettingsSyncModal: React.FC<SettingsSyncModalProps> = ({
     {
       id: "appearance",
       label: "Appearance",
-      summary: `${activeThemeName} · ${workspace.settings.colorMode === "dark" ? "Dark" : "Light"} · ${resolvedFontStacks.bodyOption.label} · ${workspace.settings.timeFormat}`,
+      summary: `${
+        (
+          UI_STYLE_DESCRIPTORS.find(
+            (s) => s.id === (workspace.settings.uiStyle ?? "editorial"),
+          ) ?? UI_STYLE_DESCRIPTORS[0]
+        ).name
+      } · ${activeThemeName} · ${workspace.settings.colorMode === "dark" ? "Dark" : "Light"} · ${workspace.settings.timeFormat}`,
       icon: Palette,
     },
     {
