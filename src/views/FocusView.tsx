@@ -874,14 +874,17 @@ export const FocusView: React.FC<FocusViewProps> = ({
     <div className="h-full flex-1 min-h-0 flex flex-col lg:flex-row lg:items-stretch overflow-hidden overscroll-none lg:min-h-dvh lg:h-auto lg:overflow-visible">
       <div className="h-full flex-1 min-w-0 min-h-0 flex flex-col overflow-hidden overscroll-none lg:min-h-dvh lg:h-auto lg:overflow-visible">
       <div className="flex-1 min-h-0 overflow-y-auto overscroll-none lg:overflow-visible">
-        <div className="max-w-6xl mx-auto px-4 sm:px-6 lg:px-8 pt-0 pb-20 lg:pb-12">
-          {/* Pinned Header + Shelf Tab Bar + Docked Sticky Autofocus Toolbar */}
-          <div className="sticky top-0 z-20 -mx-4 sm:-mx-6 lg:-mx-8 bg-[var(--bg-canvas)]">
-            <div
-              className="border-b pb-2.5 bg-[var(--bg-canvas)]"
-              style={{ borderColor: "var(--border-subtle)" }}
-            >
-            <header className="px-4 sm:px-6 lg:px-8 pt-4 sm:pt-5 pb-3 bg-[var(--bg-canvas)]">
+        {/* Pinned Header + Shelf Tab Bar + Docked Sticky Autofocus Toolbar — full-bleed edge-to-edge */}
+        <div
+          data-sticky-header-band="true"
+          className="sticky top-0 z-20 w-full bg-[var(--bg-canvas)]"
+        >
+          <div
+            data-view-header-band="true"
+            className="w-full border-b bg-[var(--bg-canvas)]"
+            style={{ borderColor: "var(--border-subtle)" }}
+          >
+            <header className="max-w-6xl mx-auto px-4 sm:px-6 lg:px-8 pt-4 sm:pt-5 pb-3 bg-transparent">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div className="flex items-center gap-2 min-w-0">
                   <MobileNavDrawerTrigger />
@@ -992,7 +995,7 @@ export const FocusView: React.FC<FocusViewProps> = ({
             <nav
               role="tablist"
               aria-label="Focus tabs"
-              className="flex h-8 px-4 sm:px-6 lg:px-8 bg-[var(--bg-canvas)] items-center gap-1 overflow-x-auto no-scrollbar select-none shrink-0"
+              className="flex max-w-6xl mx-auto h-8 px-4 sm:px-6 lg:px-8 pb-2.5 bg-transparent items-center gap-1 overflow-x-auto no-scrollbar select-none shrink-0"
             >
               {(() => {
                 const focusTabs: Array<{
@@ -1160,11 +1163,12 @@ export const FocusView: React.FC<FocusViewProps> = ({
             {showAutofocusToolbarDock && (
               <div
                 ref={setAutofocusToolbarHostEl}
-                className="px-4 sm:px-6 lg:px-8 pt-3 pb-2.5 bg-[var(--bg-canvas)]"
+                className="max-w-6xl mx-auto px-4 sm:px-6 lg:px-8 pt-3 pb-2.5 bg-transparent"
               />
             )}
           </div>
 
+          <div className="max-w-6xl mx-auto px-4 sm:px-6 lg:px-8 pt-0 pb-20 lg:pb-12">
           <div
             className={
               showAutofocusToolbarDock ? "pt-0.5 space-y-5" : "pt-5 space-y-5"

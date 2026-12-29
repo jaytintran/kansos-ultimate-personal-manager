@@ -459,12 +459,13 @@ export const FinanceView: React.FC = () => {
   return (
     <div className="h-full flex-1 min-h-0 flex flex-col overflow-hidden overscroll-none lg:block lg:h-auto lg:overflow-visible">
       <div className="flex-1 min-h-0 overflow-y-auto overscroll-none lg:overflow-visible">
-        <div className="w-full max-w-6xl mx-auto px-4 sm:px-6 lg:px-8 pt-0 pb-12 space-y-4">
-          {/* Top Header */}
-          <header
-            className="sticky top-0 z-20 -mx-4 px-4 sm:-mx-6 sm:px-6 lg:-mx-8 lg:px-8 pt-4 sm:pt-5 pb-3 border-b bg-[var(--bg-canvas)] flex flex-col sm:flex-row sm:items-center justify-between gap-3"
-            style={{ borderColor: "var(--border-subtle)" }}
-          >
+        {/* Top Header — full-bleed edge-to-edge */}
+        <header
+          data-view-header="true"
+          className="sticky top-0 z-20 w-full border-b bg-[var(--bg-canvas)]"
+          style={{ borderColor: "var(--border-subtle)" }}
+        >
+          <div className="w-full max-w-6xl mx-auto px-4 sm:px-6 lg:px-8 pt-4 sm:pt-5 pb-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
           <div className="min-w-0">
             <div className="flex items-center gap-2 flex-wrap">
               <MobileNavDrawerTrigger />
@@ -549,7 +550,10 @@ export const FinanceView: React.FC = () => {
               <span>New Entry</span>
             </button>
           </div>
+          </div>
         </header>
+
+        <div className="w-full max-w-6xl mx-auto px-4 sm:px-6 lg:px-8 pt-4 pb-12 space-y-4">
 
         {/* Sub-view Navigation Tabs */}
         <div

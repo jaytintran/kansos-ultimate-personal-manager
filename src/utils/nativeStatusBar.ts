@@ -28,6 +28,34 @@ const STATUS_BAR_SURFACE_COLORS: Record<ThemeId, Record<ColorMode, string>> = {
     light: '#eff6f1',
     dark: '#121f1a',
   },
+  swiss: {
+    light: '#ffffff',
+    dark: '#161920',
+  },
+  brutalist: {
+    light: '#fcfaf3',
+    dark: '#1e1c18',
+  },
+  glass: {
+    light: '#f5f9ff',
+    dark: '#151f33',
+  },
+  pixel: {
+    light: '#f7f8fe',
+    dark: '#1a1c28',
+  },
+  chaos: {
+    light: '#fffcf4',
+    dark: '#1f172a',
+  },
+  terminal: {
+    light: '#f2f7fb',
+    dark: '#0e1b22',
+  },
+  bento: {
+    light: '#ffffff',
+    dark: '#1b1e24',
+  },
 };
 
 /**

@@ -1,19 +1,14 @@
-import React, { useState } from "react";
+import React, { useMemo, useState } from "react";
 import { Check, Clock, Moon, Palette, Sparkles, Sun, Type } from "lucide-react";
 import type { ColorMode, ThemeId, WorkspaceSettings } from "../../types";
+import { UI_STYLE_DEFAULT_THEME } from "../../types";
 import { TypographySettingsPanel } from "./TypographySettingsPanel";
-import { UiStyleSettingsPanel } from "./UiStyleSettingsPanel";
+import {
+  StylePreviewPalette,
+  UiStyleSettingsPanel,
+} from "./UiStyleSettingsPanel";
 
-interface ThemePreviewPalette {
-  canvas: string;
-  surface: string;
-  subtle: string;
-  border: string;
-  text: string;
-  muted: string;
-  accent: string;
-  accentFg: string;
-  secondary: string;
+interface ThemePreviewPalette extends StylePreviewPalette {
   cardShadow?: string;
 }
 
@@ -21,6 +16,7 @@ export interface ThemeDescriptor {
   id: ThemeId;
   name: string;
   tagline: string;
+  pairedStyle?: string;
   light: ThemePreviewPalette;
   dark: ThemePreviewPalette;
 }
@@ -30,6 +26,7 @@ export const THEME_DESCRIPTORS: ThemeDescriptor[] = [
     id: "paper",
     name: "Paper",
     tagline: "Cream linen & ivory vellum with burnt terracotta",
+    pairedStyle: "Editorial",
     light: {
       canvas: "#ede5d6",
       surface: "#f7f3ea",
@@ -55,6 +52,208 @@ export const THEME_DESCRIPTORS: ThemeDescriptor[] = [
     },
   },
   {
+    id: "swiss",
+    name: "Swiss Mono",
+    tagline: "Gallery white & obsidian matte with international signal red",
+    pairedStyle: "Swiss / Hairline",
+    light: {
+      canvas: "#f4f5f7",
+      surface: "#ffffff",
+      subtle: "#eceef2",
+      border: "#d6dae2",
+      text: "#111318",
+      muted: "#596173",
+      accent: "#c81e1e",
+      accentFg: "#ffffff",
+      secondary: "#0f172a",
+    },
+    dark: {
+      canvas: "#0f1115",
+      surface: "#161920",
+      subtle: "#1f232c",
+      border: "#2a2f3a",
+      text: "#f1f3f7",
+      muted: "#8790a2",
+      accent: "#ff5c5c",
+      accentFg: "#140a0a",
+      secondary: "#94a3b8",
+    },
+  },
+  {
+    id: "brutalist",
+    name: "Riso Ink",
+    tagline: "Newsprint cream & bold ink with risograph cobalt & marigold",
+    pairedStyle: "Neo-Brutalist",
+    light: {
+      canvas: "#f3efe4",
+      surface: "#fcfaf3",
+      subtle: "#e6dfcc",
+      border: "#1c1a17",
+      text: "#141311",
+      muted: "#595348",
+      accent: "#1d4ed8",
+      accentFg: "#ffffff",
+      secondary: "#d97706",
+      cardShadow: "2px 2px 0 #141311",
+    },
+    dark: {
+      canvas: "#141311",
+      surface: "#1e1c18",
+      subtle: "#292620",
+      border: "#e9e3d5",
+      text: "#f6f2e8",
+      muted: "#9b9282",
+      accent: "#facc15",
+      accentFg: "#141311",
+      secondary: "#60a5fa",
+      cardShadow: "2px 2px 0 #e9e3d5",
+    },
+  },
+  {
+    id: "glass",
+    name: "Aurora Glass",
+    tagline: "Glacial mist & twilight obsidian with luminous cerulean",
+    pairedStyle: "Frosted Glass",
+    light: {
+      canvas: "#e6eef7",
+      surface: "#f5f9ff",
+      subtle: "#dce7f4",
+      border: "#c3d4e8",
+      text: "#0f1c2e",
+      muted: "#4c6480",
+      accent: "#0369a1",
+      accentFg: "#ffffff",
+      secondary: "#7c3aed",
+      cardShadow: "0 4px 14px -4px rgba(15, 28, 46, 0.12)",
+    },
+    dark: {
+      canvas: "#0d1422",
+      surface: "#151f33",
+      subtle: "#1c2942",
+      border: "#293a59",
+      text: "#eef5ff",
+      muted: "#839ab8",
+      accent: "#38bdf8",
+      accentFg: "#06131f",
+      secondary: "#a78bfa",
+    },
+  },
+  {
+    id: "pixel",
+    name: "Material You",
+    tagline: "Indigo-sage tonal wash with expressive periwinkle accents",
+    pairedStyle: "Pixel UI",
+    light: {
+      canvas: "#eef0fa",
+      surface: "#f7f8fe",
+      subtle: "#e0e4f5",
+      border: "#cfd5eb",
+      text: "#171a2b",
+      muted: "#595f7f",
+      accent: "#3751c7",
+      accentFg: "#ffffff",
+      secondary: "#0f766e",
+    },
+    dark: {
+      canvas: "#12131c",
+      surface: "#1a1c28",
+      subtle: "#232636",
+      border: "#2f3348",
+      text: "#eef0fa",
+      muted: "#8b92b2",
+      accent: "#9cb3ff",
+      accentFg: "#111633",
+      secondary: "#67e8f9",
+    },
+  },
+  {
+    id: "chaos",
+    name: "Zine Pop",
+    tagline: "Butter-cream zine paper & plum ink with electric magenta",
+    pairedStyle: "Gen Z Chaos",
+    light: {
+      canvas: "#f8f2e2",
+      surface: "#fffcf4",
+      subtle: "#ede4ca",
+      border: "#261c2e",
+      text: "#1f1526",
+      muted: "#64516e",
+      accent: "#c2186e",
+      accentFg: "#ffffff",
+      secondary: "#0d9488",
+      cardShadow: "2px 2px 0 #c2186e",
+    },
+    dark: {
+      canvas: "#15101c",
+      surface: "#1f172a",
+      subtle: "#2a2038",
+      border: "#f472b6",
+      text: "#fcf5ff",
+      muted: "#9f8bb8",
+      accent: "#f472b6",
+      accentFg: "#210815",
+      secondary: "#2dd4bf",
+      cardShadow: "2px 2px 0 #f472b6",
+    },
+  },
+  {
+    id: "terminal",
+    name: "CAD Phosphor",
+    tagline: "Blueprint drafting paper & cyberdeck navy with CRT green",
+    pairedStyle: "Terminal / Blueprint",
+    light: {
+      canvas: "#e7eff6",
+      surface: "#f2f7fb",
+      subtle: "#d6e4ef",
+      border: "#b7cce0",
+      text: "#0d1e2b",
+      muted: "#46667d",
+      accent: "#0369a1",
+      accentFg: "#ffffff",
+      secondary: "#047857",
+    },
+    dark: {
+      canvas: "#081116",
+      surface: "#0e1b22",
+      subtle: "#142630",
+      border: "#1f3b4a",
+      text: "#e6f6ed",
+      muted: "#719e88",
+      accent: "#22c55e",
+      accentFg: "#04140a",
+      secondary: "#38bdf8",
+    },
+  },
+  {
+    id: "bento",
+    name: "Ceramic Bento",
+    tagline: "Matte alabaster mat & anodized graphite with crisp cobalt",
+    pairedStyle: "Bento Tactile",
+    light: {
+      canvas: "#e8eaef",
+      surface: "#ffffff",
+      subtle: "#dde0e8",
+      border: "#d3d7e0",
+      text: "#131720",
+      muted: "#5a6377",
+      accent: "#0f52ba",
+      accentFg: "#ffffff",
+      secondary: "#0d9488",
+      cardShadow: "0 4px 12px -4px rgba(15, 23, 42, 0.12)",
+    },
+    dark: {
+      canvas: "#111317",
+      surface: "#1b1e24",
+      subtle: "#232730",
+      border: "#2e3340",
+      text: "#f2f4f8",
+      muted: "#8791a3",
+      accent: "#60a5fa",
+      accentFg: "#081426",
+      secondary: "#2dd4bf",
+    },
+  },
+  {
     id: "neon",
     name: "Neon",
     tagline: "Lavender-ice mist, crisp lilac cards & electric indigo",
@@ -68,7 +267,8 @@ export const THEME_DESCRIPTORS: ThemeDescriptor[] = [
       accent: "#4338ca",
       accentFg: "#f6f7fe",
       secondary: "#0e7490",
-      cardShadow: "0 3px 10px -2px rgba(67, 56, 202, 0.14), 0 0 0 1px rgba(67, 56, 202, 0.06)",
+      cardShadow:
+        "0 3px 10px -2px rgba(67, 56, 202, 0.14), 0 0 0 1px rgba(67, 56, 202, 0.06)",
     },
     dark: {
       canvas: "#090b12",
@@ -185,6 +385,17 @@ export const ThemeSettingsPanel: React.FC<ThemeSettingsPanelProps> = ({
     THEME_DESCRIPTORS.find((t) => t.id === settings.theme) ??
     THEME_DESCRIPTORS[0];
 
+  const palettesById = useMemo(() => {
+    const map = {} as Record<
+      ThemeId,
+      { name: string; light: StylePreviewPalette; dark: StylePreviewPalette }
+    >;
+    for (const d of THEME_DESCRIPTORS) {
+      map[d.id] = { name: d.name, light: d.light, dark: d.dark };
+    }
+    return map;
+  }, []);
+
   return (
     <div className="space-y-4">
       {/* Segmented Sub-Tabs for Appearance Settings */}
@@ -238,7 +449,14 @@ export const ThemeSettingsPanel: React.FC<ThemeSettingsPanelProps> = ({
       {subTab === "style" && (
         <UiStyleSettingsPanel
           value={settings.uiStyle ?? "editorial"}
-          onChange={(nextStyle) => onUpdateSettings({ uiStyle: nextStyle })}
+          colorMode={settings.colorMode}
+          palettes={palettesById}
+          onChange={(nextStyle) =>
+            onUpdateSettings({
+              uiStyle: nextStyle,
+              theme: UI_STYLE_DEFAULT_THEME[nextStyle],
+            })
+          }
         />
       )}
 
@@ -308,7 +526,7 @@ export const ThemeSettingsPanel: React.FC<ThemeSettingsPanelProps> = ({
             </div>
           </div>
 
-          {/* 5 Visual Mini-Mockup Theme Cards */}
+          {/* 12 Visual Mini-Mockup Theme Cards */}
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             {THEME_DESCRIPTORS.map((theme) => {
               const active = settings.theme === theme.id;
@@ -318,8 +536,9 @@ export const ThemeSettingsPanel: React.FC<ThemeSettingsPanelProps> = ({
                 <button
                   key={theme.id}
                   type="button"
+                  aria-pressed={active}
                   onClick={() => onUpdateSettings({ theme: theme.id })}
-                  className="group rounded-xl border p-3 text-left transition-all cursor-pointer space-y-2.5"
+                  className="group rounded-xl border p-3 text-left transition-transform cursor-pointer space-y-2.5"
                   style={{
                     backgroundColor: active
                       ? "var(--accent-soft)"
@@ -327,23 +546,27 @@ export const ThemeSettingsPanel: React.FC<ThemeSettingsPanelProps> = ({
                     borderColor: active
                       ? "var(--accent)"
                       : "var(--border-subtle)",
+                    color: "var(--text-primary)",
                   }}
                 >
                   {/* Visual Mini UI Mockup Box */}
                   <div
-                    className="rounded-lg border overflow-hidden p-2 flex gap-2 h-[74px]"
+                    data-style-preview="true"
+                    className="overflow-hidden p-2 flex gap-2 h-[74px]"
                     style={{
                       backgroundColor: p.canvas,
-                      borderColor: p.border,
+                      border: `1px solid ${p.border}`,
+                      borderRadius: 8,
                     }}
                     aria-hidden="true"
                   >
                     {/* Mini sidebar */}
                     <div
-                      className="w-10 rounded-md border p-1.5 flex flex-col justify-between shrink-0"
+                      className="w-10 p-1.5 flex flex-col justify-between shrink-0"
                       style={{
                         backgroundColor: p.subtle,
-                        borderColor: p.border,
+                        border: `1px solid ${p.border}`,
+                        borderRadius: 6,
                         boxShadow: p.cardShadow,
                       }}
                     >
@@ -369,10 +592,11 @@ export const ThemeSettingsPanel: React.FC<ThemeSettingsPanelProps> = ({
 
                     {/* Mini workspace surface */}
                     <div
-                      className="flex-1 rounded-md border p-2 flex flex-col justify-between min-w-0"
+                      className="flex-1 p-2 flex flex-col justify-between min-w-0"
                       style={{
                         backgroundColor: p.surface,
-                        borderColor: p.border,
+                        border: `1px solid ${p.border}`,
+                        borderRadius: 6,
                         boxShadow: p.cardShadow,
                       }}
                     >
@@ -420,13 +644,33 @@ export const ThemeSettingsPanel: React.FC<ThemeSettingsPanelProps> = ({
                   {/* Card Footer: Title, Tagline & Accent Blocks */}
                   <div className="flex items-center justify-between gap-2">
                     <div className="min-w-0">
-                      <div className="flex items-center gap-1.5">
-                        <span className="text-sm font-semibold">
+                      <div className="flex items-center gap-1.5 flex-wrap">
+                        <span
+                          className="text-sm font-semibold"
+                          style={{ color: "var(--text-primary)" }}
+                        >
                           {theme.name}
                         </span>
+                        {theme.pairedStyle && (
+                          <>
+                            <span
+                              className="text-[11px]"
+                              style={{ color: "var(--text-muted)" }}
+                              aria-hidden="true"
+                            >
+                              ·
+                            </span>
+                            <span
+                              className="text-[11px]"
+                              style={{ color: "var(--text-secondary)" }}
+                            >
+                              {theme.pairedStyle}
+                            </span>
+                          </>
+                        )}
                         {active && (
                           <span
-                            className="inline-flex items-center justify-center w-4 h-4 rounded-md"
+                            className="inline-flex items-center justify-center w-4 h-4 rounded-md shrink-0"
                             style={{
                               backgroundColor: "var(--accent)",
                               color: "var(--accent-fg)",

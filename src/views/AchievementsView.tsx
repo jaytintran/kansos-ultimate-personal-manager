@@ -623,17 +623,18 @@ export const AchievementsView: React.FC<AchievementsViewProps> = ({
               : "flex-1 min-h-0 overflow-y-auto overscroll-none lg:overflow-visible"
           }
         >
-          <div
-            className={
-              effectiveInspectorOpen
-                ? "max-w-5xl mx-auto px-4 sm:px-6 lg:px-8 pt-0 pb-10 space-y-5"
-                : "max-w-6xl mx-auto px-4 sm:px-6 lg:px-8 pt-0 pb-10 space-y-5"
-            }
+          {/* Header & View Controls — full-bleed edge-to-edge */}
+          <header
+            data-view-header="true"
+            className="sticky top-0 z-20 w-full border-b bg-[var(--bg-canvas)]"
+            style={{ borderColor: "var(--border-subtle)" }}
           >
-            {/* Header & View Controls */}
-            <header
-              className="sticky top-0 z-20 -mx-4 px-4 sm:-mx-6 sm:px-6 lg:-mx-8 lg:px-8 pt-4 sm:pt-5 pb-3 border-b bg-[var(--bg-canvas)] space-y-2.5"
-              style={{ borderColor: "var(--border-subtle)" }}
+            <div
+              className={
+                effectiveInspectorOpen
+                  ? "max-w-5xl mx-auto px-4 sm:px-6 lg:px-8 pt-4 sm:pt-5 pb-3 space-y-2.5"
+                  : "max-w-6xl mx-auto px-4 sm:px-6 lg:px-8 pt-4 sm:pt-5 pb-3 space-y-2.5"
+              }
             >
               {/* Row 1: Title, Info & Right Control Group */}
               <div className="flex items-center justify-between gap-2">
@@ -1252,7 +1253,16 @@ export const AchievementsView: React.FC<AchievementsViewProps> = ({
                   </div>
                 );
               })()}
-            </header>
+            </div>
+          </header>
+
+          <div
+            className={
+              effectiveInspectorOpen
+                ? "max-w-5xl mx-auto px-4 sm:px-6 lg:px-8 pt-5 pb-10 space-y-5"
+                : "max-w-6xl mx-auto px-4 sm:px-6 lg:px-8 pt-5 pb-10 space-y-5"
+            }
+          >
 
             {/* Main View Canvas */}
             {filteredItems.length === 0 && viewMode !== "identity-pillars" ? (

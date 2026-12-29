@@ -2302,18 +2302,19 @@ export const TimelineView: React.FC<TimelineViewProps> = ({
               : "flex-1 min-h-0 overflow-y-auto overscroll-none lg:overflow-visible"
           }
         >
-          <div
-            className={
-              splitOpen
-                ? "max-w-5xl mx-auto px-4 sm:px-6 lg:px-8 pt-0 pb-6 space-y-5"
-                : "max-w-6xl mx-auto px-4 sm:px-6 lg:px-8 pt-0 pb-4 lg:pb-36 space-y-5"
-            }
-          >
-      {/* Header: Title Date Picker / All-Dates + Mode Switcher & Type Filter Dropdown + Search */}
+      {/* Header — full-bleed edge-to-edge */}
       <header
-        className="sticky top-0 z-20 -mx-4 px-4 sm:-mx-6 sm:px-6 lg:-mx-8 lg:px-8 pt-4 sm:pt-5 pb-3 border-b bg-[var(--bg-canvas)] space-y-2.5"
+        data-view-header="true"
+        className="sticky top-0 z-20 w-full border-b bg-[var(--bg-canvas)]"
         style={{ borderColor: "var(--border-subtle)" }}
       >
+        <div
+          className={
+            splitOpen
+              ? "max-w-5xl mx-auto px-4 sm:px-6 lg:px-8 pt-4 sm:pt-5 pb-3 space-y-2.5"
+              : "max-w-6xl mx-auto px-4 sm:px-6 lg:px-8 pt-4 sm:pt-5 pb-3 space-y-2.5"
+          }
+        >
         <div className="flex flex-wrap items-center justify-between gap-2">
           {/* Left: Single-Day Scrubber OR All-Dates Title */}
           {subview === "day" ? (
@@ -2895,7 +2896,16 @@ export const TimelineView: React.FC<TimelineViewProps> = ({
             </div>
           </div>
         </div>
+        </div>
       </header>
+
+      <div
+        className={
+          splitOpen
+            ? "max-w-5xl mx-auto px-4 sm:px-6 lg:px-8 pt-5 pb-6 space-y-5"
+            : "max-w-6xl mx-auto px-4 sm:px-6 lg:px-8 pt-5 pb-4 lg:pb-36 space-y-5"
+        }
+      >
 
       {/* Top Habit Strip (Day view only, acts on selectedDateKey) */}
       {subview === "day" && !trimmedSearch && workspace.habits.length > 0 && (

@@ -590,19 +590,21 @@ export const LanguagesView: React.FC = () => {
   return (
     <div className="h-full flex-1 min-h-0 flex flex-col overflow-hidden overscroll-none lg:block lg:h-auto lg:overflow-visible">
       <div className="flex-1 min-h-0 overflow-y-auto overscroll-none lg:overflow-visible">
-        <div className="max-w-[1440px] mx-auto px-4 sm:px-6 lg:px-8 pt-0 pb-12 space-y-4">
-          {/* Pinned Studio Top Bar */}
-          <div
-            className="sticky top-0 z-20 -mx-4 px-4 sm:-mx-6 sm:px-6 lg:-mx-8 lg:px-8 pt-4 sm:pt-5 pb-3 border-b bg-[var(--bg-canvas)]"
-            style={{ borderColor: "var(--border-subtle)" }}
-          >
+        {/* Pinned Studio Top Bar — full-bleed edge-to-edge */}
+        <div
+          data-view-header-band="true"
+          className="sticky top-0 z-20 w-full border-b bg-[var(--bg-canvas)]"
+          style={{ borderColor: "var(--border-subtle)" }}
+        >
+          <div className="max-w-[1440px] mx-auto px-4 sm:px-6 lg:px-8 pt-4 sm:pt-5 pb-3">
             <header
+              data-header-card="true"
               className="rounded-2xl border p-3.5 sm:p-4 flex flex-wrap items-center justify-between gap-3"
-        style={{
-          backgroundColor: "var(--bg-surface)",
-          borderColor: "var(--border-subtle)",
-        }}
-      >
+              style={{
+                backgroundColor: "var(--bg-surface)",
+                borderColor: "var(--border-subtle)",
+              }}
+            >
         {/* Left: Language Switcher & Add/Edit Language */}
         <div className="flex flex-wrap items-center gap-2 min-w-0">
           <ThemedSelect
@@ -777,6 +779,9 @@ export const LanguagesView: React.FC = () => {
         </div>
       </header>
           </div>
+        </div>
+
+        <div className="max-w-[1440px] mx-auto px-4 sm:px-6 lg:px-8 pt-4 pb-12 space-y-4">
 
       {/* STAGE 1 + 2: VAULT (Capture & Deconstruct Blocks) */}
       {studioTab === "vault" && (

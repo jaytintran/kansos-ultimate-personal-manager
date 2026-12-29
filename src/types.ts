@@ -16,7 +16,19 @@ export type ViewId =
   | "languages"
   | "dossier";
 
-export type ThemeId = "paper" | "neon" | "cyberpunk" | "nordic" | "emerald";
+export type ThemeId =
+  | "paper"
+  | "neon"
+  | "cyberpunk"
+  | "nordic"
+  | "emerald"
+  | "swiss"
+  | "brutalist"
+  | "glass"
+  | "pixel"
+  | "chaos"
+  | "terminal"
+  | "bento";
 export type ColorMode = "light" | "dark";
 export type TimelineDisplayMode =
   | "default"
@@ -722,6 +734,17 @@ export type UiStyleId =
   | "chaos"
   | "terminal"
   | "bento";
+
+export const UI_STYLE_DEFAULT_THEME: Record<UiStyleId, ThemeId> = {
+  editorial: "paper",
+  swiss: "swiss",
+  brutalist: "brutalist",
+  glass: "glass",
+  pixel: "pixel",
+  chaos: "chaos",
+  terminal: "terminal",
+  bento: "bento",
+};
 
 export interface WorkspaceSettings {
   theme: ThemeId;
