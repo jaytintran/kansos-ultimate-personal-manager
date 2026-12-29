@@ -389,6 +389,7 @@ export const NotebookSplitWorkspace: React.FC<NotebookSplitWorkspaceProps> = ({
     return loadRightGroupBy();
   });
   const [inlineQuery, setInlineQuery] = useState("");
+  const [rightQuery, setRightQuery] = useState("");
   const [displayOpen, setDisplayOpen] = useState(false);
   const [groupMenuOpen, setGroupMenuOpen] = useState(false);
   const [isDesktop, setIsDesktop] = useState<boolean>(() =>
@@ -718,17 +719,21 @@ export const NotebookSplitWorkspace: React.FC<NotebookSplitWorkspaceProps> = ({
   }, [sidebarRootNotebookId, notebooks, allActiveNotes, notes]);
 
   const queryNorm = inlineQuery.trim().toLowerCase();
-  const matchesQueryNote = (n: Entry): boolean => {
-    if (!queryNorm) return true;
-    const titleMatch = (n.title || "").toLowerCase().includes(queryNorm);
+  const rightQueryNorm = rightQuery.trim().toLowerCase();
+  const matchesNoteText = (n: Entry, needle: string): boolean => {
+    if (!needle) return true;
+    const titleMatch = (n.title || "").toLowerCase().includes(needle);
     const tagMatch = (n.tags || []).some((t) =>
-      t.toLowerCase().includes(queryNorm),
+      t.toLowerCase().includes(needle),
     );
     const bodyMatch = getNotePreviewText(n, noteBodiesMap)
       .toLowerCase()
-      .includes(queryNorm);
+      .includes(needle);
     return titleMatch || tagMatch || bodyMatch;
   };
+  const matchesQueryNote = (n: Entry): boolean => matchesNoteText(n, queryNorm);
+  const matchesRightQueryNote = (n: Entry): boolean =>
+    matchesNoteText(n, rightQueryNorm);
 
   const getSubtreeNoteCount = useMemo(() => {
     const cache = new Map<string, number>();
@@ -1003,27 +1008,75 @@ export const NotebookSplitWorkspace: React.FC<NotebookSplitWorkspaceProps> = ({
     [facetGroups, selectedFacetKey],
   );
 
-  // Notes shown in the Right Canvas Overview (Grid or Table)
+  // Notes shown in the Right Canvas Overview (Grid or Table) — decoupled from left-pane search
   const rightPaneNotes = useMemo<Entry[]>(() => {
-    if (activeFacet) return activeFacet.items;
-    if (previewNotebookId) {
+    let base: Entry[];
+    if (selectedFacetKey) {
+      if (selectedFacetKey === "space:__unfiled__") {
+        base = smartViewBaseNotes.filter(
+          (n) => !n.notebookId || !notebookMap.has(n.notebookId),
+        );
+      } else if (selectedFacetKey.startsWith("space:")) {
+        const spId = selectedFacetKey.slice("space:".length);
+        const sp = spaces.find((s) => s.id === spId);
+        if (sp) {
+          const allowed = new Set<string>();
+          for (const nbId of sp.notebookIds) {
+            allowed.add(nbId);
+            getNotebookDescendantIds(nbId, notebooks).forEach((d) =>
+              allowed.add(d),
+            );
+          }
+          base = smartViewBaseNotes.filter(
+            (n) => n.notebookId && allowed.has(n.notebookId),
+          );
+        } else {
+          base = levelAllNotes;
+        }
+      } else if (selectedFacetKey.startsWith("tag:")) {
+        const label = selectedFacetKey.slice("tag:".length);
+        base = levelAllNotes.filter((n) => {
+          const key = n.tags && n.tags.length > 0 ? `#${n.tags[0]}` : "Untagged";
+          return key === label;
+        });
+      } else if (selectedFacetKey.startsWith("type:")) {
+        const typeKey = selectedFacetKey.slice("type:".length);
+        base = levelAllNotes.filter((n) => getNoteTypeKey(n) === typeKey);
+      } else if (selectedFacetKey.startsWith("updated:")) {
+        const dayKey = selectedFacetKey.slice("updated:".length);
+        base = levelAllNotes.filter(
+          (n) => toLocalDateKey(n.updatedAt || n.createdAt) === dayKey,
+        );
+      } else if (selectedFacetKey === "pinned:true") {
+        base = levelAllNotes.filter((n) => Boolean(n.pinned));
+      } else if (selectedFacetKey === "pinned:false") {
+        base = levelAllNotes.filter((n) => !n.pinned);
+      } else {
+        base = levelAllNotes;
+      }
+    } else if (previewNotebookId) {
       const descIds = getNotebookDescendantIds(previewNotebookId, notebooks);
       descIds.add(previewNotebookId);
       const source = sidebarRootNotebookId ? allActiveNotes : smartViewBaseNotes;
-      return source
-        .filter((n) => !n.archived && n.notebookId && descIds.has(n.notebookId))
-        .filter(matchesQueryNote);
+      base = source.filter(
+        (n) => !n.archived && n.notebookId && descIds.has(n.notebookId),
+      );
+    } else {
+      base = levelAllNotes;
     }
-    return levelAllNotes.filter(matchesQueryNote);
+    if (!rightQueryNorm) return base;
+    return base.filter(matchesRightQueryNote);
   }, [
-    activeFacet,
+    selectedFacetKey,
+    spaces,
+    notebookMap,
     previewNotebookId,
     notebooks,
     sidebarRootNotebookId,
     allActiveNotes,
     smartViewBaseNotes,
     levelAllNotes,
-    queryNorm,
+    rightQueryNorm,
     noteBodiesMap,
   ]);
 
@@ -1652,8 +1705,8 @@ export const NotebookSplitWorkspace: React.FC<NotebookSplitWorkspaceProps> = ({
               type="text"
               value={inlineQuery}
               onChange={(e) => setInlineQuery(e.target.value)}
-              placeholder="Filter..."
-              aria-label="Filter notebooks and notes"
+              placeholder="Search folders..."
+              aria-label="Search folders in left pane"
               className="flex-1 min-w-0 bg-transparent text-xs outline-none placeholder:opacity-65"
               style={{ color: "var(--text-primary)" }}
             />
@@ -1661,7 +1714,7 @@ export const NotebookSplitWorkspace: React.FC<NotebookSplitWorkspaceProps> = ({
               <button
                 type="button"
                 onClick={() => setInlineQuery("")}
-                aria-label="Clear filter"
+                aria-label="Clear folder search"
                 className="opacity-70 hover:opacity-100 cursor-pointer shrink-0"
               >
                 <X className="w-3 h-3" />
@@ -2199,7 +2252,7 @@ export const NotebookSplitWorkspace: React.FC<NotebookSplitWorkspaceProps> = ({
                 borderColor: "var(--border-subtle)",
               }}
             >
-              <div className="flex items-center gap-1.5 min-w-0 flex-1 overflow-hidden">
+              <div className="flex items-center gap-2 min-w-0 flex-1 overflow-hidden">
                 <button
                   type="button"
                   onClick={() => setMobilePane("rail")}
@@ -2214,6 +2267,37 @@ export const NotebookSplitWorkspace: React.FC<NotebookSplitWorkspaceProps> = ({
                   <ArrowLeft className="w-3.5 h-3.5" />
                   <span>Folders</span>
                 </button>
+                <div
+                  className="hidden md:flex h-7 w-44 lg:w-56 px-2 rounded-md border items-center gap-1.5 shrink-0"
+                  style={{
+                    backgroundColor: "var(--bg-surface)",
+                    borderColor: "var(--border-subtle)",
+                  }}
+                >
+                  <Search
+                    className="w-3 h-3 shrink-0"
+                    style={{ color: "var(--text-muted)" }}
+                  />
+                  <input
+                    type="text"
+                    value={rightQuery}
+                    onChange={(e) => setRightQuery(e.target.value)}
+                    placeholder="Search notes..."
+                    aria-label="Search notes in right pane"
+                    className="flex-1 min-w-0 bg-transparent text-xs outline-none placeholder:opacity-65"
+                    style={{ color: "var(--text-primary)" }}
+                  />
+                  {rightQuery && (
+                    <button
+                      type="button"
+                      onClick={() => setRightQuery("")}
+                      aria-label="Clear note search"
+                      className="opacity-70 hover:opacity-100 cursor-pointer shrink-0"
+                    >
+                      <X className="w-3 h-3" />
+                    </button>
+                  )}
+                </div>
                 {breadcrumbBar}
               </div>
 
@@ -2333,11 +2417,11 @@ export const NotebookSplitWorkspace: React.FC<NotebookSplitWorkspaceProps> = ({
                   className="text-sm font-medium"
                   style={{ color: "var(--text-secondary)" }}
                 >
-                  {queryNorm ? "No matching notes" : "No notes here yet"}
+                  {rightQueryNorm ? "No matching notes" : "No notes here yet"}
                 </div>
                 <p className="text-xs max-w-xs">
-                  {queryNorm
-                    ? "Try clearing the filter inside the left pane."
+                  {rightQueryNorm
+                    ? "Try clearing the search in this pane."
                     : "Select another folder or create a new note."}
                 </p>
               </div>

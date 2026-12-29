@@ -7584,6 +7584,7 @@ export const ListsView: React.FC<ListsViewProps> = ({
                 listTreeById={listTreeIndex.byId}
                 listTreeChildrenMap={listTreeIndex.childrenMap}
                 items={filteredItems}
+                listItemBodiesMap={listItemBodiesMap}
                 groupBy={effectiveGroupBy}
                 thenBy={effectiveThenBy}
                 includeNested={includeNested}

@@ -27,7 +27,12 @@ import {
   UserRound,
   X,
 } from "lucide-react";
-import type { ListCollection, ListItem, ListItemStatus } from "../../types";
+import type {
+  ListCollection,
+  ListItem,
+  ListItemBodyRecord,
+  ListItemStatus,
+} from "../../types";
 import type { ListsGroupBy } from "./ListsModals";
 import { getDirectChildBranchId } from "../../lib/listTree";
 import {
@@ -231,6 +236,7 @@ interface ListsSplitWorkspaceProps {
   listTreeById: Map<string, ListCollection>;
   listTreeChildrenMap: Map<string, ListCollection[]>;
   items: ListItem[];
+  listItemBodiesMap?: Map<string, ListItemBodyRecord>;
   groupBy: ListsGroupBy;
   thenBy: ListsGroupBy;
   includeNested: boolean;
@@ -281,6 +287,7 @@ export const ListsSplitWorkspace: React.FC<ListsSplitWorkspaceProps> = ({
   listTreeById,
   listTreeChildrenMap,
   items,
+  listItemBodiesMap,
   includeNested,
   isResourcesScope,
   statusOrder,
@@ -366,6 +373,7 @@ export const ListsSplitWorkspace: React.FC<ListsSplitWorkspaceProps> = ({
   const [lensMenuOpen, setLensMenuOpen] = useState(false);
   const [groupMenuOpen, setGroupMenuOpen] = useState(false);
   const [inlineQuery, setInlineQuery] = useState("");
+  const [rightQuery, setRightQuery] = useState("");
   const [expandedSublistIds, setExpandedSublistIds] = useState<
     Record<string, boolean>
   >(() =>
@@ -639,27 +647,35 @@ export const ListsSplitWorkspace: React.FC<ListsSplitWorkspaceProps> = ({
     isResourcesScope && rightGroupBy === "status" ? "auto" : rightGroupBy;
 
   const query = inlineQuery.trim().toLowerCase();
+  const rightQueryNorm = rightQuery.trim().toLowerCase();
+
+  const matchesItemText = (item: ListItem, needle: string): boolean => {
+    if (!needle) return true;
+    const provider = getListItemProvider(item) || "";
+    const tags = getListItemTags(item);
+    const topics = getListItemTopics(item);
+    const bodyHay =
+      listItemBodiesMap?.get(item.id)?.searchText ??
+      (item.content ? item.content : item.contentPreview || "");
+    const hay = [
+      item.title,
+      provider,
+      item.url || "",
+      bodyHay,
+      ...tags,
+      ...topics,
+    ]
+      .join(" ")
+      .toLowerCase();
+    return hay.includes(needle);
+  };
 
   const filteredItems = useMemo(() => {
     if (!query) return items;
-    return items.filter((item) => {
-      const provider = getListItemProvider(item) || "";
-      const tags = getListItemTags(item);
-      const topics = getListItemTopics(item);
-      const hay = [
-        item.title,
-        provider,
-        item.url || "",
-        ...tags,
-        ...topics,
-      ]
-        .join(" ")
-        .toLowerCase();
-      return hay.includes(query);
-    });
-  }, [items, query]);
+    return items.filter((item) => matchesItemText(item, query));
+  }, [items, query, listItemBodiesMap]);
 
-  // Helper: collect all descendant list IDs including self
+  // Helper: collect all descendant list IDs including self (left-pane filtered)
   const getSubtreeItems = useMemo(() => {
     const cache = new Map<string, ListItem[]>();
     return (listId: string): ListItem[] => {
@@ -683,6 +699,30 @@ export const ListsSplitWorkspace: React.FC<ListsSplitWorkspaceProps> = ({
     };
   }, [listTreeChildrenMap, filteredItems]);
 
+  // Helper: collect all descendant list IDs including self (unfiltered by left search, for right pane)
+  const getRawSubtreeItems = useMemo(() => {
+    const cache = new Map<string, ListItem[]>();
+    return (listId: string): ListItem[] => {
+      const hit = cache.get(listId);
+      if (hit) return hit;
+      const allowed = new Set<string>([listId]);
+      const stack = [listId];
+      while (stack.length > 0) {
+        const curr = stack.pop()!;
+        const kids = listTreeChildrenMap.get(curr) || [];
+        for (const k of kids) {
+          if (!allowed.has(k.id)) {
+            allowed.add(k.id);
+            stack.push(k.id);
+          }
+        }
+      }
+      const listItems = items.filter((it) => allowed.has(it.listId));
+      cache.set(listId, listItems);
+      return listItems;
+    };
+  }, [listTreeChildrenMap, items]);
+
   const currentDrillListId = drillSublistId ?? currentList?.id ?? null;
   const currentDrillList = currentDrillListId
     ? (listTreeById.get(currentDrillListId) ?? null)
@@ -696,6 +736,11 @@ export const ListsSplitWorkspace: React.FC<ListsSplitWorkspaceProps> = ({
     if (drillSublistId) return getSubtreeItems(drillSublistId);
     return filteredItems;
   }, [drillSublistId, getSubtreeItems, filteredItems]);
+
+  const rawLevelAllItems = useMemo<ListItem[]>(() => {
+    if (drillSublistId) return getRawSubtreeItems(drillSublistId);
+    return items;
+  }, [drillSublistId, getRawSubtreeItems, items]);
 
   // Build nested sublist rows for left rail in Auto lens
   const nestedSublistRows = useMemo<LeftNavRow[]>(() => {
@@ -861,12 +906,66 @@ export const ListsSplitWorkspace: React.FC<ListsSplitWorkspaceProps> = ({
     return groupedBuckets.find((b) => b.key === previewBucketKey) ?? null;
   }, [previewBucketKey, groupedBuckets]);
 
-  // Items shown on the Right Canvas Overview
+  // Items shown on the Right Canvas Overview (decoupled from left-pane search)
   const rightPaneItems = useMemo<ListItem[]>(() => {
-    if (activePreviewSublist) return getSubtreeItems(activePreviewSublist.id);
-    if (activePreviewBucket) return activePreviewBucket.items;
-    return levelAllItems;
-  }, [activePreviewSublist, activePreviewBucket, getSubtreeItems, levelAllItems]);
+    let base: ListItem[];
+    if (activePreviewSublist) {
+      base = getRawSubtreeItems(activePreviewSublist.id);
+    } else if (previewBucketKey && !previewBucketKey.startsWith("sublist:")) {
+      if (previewBucketKey.startsWith("status:")) {
+        const st = previewBucketKey.slice("status:".length) as ListItemStatus;
+        base = rawLevelAllItems.filter((item) => item.status === st);
+      } else if (previewBucketKey.startsWith("tagtopic:")) {
+        const label = previewBucketKey.slice("tagtopic:".length);
+        base = rawLevelAllItems.filter((item) => {
+          const tags = getListItemTags(item);
+          const topics = getListItemTopics(item);
+          if (label === "Untagged") return tags.length === 0 && topics.length === 0;
+          return (
+            tags.some((t) => `#${t}` === label) ||
+            topics.some((tp) => tp === label)
+          );
+        });
+      } else if (previewBucketKey.startsWith("provider:")) {
+        const label = previewBucketKey.slice("provider:".length);
+        base = rawLevelAllItems.filter((item) => {
+          const raw = getListItemProvider(item);
+          const itemLabel =
+            raw && raw.trim() ? raw.trim() : "No Provider / Author";
+          return itemLabel === label;
+        });
+      } else if (previewBucketKey.startsWith("date:")) {
+        const bucket = previewBucketKey.slice("date:".length);
+        const todayKey = getTodayKey();
+        const yesterdayKey = addDaysToKey(todayKey, -1);
+        const weekAgoKey = addDaysToKey(todayKey, -7);
+        const monthAgoKey = addDaysToKey(todayKey, -30);
+        base = rawLevelAllItems.filter((item) => {
+          const key = toLocalDateKey(
+            item.updatedAt || item.scheduledAt || item.createdAt,
+          );
+          if (bucket === "today") return key >= todayKey;
+          if (bucket === "yesterday") return key >= yesterdayKey && key < todayKey;
+          if (bucket === "week") return key >= weekAgoKey && key < yesterdayKey;
+          if (bucket === "month") return key >= monthAgoKey && key < weekAgoKey;
+          return key < monthAgoKey;
+        });
+      } else {
+        base = rawLevelAllItems;
+      }
+    } else {
+      base = rawLevelAllItems;
+    }
+    if (!rightQueryNorm) return base;
+    return base.filter((item) => matchesItemText(item, rightQueryNorm));
+  }, [
+    activePreviewSublist,
+    previewBucketKey,
+    getRawSubtreeItems,
+    rawLevelAllItems,
+    rightQueryNorm,
+    listItemBodiesMap,
+  ]);
 
   // Right Canvas collapsible grouping sections
   const rightSections = useMemo(() => {
@@ -1454,8 +1553,8 @@ export const ListsSplitWorkspace: React.FC<ListsSplitWorkspaceProps> = ({
               type="text"
               value={inlineQuery}
               onChange={(e) => setInlineQuery(e.target.value)}
-              placeholder="Filter..."
-              aria-label="Filter sublists and items"
+              placeholder="Search lists..."
+              aria-label="Search lists in left pane"
               className="flex-1 min-w-0 bg-transparent text-xs outline-none placeholder:opacity-65"
               style={{ color: "var(--text-primary)" }}
             />
@@ -1463,7 +1562,7 @@ export const ListsSplitWorkspace: React.FC<ListsSplitWorkspaceProps> = ({
               <button
                 type="button"
                 onClick={() => setInlineQuery("")}
-                aria-label="Clear filter"
+                aria-label="Clear list search"
                 className="opacity-70 hover:opacity-100 cursor-pointer shrink-0"
               >
                 <X className="w-3 h-3" />
@@ -2042,7 +2141,7 @@ export const ListsSplitWorkspace: React.FC<ListsSplitWorkspaceProps> = ({
                 borderColor: "var(--border-subtle)",
               }}
             >
-              <div className="flex items-center gap-1.5 min-w-0 flex-1 overflow-hidden">
+              <div className="flex items-center gap-2 min-w-0 flex-1 overflow-hidden">
                 <button
                   type="button"
                   onClick={() => setMobilePane("rail")}
@@ -2056,6 +2155,37 @@ export const ListsSplitWorkspace: React.FC<ListsSplitWorkspaceProps> = ({
                   <ArrowLeft className="w-3.5 h-3.5" />
                   <span>Lists</span>
                 </button>
+                <div
+                  className="hidden md:flex h-7 w-44 lg:w-56 px-2 rounded-md border items-center gap-1.5 shrink-0"
+                  style={{
+                    backgroundColor: "var(--bg-surface)",
+                    borderColor: "var(--border-subtle)",
+                  }}
+                >
+                  <Search
+                    className="w-3 h-3 shrink-0"
+                    style={{ color: "var(--text-muted)" }}
+                  />
+                  <input
+                    type="text"
+                    value={rightQuery}
+                    onChange={(e) => setRightQuery(e.target.value)}
+                    placeholder="Search items..."
+                    aria-label="Search items in right pane"
+                    className="flex-1 min-w-0 bg-transparent text-xs outline-none placeholder:opacity-65"
+                    style={{ color: "var(--text-primary)" }}
+                  />
+                  {rightQuery && (
+                    <button
+                      type="button"
+                      onClick={() => setRightQuery("")}
+                      aria-label="Clear item search"
+                      className="opacity-70 hover:opacity-100 cursor-pointer shrink-0"
+                    >
+                      <X className="w-3 h-3" />
+                    </button>
+                  )}
+                </div>
                 {breadcrumbBar}
               </div>
 
@@ -2213,7 +2343,7 @@ export const ListsSplitWorkspace: React.FC<ListsSplitWorkspaceProps> = ({
                 >
                   <ListIcon className="w-5 h-5 mx-auto opacity-45" />
                   <p className="text-xs">
-                    {query
+                    {rightQueryNorm
                       ? "No matching items."
                       : "No items in this view yet. Add one or select another sublist."}
                   </p>
