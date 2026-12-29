@@ -504,9 +504,12 @@ interface MobileListsFilterSheetProps {
   statusOptions: { id: ListItemStatus; label: string; count: number }[];
   visibility: ListsItemVisibility;
   cardStyle?: ListsCardStyle;
+  isBookTrackingList?: boolean;
+  gridColumns?: number;
   colorCardsByStatus?: boolean;
   truncateTitles?: boolean;
   onChangeCardStyle?: (cs: ListsCardStyle) => void;
+  onChangeGridColumns?: (cols: number | undefined) => void;
   onToggleColorCardsByStatus?: () => void;
   onChangeTruncateTitles?: (truncate: boolean) => void;
   onChangeViewMode: (vm: ListsViewMode) => void;
@@ -537,9 +540,12 @@ export const MobileListsFilterSheet: React.FC<MobileListsFilterSheetProps> = ({
   statusOptions,
   visibility,
   cardStyle = "editorial",
+  isBookTrackingList = false,
+  gridColumns,
   colorCardsByStatus = false,
   truncateTitles = true,
   onChangeCardStyle,
+  onChangeGridColumns,
   onToggleColorCardsByStatus,
   onChangeTruncateTitles,
   onChangeViewMode,
@@ -654,8 +660,8 @@ export const MobileListsFilterSheet: React.FC<MobileListsFilterSheetProps> = ({
           </div>
         </div>
 
-        {/* Card Design Picker (Grid mode only) */}
-        {viewMode === "grid" && onChangeCardStyle && (
+        {/* Card Design Picker (Grid mode only, non-book lists) */}
+        {viewMode === "grid" && !isBookTrackingList && onChangeCardStyle && (
           <div className="space-y-1.5">
             <div className="flex items-center justify-between gap-2">
               <span
@@ -672,6 +678,60 @@ export const MobileListsFilterSheet: React.FC<MobileListsFilterSheetProps> = ({
               }}
               compact
             />
+          </div>
+        )}
+
+        {/* Cards per Row (Grid mode) */}
+        {viewMode === "grid" && onChangeGridColumns && (
+          <div className="space-y-1.5">
+            <div className="flex items-center justify-between gap-2">
+              <span
+                className="text-xs font-semibold"
+                style={{ color: "var(--text-primary)" }}
+              >
+                Cards per Row
+              </span>
+              <span
+                className="text-[11px] font-mono tabular-nums"
+                style={{ color: "var(--text-muted)" }}
+              >
+                {gridColumns ? `${gridColumns}` : "Auto"}
+              </span>
+            </div>
+            <div className="grid grid-cols-4 gap-1">
+              {(
+                [
+                  { value: undefined, label: "Auto" },
+                  { value: 1, label: "1" },
+                  { value: 2, label: "2" },
+                  { value: 3, label: "3" },
+                ] as { value: number | undefined; label: string }[]
+              ).map((opt) => {
+                const active = gridColumns === opt.value;
+                return (
+                  <button
+                    key={opt.label}
+                    type="button"
+                    aria-pressed={active}
+                    onClick={() => onChangeGridColumns(opt.value)}
+                    className="h-8 rounded-lg border text-xs font-medium transition-colors cursor-pointer"
+                    style={{
+                      backgroundColor: active
+                        ? "var(--accent-soft)"
+                        : "var(--bg-surface)",
+                      borderColor: active
+                        ? "var(--accent)"
+                        : "var(--border-subtle)",
+                      color: active
+                        ? "var(--accent)"
+                        : "var(--text-secondary)",
+                    }}
+                  >
+                    {opt.label}
+                  </button>
+                );
+              })}
+            </div>
           </div>
         )}
 

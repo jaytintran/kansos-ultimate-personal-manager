@@ -572,7 +572,7 @@ export const BookmarkThumbTile: React.FC<{
   );
 };
 
-function useTouchLongPress(
+export function useTouchLongPress(
   onLongPress: (clientX: number, clientY: number) => void,
   disabled = false,
 ) {

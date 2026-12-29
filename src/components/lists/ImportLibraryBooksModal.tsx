@@ -3,15 +3,20 @@ import { BookOpen, Check, Search, X } from "lucide-react";
 import type { BookRecord } from "../../types/library";
 import { BookCover } from "../library/BookCover";
 
+const BOOK_TRACKING_LIST_TITLES = new Set([
+  "book",
+  "books",
+  "ebook",
+  "ebooks",
+  "e-book",
+  "e-books",
+  "audiobook",
+  "audiobooks",
+]);
+
 export function isBookTrackingListTitle(title?: string | null): boolean {
   if (!title) return false;
-  const normalized = title.trim().toLowerCase();
-  return (
-    normalized === "books" ||
-    normalized === "audiobooks" ||
-    normalized === "ebooks" ||
-    normalized === "e-books"
-  );
+  return BOOK_TRACKING_LIST_TITLES.has(title.trim().toLowerCase());
 }
 
 interface ImportLibraryBooksModalProps {

@@ -194,6 +194,7 @@ import {
   ImportLibraryBooksModal,
   isBookTrackingListTitle,
 } from "../components/lists/ImportLibraryBooksModal";
+import { BookListCard } from "../components/lists/BookListCard";
 import { buildBookNoteLink } from "../components/library/BookLinkPicker";
 import { ListsGlobalDisplayModal } from "../components/lists/ListsGlobalDisplayModal";
 import { useWorkspace } from "../context/WorkspaceContext";
@@ -258,10 +259,60 @@ interface PersistedListsSingleTabState {
 interface LayoutConfig {
   viewMode: ListsViewMode;
   cardStyle?: ListsCardStyle;
+  gridColumns?: number;
   colorCardsByStatus?: boolean;
   groupBy: ListsGroupBy;
   thenBy: ListsGroupBy;
   sortBy: ListsSortMode;
+}
+
+const VALID_LISTS_GRID_COLUMNS = new Set([1, 2, 3, 4, 5, 6]);
+
+function normalizeListsGridColumns(value: unknown): number | undefined {
+  if (typeof value !== "number" || !Number.isFinite(value)) return undefined;
+  const rounded = Math.round(value);
+  return VALID_LISTS_GRID_COLUMNS.has(rounded) ? rounded : undefined;
+}
+
+function resolveListsGridClassName(
+  gridColumns: number | undefined,
+  isBookList: boolean,
+  narrowContainer: boolean,
+  cardStyle: ListsCardStyle,
+): string {
+  const gapClass = isBookList
+    ? "gap-x-3.5 sm:gap-x-5 gap-y-6 sm:gap-y-7"
+    : cardStyle === "bento"
+      ? "gap-3"
+      : "gap-3.5";
+
+  if (gridColumns === 1) return `grid grid-cols-1 ${gapClass}`;
+  if (gridColumns === 2) return `grid grid-cols-2 ${gapClass}`;
+  if (gridColumns === 3) return `grid grid-cols-2 sm:grid-cols-3 ${gapClass}`;
+  if (gridColumns === 4) {
+    return `grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 ${gapClass}`;
+  }
+  if (gridColumns === 5) {
+    return `grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 ${gapClass}`;
+  }
+  if (gridColumns === 6) {
+    return `grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 ${gapClass}`;
+  }
+
+  if (isBookList) {
+    return narrowContainer
+      ? `grid grid-cols-2 sm:grid-cols-3 xl:grid-cols-4 ${gapClass}`
+      : `grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 xl:grid-cols-5 2xl:grid-cols-6 ${gapClass}`;
+  }
+
+  if (cardStyle === "bento") {
+    return narrowContainer
+      ? "grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-3"
+      : "grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 2xl:grid-cols-4 gap-3";
+  }
+  return narrowContainer
+    ? "grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-3.5"
+    : "grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-3.5";
 }
 
 interface ListsWorkspaceState {
@@ -423,6 +474,7 @@ function loadGlobalPrefs(): LayoutConfig & {
         ...parsed,
         viewMode: normalizeListsViewMode(parsed?.viewMode),
         cardStyle: normalizeListsCardStyle(parsed?.cardStyle),
+        gridColumns: normalizeListsGridColumns(parsed?.gridColumns),
         colorCardsByStatus: Boolean(parsed?.colorCardsByStatus),
         truncateTitles:
           parsed?.truncateTitles !== undefined
@@ -1436,6 +1488,8 @@ export const ListsView: React.FC<ListsViewProps> = ({
 
   const isResourcesScope =
     !isSmartScope && !isSpaceScope && isReferenceList(currentList);
+  const isBookTrackingScope =
+    !isSmartScope && !isSpaceScope && isBookTrackingListTitle(currentList?.title);
 
   const activeLayout: LayoutConfig = useMemo(() => {
     const saved = localState.perListLayout[scopeKey];
@@ -1450,6 +1504,7 @@ export const ListsView: React.FC<ListsViewProps> = ({
       return {
         viewMode: normalizeListsViewMode(prefs.viewMode),
         cardStyle: normalizeListsCardStyle(prefs.cardStyle),
+        gridColumns: normalizeListsGridColumns(prefs.gridColumns),
         colorCardsByStatus: Boolean(prefs.colorCardsByStatus),
         groupBy: defaultGroup,
         thenBy: isSmartScope || isResourcesScope ? "none" : prefs.thenBy,
@@ -1459,6 +1514,9 @@ export const ListsView: React.FC<ListsViewProps> = ({
     return {
       viewMode: normalizeListsViewMode(saved.viewMode),
       cardStyle: normalizeListsCardStyle(saved.cardStyle ?? prefs.cardStyle),
+      gridColumns: normalizeListsGridColumns(
+        saved.gridColumns ?? prefs.gridColumns,
+      ),
       colorCardsByStatus:
         saved.colorCardsByStatus ?? Boolean(prefs.colorCardsByStatus),
       groupBy: saved.groupBy || defaultGroup,
@@ -1515,7 +1573,11 @@ export const ListsView: React.FC<ListsViewProps> = ({
 
   const updateActiveLayout = useCallback(
     (patch: Partial<LayoutConfig>) => {
-      if (patch.cardStyle || patch.colorCardsByStatus !== undefined) {
+      if (
+        patch.cardStyle ||
+        patch.colorCardsByStatus !== undefined ||
+        "gridColumns" in patch
+      ) {
         setPrefs((prev) => {
           const nextStyle = patch.cardStyle
             ? normalizeListsCardStyle(patch.cardStyle)
@@ -1524,9 +1586,14 @@ export const ListsView: React.FC<ListsViewProps> = ({
             patch.colorCardsByStatus !== undefined
               ? Boolean(patch.colorCardsByStatus)
               : prev.colorCardsByStatus;
+          const nextCols =
+            "gridColumns" in patch
+              ? normalizeListsGridColumns(patch.gridColumns)
+              : prev.gridColumns;
           if (
             nextStyle === prev.cardStyle &&
-            nextColor === prev.colorCardsByStatus
+            nextColor === prev.colorCardsByStatus &&
+            nextCols === prev.gridColumns
           ) {
             return prev;
           }
@@ -1534,6 +1601,7 @@ export const ListsView: React.FC<ListsViewProps> = ({
             ...prev,
             cardStyle: nextStyle,
             colorCardsByStatus: nextColor,
+            gridColumns: nextCols,
           };
         });
       }
@@ -1548,6 +1616,7 @@ export const ListsView: React.FC<ListsViewProps> = ({
         const current = prev.perListLayout[scopeKey] || {
           viewMode: prefs.viewMode,
           cardStyle: normalizeListsCardStyle(prefs.cardStyle),
+          gridColumns: normalizeListsGridColumns(prefs.gridColumns),
           colorCardsByStatus: Boolean(prefs.colorCardsByStatus),
           groupBy: defaultGroup,
           thenBy: isSmartScope || isResourcesScope ? "none" : prefs.thenBy,
@@ -3711,6 +3780,7 @@ export const ListsView: React.FC<ListsViewProps> = ({
 
   const listsDisplayHasChanges =
     Boolean(activeLayout.colorCardsByStatus) ||
+    activeLayout.gridColumns !== undefined ||
     activeLayout.sortBy !== prefs.sortBy ||
     effectiveGroupBy !==
       (isSmartScope
@@ -3981,6 +4051,53 @@ export const ListsView: React.FC<ListsViewProps> = ({
     const el = itemElRefs.current.get(item.id) ?? null;
     const singleCol = inBoard ? true : isSingleColumnForElement(el);
     const statusMeta = STATUS_META[item.status] || STATUS_META.inbox;
+
+    if (!inBoard && isBookTrackingScope) {
+      return (
+        <BookListCard
+          key={item.id}
+          item={item}
+          itemList={itemList}
+          todayKey={todayKey}
+          isCustomSort={isCustomSort}
+          isDragging={isBeingDragged}
+          isDropTarget={isDropTarget}
+          dropPosition={itemDropTarget?.position}
+          isSingleCol={singleCol}
+          isSelectedForEdit={isSelectedForEdit}
+          isSearchHighlighted={highlightedItemId === item.id}
+          isChecked={isChecked}
+          selectionActive={selectionMode || selectedIds.size > 0}
+          visibility={activeItemVisibility}
+          cardStyle={activeCardStyle}
+          colorCardsByStatus={Boolean(activeLayout.colorCardsByStatus)}
+          truncateTitles={prefs.truncateTitles}
+          snippet={getItemSnippet(item)}
+          linkedNotesCount={linkedNotesCountByItemId.get(item.id) || 0}
+          resumeLabel={resumeLabel}
+          bookLink={bookLink}
+          linkedBook={linkedBookRecord}
+          linkedBookTitle={linkedBookRecord?.title || null}
+          statusMeta={statusMeta}
+          isStatusMenuOpen={statusPickerItemId === item.id}
+          renderStatusButton={() => renderStatusButton(item)}
+          dragHandle={makeDragHandle(item)}
+          dragBindings={makeCommonDragHandlers(item)}
+          onOpenInspector={() => handleOpenItem(item)}
+          onOpenTab={(activate = true) =>
+            handleOpenItemTab(item.id, { activate })
+          }
+          onToggleSelection={() => toggleItemSelection(item.id)}
+          onOpenContextMenu={(e) =>
+            onOpenContextMenu({ kind: "list_item", item }, e)
+          }
+          onOpenMobileActionSheet={(it) => setMobileActionItem(it)}
+          onPlayYouTube={() => handlePlayYouTubeItem(item.id)}
+          onJumpToBook={onJumpToBookLocation}
+          onCopyUrl={handleCopyUrl}
+        />
+      );
+    }
 
     const CardComp = inBoard ? KanbanListCard : GridListCard;
     return (
@@ -6809,7 +6926,34 @@ export const ListsView: React.FC<ListsViewProps> = ({
                           </div>
                         </div>
 
-                        {activeLayout.viewMode === "grid" && (
+                        {activeLayout.viewMode === "grid" &&
+                          !isBookTrackingScope && (
+                            <div
+                              className="pt-2.5 border-t space-y-1.5"
+                              style={{ borderColor: "var(--border-subtle)" }}
+                            >
+                              <div className="flex items-center justify-between gap-2">
+                                <span
+                                  className="text-xs font-semibold"
+                                  style={{ color: "var(--text-primary)" }}
+                                >
+                                  Card Design
+                                </span>
+                              </div>
+                              <ListsCardStylePicker
+                                value={activeCardStyle}
+                                compact
+                                onChange={(cs) =>
+                                  updateActiveLayout({
+                                    cardStyle: cs,
+                                  })
+                                }
+                              />
+                            </div>
+                          )}
+
+                        {(effectiveDisplayMode === "grid" ||
+                          effectiveDisplayMode === "split") && (
                           <div
                             className="pt-2.5 border-t space-y-1.5"
                             style={{ borderColor: "var(--border-subtle)" }}
@@ -6819,18 +6963,61 @@ export const ListsView: React.FC<ListsViewProps> = ({
                                 className="text-xs font-semibold"
                                 style={{ color: "var(--text-primary)" }}
                               >
-                                Card Design
+                                Cards per Row
+                              </span>
+                              <span
+                                className="text-[11px] font-mono tabular-nums"
+                                style={{ color: "var(--text-muted)" }}
+                              >
+                                {activeLayout.gridColumns
+                                  ? `${activeLayout.gridColumns}`
+                                  : "Auto"}
                               </span>
                             </div>
-                            <ListsCardStylePicker
-                              value={activeCardStyle}
-                              compact
-                              onChange={(cs) =>
-                                updateActiveLayout({
-                                  cardStyle: cs,
-                                })
-                              }
-                            />
+                            <div className="grid grid-cols-6 gap-1">
+                              {(
+                                [
+                                  { value: undefined, label: "Auto" },
+                                  { value: 2, label: "2" },
+                                  { value: 3, label: "3" },
+                                  { value: 4, label: "4" },
+                                  { value: 5, label: "5" },
+                                  { value: 6, label: "6" },
+                                ] as {
+                                  value: number | undefined;
+                                  label: string;
+                                }[]
+                              ).map((opt) => {
+                                const active =
+                                  activeLayout.gridColumns === opt.value;
+                                return (
+                                  <button
+                                    key={opt.label}
+                                    type="button"
+                                    aria-pressed={active}
+                                    onClick={() =>
+                                      updateActiveLayout({
+                                        gridColumns: opt.value,
+                                      })
+                                    }
+                                    className="h-7 rounded-lg border text-[11px] font-medium transition-colors hover:bg-[var(--bg-surface-subtle)] cursor-pointer"
+                                    style={{
+                                      backgroundColor: active
+                                        ? "var(--accent-soft)"
+                                        : "var(--bg-surface)",
+                                      borderColor: active
+                                        ? "var(--accent)"
+                                        : "var(--border-subtle)",
+                                      color: active
+                                        ? "var(--accent)"
+                                        : "var(--text-secondary)",
+                                    }}
+                                  >
+                                    {opt.label}
+                                  </button>
+                                );
+                              })}
+                            </div>
                           </div>
                         )}
 
@@ -7895,11 +8082,12 @@ export const ListsView: React.FC<ListsViewProps> = ({
                 statusMeta={STATUS_META}
                 draggingItemId={draggingItemId}
                 activeDragItemIdRef={activeDragItemIdRef}
-                gridClassName={
-                  activeCardStyle === "bento"
-                    ? "grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-3"
-                    : "grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-3.5"
-                }
+                gridClassName={resolveListsGridClassName(
+                  activeLayout.gridColumns,
+                  isBookTrackingScope,
+                  true,
+                  activeCardStyle,
+                )}
                 onChangeGroupBy={(nextGroup) =>
                   updateActiveLayout({ groupBy: nextGroup })
                 }
@@ -8108,14 +8296,12 @@ export const ListsView: React.FC<ListsViewProps> = ({
                           const isGroupDropHover =
                             isStatusDropHover || isSublistDropHover;
 
-                          const gridClassName =
-                            activeCardStyle === "bento"
-                              ? splitVisible
-                                ? "grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-3"
-                                : "grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 2xl:grid-cols-4 gap-3"
-                              : splitVisible
-                                ? "grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-3.5"
-                                : "grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-3.5";
+                          const gridClassName = resolveListsGridClassName(
+                            activeLayout.gridColumns,
+                            isBookTrackingScope,
+                            splitVisible,
+                            activeCardStyle,
+                          );
 
                           const isAddingHere = addingGroupKey === group.key;
 
@@ -9990,6 +10176,8 @@ export const ListsView: React.FC<ListsViewProps> = ({
         hasSublists={effectiveHasSublists && includeNested}
         viewMode={activeLayout.viewMode}
         cardStyle={activeCardStyle}
+        isBookTrackingList={isBookTrackingScope}
+        gridColumns={activeLayout.gridColumns}
         colorCardsByStatus={Boolean(activeLayout.colorCardsByStatus)}
         truncateTitles={prefs.truncateTitles}
         groupBy={effectiveGroupBy}
@@ -10006,6 +10194,9 @@ export const ListsView: React.FC<ListsViewProps> = ({
         visibility={activeItemVisibility}
         onChangeViewMode={(vm) => updateActiveLayout({ viewMode: vm })}
         onChangeCardStyle={(cs) => updateActiveLayout({ cardStyle: cs })}
+        onChangeGridColumns={(cols) =>
+          updateActiveLayout({ gridColumns: cols })
+        }
         onToggleColorCardsByStatus={() =>
           updateActiveLayout({
             colorCardsByStatus: !activeLayout.colorCardsByStatus,
