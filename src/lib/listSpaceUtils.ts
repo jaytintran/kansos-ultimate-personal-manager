@@ -39,16 +39,26 @@ export function normalizeHexColor(raw: string): string | null {
 export function normalizeListCollectionType(
   raw?: string | null,
 ): ListCollectionType {
+  if (raw === "bookmark" || raw === "bookmarks") {
+    return "bookmark";
+  }
   if (raw === "reference" || raw === "resources") {
     return "reference";
   }
   return "checklist";
 }
 
+export function isBookmarkList(
+  list?: Pick<ListCollection, "listType"> | null,
+): boolean {
+  return normalizeListCollectionType(list?.listType) === "bookmark";
+}
+
 export function isReferenceList(
   list?: Pick<ListCollection, "listType"> | null,
 ): boolean {
-  return normalizeListCollectionType(list?.listType) === "reference";
+  const t = normalizeListCollectionType(list?.listType);
+  return t === "reference" || t === "bookmark";
 }
 
 export function migrateListCollections(

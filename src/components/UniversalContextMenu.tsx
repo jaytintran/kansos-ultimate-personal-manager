@@ -439,6 +439,24 @@ export const UniversalContextMenu: React.FC<UniversalContextMenuProps> = ({
             </button>
           )}
 
+          {freshListItem &&
+            freshListItem.url &&
+            /^https?:\/\//i.test(freshListItem.url.trim()) && (
+              <button
+                type="button"
+                onClick={() => {
+                  const safeUrl = freshListItem.url!.trim();
+                  void navigator.clipboard?.writeText(safeUrl);
+                  onClose();
+                }}
+                className={btnCls}
+                style={{ color: 'var(--text-primary)' }}
+              >
+                <Copy className="w-3.5 h-3.5" style={{ color: 'var(--text-secondary)' }} />
+                <span>Copy URL</span>
+              </button>
+            )}
+
           {freshEntry && freshEntry.type === 'note' && onOpenNoteInTab && (
             <button
               type="button"

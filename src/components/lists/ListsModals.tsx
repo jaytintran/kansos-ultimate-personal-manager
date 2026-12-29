@@ -7,6 +7,7 @@ import {
   EyeOff,
   FileText,
   Palette,
+  RotateCcw,
   Search,
   SlidersHorizontal,
   X,
@@ -15,8 +16,15 @@ import type {
   Entry,
   ListCollection,
   ListItemStatus,
+  ListItemUrlDisplay,
 } from "../../types";
-import type { ListsItemVisibility } from "./ListItemVisuals";
+import {
+  countVisibleItemProperties,
+  LISTS_URL_DISPLAY_OPTIONS,
+  LISTS_VISIBILITY_GROUPS,
+  type ListsItemBooleanVisibilityKey,
+  type ListsItemVisibility,
+} from "./ListItemVisuals";
 import {
   type ListsCardStyle,
   ListsCardStylePicker,
@@ -507,7 +515,8 @@ interface MobileListsFilterSheetProps {
   onChangeSortBy: (sb: ListsSortMode) => void;
   onChangeStatusFilter: (st: ListItemStatus | "all") => void;
   onChangeTagFilter: (tag: string) => void;
-  onToggleVisibility: (key: keyof ListsItemVisibility) => void;
+  onToggleVisibility: (key: ListsItemBooleanVisibilityKey) => void;
+  onChangeUrlDisplay?: (mode: ListItemUrlDisplay) => void;
   onResetVisibility: () => void;
   onResetFilters: () => void;
 }
@@ -540,6 +549,7 @@ export const MobileListsFilterSheet: React.FC<MobileListsFilterSheetProps> = ({
   onChangeStatusFilter,
   onChangeTagFilter,
   onToggleVisibility,
+  onChangeUrlDisplay,
   onResetVisibility,
   onResetFilters,
 }) => {
@@ -952,83 +962,138 @@ export const MobileListsFilterSheet: React.FC<MobileListsFilterSheetProps> = ({
 
         {/* Item Visibility Controls */}
         <div
-          className="pt-2 border-t space-y-2"
+          className="pt-2 border-t space-y-3"
           style={{ borderColor: "var(--border-subtle)" }}
         >
-          <div className="flex items-center justify-between gap-2">
-            <span
-              className="text-[11px] font-semibold uppercase tracking-wider"
-              style={{ color: "var(--text-muted)" }}
-            >
-              Show on Items
-            </span>
-            {Object.entries(visibility).some(([k, v]) =>
-              k === "hideGridFooter" ? v === true : v === false,
-            ) && (
-              <button
-                type="button"
-                onClick={onResetVisibility}
-                className="text-[11px] font-medium hover:underline cursor-pointer"
-                style={{ color: "var(--accent)" }}
-              >
-                Show All
-              </button>
-            )}
-          </div>
-
-          <div className="grid grid-cols-2 gap-1.5">
-            {(
-              [
-                !hideStatusControls && { key: "checkbox" as const, label: "Checkbox" },
-                { key: "dragHandle" as const, label: "Drag Handle" },
-                !hideStatusControls && { key: "status" as const, label: "Status" },
-                { key: "subtitle" as const, label: "Subtitle" },
-                { key: "content" as const, label: "Content" },
-                { key: "cover" as const, label: "Cover" },
-                { key: "dueDate" as const, label: "Due Date" },
-                { key: "tags" as const, label: "Tags" },
-                { key: "link" as const, label: "Links" },
-                { key: "resourceBadge" as const, label: "Type Label" },
-                { key: "moreActions" as const, label: "More Actions" },
-              ].filter(Boolean) as { key: keyof ListsItemVisibility; label: string }[]
-            ).map(({ key, label }) => {
-              const shown = visibility[key];
-              return (
+          {(() => {
+            const countMeta = countVisibleItemProperties(visibility, {
+              hideStatusControls,
+            });
+            return (
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-2">
+                  <span
+                    className="text-[11px] font-semibold uppercase tracking-wider"
+                    style={{ color: "var(--text-muted)" }}
+                  >
+                    Show on Items
+                  </span>
+                  <span
+                    className="inline-flex items-center gap-1 text-[11px] font-mono tabular-nums"
+                    style={{ color: "var(--text-muted)" }}
+                  >
+                    <Eye className="w-3 h-3" />
+                    <span>{countMeta.visible}</span>
+                  </span>
+                </div>
                 <button
-                  key={key}
                   type="button"
-                  onClick={() => onToggleVisibility(key)}
-                  aria-pressed={shown}
-                  className="h-8 px-2.5 rounded-lg border text-xs flex items-center justify-between gap-1.5 transition-colors"
-                  style={{
-                    backgroundColor: "var(--bg-surface)",
-                    borderColor: "var(--border-subtle)",
-                    color: shown ? "var(--text-primary)" : "var(--text-muted)",
-                  }}
+                  onClick={onResetVisibility}
+                  className="inline-flex items-center gap-1 text-[11px] font-medium hover:underline cursor-pointer"
+                  style={{ color: "var(--accent)" }}
                 >
-                  <span className="truncate">{label}</span>
-                  {shown ? (
-                    <Eye
-                      className="w-3.5 h-3.5 shrink-0"
-                      style={{ color: "var(--accent)" }}
-                    />
-                  ) : (
-                    <EyeOff
-                      className="w-3.5 h-3.5 shrink-0 opacity-55"
-                      style={{ color: "var(--text-muted)" }}
-                    />
-                  )}
+                  <RotateCcw className="w-3 h-3" />
+                  <span>Reset</span>
                 </button>
-              );
-            })}
-          </div>
+              </div>
+            );
+          })()}
+
+          {LISTS_VISIBILITY_GROUPS.map((group) => {
+            const items = group.items.filter(
+              (opt) => !(hideStatusControls && opt.hideWhenStatusHidden),
+            );
+            return (
+              <div key={group.id} className="space-y-1.5">
+                <div
+                  className="text-[10.5px] font-semibold uppercase tracking-wider"
+                  style={{ color: "var(--text-muted)" }}
+                >
+                  {group.label}
+                </div>
+
+                {group.id === "content" && onChangeUrlDisplay && (
+                  <div className="space-y-1">
+                    <div
+                      className="text-[11px] font-medium"
+                      style={{ color: "var(--text-secondary)" }}
+                    >
+                      URL
+                    </div>
+                    <div className="grid grid-cols-4 gap-1">
+                      {LISTS_URL_DISPLAY_OPTIONS.map((opt) => {
+                        const active = visibility.urlDisplay === opt.id;
+                        return (
+                          <button
+                            key={opt.id}
+                            type="button"
+                            onClick={() => onChangeUrlDisplay(opt.id)}
+                            aria-pressed={active}
+                            className="h-8 rounded-lg border text-[11.5px] font-medium cursor-pointer transition-colors"
+                            style={{
+                              backgroundColor: active
+                                ? "var(--accent-soft)"
+                                : "var(--bg-surface)",
+                              borderColor: active
+                                ? "var(--accent)"
+                                : "var(--border-subtle)",
+                              color: active
+                                ? "var(--accent)"
+                                : "var(--text-secondary)",
+                            }}
+                          >
+                            {opt.label}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                )}
+
+                <div className="grid grid-cols-2 gap-1.5">
+                  {items.map(({ key, label }) => {
+                    const shown = Boolean(visibility[key]);
+                    return (
+                      <button
+                        key={key}
+                        type="button"
+                        onClick={() => onToggleVisibility(key)}
+                        aria-pressed={shown}
+                        className="h-8 px-2.5 rounded-lg border text-xs flex items-center justify-between gap-1.5 transition-colors cursor-pointer"
+                        style={{
+                          backgroundColor: "var(--bg-surface)",
+                          borderColor: "var(--border-subtle)",
+                          color: shown
+                            ? "var(--text-primary)"
+                            : "var(--text-muted)",
+                        }}
+                      >
+                        <span className="truncate">{label}</span>
+                        {shown ? (
+                          <Eye
+                            className="w-3.5 h-3.5 shrink-0"
+                            style={{ color: "var(--accent)" }}
+                          />
+                        ) : (
+                          <EyeOff
+                            className="w-3.5 h-3.5 shrink-0 opacity-55"
+                            style={{ color: "var(--text-muted)" }}
+                          />
+                        )}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            );
+          })}
 
           {viewMode === "grid" && (
             <button
               type="button"
               onClick={() => onToggleVisibility("hideGridFooter")}
               aria-pressed={visibility.hideGridFooter}
-              className="w-full h-8 px-2.5 rounded-lg border text-xs flex items-center justify-between gap-2 transition-colors"
+              className="w-full h-8 px-2.5 rounded-lg border text-xs flex items-center justify-between gap-2 transition-colors cursor-pointer"
               style={{
                 backgroundColor: visibility.hideGridFooter
                   ? "var(--accent-soft)"

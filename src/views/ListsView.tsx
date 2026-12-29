@@ -6,6 +6,7 @@ import {
   ArrowDown,
   ArrowUp,
   ArrowUpRight,
+  Bookmark,
   Calendar,
   Check,
   CheckCircle2,
@@ -24,6 +25,7 @@ import {
   EyeOff,
   FileText,
   FolderPlus,
+  Globe,
   GripVertical,
   Hash,
   Inbox,
@@ -58,10 +60,19 @@ import {
 } from "../components/IconLibrary";
 import { IconPicker, IconPickerPopover } from "../components/IconPicker";
 import {
+  BOOKMARK_LIST_ITEM_VISIBILITY,
+  countVisibleItemProperties,
   DEFAULT_LISTS_ITEM_VISIBILITY,
+  getCleanUrlDomain,
   GridListCard,
   KanbanListCard,
+  LISTS_URL_DISPLAY_OPTIONS,
+  LISTS_VISIBILITY_GROUPS,
+  ListsItemBooleanVisibilityKey,
   ListsItemVisibility,
+  normalizeListsItemVisibility,
+  normalizeSafeHttpUrl,
+  TABLE_LIST_COL_WIDTHS,
   TableListRow,
 } from "../components/lists/ListItemVisuals";
 import {
@@ -85,6 +96,7 @@ import { ListsMobileActionSheet } from "../components/lists/ListsMobileActionShe
 import { ListsQuickSwitcherModal } from "../components/lists/ListsQuickSwitcherModal";
 import {
   DEFAULT_LIST_COLOR,
+  isBookmarkList,
   isReferenceList,
   LIST_COLOR_SWATCHES,
   normalizeHexColor,
@@ -188,6 +200,7 @@ import {
   ListCollectionType,
   ListItem,
   ListItemJumpRequest,
+  ListItemUrlDisplay,
   ListItemStatus,
   ListSpace,
 } from "../types";
@@ -343,27 +356,28 @@ function normalizeListsViewMode(mode: unknown): ListsViewMode {
 }
 
 function normalizeVisibilityRecord(
-  raw?: Partial<ListsItemVisibility> | null,
+  raw?: (Partial<ListsItemVisibility> & { link?: boolean }) | null,
+  fallback: ListsItemVisibility = DEFAULT_LISTS_ITEM_VISIBILITY,
 ): ListsItemVisibility {
-  return {
-    ...DEFAULT_LISTS_ITEM_VISIBILITY,
-    ...(raw || {}),
-  };
+  return normalizeListsItemVisibility(raw, fallback);
 }
 
 const ALL_SHOWN_ITEM_VISIBILITY: ListsItemVisibility = {
   checkbox: true,
   dragHandle: true,
   status: true,
-  subtitle: true,
-  content: true,
-  dueDate: true,
-  tags: true,
-  link: true,
-  cover: true,
-  resourceBadge: true,
   moreActions: true,
+  cover: true,
+  content: true,
+  urlDisplay: "domain",
   hideGridFooter: false,
+  subtitle: true,
+  resourceBadge: true,
+  tags: true,
+  topics: true,
+  linkedNotes: true,
+  dueDate: true,
+  createdDate: true,
 };
 
 type ListsTableColumnKey = "title" | "status" | "dueDate";
@@ -1065,13 +1079,33 @@ export const ListsView: React.FC<ListsViewProps> = ({
     scope.kind === "list" ? scope.listId : null;
 
   const activeItemVisibility: ListsItemVisibility = useMemo(() => {
+    const activeList = activeListIdForVisibility
+      ? listById.get(activeListIdForVisibility)
+      : null;
+    const baseDefault = isBookmarkList(activeList)
+      ? BOOKMARK_LIST_ITEM_VISIBILITY
+      : normalizeVisibilityRecord(prefs.itemVisibility);
     if (activeListIdForVisibility) {
-      return normalizeVisibilityRecord(
-        prefs.perListVisibility?.[activeListIdForVisibility],
-      );
+      const override = prefs.perListVisibility?.[activeListIdForVisibility];
+      if (override) {
+        return normalizeVisibilityRecord(override, baseDefault);
+      }
+      return baseDefault;
     }
     return normalizeVisibilityRecord(prefs.itemVisibility);
-  }, [activeListIdForVisibility, prefs.perListVisibility, prefs.itemVisibility]);
+  }, [activeListIdForVisibility, listById, prefs.perListVisibility, prefs.itemVisibility]);
+
+  const [duplicateUrlNotice, setDuplicateUrlNotice] = useState<{
+    existingItemId: string;
+    existingTitle: string;
+    domain: string;
+  } | null>(null);
+
+  useEffect(() => {
+    if (!duplicateUrlNotice) return;
+    const timer = window.setTimeout(() => setDuplicateUrlNotice(null), 9000);
+    return () => window.clearTimeout(timer);
+  }, [duplicateUrlNotice]);
 
   // Persist local workspace state on device only
   useEffect(() => {
@@ -1258,6 +1292,19 @@ export const ListsView: React.FC<ListsViewProps> = ({
     () => buildTagsDirectory(workspace.listItems),
     [workspace.listItems],
   );
+  const domainDirectory = useMemo(() => {
+    const map = new Map<string, { key: string; label: string; count: number }>();
+    for (const item of workspace.listItems) {
+      const domain = getCleanUrlDomain(item.url);
+      if (!domain) continue;
+      const existing = map.get(domain);
+      if (existing) existing.count += 1;
+      else map.set(domain, { key: domain, label: domain, count: 1 });
+    }
+    return Array.from(map.values()).sort(
+      (a, b) => b.count - a.count || a.label.localeCompare(b.label),
+    );
+  }, [workspace.listItems]);
   const smartHubCounts = useMemo(
     () => ({
       status: workspace.listItems.filter(
@@ -1266,6 +1313,7 @@ export const ListsView: React.FC<ListsViewProps> = ({
       topics: topicsDirectory.length,
       tags: tagsDirectory.length,
       provider: providerDirectory.length,
+      domain: domainDirectory.length,
     }),
     [
       workspace.listItems,
@@ -1273,6 +1321,7 @@ export const ListsView: React.FC<ListsViewProps> = ({
       topicsDirectory.length,
       tagsDirectory.length,
       providerDirectory.length,
+      domainDirectory.length,
     ],
   );
   const currentSpace =
@@ -1484,14 +1533,19 @@ export const ListsView: React.FC<ListsViewProps> = ({
   );
 
   const toggleItemVisibility = useCallback(
-    (key: keyof ListsItemVisibility) => {
+    (key: ListsItemBooleanVisibilityKey) => {
       if (key === "dragHandle" && !activeItemVisibility.dragHandle) {
         updateActiveLayout({ sortBy: "custom" });
       }
       setPrefs((prev) => {
         if (activeListIdForVisibility) {
+          const activeList = listById.get(activeListIdForVisibility);
+          const fallback = isBookmarkList(activeList)
+            ? BOOKMARK_LIST_ITEM_VISIBILITY
+            : normalizeVisibilityRecord(prev.itemVisibility);
           const current = normalizeVisibilityRecord(
             prev.perListVisibility?.[activeListIdForVisibility],
+            fallback,
           );
           return {
             ...prev,
@@ -1516,27 +1570,72 @@ export const ListsView: React.FC<ListsViewProps> = ({
     [
       activeListIdForVisibility,
       activeItemVisibility.dragHandle,
+      listById,
       updateActiveLayout,
     ],
+  );
+
+  const setItemUrlDisplay = useCallback(
+    (mode: ListItemUrlDisplay) => {
+      setPrefs((prev) => {
+        if (activeListIdForVisibility) {
+          const activeList = listById.get(activeListIdForVisibility);
+          const fallback = isBookmarkList(activeList)
+            ? BOOKMARK_LIST_ITEM_VISIBILITY
+            : normalizeVisibilityRecord(prev.itemVisibility);
+          const current = normalizeVisibilityRecord(
+            prev.perListVisibility?.[activeListIdForVisibility],
+            fallback,
+          );
+          return {
+            ...prev,
+            perListVisibility: {
+              ...(prev.perListVisibility || {}),
+              [activeListIdForVisibility]: {
+                ...current,
+                urlDisplay: mode,
+              },
+            },
+          };
+        }
+        return {
+          ...prev,
+          itemVisibility: {
+            ...prev.itemVisibility,
+            urlDisplay: mode,
+          },
+        };
+      });
+    },
+    [activeListIdForVisibility, listById],
   );
 
   const resetItemVisibility = useCallback(() => {
     setPrefs((prev) => {
       if (activeListIdForVisibility) {
+        const nextPerList = { ...(prev.perListVisibility || {}) };
+        delete nextPerList[activeListIdForVisibility];
         return {
           ...prev,
-          perListVisibility: {
-            ...(prev.perListVisibility || {}),
-            [activeListIdForVisibility]: { ...ALL_SHOWN_ITEM_VISIBILITY },
-          },
+          perListVisibility: nextPerList,
         };
       }
       return {
         ...prev,
-        itemVisibility: { ...ALL_SHOWN_ITEM_VISIBILITY },
+        itemVisibility: { ...DEFAULT_LISTS_ITEM_VISIBILITY },
       };
     });
   }, [activeListIdForVisibility]);
+
+  const handleCopyUrl = useCallback(
+    (url: string) => {
+      const safe = normalizeSafeHttpUrl(url);
+      if (!safe) return;
+      void navigator.clipboard?.writeText(safe);
+      pushToast("Copied URL", "success");
+    },
+    [pushToast],
+  );
 
   // Drag & drop state
   const activeDragItemIdRef = useRef<string | null>(null);
@@ -1664,6 +1763,13 @@ export const ListsView: React.FC<ListsViewProps> = ({
           const prov = getListItemProvider(i);
           if (!sel) return Boolean(prov);
           return prov.toLowerCase() === sel;
+        });
+      }
+      if (scope.hub === "domain") {
+        return workspace.listItems.filter((i) => {
+          const domain = getCleanUrlDomain(i.url);
+          if (!sel) return Boolean(domain);
+          return domain === sel;
         });
       }
     }
@@ -2159,8 +2265,28 @@ export const ListsView: React.FC<ListsViewProps> = ({
     ): ListItem | null => {
       const { url, strippedText, fallbackTitle } =
         extractUrlFromListInput(rawText.trim());
+      const normalizedIncomingUrl = normalizeSafeHttpUrl(url || "")
+        .replace(/\/$/, "")
+        .toLowerCase();
+      const duplicateItem = normalizedIncomingUrl
+        ? workspace.listItems.find((it) => {
+            const existingNorm = normalizeSafeHttpUrl(it.url)
+              .replace(/\/$/, "")
+              .toLowerCase();
+            return existingNorm === normalizedIncomingUrl;
+          })
+        : null;
+
       const created = addListItem(targetListId, rawText, status);
       if (!created) return null;
+
+      if (duplicateItem && duplicateItem.id !== created.id) {
+        setDuplicateUrlNotice({
+          existingItemId: duplicateItem.id,
+          existingTitle: duplicateItem.title || "Existing item",
+          domain: getCleanUrlDomain(duplicateItem.url) || "link",
+        });
+      }
 
       if (created.url && parseYouTubeCourseUrl(created.url)) {
         const hadCustomTitle =
@@ -2181,10 +2307,62 @@ export const ListsView: React.FC<ListsViewProps> = ({
             updateListItem(created.id, patch);
           }
         });
+      } else if (created.url && normalizeSafeHttpUrl(created.url)) {
+        const safeUrl = normalizeSafeHttpUrl(created.url);
+        const hadCustomTitle =
+          Boolean(strippedText) &&
+          Boolean(fallbackTitle) &&
+          created.title !== fallbackTitle;
+        void fetch("/api/fetch-url-meta", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ url: safeUrl }),
+        })
+          .then((res) => (res.ok ? res.json() : null))
+          .then(
+            (
+              meta: {
+                title?: string;
+                description?: string;
+                domain?: string;
+                coverImageUrl?: string;
+                coverDataUrl?: string;
+                faviconUrl?: string;
+                faviconDataUrl?: string;
+              } | null,
+            ) => {
+              if (!meta) return;
+              const patch: Partial<ListItem> = {};
+              if (!hadCustomTitle && meta.title?.trim()) {
+                patch.title = meta.title.trim();
+              }
+              if (!created.contentPreview && meta.description?.trim()) {
+                patch.contentPreview = meta.description.trim();
+                if (!created.content?.trim()) {
+                  patch.content = meta.description.trim();
+                }
+              }
+              if (!created.coverUrl && (meta.coverDataUrl || meta.coverImageUrl)) {
+                patch.coverUrl = meta.coverDataUrl || meta.coverImageUrl;
+              }
+              if (!created.faviconUrl && (meta.faviconDataUrl || meta.faviconUrl)) {
+                patch.faviconUrl = meta.faviconDataUrl || meta.faviconUrl;
+              }
+              if (!getListItemProvider(created) && meta.domain?.trim()) {
+                patch.provider = meta.domain.trim();
+              }
+              if (Object.keys(patch).length > 0) {
+                updateListItem(created.id, patch);
+              }
+            },
+          )
+          .catch(() => {
+            // Silently ignore unreachable metadata fetch
+          });
       }
       return created;
     },
-    [addListItem, updateListItem],
+    [addListItem, updateListItem, workspace.listItems],
   );
 
   const emptyStatusesForDrag = useMemo(() => {
@@ -3812,6 +3990,7 @@ export const ListsView: React.FC<ListsViewProps> = ({
         onOpenMobileActionSheet={(it) => setMobileActionItem(it)}
         onPlayYouTube={() => handlePlayYouTubeItem(item.id)}
         onJumpToBook={onJumpToBookLocation}
+        onCopyUrl={handleCopyUrl}
       />
     );
   };
@@ -3885,6 +4064,7 @@ export const ListsView: React.FC<ListsViewProps> = ({
         onOpenMobileActionSheet={(it) => setMobileActionItem(it)}
         onPlayYouTube={() => handlePlayYouTubeItem(item.id)}
         onJumpToBook={onJumpToBookLocation}
+        onCopyUrl={handleCopyUrl}
         onInlineUpdateTitle={(nextTitle) =>
           updateListItem(item.id, { title: nextTitle })
         }
@@ -4188,6 +4368,14 @@ export const ListsView: React.FC<ListsViewProps> = ({
         icon: Hash,
       }));
     }
+    if (activeSmartHub === "domain") {
+      return domainDirectory.map((d) => ({
+        key: d.key,
+        label: d.label,
+        count: d.count,
+        icon: Globe,
+      }));
+    }
     return providerDirectory.map((p) => ({
       key: p.key,
       label: p.label,
@@ -4200,6 +4388,7 @@ export const ListsView: React.FC<ListsViewProps> = ({
     topicsDirectory,
     tagsDirectory,
     providerDirectory,
+    domainDirectory,
   ]);
 
   const activeSmartHubTotalCount = useMemo(() => {
@@ -4210,6 +4399,9 @@ export const ListsView: React.FC<ListsViewProps> = ({
     }
     if (activeSmartHub === "tags") {
       return workspace.listItems.filter((i) => getListItemTags(i).length > 0).length;
+    }
+    if (activeSmartHub === "domain") {
+      return workspace.listItems.filter((i) => Boolean(getCleanUrlDomain(i.url))).length;
     }
     return workspace.listItems.filter((i) => Boolean(getListItemProvider(i))).length;
   }, [activeSmartHub, smartHubCounts.status, workspace.listItems]);
@@ -4252,6 +4444,16 @@ export const ListsView: React.FC<ListsViewProps> = ({
           icon: Hash,
         };
       }
+      if (scope.hub === "domain") {
+        const match = selectedLower
+          ? domainDirectory.find((d) => d.key === selectedLower)
+          : null;
+        return {
+          label: match ? match.label : "Domains · All",
+          color: "var(--accent)",
+          icon: Globe,
+        };
+      }
       const match = selectedLower
         ? providerDirectory.find((p) => p.key === selectedLower)
         : null;
@@ -4262,7 +4464,7 @@ export const ListsView: React.FC<ListsViewProps> = ({
       };
     }
     return null;
-  }, [scope, topicsDirectory, tagsDirectory, providerDirectory]);
+  }, [scope, topicsDirectory, tagsDirectory, providerDirectory, domainDirectory]);
   const SmartHeaderIcon = activeSmartMeta?.icon;
 
   // Global Ctrl+K Quick Switcher, Cmd/Ctrl+T New Tab Hub & Stacked-row Keyboard Navigation
@@ -4807,6 +5009,16 @@ export const ListsView: React.FC<ListsViewProps> = ({
           scope: { kind: "smart_hub", hub: "provider", selected: null },
         },
       },
+      {
+        key: "hub-domain",
+        title: "Domains",
+        subtitle: `${smartHubCounts.domain} domains`,
+        icon: <Globe className="w-4 h-4" style={{ color: "var(--accent)" }} />,
+        destination: {
+          kind: "scope",
+          scope: { kind: "smart_hub", hub: "domain", selected: null },
+        },
+      },
     ],
     [smartHubCounts],
   );
@@ -5289,7 +5501,11 @@ export const ListsView: React.FC<ListsViewProps> = ({
                           className="text-[11px] truncate"
                           style={{ color: "var(--text-muted)" }}
                         >
-                          {isReferenceList(sub) ? "Reference" : "Sublist"}
+                          {isBookmarkList(sub)
+                            ? "Bookmark"
+                            : isReferenceList(sub)
+                              ? "Reference"
+                              : "Sublist"}
                         </span>
                       </div>
                       <ArrowUpRight
@@ -6819,99 +7035,132 @@ export const ListsView: React.FC<ListsViewProps> = ({
                           className="pt-2.5 border-t space-y-1.5"
                           style={{ borderColor: "var(--border-subtle)" }}
                         >
-                          <div className="flex items-center justify-between gap-2">
-                            <span
-                              className="text-xs font-semibold"
-                              style={{ color: "var(--text-primary)" }}
-                            >
-                              Show on Items
-                            </span>
-                            {Object.entries(activeItemVisibility).some(
-                              ([k, v]) =>
-                                k === "hideGridFooter"
-                                  ? v === true
-                                  : v === false,
-                            ) && (
-                              <button
-                                type="button"
-                                onClick={resetItemVisibility}
-                                className="text-[11px] font-medium hover:underline cursor-pointer"
-                                style={{ color: "var(--accent)" }}
-                              >
-                                Show All
-                              </button>
-                            )}
-                          </div>
-
-                          <div className="grid grid-cols-2 gap-1">
-                            {(
-                              [
-                                !isResourcesScope && {
-                                  key: "checkbox" as const,
-                                  label: "Checkbox",
-                                },
-                                {
-                                  key: "dragHandle" as const,
-                                  label: "Drag Handle",
-                                },
-                                !isResourcesScope && {
-                                  key: "status" as const,
-                                  label: "Status",
-                                },
-                                {
-                                  key: "subtitle" as const,
-                                  label: "Subtitle",
-                                },
-                                {
-                                  key: "content" as const,
-                                  label: "Content",
-                                },
-                                { key: "cover" as const, label: "Cover" },
-                                { key: "dueDate" as const, label: "Due Date" },
-                                { key: "tags" as const, label: "Tags" },
-                                { key: "link" as const, label: "Links" },
-                                {
-                                  key: "resourceBadge" as const,
-                                  label: "Type Label",
-                                },
-                                {
-                                  key: "moreActions" as const,
-                                  label: "More Actions",
-                                },
-                              ].filter(Boolean) as {
-                                key: keyof ListsItemVisibility;
-                                label: string;
-                              }[]
-                            ).map(({ key, label }) => {
-                              const shown = activeItemVisibility[key];
-                              return (
+                          {(() => {
+                            const countMeta = countVisibleItemProperties(
+                              activeItemVisibility,
+                              { hideStatusControls: isResourcesScope },
+                            );
+                            return (
+                              <div className="flex items-center justify-between gap-2">
+                                <div className="flex items-center gap-1.5">
+                                  <span
+                                    className="text-xs font-semibold"
+                                    style={{ color: "var(--text-primary)" }}
+                                  >
+                                    Show on Items
+                                  </span>
+                                  <span
+                                    className="inline-flex items-center gap-1 text-[10.5px] font-mono tabular-nums"
+                                    style={{ color: "var(--text-muted)" }}
+                                    title={`${countMeta.visible} of ${countMeta.total} properties visible`}
+                                  >
+                                    <Eye className="w-3 h-3" />
+                                    <span>{countMeta.visible}</span>
+                                  </span>
+                                </div>
                                 <button
-                                  key={key}
                                   type="button"
-                                  onClick={() => toggleItemVisibility(key)}
-                                  aria-pressed={shown}
-                                  className="h-7 px-2 rounded-lg border text-[11px] font-medium flex items-center justify-between gap-1 transition-colors hover:bg-[var(--bg-surface-subtle)] cursor-pointer"
-                                  style={{
-                                    backgroundColor: "var(--bg-surface)",
-                                    borderColor: "var(--border-subtle)",
-                                    color: shown
-                                      ? "var(--text-primary)"
-                                      : "var(--text-muted)",
-                                  }}
+                                  onClick={resetItemVisibility}
+                                  className="inline-flex items-center gap-1 text-[11px] font-medium hover:underline cursor-pointer"
+                                  style={{ color: "var(--accent)" }}
                                 >
-                                  <span className="truncate">{label}</span>
-                                  {shown ? (
-                                    <Eye
-                                      className="w-3 h-3 shrink-0"
-                                      style={{ color: "var(--accent)" }}
-                                    />
-                                  ) : (
-                                    <EyeOff
-                                      className="w-3 h-3 shrink-0 opacity-55"
-                                      style={{ color: "var(--text-muted)" }}
-                                    />
-                                  )}
+                                  <RotateCcw className="w-3 h-3" />
+                                  <span>Reset</span>
                                 </button>
+                              </div>
+                            );
+                          })()}
+
+                          <div className="space-y-2">
+                            {LISTS_VISIBILITY_GROUPS.map((group) => {
+                              const items = group.items.filter(
+                                (opt) =>
+                                  !(isResourcesScope && opt.hideWhenStatusHidden),
+                              );
+                              return (
+                                <div key={group.id} className="space-y-1">
+                                  <div
+                                    className="text-[10px] font-semibold uppercase tracking-wider"
+                                    style={{ color: "var(--text-muted)" }}
+                                  >
+                                    {group.label}
+                                  </div>
+
+                                  {group.id === "content" && (
+                                    <div className="grid grid-cols-4 gap-1 pb-0.5">
+                                      {LISTS_URL_DISPLAY_OPTIONS.map((opt) => {
+                                        const active =
+                                          activeItemVisibility.urlDisplay === opt.id;
+                                        return (
+                                          <button
+                                            key={opt.id}
+                                            type="button"
+                                            onClick={() =>
+                                              setItemUrlDisplay(opt.id)
+                                            }
+                                            aria-pressed={active}
+                                            className="h-6 rounded-md border text-[10.5px] font-medium cursor-pointer transition-colors"
+                                            style={{
+                                              backgroundColor: active
+                                                ? "var(--accent-soft)"
+                                                : "var(--bg-surface)",
+                                              borderColor: active
+                                                ? "var(--accent)"
+                                                : "var(--border-subtle)",
+                                              color: active
+                                                ? "var(--accent)"
+                                                : "var(--text-secondary)",
+                                            }}
+                                            title={`URL display: ${opt.label}`}
+                                          >
+                                            {opt.label}
+                                          </button>
+                                        );
+                                      })}
+                                    </div>
+                                  )}
+
+                                  <div className="grid grid-cols-2 gap-1">
+                                    {items.map(({ key, label }) => {
+                                      const shown = Boolean(
+                                        activeItemVisibility[key],
+                                      );
+                                      return (
+                                        <button
+                                          key={key}
+                                          type="button"
+                                          onClick={() =>
+                                            toggleItemVisibility(key)
+                                          }
+                                          aria-pressed={shown}
+                                          className="h-7 px-2 rounded-lg border text-[11px] font-medium flex items-center justify-between gap-1 transition-colors hover:bg-[var(--bg-surface-subtle)] cursor-pointer"
+                                          style={{
+                                            backgroundColor: "var(--bg-surface)",
+                                            borderColor: "var(--border-subtle)",
+                                            color: shown
+                                              ? "var(--text-primary)"
+                                              : "var(--text-muted)",
+                                          }}
+                                        >
+                                          <span className="truncate">{label}</span>
+                                          {shown ? (
+                                            <Eye
+                                              className="w-3 h-3 shrink-0"
+                                              style={{ color: "var(--accent)" }}
+                                            />
+                                          ) : (
+                                            <EyeOff
+                                              className="w-3 h-3 shrink-0 opacity-55"
+                                              style={{
+                                                color: "var(--text-muted)",
+                                              }}
+                                            />
+                                          )}
+                                        </button>
+                                      );
+                                    })}
+                                  </div>
+                                </div>
                               );
                             })}
                           </div>
@@ -7879,21 +8128,21 @@ export const ListsView: React.FC<ListsViewProps> = ({
                             const showStatusCol = isResourcesScope
                               ? activeItemVisibility.resourceBadge
                               : activeItemVisibility.status;
-                            const hiddenPropsCount = (
-                              [
-                                "checkbox",
-                                "dragHandle",
-                                "status",
-                                "subtitle",
-                                "dueDate",
-                                "moreActions",
-                              ] as (keyof ListsItemVisibility)[]
-                            ).filter((k) => !activeItemVisibility[k]).length;
-                            const hasAnyHidden = Object.entries(
+                            const showUrlCol =
+                              activeItemVisibility.urlDisplay !== "off";
+                            const urlColWidth =
+                              activeItemVisibility.urlDisplay === "full"
+                                ? TABLE_LIST_COL_WIDTHS.urlFull
+                                : activeItemVisibility.urlDisplay === "icon"
+                                  ? TABLE_LIST_COL_WIDTHS.urlIcon
+                                  : TABLE_LIST_COL_WIDTHS.urlDomain;
+                            const propCountMeta = countVisibleItemProperties(
                               activeItemVisibility,
-                            ).some(([k, v]) =>
-                              k === "hideGridFooter" ? v === true : v === false,
+                              { hideStatusControls: isResourcesScope },
                             );
+                            const hiddenPropsCount =
+                              propCountMeta.total - propCountMeta.visible;
+                            const hasAnyHidden = hiddenPropsCount > 0;
 
                             const renderSortableCol = (
                               colKey: ListsTableColumnKey,
@@ -8082,7 +8331,7 @@ export const ListsView: React.FC<ListsViewProps> = ({
 
                             return (
                               <div
-                                className="h-8 px-3 rounded-t-[11px] border-b flex items-center gap-3 text-[11px] font-medium select-none"
+                                className="h-8 px-3 rounded-t-[11px] border-b flex items-center gap-3 text-[11px] font-medium select-none min-w-max"
                                 style={{
                                   backgroundColor: "var(--bg-surface-subtle)",
                                   borderColor: "var(--border-subtle)",
@@ -8092,26 +8341,75 @@ export const ListsView: React.FC<ListsViewProps> = ({
                                 {renderSortableCol(
                                   "title",
                                   "Item",
-                                  "flex-1 min-w-0",
+                                  "flex-1 min-w-[240px]",
                                   "left",
+                                )}
+                                {showUrlCol && (
+                                  <div
+                                    className="flex items-center shrink-0 truncate"
+                                    style={{ width: urlColWidth }}
+                                  >
+                                    {activeItemVisibility.urlDisplay === "icon"
+                                      ? "URL"
+                                      : activeItemVisibility.urlDisplay === "full"
+                                        ? "URL"
+                                        : "Domain"}
+                                  </div>
                                 )}
                                 {showStatusCol &&
                                   renderSortableCol(
                                     "status",
                                     isResourcesScope ? "Type" : "Status",
-                                    "hidden md:flex items-center w-[124px] shrink-0",
+                                    "flex items-center shrink-0 w-[112px]",
                                     "left",
                                   )}
+                                {activeItemVisibility.tags && (
+                                  <div
+                                    className="flex items-center shrink-0 truncate"
+                                    style={{ width: TABLE_LIST_COL_WIDTHS.tags }}
+                                  >
+                                    Tags
+                                  </div>
+                                )}
+                                {activeItemVisibility.topics && (
+                                  <div
+                                    className="flex items-center shrink-0 truncate"
+                                    style={{ width: TABLE_LIST_COL_WIDTHS.topics }}
+                                  >
+                                    Topics
+                                  </div>
+                                )}
+                                {activeItemVisibility.linkedNotes && (
+                                  <div
+                                    className="flex items-center justify-end shrink-0 truncate"
+                                    style={{
+                                      width: TABLE_LIST_COL_WIDTHS.linkedNotes,
+                                    }}
+                                  >
+                                    Notes
+                                  </div>
+                                )}
                                 {activeItemVisibility.dueDate &&
                                   renderSortableCol(
                                     "dueDate",
                                     "Due Date",
-                                    "hidden sm:flex items-center justify-end w-[108px] shrink-0",
+                                    "flex items-center justify-end shrink-0 w-[96px]",
                                     "right",
                                   )}
+                                {activeItemVisibility.createdDate && (
+                                  <div
+                                    className="flex items-center justify-end shrink-0 truncate"
+                                    style={{
+                                      width: TABLE_LIST_COL_WIDTHS.createdDate,
+                                    }}
+                                  >
+                                    Created
+                                  </div>
+                                )}
                                 <div
                                   data-lists-table-menu
-                                  className="relative w-[56px] shrink-0 flex items-center justify-end"
+                                  className="relative shrink-0 flex items-center justify-end"
+                                  style={{ width: TABLE_LIST_COL_WIDTHS.actions }}
                                 >
                                   <button
                                     type="button"
@@ -8193,14 +8491,49 @@ export const ListsView: React.FC<ListsViewProps> = ({
                                               icon: CheckCircle2,
                                             },
                                             {
+                                              key: "tags",
+                                              label: "Tags",
+                                              icon: Hash,
+                                            },
+                                            {
+                                              key: "topics",
+                                              label: "Topics",
+                                              icon: Layers,
+                                            },
+                                            {
+                                              key: "linkedNotes",
+                                              label: "Linked notes",
+                                              icon: FileText,
+                                            },
+                                            {
                                               key: "dueDate",
-                                              label: "Due Date",
+                                              label: "Due date",
                                               icon: Calendar,
                                             },
                                             {
-                                              key: "moreActions",
-                                              label: "More Actions",
-                                              icon: MoreVertical,
+                                              key: "createdDate",
+                                              label: "Created date",
+                                              icon: Clock,
+                                            },
+                                            {
+                                              key: "cover",
+                                              label: "Thumbnail",
+                                              icon: LayoutGrid,
+                                            },
+                                            {
+                                              key: "content",
+                                              label: "Snippet",
+                                              icon: FileText,
+                                            },
+                                            {
+                                              key: "subtitle",
+                                              label: "Provider",
+                                              icon: UserRound,
+                                            },
+                                            {
+                                              key: "resourceBadge",
+                                              label: "Type label",
+                                              icon: Tag,
                                             },
                                             {
                                               key: "checkbox",
@@ -8209,45 +8542,16 @@ export const ListsView: React.FC<ListsViewProps> = ({
                                             },
                                             {
                                               key: "dragHandle",
-                                              label: "Drag Handle",
+                                              label: "Drag handle",
                                               icon: GripVertical,
                                             },
                                             {
-                                              key: "subtitle",
-                                              label: "Subtitle",
-                                              icon: FileText,
-                                            },
-                                            {
-                                              key: "content",
-                                              label: "Content",
-                                              icon: FileText,
-                                              hint: "Grid",
-                                            },
-                                            {
-                                              key: "resourceBadge",
-                                              label: "Type Label",
-                                              icon: Tag,
-                                            },
-                                            {
-                                              key: "tags",
-                                              label: "Tags",
-                                              icon: Hash,
-                                              hint: "Rows / Grid",
-                                            },
-                                            {
-                                              key: "link",
-                                              label: "Links",
-                                              icon: Link2,
-                                              hint: "Rows / Grid",
-                                            },
-                                            {
-                                              key: "cover",
-                                              label: "Cover",
-                                              icon: LayoutGrid,
-                                              hint: "Rows / Grid",
+                                              key: "moreActions",
+                                              label: "More actions",
+                                              icon: MoreVertical,
                                             },
                                           ] as Array<{
-                                            key: keyof ListsItemVisibility;
+                                            key: ListsItemBooleanVisibilityKey;
                                             label: string;
                                             icon: React.ComponentType<{
                                               className?: string;
@@ -8315,6 +8619,54 @@ export const ListsView: React.FC<ListsViewProps> = ({
                                             );
                                           },
                                         )}
+                                        <div
+                                          className="pt-1.5 mt-1 border-t space-y-1 px-1"
+                                          style={{
+                                            borderColor: "var(--border-subtle)",
+                                          }}
+                                        >
+                                          <div
+                                            className="text-[10px] font-semibold uppercase tracking-wider"
+                                            style={{
+                                              color: "var(--text-muted)",
+                                            }}
+                                          >
+                                            URL
+                                          </div>
+                                          <div className="grid grid-cols-4 gap-1">
+                                            {LISTS_URL_DISPLAY_OPTIONS.map(
+                                              (opt) => {
+                                                const active =
+                                                  activeItemVisibility.urlDisplay ===
+                                                  opt.id;
+                                                return (
+                                                  <button
+                                                    key={opt.id}
+                                                    type="button"
+                                                    onClick={() =>
+                                                      setItemUrlDisplay(opt.id)
+                                                    }
+                                                    aria-pressed={active}
+                                                    className="h-6 rounded border text-[10.5px] font-medium cursor-pointer"
+                                                    style={{
+                                                      backgroundColor: active
+                                                        ? "var(--accent-soft)"
+                                                        : "var(--bg-surface)",
+                                                      borderColor: active
+                                                        ? "var(--accent)"
+                                                        : "var(--border-subtle)",
+                                                      color: active
+                                                        ? "var(--accent)"
+                                                        : "var(--text-secondary)",
+                                                    }}
+                                                  >
+                                                    {opt.label}
+                                                  </button>
+                                                );
+                                              },
+                                            )}
+                                          </div>
+                                        </div>
                                       </div>
                                     </div>
                                   )}
@@ -8346,8 +8698,8 @@ export const ListsView: React.FC<ListsViewProps> = ({
                                 <div
                                   className={
                                     flushInCard
-                                      ? "w-full"
-                                      : "rounded-lg border"
+                                      ? "w-full overflow-x-auto"
+                                      : "rounded-lg border overflow-x-auto"
                                   }
                                   style={
                                     flushInCard
@@ -8358,15 +8710,17 @@ export const ListsView: React.FC<ListsViewProps> = ({
                                         }
                                   }
                                 >
-                                  {renderTableHeader(tableKeyOverride || groupKey)}
-                                  <div
-                                    className={`divide-y divide-[var(--border-subtle)] ${
-                                      flushInCard
-                                        ? ""
-                                        : "[&>*:last-child]:rounded-b-[7px]"
-                                    }`}
-                                  >
-                                    {groupItems.map(renderItemRow)}
+                                  <div className="min-w-max w-full">
+                                    {renderTableHeader(tableKeyOverride || groupKey)}
+                                    <div
+                                      className={`divide-y divide-[var(--border-subtle)] ${
+                                        flushInCard
+                                          ? ""
+                                          : "[&>*:last-child]:rounded-b-[7px]"
+                                      }`}
+                                    >
+                                      {groupItems.map(renderItemRow)}
+                                    </div>
                                   </div>
                                 </div>
                               );
@@ -9579,6 +9933,7 @@ export const ListsView: React.FC<ListsViewProps> = ({
           setLocalState((prev) => ({ ...prev, tagFilter: tag }))
         }
         onToggleVisibility={toggleItemVisibility}
+        onChangeUrlDisplay={setItemUrlDisplay}
         onResetVisibility={resetItemVisibility}
         onResetFilters={() => {
           setLocalState((prev) => ({
@@ -9643,6 +9998,21 @@ export const ListsView: React.FC<ListsViewProps> = ({
             },
           }))
         }
+        onChangeUrlDisplay={(mode) =>
+          setPrefs((prev) => ({
+            ...prev,
+            itemVisibility: {
+              ...prev.itemVisibility,
+              urlDisplay: mode,
+            },
+          }))
+        }
+        onResetItemVisibility={() =>
+          setPrefs((prev) => ({
+            ...prev,
+            itemVisibility: { ...DEFAULT_LISTS_ITEM_VISIBILITY },
+          }))
+        }
         onChangeDroppedCollapsedDefault={(collapsed) => {
           setGlobalDefaults((prev) => ({
             ...prev,
@@ -9688,6 +10058,59 @@ export const ListsView: React.FC<ListsViewProps> = ({
           pushToast("Applied defaults to all lists", "success");
         }}
       />
+
+      {duplicateUrlNotice && (
+        <div
+          role="status"
+          className="fixed bottom-5 right-5 z-[60] max-w-sm rounded-xl border px-3.5 py-2.5 flex items-center gap-3"
+          style={{
+            backgroundColor: "var(--bg-elevated)",
+            borderColor: "var(--warning)",
+            boxShadow: "var(--shadow-popover)",
+          }}
+        >
+          <div className="min-w-0 flex-1">
+            <div
+              className="text-xs font-semibold truncate"
+              style={{ color: "var(--text-primary)" }}
+            >
+              Already saved ({duplicateUrlNotice.domain})
+            </div>
+            <div
+              className="text-[11px] truncate"
+              style={{ color: "var(--text-muted)" }}
+            >
+              {duplicateUrlNotice.existingTitle}
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={() => {
+              const existing = listItemById.get(duplicateUrlNotice.existingItemId);
+              if (existing) {
+                handleRevealItemInList(existing);
+              }
+              setDuplicateUrlNotice(null);
+            }}
+            className="text-xs font-semibold px-2.5 py-1 rounded-lg border shrink-0 cursor-pointer hover:bg-[var(--bg-surface-hover)]"
+            style={{
+              borderColor: "var(--accent)",
+              color: "var(--accent)",
+            }}
+          >
+            Open
+          </button>
+          <button
+            type="button"
+            onClick={() => setDuplicateUrlNotice(null)}
+            aria-label="Dismiss duplicate warning"
+            className="h-6 w-6 flex items-center justify-center rounded-md hover:bg-[var(--bg-surface-hover)] cursor-pointer shrink-0"
+            style={{ color: "var(--text-muted)" }}
+          >
+            <X className="w-3.5 h-3.5" />
+          </button>
+        </div>
+      )}
 
       {/* Create / Edit List Modal */}
       <BottomSheet
@@ -9756,20 +10179,26 @@ export const ListsView: React.FC<ListsViewProps> = ({
               >
                 List Type
               </label>
-              <div className="grid grid-cols-2 gap-2">
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
                 {(
                   [
                     {
                       id: "checklist" as ListCollectionType,
                       label: "Checklist",
-                      hint: "Completable items with checkboxes & status",
+                      hint: "Checkboxes & status workflow",
                       icon: CheckSquare,
                     },
                     {
                       id: "reference" as ListCollectionType,
                       label: "Reference",
-                      hint: "Persistent evergreen entries without status",
+                      hint: "Evergreen entries without status",
                       icon: FileText,
+                    },
+                    {
+                      id: "bookmark" as ListCollectionType,
+                      label: "Bookmark",
+                      hint: "Saved web links with auto-previews",
+                      icon: Bookmark,
                     },
                   ] as const
                 ).map((opt) => {

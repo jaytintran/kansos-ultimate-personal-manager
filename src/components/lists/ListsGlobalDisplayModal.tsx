@@ -1,4 +1,6 @@
 import React, { useEffect, useState } from "react";
+import { Eye, RotateCcw } from "lucide-react";
+import type { ListItemUrlDisplay } from "../../types";
 import {
   DEFAULT_LISTS_EDITOR_DISPLAY_PREFS,
   detectDisplayPreset,
@@ -11,7 +13,13 @@ import {
   type ReaderHeadingWeight,
 } from "../../utils/readerDisplayPrefs";
 import type { ListsCardStyle } from "./ListsCardStylePicker";
-import type { ListsItemVisibility } from "./ListItemVisuals";
+import {
+  countVisibleItemProperties,
+  LISTS_URL_DISPLAY_OPTIONS,
+  LISTS_VISIBILITY_GROUPS,
+  type ListsItemBooleanVisibilityKey,
+  type ListsItemVisibility,
+} from "./ListItemVisuals";
 import type { ListsGroupBy, ListsSortMode, ListsViewMode } from "./ListsModals";
 import {
   GlobalSectionHeading,
@@ -39,34 +47,13 @@ export interface ListsGlobalDisplayModalProps {
   onChangeDefaultGroupBy: (groupBy: ListsGroupBy) => void;
   onChangeDefaultSortBy: (sortBy: ListsSortMode) => void;
   onChangeIncludeNestedDefault: (enabled: boolean) => void;
-  onToggleItemVisibility: (key: keyof ListsItemVisibility) => void;
+  onToggleItemVisibility: (key: ListsItemBooleanVisibilityKey) => void;
+  onChangeUrlDisplay: (mode: ListItemUrlDisplay) => void;
+  onResetItemVisibility?: () => void;
   onChangeDroppedCollapsedDefault: (collapsed: boolean) => void;
   onResetAll: () => void;
   onApplyToAll: () => void;
 }
-
-const VISIBILITY_OPTIONS: Array<{
-  key: keyof ListsItemVisibility;
-  label: string;
-  description?: string;
-}> = [
-  { key: "checkbox", label: "Checkbox" },
-  { key: "dragHandle", label: "Drag handle" },
-  { key: "status", label: "Status badge" },
-  { key: "subtitle", label: "Subtitle / Provider" },
-  { key: "content", label: "Note snippet" },
-  { key: "dueDate", label: "Due / Review date" },
-  { key: "tags", label: "Tags" },
-  { key: "link", label: "External link" },
-  { key: "cover", label: "Cover image" },
-  { key: "resourceBadge", label: "Resource type badge" },
-  { key: "moreActions", label: "More actions button" },
-  {
-    key: "hideGridFooter",
-    label: "Hide grid card footer",
-    description: "Keep cards ultra-compact by hiding bottom metadata row",
-  },
-];
 
 const GROUP_OPTIONS: Array<{ value: ListsGroupBy; label: string }> = [
   { value: "status", label: "Status" },
@@ -109,6 +96,8 @@ export const ListsGlobalDisplayModal: React.FC<
   onChangeDefaultSortBy,
   onChangeIncludeNestedDefault,
   onToggleItemVisibility,
+  onChangeUrlDisplay,
+  onResetItemVisibility,
   onChangeDroppedCollapsedDefault,
   onResetAll,
   onApplyToAll,
@@ -391,20 +380,78 @@ export const ListsGlobalDisplayModal: React.FC<
     </div>
   );
 
+  const visibilityCount = countVisibleItemProperties(itemVisibility);
+
   const elementsContent = (
-    <div className="space-y-3">
-      <GlobalSectionHeading>Default Item Properties</GlobalSectionHeading>
-      <div className="space-y-0.5">
-        {VISIBILITY_OPTIONS.map((opt) => (
-          <GlobalToggleSwitch
-            key={opt.key}
-            checked={Boolean(itemVisibility[opt.key])}
-            onChange={() => onToggleItemVisibility(opt.key)}
-            label={opt.label}
-            description={opt.description}
-          />
-        ))}
+    <div className="space-y-3.5">
+      <div className="flex items-center justify-between gap-2">
+        <div className="flex items-center gap-2 min-w-0">
+          <GlobalSectionHeading>Show on Items</GlobalSectionHeading>
+          <span
+            className="inline-flex items-center gap-1 text-[11px] font-mono tabular-nums"
+            style={{ color: "var(--text-muted)" }}
+            title={`${visibilityCount.visible} of ${visibilityCount.total} properties visible`}
+          >
+            <Eye className="w-3 h-3" />
+            <span>{visibilityCount.visible}</span>
+          </span>
+        </div>
+        {onResetItemVisibility && (
+          <button
+            type="button"
+            onClick={onResetItemVisibility}
+            className="inline-flex items-center gap-1 text-[11px] font-medium px-1.5 py-0.5 rounded hover:bg-[var(--bg-surface-hover)] cursor-pointer"
+            style={{ color: "var(--accent)" }}
+          >
+            <RotateCcw className="w-3 h-3" />
+            <span>Reset</span>
+          </button>
+        )}
       </div>
+
+      {LISTS_VISIBILITY_GROUPS.map((group) => (
+        <section key={group.id} className="space-y-1">
+          <div
+            className="text-[10.5px] font-semibold uppercase tracking-wider pt-1"
+            style={{ color: "var(--text-muted)" }}
+          >
+            {group.label}
+          </div>
+
+          {group.id === "content" && (
+            <div className="py-1">
+              <GlobalSegmentedControl<ListItemUrlDisplay>
+                label="URL"
+                options={LISTS_URL_DISPLAY_OPTIONS}
+                value={itemVisibility.urlDisplay}
+                onChange={onChangeUrlDisplay}
+                columns={4}
+              />
+            </div>
+          )}
+
+          <div className="space-y-0.5">
+            {group.items.map((opt) => (
+              <GlobalToggleSwitch
+                key={opt.key}
+                checked={Boolean(itemVisibility[opt.key])}
+                onChange={() => onToggleItemVisibility(opt.key)}
+                label={opt.label}
+                description={opt.description}
+              />
+            ))}
+          </div>
+
+          {group.id === "content" && (
+            <GlobalToggleSwitch
+              checked={Boolean(itemVisibility.hideGridFooter)}
+              onChange={() => onToggleItemVisibility("hideGridFooter")}
+              label="Hide grid card footer"
+              description="Keep cards ultra-compact by hiding bottom metadata row"
+            />
+          )}
+        </section>
+      ))}
 
       <div
         className="pt-2 border-t"

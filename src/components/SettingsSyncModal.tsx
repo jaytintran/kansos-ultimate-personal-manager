@@ -5467,6 +5467,67 @@ export const SettingsSyncModal: React.FC<SettingsSyncModalProps> = ({
               {/* Show Sidebar Item Counts (General -> Interface) */}
               {tab === "workspace" && generalSubTab === "interface" && (
               <>
+              {/* Search Experience (Dedicated View vs Classic Modal) */}
+              <div
+                className="flex flex-wrap items-center justify-between gap-4 pt-4 border-t"
+                style={{ borderColor: "var(--border-subtle)" }}
+              >
+                <div className="min-w-0">
+                  <div className="text-sm font-semibold">
+                    Search Experience
+                  </div>
+                  <div
+                    className="text-xs"
+                    style={{ color: "var(--text-muted)" }}
+                  >
+                    Choose whether the sidebar search bar and Ctrl+Shift+F open
+                    the dedicated visual Search view or the classic quick modal.
+                  </div>
+                </div>
+                <div
+                  role="radiogroup"
+                  aria-label="Search experience mode"
+                  className="inline-flex p-0.5 rounded-lg border shrink-0"
+                  style={{
+                    backgroundColor: "var(--bg-surface-subtle)",
+                    borderColor: "var(--border-subtle)",
+                  }}
+                >
+                  {(
+                    [
+                      { id: "view", label: "Dedicated view" },
+                      { id: "modal", label: "Classic modal" },
+                    ] as const
+                  ).map((opt) => {
+                    const currentMode =
+                      workspace.settings.searchPresentationMode ?? "view";
+                    const active = currentMode === opt.id;
+                    return (
+                      <button
+                        key={opt.id}
+                        type="button"
+                        role="radio"
+                        aria-checked={active}
+                        onClick={() =>
+                          updateSettings({ searchPresentationMode: opt.id })
+                        }
+                        className="h-7 px-2.5 rounded-md text-xs font-medium whitespace-nowrap transition-colors cursor-pointer"
+                        style={{
+                          backgroundColor: active
+                            ? "var(--bg-elevated)"
+                            : "transparent",
+                          color: active
+                            ? "var(--text-primary)"
+                            : "var(--text-muted)",
+                        }}
+                      >
+                        {opt.label}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
               <div
                 className="flex items-center justify-between gap-4 pt-4 border-t"
                 style={{ borderColor: "var(--border-subtle)" }}

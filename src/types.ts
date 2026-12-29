@@ -330,7 +330,9 @@ export type ListItemStatus =
   | "evergreen"
   | "maybe-later"
   | "dropped";
-export type ListCollectionType = "checklist" | "reference";
+export type ListCollectionType = "checklist" | "reference" | "bookmark";
+
+export type ListItemUrlDisplay = "off" | "domain" | "full" | "icon";
 
 export type ListSpaceLayout = "bento" | "map" | "kanban" | "split" | "feed";
 
@@ -379,6 +381,7 @@ export interface ListItem {
   wordCount?: number;
   url?: string;
   coverUrl?: string;
+  faviconUrl?: string;
   scheduledAt: string | null;
   completedAt?: string | null;
   sortOrder?: number;
@@ -773,6 +776,31 @@ export interface WorkspaceSettings {
   fontNotes?: NotesFontId;
   fontMono?: MonoFontId;
   keyboardShortcuts?: KeyboardShortcutsMap;
+  searchPresentationMode?: SearchPresentationMode;
+  savedSearchSpaces?: SavedSearchSpace[];
+}
+
+export type SearchPresentationMode = "view" | "modal";
+
+export interface SearchSpaceFilters {
+  types: string[];
+  tags: string[];
+  statuses: string[];
+  sources: string[];
+  pinnedOnly?: boolean;
+  linksOnly?: boolean;
+  quotesOnly?: boolean;
+}
+
+export interface SavedSearchSpace {
+  id: string;
+  label: string;
+  icon: string;
+  query: string;
+  scopeMode: "notes_lists" | "all";
+  filters: SearchSpaceFilters;
+  builtIn?: boolean;
+  createdAt: string;
 }
 
 export type AutoPushIndicatorStyle =

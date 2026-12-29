@@ -245,6 +245,7 @@ const LanguagesView = createResilientLazyView("languages", () => import("./views
 const LibraryView = createResilientLazyView("library", () => import("./views/LibraryView"), (m) => m.LibraryView);
 const StreamerView = createResilientLazyView("streamer", () => import("./views/StreamerView"), (m) => m.StreamerView);
 const AudioView = createResilientLazyView("audio", () => import("./views/AudioView"), (m) => m.AudioView);
+const SearchView = React.lazy(() => import("./views/SearchView").then((m) => ({ default: m.SearchView })));
 
 const ViewLoadingFallback: React.FC = () => (
   <div
@@ -428,6 +429,7 @@ const KansoShell: React.FC = () => {
 
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [globalSearchOpen, setGlobalSearchOpen] = useState(false);
+  const [searchViewOpen, setSearchViewOpen] = useState(false);
   const [moreSheetOpen, setMoreSheetOpen] = useState(false);
   const [libraryZenMode, setLibraryZenMode] = useState(false);
   const [settingsInitialTab, setSettingsInitialTab] =
@@ -631,6 +633,7 @@ const KansoShell: React.FC = () => {
     if (view !== "library") {
       setLibraryZenMode(false);
     }
+    setSearchViewOpen(false);
     setActiveView(view);
   }, []);
 
@@ -659,13 +662,27 @@ const KansoShell: React.FC = () => {
     setActiveKeyboardShortcuts(workspace.settings.keyboardShortcuts);
   }, [workspace.settings.keyboardShortcuts]);
 
+  const openGlobalSearch = useCallback(
+    (mode: "open" | "toggle" = "open") => {
+      const presentation = workspace.settings.searchPresentationMode ?? "view";
+      setMoreSheetOpen(false);
+      if (presentation === "modal") {
+        setSearchViewOpen(false);
+        setGlobalSearchOpen((prev) => (mode === "toggle" ? !prev : true));
+      } else {
+        setGlobalSearchOpen(false);
+        setSearchViewOpen((prev) => (mode === "toggle" ? !prev : true));
+      }
+    },
+    [workspace.settings.searchPresentationMode],
+  );
+
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       const overrides = workspace.settings.keyboardShortcuts;
       if (matchesActionShortcut(e, "globalSearch", overrides)) {
         e.preventDefault();
-        setMoreSheetOpen(false);
-        setGlobalSearchOpen((prev) => !prev);
+        openGlobalSearch("toggle");
         return;
       }
       if (matchesActionShortcut(e, "openSettings", overrides)) {
@@ -953,6 +970,7 @@ const KansoShell: React.FC = () => {
       if (action.kind === "domain") {
         setDetailTarget(null);
         setMoreSheetOpen(false);
+        setSearchViewOpen(false);
         emitDomainJump(action.payload);
         navigateToView(action.payload.viewId);
       }
@@ -1439,6 +1457,7 @@ const KansoShell: React.FC = () => {
   const activeViewDef = VIEW_META_MAP[activeView];
 
   const isFixedHeightView =
+    searchViewOpen ||
     activeView === "focus" ||
     activeView === "habits" ||
     activeView === "finance" ||
@@ -1548,26 +1567,29 @@ const KansoShell: React.FC = () => {
             {desktopSidebarCollapsed ? (
               <button
                 type="button"
-                onClick={() => setGlobalSearchOpen(true)}
+                onClick={() => openGlobalSearch("open")}
                 onMouseEnter={(e) =>
-                  showRailTooltip(e, "Global Search", "Ctrl/Cmd + F")
+                  showRailTooltip(e, "Global Search", "Ctrl/Cmd + Shift + F")
                 }
                 onFocus={(e) =>
-                  showRailTooltip(e, "Global Search", "Ctrl/Cmd + F")
+                  showRailTooltip(e, "Global Search", "Ctrl/Cmd + Shift + F")
                 }
                 onMouseLeave={hideRailTooltip}
                 onBlur={hideRailTooltip}
                 className="w-10 h-9 flex items-center justify-center rounded-xl border transition-colors hover:bg-[var(--bg-surface-subtle)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--accent)] cursor-pointer"
                 style={{
-                  backgroundColor: globalSearchOpen
-                    ? "var(--accent-soft)"
-                    : "var(--bg-surface-subtle)",
-                  borderColor: globalSearchOpen
-                    ? "var(--accent)"
-                    : "var(--border-subtle)",
-                  color: globalSearchOpen
-                    ? "var(--accent)"
-                    : "var(--text-secondary)",
+                  backgroundColor:
+                    globalSearchOpen || searchViewOpen
+                      ? "var(--accent-soft)"
+                      : "var(--bg-surface-subtle)",
+                  borderColor:
+                    globalSearchOpen || searchViewOpen
+                      ? "var(--accent)"
+                      : "var(--border-subtle)",
+                  color:
+                    globalSearchOpen || searchViewOpen
+                      ? "var(--accent)"
+                      : "var(--text-secondary)",
                 }}
                 aria-label="Open Global Search"
               >
@@ -1576,18 +1598,21 @@ const KansoShell: React.FC = () => {
             ) : (
               <button
                 type="button"
-                onClick={() => setGlobalSearchOpen(true)}
+                onClick={() => openGlobalSearch("open")}
                 className="w-full h-9 px-2.5 rounded-xl border flex items-center justify-between gap-2 text-xs transition-colors hover:bg-[var(--bg-surface-hover)] cursor-pointer"
                 style={{
-                  backgroundColor: globalSearchOpen
-                    ? "var(--accent-soft)"
-                    : "var(--bg-surface-subtle)",
-                  borderColor: globalSearchOpen
-                    ? "var(--accent)"
-                    : "var(--border-subtle)",
-                  color: globalSearchOpen
-                    ? "var(--accent)"
-                    : "var(--text-secondary)",
+                  backgroundColor:
+                    globalSearchOpen || searchViewOpen
+                      ? "var(--accent-soft)"
+                      : "var(--bg-surface-subtle)",
+                  borderColor:
+                    globalSearchOpen || searchViewOpen
+                      ? "var(--accent)"
+                      : "var(--border-subtle)",
+                  color:
+                    globalSearchOpen || searchViewOpen
+                      ? "var(--accent)"
+                      : "var(--text-secondary)",
                 }}
                 aria-label="Open Global Search"
               >
@@ -1638,7 +1663,7 @@ const KansoShell: React.FC = () => {
                 {groupIds.map((viewId) => {
                   const item = VIEW_META_MAP[viewId];
                   const Icon = item.icon;
-                  const active = activeView === item.id;
+                  const active = !searchViewOpen && activeView === item.id;
                   const count = navCounts[item.id] ?? 0;
                   const isStreamerRowWithControls =
                     item.id === "streamer" && showStreamerAudioControls;
@@ -2754,6 +2779,21 @@ const KansoShell: React.FC = () => {
             </div>
           </div>
         )}
+        {searchViewOpen && (
+          <ViewErrorBoundary viewKey="search">
+            <Suspense fallback={<ViewLoadingFallback />}>
+              <SearchView
+                hiddenViewsSet={navConfig.hiddenSet}
+                onCloseView={() => setSearchViewOpen(false)}
+                onExecuteAction={(action, options) => {
+                  setSearchViewOpen(false);
+                  handleExecuteGlobalSearchAction(action, options);
+                }}
+              />
+            </Suspense>
+          </ViewErrorBoundary>
+        )}
+        <div className={searchViewOpen ? "hidden" : "contents"}>
         <ViewErrorBoundary viewKey={activeView}>
           <Suspense fallback={<ViewLoadingFallback />}>
             {activeView === "focus" && (
@@ -2868,14 +2908,15 @@ const KansoShell: React.FC = () => {
             {activeView === "languages" && <LanguagesView />}
           </Suspense>
         </ViewErrorBoundary>
+        </div>
         {hasVisitedLibrary && !navConfig.hiddenSet.has("library") && (
           <div
             className={
-              activeView === "library"
+              !searchViewOpen && activeView === "library"
                 ? "flex-1 min-h-0 h-full w-full flex flex-col lg:block"
                 : "fixed -left-[9999px] top-0 w-[1024px] h-[600px] opacity-0 pointer-events-none select-none overflow-hidden"
             }
-            aria-hidden={activeView !== "library"}
+            aria-hidden={searchViewOpen || activeView !== "library"}
           >
             <ViewErrorBoundary viewKey="library">
               <Suspense
@@ -2899,11 +2940,11 @@ const KansoShell: React.FC = () => {
         {hasVisitedStreamer && !navConfig.hiddenSet.has("streamer") && (
           <div
             className={
-              activeView === "streamer"
+              !searchViewOpen && activeView === "streamer"
                 ? "flex-1 min-h-0 h-full w-full flex flex-col lg:block"
                 : "fixed -left-[9999px] top-0 w-px h-px opacity-0 pointer-events-none select-none overflow-hidden"
             }
-            aria-hidden={activeView !== "streamer"}
+            aria-hidden={searchViewOpen || activeView !== "streamer"}
           >
             <ViewErrorBoundary viewKey="streamer">
               <Suspense
@@ -2923,11 +2964,11 @@ const KansoShell: React.FC = () => {
         {hasVisitedAudio && !navConfig.hiddenSet.has("audio") && (
           <div
             className={
-              activeView === "audio"
+              !searchViewOpen && activeView === "audio"
                 ? "flex-1 min-h-0 h-full w-full flex flex-col lg:block"
                 : "fixed -left-[9999px] top-0 w-px h-px opacity-0 pointer-events-none select-none overflow-hidden"
             }
-            aria-hidden={activeView !== "audio"}
+            aria-hidden={searchViewOpen || activeView !== "audio"}
           >
             <ViewErrorBoundary viewKey="audio">
               <Suspense
@@ -3528,24 +3569,24 @@ const KansoShell: React.FC = () => {
 
               <button
                 type="button"
-                onClick={() => {
-                  setMoreSheetOpen(false);
-                  setGlobalSearchOpen(true);
-                }}
+                onClick={() => openGlobalSearch("open")}
                 aria-label="Global Search"
                 title="Search"
                 className="flex flex-col items-center justify-center h-full min-w-0 gap-1 py-1 transition-colors cursor-pointer"
                 style={{
-                  color: globalSearchOpen
-                    ? "var(--accent)"
-                    : "var(--text-muted)",
+                  color:
+                    globalSearchOpen || searchViewOpen
+                      ? "var(--accent)"
+                      : "var(--text-muted)",
                 }}
               >
                 <Search className={`${iconSizeClass} shrink-0`} />
                 {!isIconOnlyMobileNav && (
                   <span
                     className={`text-[9.5px] sm:text-[10px] leading-tight tracking-[-0.01em] truncate max-w-full px-0.5 ${
-                      globalSearchOpen ? "font-semibold" : "font-medium"
+                      globalSearchOpen || searchViewOpen
+                        ? "font-semibold"
+                        : "font-medium"
                     }`}
                   >
                     Search
@@ -4184,7 +4225,7 @@ const KansoShell: React.FC = () => {
                 type="button"
                 onClick={() => {
                   setMobileDrawerOpen(false);
-                  setGlobalSearchOpen(true);
+                  openGlobalSearch("open");
                 }}
                 className="w-full h-9 px-3 rounded-lg border flex items-center gap-2 text-xs transition-colors cursor-pointer hover:bg-[var(--bg-surface-hover)]"
                 style={{

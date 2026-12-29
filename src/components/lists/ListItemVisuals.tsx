@@ -2,7 +2,9 @@ import React, { useEffect, useRef, useState } from "react";
 import {
   BookOpen,
   Calendar,
+  Check,
   CheckSquare,
+  Copy,
   ExternalLink,
   FileText,
   Globe,
@@ -15,10 +17,12 @@ import type {
   ListCollection,
   ListItem,
   ListItemStatus,
+  ListItemUrlDisplay,
 } from "../../types";
 import { ListIcon as CollectionIcon } from "../IconLibrary";
 import {
   DEFAULT_LIST_COLOR,
+  isBookmarkList,
   isReferenceList,
   resolveSpaceOrListIcon,
 } from "../../lib/listSpaceUtils";
@@ -136,33 +140,436 @@ export function getStatusCardTint(
 }
 
 export interface ListsItemVisibility {
+  // Controls
   checkbox: boolean;
   dragHandle: boolean;
   status: boolean;
-  subtitle: boolean;
-  content: boolean;
-  dueDate: boolean;
-  tags: boolean;
-  link: boolean;
-  cover: boolean;
-  resourceBadge: boolean;
   moreActions: boolean;
+  // Content
+  cover: boolean;
+  content: boolean;
+  urlDisplay: ListItemUrlDisplay;
   hideGridFooter: boolean;
+  // Metadata
+  subtitle: boolean;
+  resourceBadge: boolean;
+  tags: boolean;
+  topics: boolean;
+  linkedNotes: boolean;
+  dueDate: boolean;
+  createdDate: boolean;
 }
+
+export type ListsItemBooleanVisibilityKey = Exclude<
+  keyof ListsItemVisibility,
+  "urlDisplay"
+>;
 
 export const DEFAULT_LISTS_ITEM_VISIBILITY: ListsItemVisibility = {
   checkbox: true,
   dragHandle: true,
   status: true,
-  subtitle: true,
-  content: true,
-  dueDate: true,
-  tags: true,
-  link: true,
-  cover: true,
-  resourceBadge: true,
   moreActions: true,
+  cover: true,
+  content: true,
+  urlDisplay: "domain",
   hideGridFooter: false,
+  subtitle: true,
+  resourceBadge: true,
+  tags: true,
+  topics: true,
+  linkedNotes: true,
+  dueDate: true,
+  createdDate: false,
+};
+
+export const BOOKMARK_LIST_ITEM_VISIBILITY: ListsItemVisibility = {
+  checkbox: false,
+  dragHandle: true,
+  status: false,
+  moreActions: true,
+  cover: true,
+  content: true,
+  urlDisplay: "domain",
+  hideGridFooter: false,
+  subtitle: false,
+  resourceBadge: false,
+  tags: true,
+  topics: true,
+  linkedNotes: true,
+  dueDate: false,
+  createdDate: false,
+};
+
+export const LISTS_URL_DISPLAY_OPTIONS: Array<{
+  id: ListItemUrlDisplay;
+  label: string;
+}> = [
+  { id: "off", label: "Off" },
+  { id: "domain", label: "Domain" },
+  { id: "full", label: "Full" },
+  { id: "icon", label: "Icon" },
+];
+
+export interface ListsVisibilityOptionMeta {
+  key: ListsItemBooleanVisibilityKey;
+  label: string;
+  description?: string;
+  hideWhenStatusHidden?: boolean;
+}
+
+export const LISTS_VISIBILITY_GROUPS: Array<{
+  id: "content" | "metadata" | "controls";
+  label: string;
+  items: ListsVisibilityOptionMeta[];
+}> = [
+  {
+    id: "content",
+    label: "Content",
+    items: [
+      { key: "cover", label: "Cover / Thumbnail" },
+      { key: "content", label: "Note snippet" },
+    ],
+  },
+  {
+    id: "metadata",
+    label: "Metadata",
+    items: [
+      { key: "subtitle", label: "Subtitle / Provider" },
+      { key: "resourceBadge", label: "Type label" },
+      { key: "tags", label: "Tags" },
+      { key: "topics", label: "Topics" },
+      { key: "linkedNotes", label: "Linked notes" },
+      { key: "dueDate", label: "Due date" },
+      { key: "createdDate", label: "Created date" },
+    ],
+  },
+  {
+    id: "controls",
+    label: "Controls",
+    items: [
+      { key: "checkbox", label: "Checkbox", hideWhenStatusHidden: true },
+      { key: "dragHandle", label: "Drag handle" },
+      { key: "status", label: "Status", hideWhenStatusHidden: true },
+      { key: "moreActions", label: "More actions" },
+    ],
+  },
+];
+
+export function normalizeUrlDisplay(
+  raw: unknown,
+  legacyLink?: unknown,
+): ListItemUrlDisplay {
+  if (raw === "off" || raw === "domain" || raw === "full" || raw === "icon") {
+    return raw;
+  }
+  if (typeof legacyLink === "boolean") {
+    return legacyLink ? "domain" : "off";
+  }
+  return DEFAULT_LISTS_ITEM_VISIBILITY.urlDisplay;
+}
+
+export function normalizeListsItemVisibility(
+  raw?: (Partial<ListsItemVisibility> & { link?: boolean }) | null,
+  fallback: ListsItemVisibility = DEFAULT_LISTS_ITEM_VISIBILITY,
+): ListsItemVisibility {
+  if (!raw || typeof raw !== "object") {
+    return { ...fallback };
+  }
+  const pickBool = (
+    key: ListsItemBooleanVisibilityKey,
+    defaultVal: boolean,
+  ): boolean => (typeof raw[key] === "boolean" ? (raw[key] as boolean) : defaultVal);
+  return {
+    checkbox: pickBool("checkbox", fallback.checkbox),
+    dragHandle: pickBool("dragHandle", fallback.dragHandle),
+    status: pickBool("status", fallback.status),
+    moreActions: pickBool("moreActions", fallback.moreActions),
+    cover: pickBool("cover", fallback.cover),
+    content: pickBool("content", fallback.content),
+    urlDisplay: normalizeUrlDisplay(raw.urlDisplay, raw.link),
+    hideGridFooter: pickBool("hideGridFooter", fallback.hideGridFooter),
+    subtitle: pickBool("subtitle", fallback.subtitle),
+    resourceBadge: pickBool("resourceBadge", fallback.resourceBadge),
+    tags: pickBool("tags", fallback.tags),
+    topics: pickBool("topics", fallback.topics),
+    linkedNotes: pickBool("linkedNotes", fallback.linkedNotes),
+    dueDate: pickBool("dueDate", fallback.dueDate),
+    createdDate: pickBool("createdDate", fallback.createdDate),
+  };
+}
+
+export function countVisibleItemProperties(
+  vis: ListsItemVisibility,
+  options?: { hideStatusControls?: boolean },
+): { visible: number; total: number } {
+  const keys: ListsItemBooleanVisibilityKey[] = [
+    ...(options?.hideStatusControls
+      ? []
+      : (["checkbox", "status"] as ListsItemBooleanVisibilityKey[])),
+    "dragHandle",
+    "moreActions",
+    "cover",
+    "content",
+    "subtitle",
+    "resourceBadge",
+    "tags",
+    "topics",
+    "linkedNotes",
+    "dueDate",
+    "createdDate",
+  ];
+  let visible = vis.urlDisplay !== "off" ? 1 : 0;
+  for (const k of keys) {
+    if (vis[k]) visible += 1;
+  }
+  return { visible, total: keys.length + 1 };
+}
+
+export function normalizeSafeHttpUrl(raw?: string | null): string {
+  if (!raw || typeof raw !== "string") return "";
+  const candidate = raw.trim();
+  if (!candidate) return "";
+  try {
+    const parsed = new URL(candidate);
+    if (parsed.protocol === "http:" || parsed.protocol === "https:") {
+      return parsed.toString();
+    }
+    return "";
+  } catch {
+    if (/^[a-z0-9-]+(\.[a-z0-9-]+)+([/?#].*)?$/i.test(candidate)) {
+      try {
+        const parsed = new URL(`https://${candidate}`);
+        if (parsed.protocol === "https:") return parsed.toString();
+      } catch {
+        return "";
+      }
+    }
+    return "";
+  }
+}
+
+export function getCleanUrlDomain(raw?: string | null): string {
+  const safe = normalizeSafeHttpUrl(raw);
+  if (!safe) return "";
+  try {
+    return new URL(safe).hostname.replace(/^www\./i, "").toLowerCase();
+  } catch {
+    return "";
+  }
+}
+
+export function formatBookmarkUrlLabel(
+  raw: string,
+  mode: ListItemUrlDisplay,
+): string {
+  const safe = normalizeSafeHttpUrl(raw);
+  if (!safe || mode === "off" || mode === "icon") return "";
+  if (mode === "domain") {
+    return getCleanUrlDomain(safe) || formatUrlDisplayLabel(safe);
+  }
+  // mode === "full": readable URL without protocol clutter or trailing slash
+  return safe.replace(/^https?:\/\/(www\.)?/i, "").replace(/\/$/, "");
+}
+
+export const TABLE_LIST_COL_WIDTHS = {
+  urlDomain: 148,
+  urlFull: 210,
+  urlIcon: 52,
+  status: 112,
+  tags: 164,
+  topics: 136,
+  linkedNotes: 68,
+  dueDate: 96,
+  createdDate: 96,
+  actions: 48,
+} as const;
+
+export const CopyUrlButton: React.FC<{
+  url: string;
+  onCopyUrl?: (url: string) => void;
+  className?: string;
+}> = ({ url, onCopyUrl, className = "" }) => {
+  const [copied, setCopied] = useState(false);
+  const safeUrl = normalizeSafeHttpUrl(url);
+  if (!safeUrl) return null;
+
+  return (
+    <button
+      type="button"
+      onClick={(e) => {
+        e.stopPropagation();
+        if (onCopyUrl) {
+          onCopyUrl(safeUrl);
+        } else {
+          void navigator.clipboard?.writeText(safeUrl);
+        }
+        setCopied(true);
+        window.setTimeout(() => setCopied(false), 1500);
+      }}
+      title={copied ? "Copied URL" : "Copy URL"}
+      aria-label={copied ? "Copied URL" : "Copy URL"}
+      className={`h-5 w-5 rounded flex items-center justify-center shrink-0 transition-opacity hover:bg-[var(--bg-surface-hover)] cursor-pointer ${className}`}
+      style={{ color: copied ? "var(--success)" : "var(--text-muted)" }}
+    >
+      {copied ? (
+        <Check className="w-3 h-3" />
+      ) : (
+        <Copy className="w-3 h-3" />
+      )}
+    </button>
+  );
+};
+
+export const BookmarkThumbTile: React.FC<{
+  item: ListItem;
+  coverSrc?: string | null;
+  itemList?: ListCollection;
+  size?: "sm" | "cover";
+  aspectClass?: string;
+  isDone?: boolean;
+}> = ({
+  item,
+  coverSrc,
+  itemList,
+  size = "sm",
+  aspectClass = "aspect-video",
+  isDone = false,
+}) => {
+  const [failedCover, setFailedCover] = useState<string | null>(null);
+  const [failedFavicon, setFailedFavicon] = useState<string | null>(null);
+  const listAccentColor = itemList?.color || DEFAULT_LIST_COLOR;
+  const domain = getCleanUrlDomain(item.url);
+  const monogram = (domain || item.title || "?").trim().charAt(0).toUpperCase();
+  const safeFavicon =
+    item.faviconUrl &&
+    (item.faviconUrl.startsWith("data:image/") ||
+      item.faviconUrl.startsWith("http://") ||
+      item.faviconUrl.startsWith("https://"))
+      ? item.faviconUrl
+      : "";
+  const showCover = Boolean(coverSrc && failedCover !== coverSrc);
+  const showFavicon = Boolean(safeFavicon && failedFavicon !== safeFavicon);
+  const palette = getDeterministicBannerPalette(domain || item.id);
+  const useMonogramStyle = isBookmarkList(itemList) || Boolean(domain);
+
+  if (size === "sm") {
+    return (
+      <div
+        className={`w-[26px] h-[26px] rounded-md overflow-hidden border shrink-0 flex items-center justify-center ${
+          isDone ? "opacity-60" : ""
+        }`}
+        style={{
+          borderColor: "var(--border-subtle)",
+          background: showCover
+            ? "var(--bg-surface-subtle)"
+            : useMonogramStyle
+              ? palette.bg
+              : `color-mix(in srgb, ${listAccentColor} 10%, var(--bg-surface-subtle))`,
+        }}
+      >
+        {showCover && coverSrc ? (
+          <img
+            src={coverSrc}
+            alt=""
+            referrerPolicy="no-referrer"
+            loading="lazy"
+            onError={() => setFailedCover(coverSrc)}
+            className="w-full h-full object-cover"
+          />
+        ) : showFavicon && safeFavicon ? (
+          <img
+            src={safeFavicon}
+            alt=""
+            referrerPolicy="no-referrer"
+            loading="lazy"
+            onError={() => setFailedFavicon(safeFavicon)}
+            className="w-4 h-4 object-contain"
+          />
+        ) : useMonogramStyle ? (
+          <span
+            className="text-[11px] font-bold leading-none select-none"
+            style={{ color: palette.fg }}
+          >
+            {monogram}
+          </span>
+        ) : (
+          <CollectionIcon
+            name={resolveSpaceOrListIcon(itemList?.icon, "ListChecks")}
+            className="w-3.5 h-3.5"
+            style={{ color: listAccentColor }}
+          />
+        )}
+      </div>
+    );
+  }
+
+  return (
+    <div
+      className={`relative ${aspectClass} w-full rounded-t-[11px] overflow-hidden border-b shrink-0 flex items-center justify-center`}
+      style={{
+        background: useMonogramStyle
+          ? palette.bg
+          : `color-mix(in srgb, ${listAccentColor} 9%, var(--bg-surface-subtle))`,
+        borderColor: "var(--border-subtle)",
+      }}
+    >
+      {useMonogramStyle ? (
+        <div
+          className={`flex flex-col items-center justify-center gap-2 ${
+            isDone ? "opacity-55" : ""
+          }`}
+        >
+          {showFavicon && safeFavicon ? (
+            <div
+              className="w-11 h-11 rounded-xl border flex items-center justify-center shadow-xs"
+              style={{
+                backgroundColor: "var(--bg-elevated)",
+                borderColor: "var(--border-subtle)",
+              }}
+            >
+              <img
+                src={safeFavicon}
+                alt=""
+                referrerPolicy="no-referrer"
+                loading="lazy"
+                onError={() => setFailedFavicon(safeFavicon)}
+                className="w-6 h-6 object-contain"
+              />
+            </div>
+          ) : (
+            <div
+              className="w-12 h-12 rounded-xl border flex items-center justify-center font-display text-2xl font-bold select-none"
+              style={{
+                backgroundColor:
+                  "color-mix(in srgb, var(--bg-elevated) 78%, transparent)",
+                borderColor: "var(--border-subtle)",
+                color: palette.fg,
+              }}
+            >
+              {monogram}
+            </div>
+          )}
+          {domain && (
+            <span
+              className="text-[11px] font-medium tracking-tight max-w-[80%] truncate"
+              style={{ color: palette.fg }}
+            >
+              {domain}
+            </span>
+          )}
+        </div>
+      ) : (
+        <CollectionIcon
+          name={resolveSpaceOrListIcon(itemList?.icon, "ListChecks")}
+          className={`w-8 h-8 transition-transform duration-150 group-hover:scale-105 ${
+            isDone ? "opacity-55" : "opacity-85"
+          }`}
+          style={{ color: listAccentColor }}
+        />
+      )}
+    </div>
+  );
 };
 
 function useTouchLongPress(
@@ -272,6 +679,7 @@ export interface CommonItemHandlersProps {
   onOpenMobileActionSheet?: (item: ListItem) => void;
   onPlayYouTube: () => void;
   onJumpToBook?: (bookLink: BookNoteLink) => void;
+  onCopyUrl?: (url: string) => void;
   onInlineUpdateTitle?: (nextTitle: string) => void;
   onInlineUpdateDueDate?: (nextDateKey: string) => void;
 }
@@ -290,6 +698,8 @@ export const TableListRow: React.FC<CommonItemHandlersProps> = ({
   isChecked,
   visibility = DEFAULT_LISTS_ITEM_VISIBILITY,
   truncateTitles = true,
+  snippet,
+  linkedNotesCount = 0,
   statusMeta,
   renderStatusButton,
   dragHandle,
@@ -299,10 +709,15 @@ export const TableListRow: React.FC<CommonItemHandlersProps> = ({
   onToggleSelection,
   onOpenContextMenu,
   onOpenMobileActionSheet,
+  onCopyUrl,
   onInlineUpdateDueDate,
 }) => {
   const isResourceItem = isReferenceList(itemList);
   const isDone = !isResourceItem && item.status === "done";
+  const { src: coverSrc } = useListItemCover(item);
+  const safeUrl = normalizeSafeHttpUrl(item.url);
+  const urlMode = visibility.urlDisplay ?? "domain";
+  const showUrlCol = urlMode !== "off";
   const dueKey = item.scheduledAt ? item.scheduledAt.slice(0, 10) : "";
   const isOverdue =
     Boolean(dueKey) &&
@@ -311,9 +726,22 @@ export const TableListRow: React.FC<CommonItemHandlersProps> = ({
     item.status !== "done" &&
     item.status !== "dropped";
   const dueLabel = dueKey ? formatCompactDayHeading(dueKey) : null;
+  const createdKey = item.createdAt ? item.createdAt.slice(0, 10) : "";
+  const createdLabel = createdKey ? formatCompactDayHeading(createdKey) : null;
   const showStatusCol = isResourceItem
-    ? visibility.resourceBadge && Boolean(item.resourceType?.trim())
+    ? visibility.resourceBadge
     : visibility.status;
+  const cleanSnippet = visibility.content && snippet?.trim() ? snippet.trim() : "";
+  const providerLabel = visibility.subtitle ? getListItemProvider(item) : "";
+  const tagsList = (item.tags || []).map((t) => t.replace(/^#/, "").trim()).filter(Boolean);
+  const topicsList = (item.topics || []).map((t) => t.trim()).filter(Boolean);
+  const urlColWidth =
+    urlMode === "full"
+      ? TABLE_LIST_COL_WIDTHS.urlFull
+      : urlMode === "icon"
+        ? TABLE_LIST_COL_WIDTHS.urlIcon
+        : TABLE_LIST_COL_WIDTHS.urlDomain;
+
   const [duePopoverOpen, setDuePopoverOpen] = useState(false);
 
   useEffect(() => {
@@ -390,7 +818,7 @@ export const TableListRow: React.FC<CommonItemHandlersProps> = ({
             ? "var(--bg-surface-subtle)"
             : "transparent",
       }}
-      className={`group relative flex items-center gap-3 px-3 min-h-[38px] py-1.5 cursor-pointer transition-colors hover:bg-[var(--bg-surface-subtle)] ${
+      className={`group relative flex items-center gap-3 px-3 min-h-[42px] py-1.5 cursor-pointer transition-colors hover:bg-[var(--bg-surface-subtle)] ${
         isCustomSort ? "cursor-grab active:cursor-grabbing" : ""
       } ${isDragging ? "opacity-45 bg-[var(--accent-soft)]" : isDone ? "opacity-65" : ""} ${
         isSearchHighlighted
@@ -411,11 +839,11 @@ export const TableListRow: React.FC<CommonItemHandlersProps> = ({
         />
       )}
 
-      {/* Col 1: Drag + Checkbox + Status icon + Item Title (+ optional Subtitle) */}
+      {/* Col 1: Controls + Thumbnail + Title (+ Subtitle + 1-line Snippet) */}
       <div
         className={`flex ${
-          truncateTitles ? "items-center" : "items-start"
-        } gap-2 min-w-0 flex-1`}
+          truncateTitles && !cleanSnippet ? "items-center" : "items-center"
+        } gap-2 min-w-[240px] flex-1`}
       >
         {visibility.dragHandle ? dragHandle : null}
         {visibility.checkbox && (
@@ -442,57 +870,214 @@ export const TableListRow: React.FC<CommonItemHandlersProps> = ({
             )}
           </button>
         )}
+        {visibility.cover && (
+          <BookmarkThumbTile
+            item={item}
+            coverSrc={coverSrc}
+            itemList={itemList}
+            size="sm"
+            isDone={isDone}
+          />
+        )}
         {visibility.status && !isResourceItem && renderStatusButton()}
-        <div
-          className={`min-w-0 flex-1 ${
-            truncateTitles
-              ? "flex items-center gap-2"
-              : "flex flex-wrap items-baseline gap-x-2 gap-y-0.5 py-0.5"
-          }`}
-        >
-          <span
-            title={item.title}
-            className={`text-[13px] font-medium leading-snug ${
+        <div className="min-w-0 flex-1 flex flex-col justify-center">
+          <div
+            className={`min-w-0 ${
               truncateTitles
-                ? "truncate min-w-0"
-                : "whitespace-normal break-words"
-            } ${isDone ? "line-through" : ""}`}
-            style={{
-              color: isSelectedForEdit ? "var(--accent)" : "var(--text-primary)",
-            }}
+                ? "flex items-center gap-2"
+                : "flex flex-wrap items-baseline gap-x-2 gap-y-0.5"
+            }`}
           >
-            {item.title}
-          </span>
-          {visibility.subtitle && getListItemProvider(item) && (
             <span
-              className="hidden xl:inline text-xs truncate max-w-[200px] shrink-0"
+              title={item.title}
+              className={`text-[13px] font-medium leading-snug ${
+                truncateTitles
+                  ? "truncate min-w-0"
+                  : "whitespace-normal break-words"
+              } ${isDone ? "line-through" : ""}`}
+              style={{
+                color: isSelectedForEdit ? "var(--accent)" : "var(--text-primary)",
+              }}
+            >
+              {item.title}
+            </span>
+            {providerLabel && (
+              <span
+                className="text-[11.5px] truncate max-w-[180px] shrink-0"
+                style={{ color: "var(--text-muted)" }}
+              >
+                · {providerLabel}
+              </span>
+            )}
+          </div>
+          {cleanSnippet && (
+            <span
+              className="text-[11.5px] leading-snug truncate"
               style={{ color: "var(--text-muted)" }}
             >
-              · {getListItemProvider(item)}
+              {cleanSnippet}
             </span>
           )}
         </div>
       </div>
 
-      {/* Col 2: Status / Type Label (Desktop) */}
+      {/* Col: URL / Domain */}
+      {showUrlCol && (
+        <div
+          className="flex items-center gap-1 shrink-0 min-w-0"
+          style={{ width: urlColWidth }}
+        >
+          {safeUrl ? (
+            <>
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  openExternalUrlSafely(safeUrl);
+                }}
+                title={`Open ${safeUrl}`}
+                className={`inline-flex items-center gap-1 min-w-0 hover:underline cursor-pointer ${
+                  urlMode === "icon" ? "justify-center w-6 h-6 rounded hover:bg-[var(--bg-surface-hover)]" : "flex-1"
+                }`}
+                style={{ color: "var(--text-secondary)" }}
+              >
+                <Globe className="w-3 h-3 shrink-0 opacity-70" />
+                {urlMode !== "icon" && (
+                  <span className="text-xs truncate">
+                    {formatBookmarkUrlLabel(safeUrl, urlMode)}
+                  </span>
+                )}
+              </button>
+              {urlMode !== "icon" && (
+                <CopyUrlButton
+                  url={safeUrl}
+                  onCopyUrl={onCopyUrl}
+                  className="opacity-0 group-hover:opacity-100 focus:opacity-100"
+                />
+              )}
+            </>
+          ) : (
+            <span className="text-xs" style={{ color: "var(--text-muted)" }}>
+              —
+            </span>
+          )}
+        </div>
+      )}
+
+      {/* Col: Status / Type Label */}
       {showStatusCol && (
         <div
-          className="hidden md:flex items-center w-[124px] shrink-0 text-xs truncate"
+          className="flex items-center shrink-0 text-xs truncate"
           style={{
+            width: TABLE_LIST_COL_WIDTHS.status,
             color: isResourceItem ? "var(--text-secondary)" : statusMeta.color,
           }}
         >
           <span className="truncate">
             {isResourceItem
-              ? item.resourceType?.trim() || "Resource"
+              ? item.resourceType?.trim() || (isBookmarkList(itemList) ? "Bookmark" : "Resource")
               : statusMeta.label}
           </span>
         </div>
       )}
 
-      {/* Col 3: Due Date */}
+      {/* Col: Tags (badges without '#', +N overflow) */}
+      {visibility.tags && (
+        <div
+          className="flex items-center gap-1 shrink-0 min-w-0 overflow-hidden"
+          style={{ width: TABLE_LIST_COL_WIDTHS.tags }}
+        >
+          {tagsList.length > 0 ? (
+            <>
+              {tagsList.slice(0, 2).map((tag) => (
+                <span
+                  key={tag}
+                  className="px-1.5 py-0.5 rounded text-[11px] font-medium truncate max-w-[74px]"
+                  style={{
+                    backgroundColor: "var(--bg-surface-subtle)",
+                    color: "var(--text-secondary)",
+                    border: "1px solid var(--border-subtle)",
+                  }}
+                >
+                  {tag}
+                </span>
+              ))}
+              {tagsList.length > 2 && (
+                <span
+                  className="text-[11px] font-mono tabular-nums shrink-0"
+                  style={{ color: "var(--text-muted)" }}
+                  title={tagsList.slice(2).join(", ")}
+                >
+                  +{tagsList.length - 2}
+                </span>
+              )}
+            </>
+          ) : (
+            <span className="text-xs" style={{ color: "var(--text-muted)" }}>
+              —
+            </span>
+          )}
+        </div>
+      )}
+
+      {/* Col: Topics */}
+      {visibility.topics && (
+        <div
+          className="flex items-center gap-1 shrink-0 min-w-0 overflow-hidden"
+          style={{ width: TABLE_LIST_COL_WIDTHS.topics }}
+        >
+          {topicsList.length > 0 ? (
+            <>
+              <span
+                className="text-xs truncate"
+                style={{ color: "var(--text-secondary)" }}
+                title={topicsList.join(", ")}
+              >
+                {topicsList[0]}
+              </span>
+              {topicsList.length > 1 && (
+                <span
+                  className="text-[11px] font-mono tabular-nums shrink-0"
+                  style={{ color: "var(--text-muted)" }}
+                >
+                  +{topicsList.length - 1}
+                </span>
+              )}
+            </>
+          ) : (
+            <span className="text-xs" style={{ color: "var(--text-muted)" }}>
+              —
+            </span>
+          )}
+        </div>
+      )}
+
+      {/* Col: Linked Notes */}
+      {visibility.linkedNotes && (
+        <div
+          className="flex items-center justify-end gap-1 shrink-0 text-xs font-mono tabular-nums"
+          style={{
+            width: TABLE_LIST_COL_WIDTHS.linkedNotes,
+            color: linkedNotesCount > 0 ? "var(--text-secondary)" : "var(--text-muted)",
+          }}
+        >
+          {linkedNotesCount > 0 ? (
+            <>
+              <FileText className="w-3 h-3 shrink-0 opacity-70" />
+              <span>{linkedNotesCount}</span>
+            </>
+          ) : (
+            <span>—</span>
+          )}
+        </div>
+      )}
+
+      {/* Col: Due Date */}
       {visibility.dueDate && (
-        <div className="relative hidden sm:flex items-center justify-end w-[108px] shrink-0">
+        <div
+          className="relative flex items-center justify-end shrink-0"
+          style={{ width: TABLE_LIST_COL_WIDTHS.dueDate }}
+        >
           {onInlineUpdateDueDate ? (
             <button
               type="button"
@@ -557,8 +1142,24 @@ export const TableListRow: React.FC<CommonItemHandlersProps> = ({
         </div>
       )}
 
-      {/* Col 4: Actions */}
-      <div className="w-[44px] sm:w-[56px] shrink-0 flex items-center justify-end">
+      {/* Col: Created Date */}
+      {visibility.createdDate && (
+        <div
+          className="flex items-center justify-end shrink-0 text-xs font-mono tabular-nums truncate"
+          style={{
+            width: TABLE_LIST_COL_WIDTHS.createdDate,
+            color: "var(--text-muted)",
+          }}
+        >
+          <span>{createdLabel || "—"}</span>
+        </div>
+      )}
+
+      {/* Col: Actions */}
+      <div
+        className="shrink-0 flex items-center justify-end"
+        style={{ width: TABLE_LIST_COL_WIDTHS.actions }}
+      >
         {visibility.moreActions && (
           <button
             type="button"
@@ -568,7 +1169,7 @@ export const TableListRow: React.FC<CommonItemHandlersProps> = ({
             }}
             title="More actions"
             aria-label="Item actions"
-            className="h-9 w-9 sm:h-6 sm:w-6 flex items-center justify-center rounded-md hover:bg-[var(--bg-surface-hover)] cursor-pointer md:opacity-55 md:group-hover:opacity-100"
+            className="h-8 w-8 sm:h-6 sm:w-6 flex items-center justify-center rounded-md hover:bg-[var(--bg-surface-hover)] cursor-pointer md:opacity-55 md:group-hover:opacity-100"
             style={{ color: "var(--text-muted)" }}
           >
             <MoreVertical className="w-4 h-4 sm:w-3.5 sm:h-3.5" />
@@ -613,15 +1214,15 @@ export const GridListCard: React.FC<CommonItemHandlersProps> = ({
   onOpenMobileActionSheet,
   onPlayYouTube,
   onJumpToBook,
+  onCopyUrl,
 }) => {
   const isResourceItem = isReferenceList(itemList);
   const { src } = useListItemCover(item);
   const [failedSrc, setFailedSrc] = useState<string | null>(null);
   const ytCourseInfo = item.url ? parseYouTubeCourseUrl(item.url) : null;
-  const validUrl = item.url ? normalizeExternalUrl(item.url) : "";
+  const validUrl = normalizeSafeHttpUrl(item.url);
+  const urlMode = visibility.urlDisplay ?? "domain";
   const isDone = !isResourceItem && item.status === "done";
-  const listAccentColor = itemList?.color || DEFAULT_LIST_COLOR;
-  const listIconName = resolveSpaceOrListIcon(itemList?.icon, "ListChecks");
 
   const showYouTubeCover = Boolean(ytCourseInfo) && !item.coverUrl;
   const showImageCover =
@@ -637,32 +1238,40 @@ export const GridListCard: React.FC<CommonItemHandlersProps> = ({
     item.status !== "done" &&
     item.status !== "dropped";
   const dueLabel = dueKey ? formatCompactDayHeading(dueKey) : null;
+  const createdKey = item.createdAt ? item.createdAt.slice(0, 10) : "";
+  const createdLabel = createdKey ? formatCompactDayHeading(createdKey) : null;
 
   const showResourceLabel =
     visibility.resourceBadge &&
     isResourceItem &&
     Boolean(item.resourceType?.trim());
   const showDueDate = visibility.dueDate && Boolean(dueLabel);
+  const showCreatedDate = visibility.createdDate && Boolean(createdLabel);
   const showTags =
     visibility.tags && Boolean(item.tags && item.tags.length > 0);
+  const showTopics =
+    visibility.topics && Boolean(item.topics && item.topics.length > 0);
+  const showLinkedNotes = visibility.linkedNotes && linkedNotesCount > 0;
   const showExternalLink =
-    visibility.link && Boolean(validUrl && !ytCourseInfo);
+    urlMode !== "off" && Boolean(validUrl && !ytCourseInfo);
   const showBookLink =
-    visibility.link && Boolean(bookLink && linkedBookTitle && onJumpToBook);
+    urlMode !== "off" && Boolean(bookLink && linkedBookTitle && onJumpToBook);
   const showWordCount = Boolean(item.wordCount && item.wordCount > 0);
 
   const hasFooterMeta =
     !visibility.hideGridFooter &&
     (showDueDate ||
+      showCreatedDate ||
       showTags ||
-      showExternalLink ||
+      showTopics ||
       showBookLink ||
-      linkedNotesCount > 0 ||
-      showWordCount);
+      showLinkedNotes ||
+      showWordCount ||
+      (visibility.subtitle && Boolean(getListItemProvider(item))));
 
-  const secondaryBody =
-    (visibility.subtitle && getListItemProvider(item)) ||
-    (visibility.content && snippet?.trim() ? snippet.trim() : "");
+  const snippetBody = visibility.content && snippet?.trim() ? snippet.trim() : "";
+  const providerBody = visibility.subtitle ? getListItemProvider(item) : "";
+  const secondaryBody = snippetBody || providerBody;
 
   const statusTint = colorCardsByStatus
     ? getStatusCardTint(item.status, isResourceItem)
@@ -774,6 +1383,38 @@ export const GridListCard: React.FC<CommonItemHandlersProps> = ({
     );
   };
 
+  const renderUrlLine = () => {
+    if (!showExternalLink || !validUrl) return null;
+    const label = formatBookmarkUrlLabel(validUrl, urlMode);
+    return (
+      <div className="flex items-center gap-1 min-w-0 text-[11.5px]">
+        <button
+          type="button"
+          onClick={(e) => {
+            e.stopPropagation();
+            openExternalUrlSafely(validUrl);
+          }}
+          title={`Open ${validUrl}`}
+          className="inline-flex items-center gap-1 min-w-0 hover:text-[var(--text-primary)] hover:underline cursor-pointer"
+          style={{ color: "var(--text-muted)" }}
+        >
+          <Globe className="w-3 h-3 shrink-0 opacity-75" />
+          {urlMode !== "icon" && label && (
+            <span className="truncate">{label}</span>
+          )}
+          {urlMode === "icon" && (
+            <ExternalLink className="w-2.5 h-2.5 shrink-0 opacity-60" />
+          )}
+        </button>
+        <CopyUrlButton
+          url={validUrl}
+          onCopyUrl={onCopyUrl}
+          className="opacity-0 group-hover:opacity-100 focus:opacity-100"
+        />
+      </div>
+    );
+  };
+
   const renderCleanMetadataFooter = (withBorder = true) => {
     if (!hasFooterMeta) return null;
     return (
@@ -787,6 +1428,31 @@ export const GridListCard: React.FC<CommonItemHandlersProps> = ({
         }}
       >
         <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 min-w-0">
+          {providerBody && snippetBody && (
+            <span className="truncate max-w-[140px]" style={{ color: "var(--text-secondary)" }}>
+              {providerBody}
+            </span>
+          )}
+          {showTopics &&
+            (item.topics || []).slice(0, 2).map((topic) => (
+              <span
+                key={topic}
+                className="truncate max-w-[120px]"
+                style={{ color: "var(--text-secondary)" }}
+              >
+                {topic}
+              </span>
+            ))}
+          {showTags &&
+            (item.tags || []).slice(0, 2).map((tag) => (
+              <span
+                key={tag}
+                className="font-mono"
+                style={{ color: "var(--accent)" }}
+              >
+                #{tag.replace(/^#/, "")}
+              </span>
+            ))}
           {showDueDate && dueLabel && (
             <span
               className="inline-flex items-center gap-1 font-mono"
@@ -798,17 +1464,10 @@ export const GridListCard: React.FC<CommonItemHandlersProps> = ({
               <span>{dueLabel}</span>
             </span>
           )}
-          {showTags &&
-            (item.tags || []).slice(0, 2).map((tag) => (
-              <span
-                key={tag}
-                className="font-mono"
-                style={{ color: "var(--accent)" }}
-              >
-                #{tag}
-              </span>
-            ))}
-          {linkedNotesCount > 0 && (
+          {showCreatedDate && createdLabel && (
+            <span className="font-mono opacity-80">{createdLabel}</span>
+          )}
+          {showLinkedNotes && (
             <span className="inline-flex items-center gap-1">
               <FileText className="w-3 h-3 shrink-0 opacity-70" />
               <span>{linkedNotesCount}</span>
@@ -818,22 +1477,6 @@ export const GridListCard: React.FC<CommonItemHandlersProps> = ({
         </div>
 
         <div className="flex items-center gap-2 shrink-0 min-w-0">
-          {showExternalLink && (
-            <button
-              type="button"
-              onClick={(e) => {
-                e.stopPropagation();
-                openExternalUrlSafely(item.url!);
-              }}
-              title={`Open ${validUrl}`}
-              className="inline-flex items-center gap-1 hover:text-[var(--text-primary)] hover:underline cursor-pointer max-w-[140px]"
-              style={{ color: "var(--text-muted)" }}
-            >
-              <Globe className="w-3 h-3 shrink-0 opacity-75" />
-              <span className="truncate">{formatUrlDisplayLabel(item.url!)}</span>
-              <ExternalLink className="w-2.5 h-2.5 shrink-0 opacity-55" />
-            </button>
-          )}
           {showBookLink && bookLink && linkedBookTitle && onJumpToBook && (
             <button
               type="button"
@@ -884,7 +1527,7 @@ export const GridListCard: React.FC<CommonItemHandlersProps> = ({
               <Play className="w-7 h-7" style={{ color: "var(--accent)" }} />
             </div>
           )}
-          {visibility.link && (
+          {urlMode !== "off" && (
             <div className="absolute inset-0 bg-gradient-to-t from-black/80 via-black/25 to-transparent flex items-end justify-between p-3">
               <span
                 className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs font-semibold"
@@ -938,21 +1581,14 @@ export const GridListCard: React.FC<CommonItemHandlersProps> = ({
       {hasRealMedia ? (
         renderMediaFrame(aspectClass)
       ) : (
-        <div
-          className={`relative ${aspectClass} w-full rounded-t-[11px] overflow-hidden border-b shrink-0 flex items-center justify-center`}
-          style={{
-            backgroundColor: `color-mix(in srgb, ${listAccentColor} 9%, var(--bg-surface-subtle))`,
-            borderColor: "var(--border-subtle)",
-          }}
-        >
-          <CollectionIcon
-            name={listIconName}
-            className={`w-8 h-8 transition-transform duration-150 group-hover:scale-105 ${
-              isDone ? "opacity-55" : "opacity-85"
-            }`}
-            style={{ color: listAccentColor }}
-          />
-        </div>
+        <BookmarkThumbTile
+          item={item}
+          coverSrc={null}
+          itemList={itemList}
+          size="cover"
+          aspectClass={aspectClass}
+          isDone={isDone}
+        />
       )}
 
       {visibility.status && !isResourceItem && (
@@ -1100,6 +1736,7 @@ export const GridListCard: React.FC<CommonItemHandlersProps> = ({
                 {secondaryBody}
               </p>
             )}
+            {renderUrlLine()}
           </div>
 
           {hasMetaOrResource && (
@@ -1260,6 +1897,7 @@ export const GridListCard: React.FC<CommonItemHandlersProps> = ({
               {secondaryBody}
             </p>
           )}
+          <div className="pl-0.5">{renderUrlLine()}</div>
         </div>
 
         {hasFooterMeta && (
@@ -1332,6 +1970,7 @@ export const GridListCard: React.FC<CommonItemHandlersProps> = ({
                 {secondaryBody}
               </p>
             )}
+            {renderUrlLine()}
           </div>
 
           {renderCleanMetadataFooter(true)}
@@ -1403,6 +2042,7 @@ export const GridListCard: React.FC<CommonItemHandlersProps> = ({
               {secondaryBody}
             </p>
           )}
+          {renderUrlLine()}
         </div>
 
         {renderCleanMetadataFooter(true)}
@@ -1411,330 +2051,10 @@ export const GridListCard: React.FC<CommonItemHandlersProps> = ({
   );
 };
 
-export const KanbanListCard: React.FC<CommonItemHandlersProps> = ({
-  item,
-  itemList,
-  todayKey,
-  isCustomSort,
-  isDragging,
-  isDropTarget,
-  dropPosition,
-  isSelectedForEdit,
-  isSearchHighlighted = false,
-  isChecked,
-  selectionActive,
-  visibility = DEFAULT_LISTS_ITEM_VISIBILITY,
-  colorCardsByStatus = false,
-  truncateTitles = true,
-  resumeLabel,
-  bookLink,
-  linkedBookTitle,
-  renderStatusButton,
-  dragHandle,
-  dragBindings,
-  onOpenInspector,
-  onOpenTab,
-  onToggleSelection,
-  onOpenContextMenu,
-  onOpenMobileActionSheet,
-  onPlayYouTube,
-  onJumpToBook,
-}) => {
-  const isResourceItem = isReferenceList(itemList);
-  const ytCourseInfo = item.url ? parseYouTubeCourseUrl(item.url) : null;
-  const validUrl = item.url ? normalizeExternalUrl(item.url) : "";
-  const isDone = !isResourceItem && item.status === "done";
-  const dueKey = item.scheduledAt ? item.scheduledAt.slice(0, 10) : "";
-  const isOverdue =
-    Boolean(dueKey) &&
-    dueKey < todayKey &&
-    !isResourceItem &&
-    item.status !== "done" &&
-    item.status !== "dropped";
-  const dueLabel = dueKey ? formatCompactDayHeading(dueKey) : null;
-
-  const showDueDate = visibility.dueDate && Boolean(dueLabel);
-  const showTags =
-    visibility.tags && Boolean(item.tags && item.tags.length > 0);
-  const showExternalLink = visibility.link && Boolean(validUrl);
-  const showBookLink =
-    visibility.link && Boolean(bookLink && linkedBookTitle && onJumpToBook);
-  const hasFooter = showDueDate || showTags || showExternalLink || showBookLink;
-
-  const kanbanLongPress = useTouchLongPress((clientX, clientY) => {
-    if (onOpenMobileActionSheet) {
-      onOpenMobileActionSheet(item);
-      return;
-    }
-    onOpenContextMenu({
-      clientX,
-      clientY,
-      preventDefault: () => {},
-      stopPropagation: () => {},
-    } as unknown as React.MouseEvent);
-  });
-  const typedKanbanDragBindings = dragBindings as React.HTMLAttributes<HTMLDivElement>;
-
-  const kanbanStatusTint = colorCardsByStatus
-    ? getStatusCardTint(item.status, isResourceItem)
-    : null;
-
-  return (
-    <div
-      {...typedKanbanDragBindings}
-      data-list-item-id={item.id}
-      onTouchStart={(e) => {
-        typedKanbanDragBindings.onTouchStart?.(e);
-        kanbanLongPress.onTouchStart(e);
-      }}
-      onTouchMove={(e) => {
-        typedKanbanDragBindings.onTouchMove?.(e);
-        kanbanLongPress.onTouchMove(e);
-      }}
-      onTouchEnd={(e) => {
-        typedKanbanDragBindings.onTouchEnd?.(e);
-        kanbanLongPress.onTouchEnd();
-      }}
-      onTouchCancel={(e) => {
-        typedKanbanDragBindings.onTouchCancel?.(e);
-        kanbanLongPress.onTouchEnd();
-      }}
-      onClick={(e) => {
-        if (kanbanLongPress.consumeLongPress()) return;
-        if (e.ctrlKey || e.metaKey) {
-          e.preventDefault();
-          e.stopPropagation();
-          onOpenTab(false);
-          return;
-        }
-        onOpenInspector();
-      }}
-      onDoubleClick={(e) => {
-        if (selectionActive) return;
-        e.stopPropagation();
-        onOpenTab(true);
-      }}
-      onContextMenu={(e) => {
-        e.preventDefault();
-        onOpenContextMenu(e);
-      }}
-      style={{
-        backgroundColor: isChecked
-          ? "var(--accent-soft)"
-          : kanbanStatusTint
-            ? kanbanStatusTint.backgroundColor
-            : isSelectedForEdit
-              ? "var(--bg-surface-subtle)"
-              : "var(--bg-surface)",
-        borderColor:
-          isSearchHighlighted || isDropTarget || isChecked || isSelectedForEdit
-            ? "var(--accent)"
-            : kanbanStatusTint
-              ? kanbanStatusTint.borderColor
-              : "var(--border-subtle)",
-      }}
-      className={`group relative rounded-xl border p-3 cursor-pointer transition-all duration-150 hover:border-[var(--border-strong)] flex flex-col gap-2 ${
-        isCustomSort ? "cursor-grab active:cursor-grabbing" : ""
-      } ${
-        isDragging
-          ? "opacity-45 scale-[0.98]"
-          : isDone
-            ? colorCardsByStatus
-              ? "opacity-85"
-              : "opacity-60"
-            : ""
-      } ${
-        isSearchHighlighted ? "ring-2 ring-[var(--accent)]" : ""
-      }`}
-    >
-      {isDropTarget && (
-        <div
-          aria-hidden="true"
-          className={`pointer-events-none absolute inset-x-2 h-[3px] rounded-full bg-[var(--accent)] shadow-[0_0_8px_var(--accent)] z-20 ${
-            dropPosition === "before" ? "-top-1.5" : "-bottom-1.5"
-          }`}
-        />
-      )}
-
-      {/* Primary Row: Status + Title (left) & Checkbox + Grip + More Actions (right) */}
-      <div className="flex items-start justify-between gap-1.5">
-        <div className="flex items-start gap-1.5 min-w-0 flex-1">
-          {visibility.status && !isResourceItem && (
-            <div className="shrink-0 -ml-0.5 mt-[1px]">
-              {renderStatusButton()}
-            </div>
-          )}
-          <div className="min-w-0 flex-1 pt-[2px]">
-            <div
-              title={item.title}
-              className={`text-sm font-semibold leading-snug ${
-                truncateTitles
-                  ? "truncate"
-                  : "whitespace-normal break-words"
-              } ${isDone ? "line-through" : ""}`}
-              style={{
-                color: isSelectedForEdit
-                  ? "var(--accent)"
-                  : "var(--text-primary)",
-              }}
-            >
-              {item.title}
-            </div>
-          </div>
-        </div>
-
-        {(visibility.checkbox ||
-          (visibility.dragHandle && dragHandle) ||
-          visibility.moreActions) && (
-          <div className="flex items-center gap-0.5 shrink-0">
-            {visibility.checkbox && (
-              <button
-                type="button"
-                onClick={(e) => {
-                  e.stopPropagation();
-                  onToggleSelection();
-                }}
-                aria-label={isChecked ? "Deselect item" : "Select item"}
-                className={`h-9 w-9 sm:h-6 sm:w-6 flex items-center justify-center rounded-md hover:bg-[var(--bg-surface-hover)] transition-opacity cursor-pointer ${
-                  isChecked || selectionActive
-                    ? "opacity-100"
-                    : "opacity-100 sm:opacity-0 sm:group-hover:opacity-100"
-                }`}
-                style={{
-                  color: isChecked ? "var(--accent)" : "var(--text-muted)",
-                }}
-              >
-                {isChecked ? (
-                  <CheckSquare className="w-4 h-4 sm:w-3.5 sm:h-3.5" />
-                ) : (
-                  <Square className="w-4 h-4 sm:w-3.5 sm:h-3.5" />
-                )}
-              </button>
-            )}
-            {visibility.dragHandle && dragHandle ? (
-              <div className="shrink-0 [&>div]:ml-0">{dragHandle}</div>
-            ) : null}
-            {visibility.moreActions && (
-              <button
-                type="button"
-                onClick={(e) => {
-                  e.stopPropagation();
-                  onOpenContextMenu(e);
-                }}
-                title="More actions"
-                aria-label="Item actions"
-                className="h-9 w-9 sm:h-6 sm:w-6 flex items-center justify-center rounded-md hover:bg-[var(--bg-surface-hover)] cursor-pointer"
-                style={{ color: "var(--text-muted)" }}
-              >
-                <MoreVertical className="w-4 h-4 sm:w-3.5 sm:h-3.5" />
-              </button>
-            )}
-          </div>
-        )}
-      </div>
-
-      {/* Resource type label or subtitle */}
-      {((visibility.resourceBadge &&
-        isResourceItem &&
-        item.resourceType?.trim()) ||
-        (visibility.subtitle && getListItemProvider(item))) && (
-        <div className="min-w-0 space-y-0.5">
-          {visibility.resourceBadge &&
-            isResourceItem &&
-            item.resourceType?.trim() && (
-              <div
-                className="text-[11px] font-medium truncate"
-                style={{ color: "var(--text-muted)" }}
-              >
-                {item.resourceType.trim()}
-              </div>
-            )}
-          {visibility.subtitle && getListItemProvider(item) && (
-            <div
-              className="text-xs line-clamp-1"
-              style={{ color: "var(--text-muted)" }}
-            >
-              {getListItemProvider(item)}
-            </div>
-          )}
-        </div>
-      )}
-
-      {/* Zero-Pill Unboxed Footer Metadata */}
-      {hasFooter && (
-        <div
-          className="pt-2 border-t flex flex-wrap items-center justify-between gap-x-2 gap-y-1 text-[11px] tabular-nums"
-          style={{
-            borderColor: "var(--border-subtle)",
-            color: "var(--text-muted)",
-          }}
-        >
-          <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 min-w-0">
-            {showDueDate && dueLabel && (
-              <span
-                className="inline-flex items-center gap-1 font-mono"
-                style={{
-                  color: isOverdue ? "var(--danger)" : "var(--text-secondary)",
-                }}
-              >
-                <Calendar className="w-2.5 h-2.5 shrink-0 opacity-75" />
-                <span>{dueLabel}</span>
-              </span>
-            )}
-            {showTags &&
-              (item.tags || []).slice(0, 2).map((tag) => (
-                <span
-                  key={tag}
-                  className="font-mono"
-                  style={{ color: "var(--accent)" }}
-                >
-                  #{tag}
-                </span>
-              ))}
-          </div>
-
-          {showExternalLink && (
-            <button
-              type="button"
-              onClick={(e) => {
-                e.stopPropagation();
-                if (ytCourseInfo) onPlayYouTube();
-                else openExternalUrlSafely(item.url!);
-              }}
-              className="inline-flex items-center gap-1 hover:underline cursor-pointer max-w-[125px]"
-              style={{
-                color: ytCourseInfo ? "var(--accent)" : "var(--text-muted)",
-              }}
-            >
-              {ytCourseInfo ? (
-                <Play className="w-2.5 h-2.5 fill-current shrink-0" />
-              ) : (
-                <Globe className="w-3 h-3 shrink-0" />
-              )}
-              <span className="truncate">
-                {ytCourseInfo
-                  ? resumeLabel || "Play"
-                  : formatUrlDisplayLabel(item.url!)}
-              </span>
-            </button>
-          )}
-
-          {showBookLink && bookLink && linkedBookTitle && onJumpToBook && (
-            <button
-              type="button"
-              onClick={(e) => {
-                e.stopPropagation();
-                onJumpToBook(bookLink);
-              }}
-              className="inline-flex items-center gap-1 hover:underline cursor-pointer max-w-[125px]"
-              style={{ color: "var(--accent)" }}
-            >
-              <BookOpen className="w-3 h-3 shrink-0" />
-              <span className="truncate">{linkedBookTitle}</span>
-            </button>
-          )}
-        </div>
-      )}
-    </div>
-  );
-};
+export const KanbanListCard: React.FC<CommonItemHandlersProps> = (props) => (
+  <GridListCard
+    {...props}
+    isSingleCol
+    cardStyle={props.cardStyle ?? "editorial"}
+  />
+);

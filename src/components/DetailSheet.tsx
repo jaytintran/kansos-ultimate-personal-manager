@@ -193,6 +193,11 @@ const ITEM_META: Record<
     subtitlePlaceholder: "e.g. MDN / Martin Kleppmann / Docs",
     dueLabel: "Review Date",
   },
+  bookmark: {
+    subtitleLabel: "Site / Domain",
+    subtitlePlaceholder: "e.g. github.com / newsletter.com",
+    dueLabel: "Read Date",
+  },
 };
 
 const RESOURCE_TYPE_SUGGESTIONS = [

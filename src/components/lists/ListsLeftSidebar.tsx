@@ -7,6 +7,7 @@ import {
   ChevronsUpDown,
   ExternalLink,
   FolderPlus,
+  Globe,
   Hash,
   Layers,
   MoreVertical,
@@ -33,7 +34,12 @@ export const DEFAULT_LISTS_SIDEBAR_WIDTH = 252;
 export const MIN_LISTS_SIDEBAR_WIDTH = 200;
 export const MAX_LISTS_SIDEBAR_WIDTH = 380;
 
-export type ListsSmartHubKind = "status" | "topics" | "tags" | "provider";
+export type ListsSmartHubKind =
+  | "status"
+  | "topics"
+  | "tags"
+  | "provider"
+  | "domain";
 
 export type ListsSidebarScope =
   | { kind: "list"; listId: string }
@@ -58,6 +64,7 @@ export interface ListsWorkspaceTreeProps {
     topics: number;
     tags: number;
     provider: number;
+    domain?: number;
   };
   statusOrder: ListItemStatus[];
   statusMeta: Record<
@@ -797,6 +804,12 @@ export const ListsWorkspaceTree: React.FC<
                     label: "Provider",
                     icon: UserRound,
                     count: smartHubCounts?.provider ?? 0,
+                  },
+                  {
+                    hub: "domain" as ListsSmartHubKind,
+                    label: "Domains",
+                    icon: Globe,
+                    count: smartHubCounts?.domain ?? 0,
                   },
                 ] as const
               ).map((entry) => {

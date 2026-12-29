@@ -4,6 +4,7 @@ import {
   ArrowDownWideNarrow,
   CheckCircle2,
   GitMerge,
+  Globe,
   Hash,
   Layers,
   MoreHorizontal,
@@ -93,6 +94,15 @@ const HUB_META: Record<
     emptyDesc: "Set a provider or author on any list item to group works here.",
     icon: UserRound,
   },
+  domain: {
+    title: "Domains",
+    singular: "domain",
+    allLabel: "All Domains",
+    placeholder: "Search domains...",
+    emptyTitle: "No domains yet",
+    emptyDesc: "Save bookmarks or links with URLs to browse items grouped by website domain.",
+    icon: Globe,
+  },
 };
 
 export const ListsSmartHubPane: React.FC<ListsSmartHubPaneProps> = ({
@@ -109,7 +119,8 @@ export const ListsSmartHubPane: React.FC<ListsSmartHubPaneProps> = ({
 }) => {
   const meta = HUB_META[hubKind];
   const HubIcon = meta.icon;
-  const isTaxonomy = hubKind !== "status";
+  const isTaxonomy = hubKind === "topics" || hubKind === "tags" || hubKind === "provider";
+  const isSortable = hubKind !== "status";
 
   const [sortBy, setSortBy] = useState<"count" | "name">("count");
   const [dropStatusKey, setDropStatusKey] = useState<string | null>(null);
@@ -129,7 +140,7 @@ export const ListsSmartHubPane: React.FC<ListsSmartHubPaneProps> = ({
     const filtered = q
       ? entries.filter((entry) => entry.label.toLowerCase().includes(q))
       : entries;
-    if (!isTaxonomy) return filtered;
+    if (!isSortable) return filtered;
     const copy = [...filtered];
     if (sortBy === "name") {
       copy.sort((a, b) => a.label.localeCompare(b.label));
@@ -137,7 +148,7 @@ export const ListsSmartHubPane: React.FC<ListsSmartHubPaneProps> = ({
       copy.sort((a, b) => b.count - a.count || a.label.localeCompare(b.label));
     }
     return copy;
-  }, [entries, searchQuery, isTaxonomy, sortBy]);
+  }, [entries, searchQuery, isSortable, sortBy]);
 
   const mergeTargets = useMemo(() => {
     if (!dialog || dialog.mode !== "merge") return [];
@@ -198,7 +209,7 @@ export const ListsSmartHubPane: React.FC<ListsSmartHubPaneProps> = ({
             </h2>
           </div>
           <div className="flex items-center gap-1 shrink-0">
-            {isTaxonomy && (
+            {isSortable && (
               <button
                 type="button"
                 onClick={() => setSortBy((s) => (s === "count" ? "name" : "count"))}

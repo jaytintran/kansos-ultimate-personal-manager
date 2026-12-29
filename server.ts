@@ -226,6 +226,133 @@ function extractCoverCandidatesFromHtml(html: string, baseUrl: string): string[]
   return Array.from(new Set(candidates.map((c) => c.url)));
 }
 
+function extractMetaContent(
+  html: string,
+  matchers: Array<{ attr: 'property' | 'name' | 'itemprop'; value: string }>,
+): string | undefined {
+  const metaRe = /<meta\b[^>]*>/gi;
+  const values = new Map<string, string>();
+  let m: RegExpExecArray | null;
+  while ((m = metaRe.exec(html)) !== null) {
+    const attrs = parseTagAttributes(m[0]);
+    const content = (attrs.content || '').trim();
+    if (!content) continue;
+    for (const key of ['property', 'name', 'itemprop'] as const) {
+      const val = (attrs[key] || '').toLowerCase();
+      if (val && !values.has(`${key}:${val}`)) {
+        values.set(`${key}:${val}`, content);
+      }
+    }
+  }
+  for (const matcher of matchers) {
+    const found = values.get(`${matcher.attr}:${matcher.value.toLowerCase()}`);
+    if (found) return found;
+  }
+  return undefined;
+}
+
+function extractPageTitleFromHtml(html: string): string | undefined {
+  const metaTitle = extractMetaContent(html, [
+    { attr: 'property', value: 'og:title' },
+    { attr: 'name', value: 'twitter:title' },
+    { attr: 'property', value: 'twitter:title' },
+    { attr: 'itemprop', value: 'name' },
+  ]);
+  if (metaTitle) return metaTitle.slice(0, 240);
+
+  const titleMatch = /<title\b[^>]*>([\s\S]*?)<\/title>/i.exec(html);
+  if (titleMatch && titleMatch[1]) {
+    const cleaned = decodeHtmlEntities(titleMatch[1].replace(/\s+/g, ' ').trim());
+    if (cleaned) return cleaned.slice(0, 240);
+  }
+  return undefined;
+}
+
+function extractPageDescriptionFromHtml(html: string): string | undefined {
+  const desc = extractMetaContent(html, [
+    { attr: 'property', value: 'og:description' },
+    { attr: 'name', value: 'twitter:description' },
+    { attr: 'property', value: 'twitter:description' },
+    { attr: 'name', value: 'description' },
+    { attr: 'itemprop', value: 'description' },
+  ]);
+  if (!desc) return undefined;
+  return desc.replace(/\s+/g, ' ').trim().slice(0, 500) || undefined;
+}
+
+function extractFaviconCandidatesFromHtml(html: string, baseUrl: string): string[] {
+  const candidates: Array<{ priority: number; url: string }> = [];
+  const linkRe = /<link\b[^>]*>/gi;
+  let m: RegExpExecArray | null;
+  while ((m = linkRe.exec(html)) !== null) {
+    const attrs = parseTagAttributes(m[0]);
+    const rel = (attrs.rel || '').toLowerCase();
+    const href = attrs.href;
+    if (!href) continue;
+
+    let priority = -1;
+    if (rel.includes('apple-touch-icon')) priority = 1;
+    else if (rel === 'icon' || rel.includes('shortcut icon')) priority = 2;
+    else if (rel.includes('icon')) priority = 3;
+
+    if (priority > 0) {
+      try {
+        const resolved = new URL(href, baseUrl);
+        if (resolved.protocol === 'http:' || resolved.protocol === 'https:') {
+          candidates.push({ priority, url: resolved.toString() });
+        }
+      } catch {
+        // Ignore malformed URL
+      }
+    }
+  }
+  try {
+    const origin = new URL(baseUrl).origin;
+    candidates.push({ priority: 4, url: `${origin}/favicon.ico` });
+  } catch {
+    // Ignore malformed baseUrl
+  }
+  candidates.sort((a, b) => a.priority - b.priority);
+  return Array.from(new Set(candidates.map((c) => c.url)));
+}
+
+const SAFE_IMAGE_MIMES = new Set([
+  'image/png',
+  'image/jpeg',
+  'image/jpg',
+  'image/webp',
+  'image/gif',
+  'image/x-icon',
+  'image/vnd.microsoft.icon',
+  'image/avif',
+]);
+
+async function fetchSafeImageAsDataUrl(
+  candidateUrl: string,
+  maxBytes: number,
+  timeoutMs = 5000,
+): Promise<{ finalUrl: string; dataUrl: string } | null> {
+  try {
+    const imgRes = await fetchPublicUrlWithRedirects(
+      candidateUrl,
+      'image/avif,image/webp,image/png,image/jpeg,image/gif,image/x-icon,*/*;q=0.5',
+      maxBytes,
+      timeoutMs,
+    );
+    const mime = (imgRes.contentType.split(';')[0] || '').trim().toLowerCase();
+    if (!SAFE_IMAGE_MIMES.has(mime)) {
+      return null;
+    }
+    const normalizedMime = mime === 'image/jpg' ? 'image/jpeg' : mime;
+    return {
+      finalUrl: imgRes.finalUrl,
+      dataUrl: `data:${normalizedMime};base64,${imgRes.buffer.toString('base64')}`,
+    };
+  } catch {
+    return null;
+  }
+}
+
 async function startServer() {
   const app = express();
   const httpServer = http.createServer(app);
@@ -233,6 +360,116 @@ async function startServer() {
 
   app.get('/api/health', (_req, res) => {
     res.json({ ok: true });
+  });
+
+  app.post('/api/fetch-url-meta', async (req, res) => {
+    const rawUrl = typeof req.body?.url === 'string' ? req.body.url.trim() : '';
+    if (!rawUrl || rawUrl.length > 2048) {
+      res.status(400).json({ error: 'Provide a valid http or https URL.' });
+      return;
+    }
+
+    try {
+      const page = await fetchPublicUrlWithRedirects(
+        rawUrl,
+        'text/html,application/xhtml+xml;q=0.9,image/*;q=0.5,*/*;q=0.3',
+        2 * 1024 * 1024,
+        7500,
+      );
+
+      let domain = '';
+      try {
+        domain = new URL(page.finalUrl).hostname.replace(/^www\./i, '').toLowerCase();
+      } catch {
+        domain = '';
+      }
+
+      if (page.contentType.startsWith('image/')) {
+        const mime = (page.contentType.split(';')[0] || '').trim().toLowerCase();
+        const safeDataUrl = SAFE_IMAGE_MIMES.has(mime)
+          ? `data:${mime === 'image/jpg' ? 'image/jpeg' : mime};base64,${page.buffer.toString('base64')}`
+          : undefined;
+        res.json({
+          url: page.finalUrl,
+          domain,
+          title: undefined,
+          description: undefined,
+          coverImageUrl: page.finalUrl,
+          coverDataUrl: safeDataUrl,
+        });
+        return;
+      }
+
+      const isHtml =
+        page.contentType.includes('text/html') ||
+        page.contentType.includes('application/xhtml+xml') ||
+        page.contentType === '';
+      if (!isHtml) {
+        res.json({
+          url: page.finalUrl,
+          domain,
+        });
+        return;
+      }
+
+      const html = page.buffer.toString('utf8').slice(0, 1_500_000);
+      const title = extractPageTitleFromHtml(html);
+      const description = extractPageDescriptionFromHtml(html);
+      const coverCandidates = extractCoverCandidatesFromHtml(html, page.finalUrl)
+        .filter((u) => {
+          try {
+            const p = new URL(u).protocol;
+            return p === 'http:' || p === 'https:';
+          } catch {
+            return false;
+          }
+        })
+        .slice(0, 3);
+      const faviconCandidates = extractFaviconCandidatesFromHtml(html, page.finalUrl).slice(0, 3);
+
+      let coverImageUrl: string | undefined;
+      let coverDataUrl: string | undefined;
+      for (const candidate of coverCandidates) {
+        const fetched = await fetchSafeImageAsDataUrl(candidate, 4 * 1024 * 1024, 4500);
+        if (fetched) {
+          coverImageUrl = fetched.finalUrl;
+          coverDataUrl = fetched.dataUrl;
+          break;
+        }
+      }
+      if (!coverImageUrl && coverCandidates.length > 0) {
+        coverImageUrl = coverCandidates[0];
+      }
+
+      let faviconUrl: string | undefined;
+      let faviconDataUrl: string | undefined;
+      for (const candidate of faviconCandidates) {
+        const fetched = await fetchSafeImageAsDataUrl(candidate, 256 * 1024, 3500);
+        if (fetched) {
+          faviconUrl = fetched.finalUrl;
+          faviconDataUrl = fetched.dataUrl;
+          break;
+        }
+      }
+      if (!faviconUrl && faviconCandidates.length > 0) {
+        faviconUrl = faviconCandidates[0];
+      }
+
+      res.json({
+        url: page.finalUrl,
+        domain,
+        title,
+        description,
+        coverImageUrl,
+        coverDataUrl,
+        faviconUrl,
+        faviconDataUrl,
+      });
+    } catch (err) {
+      const message =
+        err instanceof Error ? err.message : 'Failed to fetch webpage metadata.';
+      res.status(400).json({ error: message });
+    }
   });
 
   app.post('/api/extract-cover', async (req, res) => {
