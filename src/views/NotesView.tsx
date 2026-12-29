@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { MobileNavDrawerTrigger } from "../components/MobileNavContext";
 import { ThemedSelect } from "../components/ui/ThemedSelect";
+import { matchesActionShortcut } from "../lib/keyboardShortcuts";
 import {
   AlignLeft,
   Archive,
@@ -3926,7 +3927,7 @@ export const NotesView: React.FC<NotesViewProps> = ({
   // Global Quick Switcher shortcut (Ctrl+K / Cmd+K) inside NotesView
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
-      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") {
+      if (matchesActionShortcut(e, "viewQuickSwitcher")) {
         e.preventDefault();
         setQuickSwitcherOpen((prev) => !prev);
       }

@@ -2957,3 +2957,14 @@ html.kanso-android-backgrounded *::after {
     stroke-dashoffset: 0;
   }
 }
+
+/* Non-destructive In-Item Find highlights (CSS Custom Highlight API) */
+::highlight(kanso-find-match) {
+  background-color: color-mix(in srgb, var(--accent) 26%, transparent);
+  color: inherit;
+}
+
+::highlight(kanso-find-active) {
+  background-color: var(--accent);
+  color: var(--accent-fg);
+}

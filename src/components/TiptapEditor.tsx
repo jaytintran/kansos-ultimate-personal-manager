@@ -82,6 +82,8 @@ import type { AiMarginAnnotationColor } from '../types/aiVault';
 import { emitSyncBodyDirty } from '../lib/bodyStore';
 import { noteImageDb } from '../lib/db';
 import { useEditorWikiLinks } from '../context/EditorWikiLinkContext';
+import { FIND_IN_ITEM_EVENT } from '../lib/keyboardShortcuts';
+import { TiptapFindBar } from './editor/TiptapFindBar';
 import { BACK_PRIORITY, useBackHandler } from '../utils/androidBackNav';
 import {
   indentBlock,
@@ -1456,6 +1458,42 @@ export const TiptapEditor: React.FC<TiptapEditorProps> = ({
 
   const wrapperRef = useRef<HTMLDivElement | null>(null);
   const editorRef = useRef<Editor | null>(null);
+  const [findBarOpen, setFindBarOpen] = useState(false);
+
+  useEffect(() => {
+    const onFindInItem = () => {
+      const host = wrapperRef.current;
+      if (!host) return;
+      const rect = host.getBoundingClientRect();
+      if (rect.width === 0 && rect.height === 0) return;
+
+      const active = document.activeElement;
+      const isFocusedHere =
+        Boolean(active && host.contains(active)) ||
+        Boolean(editorRef.current?.isFocused);
+
+      if (isFocusedHere) {
+        setFindBarOpen(true);
+        return;
+      }
+
+      // If no Tiptap editor currently holds focus, open in the first visible host
+      const allHosts = Array.from(
+        document.querySelectorAll<HTMLElement>('[data-kanso-find-host="true"]'),
+      ).filter((el) => {
+        const r = el.getBoundingClientRect();
+        return r.width > 0 && r.height > 0;
+      });
+      const anyFocused = allHosts.some(
+        (el) => active && el.contains(active),
+      );
+      if (!anyFocused && allHosts[0] === host) {
+        setFindBarOpen(true);
+      }
+    };
+    window.addEventListener(FIND_IN_ITEM_EVENT, onFindInItem);
+    return () => window.removeEventListener(FIND_IN_ITEM_EVENT, onFindInItem);
+  }, []);
   const onChangeRef = useRef(onChange);
   onChangeRef.current = onChange;
   const onFocusRef = useRef(onFocus);
@@ -4528,8 +4566,14 @@ export const TiptapEditor: React.FC<TiptapEditorProps> = ({
     return (
       <div
         ref={wrapperRef}
+        data-kanso-find-host="true"
         className="relative"
       >
+        <TiptapFindBar
+          open={findBarOpen}
+          containerRef={wrapperRef}
+          onClose={() => setFindBarOpen(false)}
+        />
         {/* Static top editorial bar removed globally so desktop uses floating selection bar only and mobile uses keyboard-docked bar only */}
         {/* Floating Selection Toolbar (appears above highlighted text on desktop & touch) */}
         {floatingSelectionBar}
@@ -4848,6 +4892,7 @@ export const TiptapEditor: React.FC<TiptapEditorProps> = ({
   return (
     <div
       ref={wrapperRef}
+      data-kanso-find-host="true"
       className="relative rounded-xl border overflow-visible transition-colors"
       style={{
         backgroundColor: 'var(--bg-surface)',
@@ -4979,7 +5024,7 @@ export const TiptapEditor: React.FC<TiptapEditorProps> = ({
       </div>
 
       <div
-        className={`kanso-tiptap cursor-text ${compact ? 'px-3 py-2.5' : 'px-4 py-3'}`}
+        className={`kanso-tiptap cursor-text relative ${compact ? 'px-3 py-2.5' : 'px-4 py-3'}`}
         style={{
           minHeight,
           ['--kanso-tiptap-min-h' as string]: `${minHeight}px`,
@@ -4988,6 +5033,11 @@ export const TiptapEditor: React.FC<TiptapEditorProps> = ({
           if (!editor.isFocused) editor.commands.focus();
         }}
       >
+        <TiptapFindBar
+          open={findBarOpen}
+          containerRef={wrapperRef}
+          onClose={() => setFindBarOpen(false)}
+        />
         <EditorContent editor={editor} />
       </div>
 

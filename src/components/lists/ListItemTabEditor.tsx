@@ -35,6 +35,10 @@ import {
 import { useWorkspace } from "../../context/WorkspaceContext";
 import { useBodyDraftSync } from "../../hooks/useBodyDraftSync";
 import { useListItemContent } from "../../lib/bodyStore";
+import {
+  formatShortcutDisplay,
+  resolveShortcutBinding,
+} from "../../lib/keyboardShortcuts";
 import type {
   BookNoteLink,
   ListCollection,
@@ -969,7 +973,7 @@ export const ListItemTabEditor: React.FC<ListItemTabEditorProps> = ({
             <button
               type="button"
               onClick={onOpenQuickSwitcher}
-              title="Quick Switcher (Ctrl+K)"
+              title={`Quick Switcher (${formatShortcutDisplay(resolveShortcutBinding("viewQuickSwitcher"))})`}
               aria-label="Quick Switcher"
               className="h-7 px-2 rounded-lg border text-[11px] font-medium hidden sm:inline-flex items-center gap-1 transition-colors hover:bg-[var(--bg-surface-subtle)] cursor-pointer mr-0.5"
               style={{
@@ -979,7 +983,9 @@ export const ListItemTabEditor: React.FC<ListItemTabEditorProps> = ({
               }}
             >
               <Search className="w-3 h-3" />
-              <span className="font-mono text-[10px]">Ctrl+K</span>
+              <span className="font-mono text-[10px]">
+                {formatShortcutDisplay(resolveShortcutBinding("viewQuickSwitcher"))}
+              </span>
             </button>
           )}
 

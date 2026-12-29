@@ -34,6 +34,11 @@ import {
   resolveBookFileBuffer,
 } from "../../lib/bookFileLoader";
 import { libraryDb } from "../../lib/db";
+import {
+  FIND_IN_ITEM_EVENT,
+  formatShortcutDisplay,
+  resolveShortcutBinding,
+} from "../../lib/keyboardShortcuts";
 import type { NarrationSentence } from "../../lib/narrationText";
 import { parseEpubForReading } from "../../lib/parsers/epubParser";
 import { parseMobiForReading } from "../../lib/parsers/mobiParser";
@@ -956,16 +961,14 @@ export const ReaderView: React.FC<ReaderViewProps> = ({
     }
   }, [narrator.status, onNarrationStart]);
 
-  // Ctrl+Shift+F / Cmd+Shift+F opens or focuses in-book Search (Ctrl/Cmd+F is reserved for Global Master Search); Escape dismisses open overlays or unpinned drawer
+  // Synced Find in Current Item shortcut opens or focuses in-book Search; Escape dismisses open overlays or unpinned drawer
   useEffect(() => {
+    const onFindInItem = () => {
+      setHeaderRevealed(true);
+      setDrawerTab("search");
+      setDrawerOpen(true);
+    };
     const onKeyDown = (e: KeyboardEvent) => {
-      if ((e.metaKey || e.ctrlKey) && e.shiftKey && e.key.toLowerCase() === "f") {
-        e.preventDefault();
-        setHeaderRevealed(true);
-        setDrawerTab("search");
-        setDrawerOpen(true);
-        return;
-      }
       if (e.key === "Escape") {
         if (typographyOpen) {
           setTypographyOpen(false);
@@ -979,8 +982,12 @@ export const ReaderView: React.FC<ReaderViewProps> = ({
         }
       }
     };
+    window.addEventListener(FIND_IN_ITEM_EVENT, onFindInItem);
     window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
+    return () => {
+      window.removeEventListener(FIND_IN_ITEM_EVENT, onFindInItem);
+      window.removeEventListener("keydown", onKeyDown);
+    };
   }, [
     typographyOpen,
     voiceSettingsOpen,
@@ -1469,6 +1476,7 @@ export const ReaderView: React.FC<ReaderViewProps> = ({
   return (
     <div
       data-reader-surface={prefs.theme === "kanso" ? undefined : prefs.theme}
+      data-kanso-find-host="true"
       onMouseMove={handlePointerMove}
       className="h-full flex flex-col bg-[var(--bg-canvas)] text-[var(--text-primary)] relative overflow-hidden overscroll-none"
     >
@@ -1526,7 +1534,7 @@ export const ReaderView: React.FC<ReaderViewProps> = ({
                 setDrawerTab("search");
                 setDrawerOpen(true);
               }}
-              title="Search inside book (Ctrl+F)"
+              title={`Search inside book (${formatShortcutDisplay(resolveShortcutBinding("findInItem"))})`}
               aria-label="Search inside book"
               className={`w-9 h-9 lg:w-auto lg:h-8 lg:px-2.5 inline-flex items-center justify-center gap-1.5 rounded-md text-xs font-medium transition-colors cursor-pointer whitespace-nowrap ${
                 searchQuery.trim().length >= 2 ||

@@ -1,5 +1,6 @@
 import { MobileNavDrawerTrigger } from "../components/MobileNavContext";
 import { ThemedSelect } from "../components/ui/ThemedSelect";
+import { matchesActionShortcut } from "../lib/keyboardShortcuts";
 import {
   ArrowDownWideNarrow,
   ArrowLeft,
@@ -591,7 +592,7 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
   useEffect(() => {
     if (!isActiveView) return;
     const onKeyDown = (e: KeyboardEvent) => {
-      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") {
+      if (matchesActionShortcut(e, "viewQuickSwitcher")) {
         e.preventDefault();
         setCommandPaletteOpen((v) => !v);
       } else if (e.key === "Escape" && !activeBookId) {

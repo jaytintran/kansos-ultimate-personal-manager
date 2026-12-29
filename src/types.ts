@@ -702,6 +702,17 @@ export interface TimelineParserRules extends CompletionParserRules {
   mirrorCompletedToScheduledForTask: boolean;
 }
 
+export type KeyboardShortcutActionId =
+  | "globalSearch"
+  | "openSettings"
+  | "viewQuickSwitcher"
+  | "newTab"
+  | "findInItem";
+
+export type KeyboardShortcutsMap = Partial<
+  Record<KeyboardShortcutActionId, string | null>
+>;
+
 export interface WorkspaceSettings {
   theme: ThemeId;
   colorMode: ColorMode;
@@ -727,6 +738,7 @@ export interface WorkspaceSettings {
   fontDisplay?: DisplayFontId;
   fontNotes?: NotesFontId;
   fontMono?: MonoFontId;
+  keyboardShortcuts?: KeyboardShortcutsMap;
 }
 
 export type AutoPushIndicatorStyle =

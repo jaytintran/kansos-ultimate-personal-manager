@@ -76,6 +76,13 @@ import {
 } from "./lib/crossViewBacklinks";
 import type { GlobalSearchAction } from "./lib/globalSearchIndex";
 import {
+  dispatchFindInItem,
+  formatShortcutDisplay,
+  matchesActionShortcut,
+  resolveShortcutBinding,
+  setActiveKeyboardShortcuts,
+} from "./lib/keyboardShortcuts";
+import {
   AiVaultJumpRequest,
   BookJumpRequest,
   BookNoteLink,
@@ -424,7 +431,7 @@ const KansoShell: React.FC = () => {
   const [moreSheetOpen, setMoreSheetOpen] = useState(false);
   const [libraryZenMode, setLibraryZenMode] = useState(false);
   const [settingsInitialTab, setSettingsInitialTab] =
-    useState<SettingsModalTab>("appearance");
+    useState<SettingsModalTab>("workspace");
   const [bookJumpRequest, setBookJumpRequest] =
     useState<BookJumpRequest | null>(null);
   const [noteJumpRequest, setNoteJumpRequest] =
@@ -649,21 +656,37 @@ const KansoShell: React.FC = () => {
   }, []);
 
   useEffect(() => {
+    setActiveKeyboardShortcuts(workspace.settings.keyboardShortcuts);
+  }, [workspace.settings.keyboardShortcuts]);
+
+  useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
-      if (
-        (e.metaKey || e.ctrlKey) &&
-        !e.shiftKey &&
-        !e.altKey &&
-        e.key.toLowerCase() === "f"
-      ) {
+      const overrides = workspace.settings.keyboardShortcuts;
+      if (matchesActionShortcut(e, "globalSearch", overrides)) {
         e.preventDefault();
         setMoreSheetOpen(false);
         setGlobalSearchOpen((prev) => !prev);
+        return;
+      }
+      if (matchesActionShortcut(e, "openSettings", overrides)) {
+        e.preventDefault();
+        setMoreSheetOpen(false);
+        setSettingsOpen((prev) => !prev);
+        return;
+      }
+      if (matchesActionShortcut(e, "findInItem", overrides)) {
+        const hasFindTarget = Boolean(
+          document.querySelector('[data-kanso-find-host="true"]'),
+        );
+        if (hasFindTarget) {
+          e.preventDefault();
+          dispatchFindInItem();
+        }
       }
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, []);
+  }, [workspace.settings.keyboardShortcuts]);
 
   useBackHandler(Boolean(contextMenu), BACK_PRIORITY.POPOVER, () => {
     setContextMenu(null);
@@ -1580,7 +1603,12 @@ const KansoShell: React.FC = () => {
                     color: "var(--text-muted)",
                   }}
                 >
-                  ⌘F
+                  {formatShortcutDisplay(
+                    resolveShortcutBinding(
+                      "globalSearch",
+                      workspace.settings.keyboardShortcuts,
+                    ),
+                  )}
                 </kbd>
               </button>
             )}

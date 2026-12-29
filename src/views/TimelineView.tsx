@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { MobileNavDrawerTrigger } from "../components/MobileNavContext";
+import { matchesActionShortcut } from "../lib/keyboardShortcuts";
 import {
   AlertTriangle,
   AlignLeft,
@@ -648,7 +649,7 @@ export const TimelineView: React.FC<TimelineViewProps> = ({
             activeEl.closest('[contenteditable="true"]')),
       );
 
-      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") {
+      if (matchesActionShortcut(e, "viewQuickSwitcher")) {
         e.preventDefault();
         searchInputRef.current?.focus();
       } else if (e.key === "/" && !isEditable && !activeIsEditable) {

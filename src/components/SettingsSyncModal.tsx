@@ -8,6 +8,7 @@ import {
   ChevronDown,
   ChevronRight,
   ChevronUp,
+  Clock,
   CloudDownload,
   CloudUpload,
   Copy,
@@ -20,6 +21,7 @@ import {
   HardDrive,
   Headphones,
   HelpCircle,
+  Keyboard,
   Languages,
   Layers,
   ListTodo,
@@ -129,6 +131,7 @@ import {
 } from "./settings/ThemeSettingsPanel";
 import { ViewsSettingsPanel } from "./settings/ViewsSettingsPanel";
 import { StorageSettingsPanel } from "./settings/StorageSettingsPanel";
+import { ShortcutsSettingsPanel } from "./settings/ShortcutsSettingsPanel";
 import {
   EventComposerPreferences,
   loadEventComposerPrefs,
@@ -149,11 +152,15 @@ import {
 import { resolveNavigationConfig } from "../lib/viewNavigation";
 
 export type SettingsModalTab =
+  | "workspace"
   | "appearance"
   | "views"
   | "sync"
-  | "workspace"
   | "storage";
+
+type GeneralSubTab = "interface" | "shortcuts" | "system";
+type ViewsSubTab = "navigation" | "focus" | "timeline" | "notes";
+type SyncSubTab = "provider" | "automation" | "media" | "backup";
 
 interface SettingsSyncModalProps {
   open: boolean;
@@ -263,7 +270,7 @@ interface LocalStorageEntryInfo {
 
 export const SettingsSyncModal: React.FC<SettingsSyncModalProps> = ({
   open,
-  initialTab = "appearance",
+  initialTab = "workspace",
   onClose,
 }) => {
   const {
@@ -313,6 +320,10 @@ export const SettingsSyncModal: React.FC<SettingsSyncModalProps> = ({
     useTimelineLocalPrefs();
 
   const [tab, setTab] = useState<SettingsModalTab>(initialTab);
+  const [generalSubTab, setGeneralSubTab] =
+    useState<GeneralSubTab>("interface");
+  const [viewsSubTab, setViewsSubTab] = useState<ViewsSubTab>("navigation");
+  const [syncSubTab, setSyncSubTab] = useState<SyncSubTab>("provider");
   const [isMobileViewport, setIsMobileViewport] = useState<boolean>(() =>
     typeof window !== "undefined"
       ? window.matchMedia("(max-width: 639px)").matches
@@ -1468,15 +1479,21 @@ export const SettingsSyncModal: React.FC<SettingsSyncModalProps> = ({
     icon: React.ComponentType<{ className?: string }>;
   }> = [
     {
+      id: "workspace",
+      label: "General",
+      summary: "Interface · Shortcuts · System",
+      icon: SlidersHorizontal,
+    },
+    {
       id: "appearance",
-      label: "Theme",
+      label: "Appearance",
       summary: `${activeThemeName} · ${workspace.settings.colorMode === "dark" ? "Dark" : "Light"} · ${resolvedFontStacks.bodyOption.label} · ${workspace.settings.timeFormat}`,
       icon: Palette,
     },
     {
       id: "views",
       label: "Views",
-      summary: `${visibleViewsCount} visible · Start: ${defaultViewLabel}`,
+      summary: `${visibleViewsCount} visible · Focus · Timeline · Notes`,
       icon: Layers,
     },
     {
@@ -1484,15 +1501,6 @@ export const SettingsSyncModal: React.FC<SettingsSyncModalProps> = ({
       label: "Sync",
       summary: syncSummary,
       icon: RefreshCw,
-    },
-    {
-      id: "workspace",
-      label: "General",
-      summary:
-        focusMode === "autofocus"
-          ? `Focus: Autofocus (${autofocusPageSize}/pg)`
-          : `Focus: Standard · Limit: ${workspace.settings.xActiveLimit}`,
-      icon: SlidersHorizontal,
     },
     {
       id: "storage",
@@ -1533,7 +1541,7 @@ export const SettingsSyncModal: React.FC<SettingsSyncModalProps> = ({
       />
 
       <div
-        className="relative z-10 w-full h-dvh sm:h-auto sm:max-w-2xl sm:max-h-[88dvh] rounded-none sm:rounded-2xl border-0 sm:border overflow-hidden overscroll-none flex flex-col pt-safe pb-safe sm:pt-0 sm:pb-0"
+        className="relative z-10 w-full h-dvh sm:h-[min(86dvh,780px)] sm:max-w-4xl lg:max-w-5xl rounded-none sm:rounded-2xl border-0 sm:border overflow-hidden overscroll-none flex flex-col pt-safe pb-safe sm:pt-0 sm:pb-0"
         style={{
           backgroundColor: "var(--bg-elevated)",
           borderColor: "var(--border-subtle)",
@@ -1587,7 +1595,7 @@ export const SettingsSyncModal: React.FC<SettingsSyncModalProps> = ({
 
         {/* Desktop Modal Header */}
         <div
-          className="hidden sm:flex items-center justify-between px-5 py-4 border-b shrink-0"
+          className="hidden sm:flex items-center justify-between px-5 py-3.5 border-b shrink-0"
           style={{
             backgroundColor: "var(--bg-surface)",
             borderColor: "var(--border-subtle)",
@@ -1598,6 +1606,16 @@ export const SettingsSyncModal: React.FC<SettingsSyncModalProps> = ({
             <h2 className="font-display text-base font-bold truncate">
               Settings
             </h2>
+            <ChevronRight
+              className="w-3.5 h-3.5 shrink-0 opacity-45"
+              style={{ color: "var(--text-muted)" }}
+            />
+            <span
+              className="text-xs font-medium truncate"
+              style={{ color: "var(--text-muted)" }}
+            >
+              {activeNavMeta.label}
+            </span>
           </div>
           <button
             type="button"
@@ -1610,21 +1628,18 @@ export const SettingsSyncModal: React.FC<SettingsSyncModalProps> = ({
           </button>
         </div>
 
-        {/* Desktop Segmented Navigation Tabs */}
-        <div
-          className="hidden sm:block px-5 py-2.5 border-b shrink-0"
-          style={{
-            backgroundColor: "var(--bg-surface)",
-            borderColor: "var(--border-subtle)",
-          }}
-        >
-          <div
-            className="grid grid-cols-5 gap-1 p-1 rounded-xl border"
+        {/* Main Workspace Shell: Desktop Left Sidebar Rail + Scrollable Body */}
+        <div className="flex-1 min-h-0 flex overflow-hidden">
+          {/* Desktop Left Sidebar Navigation Rail */}
+          <aside
+            className="hidden sm:flex flex-col w-52 lg:w-56 shrink-0 border-r p-3 gap-1 overflow-y-auto"
             style={{
-              backgroundColor: "var(--bg-surface-subtle)",
+              backgroundColor: "var(--bg-sidebar)",
               borderColor: "var(--border-subtle)",
             }}
             role="tablist"
+            aria-orientation="vertical"
+            aria-label="Settings sections"
           >
             {settingsNavItems.map((item) => {
               const Icon = item.icon;
@@ -1636,27 +1651,34 @@ export const SettingsSyncModal: React.FC<SettingsSyncModalProps> = ({
                   role="tab"
                   aria-selected={active}
                   onClick={() => setTab(item.id)}
-                  className="h-8 px-2 rounded-lg text-xs font-semibold inline-flex items-center justify-center gap-1.5 transition-colors whitespace-nowrap cursor-pointer"
+                  className="w-full px-3 py-2.5 rounded-xl flex items-center gap-2.5 text-left transition-colors cursor-pointer"
                   style={{
                     backgroundColor: active
-                      ? "var(--bg-surface)"
+                      ? "var(--accent-soft)"
                       : "transparent",
                     color: active ? "var(--accent)" : "var(--text-secondary)",
-                    boxShadow: active
-                      ? "0 1px 2px rgba(0,0,0,0.06)"
-                      : "none",
                   }}
                 >
-                  <Icon className="w-3.5 h-3.5 shrink-0" />
-                  <span className="truncate">{item.label}</span>
+                  <Icon className="w-4 h-4 shrink-0" />
+                  <div className="min-w-0 flex-1">
+                    <div
+                      className="text-xs font-semibold truncate"
+                      style={{
+                        color: active
+                          ? "var(--accent)"
+                          : "var(--text-primary)",
+                      }}
+                    >
+                      {item.label}
+                    </div>
+                  </div>
                 </button>
               );
             })}
-          </div>
-        </div>
+          </aside>
 
-        {/* Scrollable Body */}
-        <div className="flex-1 overflow-y-auto overflow-x-hidden overscroll-none p-4 sm:p-5">
+          {/* Scrollable Body */}
+          <div className="flex-1 min-w-0 overflow-y-auto overflow-x-hidden overscroll-none p-4 sm:p-6">
           <AnimatePresence mode="wait" initial={false}>
             {showMobileHub ? (
               <motion.div
@@ -1725,21 +1747,75 @@ export const SettingsSyncModal: React.FC<SettingsSyncModalProps> = ({
               >
           {/* ================= VIEWS TAB ================= */}
           {tab === "views" && (
-            <ViewsSettingsPanel
-              navigation={workspace.settings.navigation}
-              mobileTabStripStyle={workspace.settings.mobileTabStripStyle}
-              defaultView={defaultView}
-              onUpdateNavigation={(nextNav) =>
-                updateSettings({ navigation: nextNav })
-              }
-              onUpdateMobileTabStripStyle={(nextStyle) =>
-                updateSettings({ mobileTabStripStyle: nextStyle })
-              }
-              onToast={pushToast}
-            />
+            <div className="space-y-4">
+              <div
+                className="grid grid-cols-2 sm:grid-cols-4 gap-1 p-1 rounded-xl border"
+                style={{
+                  backgroundColor: "var(--bg-surface-subtle)",
+                  borderColor: "var(--border-subtle)",
+                }}
+                role="tablist"
+                aria-label="Views settings sections"
+              >
+                {(
+                  [
+                    { id: "navigation", label: "Navigation", icon: Layers },
+                    { id: "focus", label: "Focus", icon: Zap },
+                    { id: "timeline", label: "Timeline", icon: Clock },
+                    { id: "notes", label: "Notes & Events", icon: FileText },
+                  ] as Array<{
+                    id: ViewsSubTab;
+                    label: string;
+                    icon: React.ComponentType<{ className?: string }>;
+                  }>
+                ).map((sub) => {
+                  const Icon = sub.icon;
+                  const active = viewsSubTab === sub.id;
+                  return (
+                    <button
+                      key={sub.id}
+                      type="button"
+                      role="tab"
+                      aria-selected={active}
+                      onClick={() => setViewsSubTab(sub.id)}
+                      className="h-8 px-2.5 rounded-lg text-xs font-semibold inline-flex items-center justify-center gap-1.5 transition-colors whitespace-nowrap cursor-pointer"
+                      style={{
+                        backgroundColor: active
+                          ? "var(--bg-surface)"
+                          : "transparent",
+                        color: active
+                          ? "var(--accent)"
+                          : "var(--text-secondary)",
+                        boxShadow: active
+                          ? "0 1px 2px rgba(0,0,0,0.06)"
+                          : "none",
+                      }}
+                    >
+                      <Icon className="w-3.5 h-3.5 shrink-0" />
+                      <span className="truncate">{sub.label}</span>
+                    </button>
+                  );
+                })}
+              </div>
+
+              {viewsSubTab === "navigation" && (
+                <ViewsSettingsPanel
+                  navigation={workspace.settings.navigation}
+                  mobileTabStripStyle={workspace.settings.mobileTabStripStyle}
+                  defaultView={defaultView}
+                  onUpdateNavigation={(nextNav) =>
+                    updateSettings({ navigation: nextNav })
+                  }
+                  onUpdateMobileTabStripStyle={(nextStyle) =>
+                    updateSettings({ mobileTabStripStyle: nextStyle })
+                  }
+                  onToast={pushToast}
+                />
+              )}
+            </div>
           )}
 
-          {/* ================= THEME TAB ================= */}
+          {/* ================= APPEARANCE TAB ================= */}
           {tab === "appearance" && (
             <ThemeSettingsPanel
               settings={workspace.settings}
@@ -1750,7 +1826,60 @@ export const SettingsSyncModal: React.FC<SettingsSyncModalProps> = ({
           {/* ================= CLOUD SYNC TAB (R2 + LEGACY GIST) ================= */}
           {tab === "sync" && (
             <div className="space-y-5">
+              {/* Sync Sub-Tabs */}
+              <div
+                className="grid grid-cols-2 sm:grid-cols-4 gap-1 p-1 rounded-xl border"
+                style={{
+                  backgroundColor: "var(--bg-surface-subtle)",
+                  borderColor: "var(--border-subtle)",
+                }}
+                role="tablist"
+                aria-label="Sync settings sections"
+              >
+                {(
+                  [
+                    { id: "provider", label: "Provider", icon: Server },
+                    { id: "automation", label: "Automation", icon: RefreshCw },
+                    { id: "media", label: "Media", icon: BookOpen },
+                    { id: "backup", label: "Backup", icon: Download },
+                  ] as Array<{
+                    id: SyncSubTab;
+                    label: string;
+                    icon: React.ComponentType<{ className?: string }>;
+                  }>
+                ).map((sub) => {
+                  const Icon = sub.icon;
+                  const active = syncSubTab === sub.id;
+                  return (
+                    <button
+                      key={sub.id}
+                      type="button"
+                      role="tab"
+                      aria-selected={active}
+                      onClick={() => setSyncSubTab(sub.id)}
+                      className="h-8 px-2.5 rounded-lg text-xs font-semibold inline-flex items-center justify-center gap-1.5 transition-colors whitespace-nowrap cursor-pointer"
+                      style={{
+                        backgroundColor: active
+                          ? "var(--bg-surface)"
+                          : "transparent",
+                        color: active
+                          ? "var(--accent)"
+                          : "var(--text-secondary)",
+                        boxShadow: active
+                          ? "0 1px 2px rgba(0,0,0,0.06)"
+                          : "none",
+                      }}
+                    >
+                      <Icon className="w-3.5 h-3.5 shrink-0" />
+                      <span className="truncate">{sub.label}</span>
+                    </button>
+                  );
+                })}
+              </div>
+
               {/* Top Active Provider Selector */}
+              {syncSubTab === "provider" && (
+              <>
               <div
                 className="p-3.5 rounded-xl border space-y-2.5"
                 style={{
@@ -2766,11 +2895,14 @@ export const SettingsSyncModal: React.FC<SettingsSyncModalProps> = ({
                   </div>
                 </div>
               )}
+              </>
+              )}
 
               {/* ================= SHARED AUTOMATION: AUTO-PUSH & AUTO-PULL ================= */}
+              {syncSubTab === "automation" && (
+              <>
               <div
-                className="pt-4 border-t space-y-3"
-                style={{ borderColor: "var(--border-subtle)" }}
+                className="space-y-3"
               >
                 <div className="flex items-start justify-between gap-3">
                   <div className="space-y-0.5 min-w-0">
@@ -3684,7 +3816,12 @@ export const SettingsSyncModal: React.FC<SettingsSyncModalProps> = ({
                   </div>
                 )}
               </div>
+              </>
+              )}
 
+              {/* Book Sync & Audio Sync (Cloudflare R2) */}
+              {syncSubTab === "media" && (
+              <div className="space-y-5">
               {/* Book Sync (Cloudflare R2 — Separate from Workspace Sync) */}
               <BookSyncSettingsSection
                 hideWorkerConfig={syncProvider === "r2"}
@@ -3694,8 +3831,11 @@ export const SettingsSyncModal: React.FC<SettingsSyncModalProps> = ({
               <AudioSyncSettingsSection
                 hideWorkerConfig={syncProvider === "r2"}
               />
+              </div>
+              )}
 
               {/* ================= COLLAPSIBLE LEGACY: GITHUB GIST SYNC ================= */}
+              {syncSubTab === "provider" && (
               <div
                 className="rounded-xl border overflow-hidden"
                 style={{
@@ -4409,11 +4549,12 @@ export const SettingsSyncModal: React.FC<SettingsSyncModalProps> = ({
                   </div>
                 )}
               </div>
+              )}
 
               {/* Local Offline JSON Export / Import */}
+              {syncSubTab === "backup" && (
               <div
-                className="pt-4 border-t space-y-2.5"
-                style={{ borderColor: "var(--border-subtle)" }}
+                className="space-y-2.5"
               >
                 <div
                   className="text-xs font-semibold"
@@ -4458,6 +4599,7 @@ export const SettingsSyncModal: React.FC<SettingsSyncModalProps> = ({
                   />
                 </div>
               </div>
+              )}
 
               {/* Hidden fallback trigger for direct modal push */}
               <button
@@ -4470,10 +4612,80 @@ export const SettingsSyncModal: React.FC<SettingsSyncModalProps> = ({
             </div>
           )}
 
-          {/* ================= WORKSPACE TAB ================= */}
+          {/* ================= GENERAL / WORKSPACE + PER-VIEW DEFAULTS ================= */}
           {tab === "workspace" && (
             <div className="space-y-5">
-              {/* Focus View Mode */}
+              {/* General Sub-Tabs */}
+              <div
+                className="grid grid-cols-3 gap-1 p-1 rounded-xl border"
+                style={{
+                  backgroundColor: "var(--bg-surface-subtle)",
+                  borderColor: "var(--border-subtle)",
+                }}
+                role="tablist"
+                aria-label="General settings sections"
+              >
+                {(
+                  [
+                    {
+                      id: "interface",
+                      label: "Interface",
+                      icon: SlidersHorizontal,
+                    },
+                    { id: "shortcuts", label: "Shortcuts", icon: Keyboard },
+                    { id: "system", label: "System", icon: HardDrive },
+                  ] as Array<{
+                    id: GeneralSubTab;
+                    label: string;
+                    icon: React.ComponentType<{ className?: string }>;
+                  }>
+                ).map((sub) => {
+                  const Icon = sub.icon;
+                  const active = generalSubTab === sub.id;
+                  return (
+                    <button
+                      key={sub.id}
+                      type="button"
+                      role="tab"
+                      aria-selected={active}
+                      onClick={() => setGeneralSubTab(sub.id)}
+                      className="h-8 px-2.5 rounded-lg text-xs font-semibold inline-flex items-center justify-center gap-1.5 transition-colors whitespace-nowrap cursor-pointer"
+                      style={{
+                        backgroundColor: active
+                          ? "var(--bg-surface)"
+                          : "transparent",
+                        color: active
+                          ? "var(--accent)"
+                          : "var(--text-secondary)",
+                        boxShadow: active
+                          ? "0 1px 2px rgba(0,0,0,0.06)"
+                          : "none",
+                      }}
+                    >
+                      <Icon className="w-3.5 h-3.5 shrink-0" />
+                      <span className="truncate">{sub.label}</span>
+                    </button>
+                  );
+                })}
+              </div>
+
+              {generalSubTab === "shortcuts" && (
+                <ShortcutsSettingsPanel
+                  shortcuts={workspace.settings.keyboardShortcuts}
+                  onUpdateShortcuts={(next) =>
+                    updateSettings({ keyboardShortcuts: next })
+                  }
+                  onToast={pushToast}
+                />
+              )}
+            </div>
+          )}
+
+          {(tab === "workspace" || tab === "views") && (
+            <div className="space-y-5">
+              {/* Focus View Mode (Views -> Focus) */}
+              {tab === "views" && viewsSubTab === "focus" && (
+              <>
               <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                 <div>
                   <div className="text-sm font-semibold">
@@ -4739,11 +4951,13 @@ export const SettingsSyncModal: React.FC<SettingsSyncModalProps> = ({
                   })}
                 </div>
               </div>
+              </>
+              )}
 
-              {/* Default Startup View */}
+              {/* Default Startup View (General -> Interface) */}
+              {tab === "workspace" && generalSubTab === "interface" && (
               <div
-                className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pt-4 border-t"
-                style={{ borderColor: "var(--border-subtle)" }}
+                className="flex flex-col sm:flex-row sm:items-center justify-between gap-3"
               >
                 <div>
                   <div className="text-sm font-semibold">
@@ -4779,11 +4993,13 @@ export const SettingsSyncModal: React.FC<SettingsSyncModalProps> = ({
                   })}
                 </select>
               </div>
+              )}
 
-              {/* Timeline Display Mode */}
+              {/* Timeline Display Mode (Views -> Timeline) */}
+              {tab === "views" && viewsSubTab === "timeline" && (
+              <>
               <div
-                className="flex flex-col gap-3 pt-4 border-t"
-                style={{ borderColor: "var(--border-subtle)" }}
+                className="flex flex-col gap-3"
               >
                 <div className="flex flex-col sm:flex-row sm:items-baseline justify-between gap-1">
                   <div>
@@ -5238,8 +5454,12 @@ export const SettingsSyncModal: React.FC<SettingsSyncModalProps> = ({
                   }
                 />
               </div>
+              </>
+              )}
 
-              {/* Show Sidebar Item Counts */}
+              {/* Show Sidebar Item Counts (General -> Interface) */}
+              {tab === "workspace" && generalSubTab === "interface" && (
+              <>
               <div
                 className="flex items-center justify-between gap-4 pt-4 border-t"
                 style={{ borderColor: "var(--border-subtle)" }}
@@ -5372,11 +5592,13 @@ export const SettingsSyncModal: React.FC<SettingsSyncModalProps> = ({
                   <span className="w-5 h-5 rounded-full bg-white shadow-xs" />
                 </button>
               </div>
+              </>
+              )}
 
-              {/* Default Note Timeline Sync */}
+              {/* Default Note Timeline Sync (Views -> Notes & Events) */}
+              {tab === "views" && viewsSubTab === "notes" && (
               <div
-                className="flex items-center justify-between gap-4 pt-4 border-t"
-                style={{ borderColor: "var(--border-subtle)" }}
+                className="flex items-center justify-between gap-4"
               >
                 <div>
                   <div className="text-sm font-semibold">
@@ -5412,8 +5634,10 @@ export const SettingsSyncModal: React.FC<SettingsSyncModalProps> = ({
                   <span className="w-5 h-5 rounded-full bg-white shadow-xs" />
                 </button>
               </div>
+              )}
 
-              {/* Show Completed Habits on Timeline */}
+              {/* Show Completed Habits on Timeline (Views -> Timeline) */}
+              {tab === "views" && viewsSubTab === "timeline" && (
               <div
                 className="flex items-center justify-between gap-4 pt-4 border-t"
                 style={{ borderColor: "var(--border-subtle)" }}
@@ -5453,8 +5677,10 @@ export const SettingsSyncModal: React.FC<SettingsSyncModalProps> = ({
                   <span className="w-5 h-5 rounded-full bg-white shadow-xs" />
                 </button>
               </div>
+              )}
 
-              {/* New Event Composer UI Style (Desktop & Mobile) */}
+              {/* New Event Composer UI Style (Views -> Notes & Events) */}
+              {tab === "views" && viewsSubTab === "notes" && (
               <div
                 className="space-y-3 pt-4 border-t"
                 style={{ borderColor: "var(--border-subtle)" }}
@@ -5480,7 +5706,11 @@ export const SettingsSyncModal: React.FC<SettingsSyncModalProps> = ({
                   }}
                 />
               </div>
+              )}
 
+              {/* System Sub-Tab: Android Storage Preferences + Workspace Data / Reset */}
+              {tab === "workspace" && generalSubTab === "system" && (
+              <>
               {/* Android Capacitor-only Library & Audio File Storage Preferences */}
               {isAndroidApp && (
                 <>
@@ -5891,6 +6121,8 @@ export const SettingsSyncModal: React.FC<SettingsSyncModalProps> = ({
                   </button>
                 </div>
               </div>
+              </>
+              )}
             </div>
           )}
 
@@ -6144,6 +6376,7 @@ export const SettingsSyncModal: React.FC<SettingsSyncModalProps> = ({
               </motion.div>
             )}
           </AnimatePresence>
+          </div>
         </div>
       </div>
 

@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { MobileNavDrawerTrigger } from "../components/MobileNavContext";
 import { ThemedSelect } from "../components/ui/ThemedSelect";
+import { matchesActionShortcut } from "../lib/keyboardShortcuts";
 import {
   ArrowDown,
   ArrowUp,
@@ -4267,13 +4268,13 @@ export const ListsView: React.FC<ListsViewProps> = ({
   // Global Ctrl+K Quick Switcher, Cmd/Ctrl+T New Tab Hub & Stacked-row Keyboard Navigation
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
-      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") {
+      if (matchesActionShortcut(e, "viewQuickSwitcher")) {
         e.preventDefault();
         setQuickSwitcherOpen((o) => !o);
         return;
       }
 
-      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "t") {
+      if (matchesActionShortcut(e, "newTab")) {
         e.preventDefault();
         setNewTabHubOpen(true);
         return;

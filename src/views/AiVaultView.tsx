@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { MobileNavDrawerTrigger } from "../components/MobileNavContext";
 import { ThemedSelect } from "../components/ui/ThemedSelect";
+import { matchesActionShortcut } from "../lib/keyboardShortcuts";
 import {
   ArrowDown,
   ArrowLeft,
@@ -1177,10 +1178,10 @@ export const AiVaultView: React.FC<AiVaultViewProps> = ({
   // Global Ctrl+K / Cmd+K Quick Switcher and Ctrl+T / Cmd+T New Tab Hub shortcuts
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
-      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") {
+      if (matchesActionShortcut(e, "viewQuickSwitcher")) {
         e.preventDefault();
         setQuickSwitcherOpen((o) => !o);
-      } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "t") {
+      } else if (matchesActionShortcut(e, "newTab")) {
         e.preventDefault();
         setNewTabHubOpen(true);
       }
