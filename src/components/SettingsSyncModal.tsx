@@ -5480,8 +5480,8 @@ export const SettingsSyncModal: React.FC<SettingsSyncModalProps> = ({
                     className="text-xs"
                     style={{ color: "var(--text-muted)" }}
                   >
-                    Choose whether the sidebar search bar and Ctrl+Shift+F open
-                    the dedicated visual Search view or the classic quick modal.
+                    Choose whether Search appears as a dedicated view tab or
+                    opens the classic quick modal (and what Ctrl+Shift+F opens).
                   </div>
                 </div>
                 <div
@@ -5495,8 +5495,8 @@ export const SettingsSyncModal: React.FC<SettingsSyncModalProps> = ({
                 >
                   {(
                     [
-                      { id: "view", label: "Dedicated view" },
-                      { id: "modal", label: "Classic modal" },
+                      { id: "view", label: "Dedicated View" },
+                      { id: "modal", label: "Classic Modal" },
                     ] as const
                   ).map((opt) => {
                     const currentMode =

@@ -7,6 +7,7 @@ import {
   ArrowUp,
   ArrowUpRight,
   Bookmark,
+  BookOpen,
   Calendar,
   Check,
   CheckCircle2,
@@ -189,6 +190,11 @@ import {
   ListsViewMode,
   MobileListsFilterSheet,
 } from "../components/lists/ListsModals";
+import {
+  ImportLibraryBooksModal,
+  isBookTrackingListTitle,
+} from "../components/lists/ImportLibraryBooksModal";
+import { buildBookNoteLink } from "../components/library/BookLinkPicker";
 import { ListsGlobalDisplayModal } from "../components/lists/ListsGlobalDisplayModal";
 import { useWorkspace } from "../context/WorkspaceContext";
 import {
@@ -213,6 +219,7 @@ import {
 } from "../utils/date";
 import {
   removeListItemBookLinks,
+  setListItemBookLink,
   useListItemBookLinks,
 } from "../utils/listBookLinks";
 import {
@@ -938,12 +945,38 @@ export const ListsView: React.FC<ListsViewProps> = ({
   // Modals: Safe delete, Attach linked entries, List Create/Edit, Space Create/Edit
   const [deleteTargetList, setDeleteTargetList] =
     useState<ListCollection | null>(null);
+  const [importBooksTargetList, setImportBooksTargetList] =
+    useState<ListCollection | null>(null);
   const [pendingBulkDeleteIds, setPendingBulkDeleteIds] = useState<string[] | null>(
     null,
   );
   const [attachModalKind, setAttachModalKind] = useState<
     "notes" | "events" | null
   >(null);
+
+  const linkedBookIdsInTargetList = useMemo(() => {
+    const result = new Set<string>();
+    if (!importBooksTargetList) return result;
+    const listItemIds = new Set(
+      workspace.listItems
+        .filter((it) => it.listId === importBooksTargetList.id)
+        .map((it) => it.id),
+    );
+    for (const [itemId, link] of Object.entries(bookLinksMap)) {
+      if (link?.bookId && listItemIds.has(itemId)) {
+        result.add(link.bookId);
+      }
+    }
+    return result;
+  }, [importBooksTargetList, workspace.listItems, bookLinksMap]);
+
+  useBackHandler(
+    Boolean(importBooksTargetList),
+    BACK_PRIORITY.MODAL,
+    () => {
+      setImportBooksTargetList(null);
+    },
+  );
 
   const [spaceModal, setSpaceModal] = useState<{
     mode: "create" | "edit";
@@ -4498,6 +4531,7 @@ export const ListsView: React.FC<ListsViewProps> = ({
         listModal ||
         spaceModal ||
         deleteTargetList ||
+        importBooksTargetList ||
         pendingBulkDeleteIds ||
         attachModalKind ||
         targetListPickerOpen ||
@@ -4563,6 +4597,7 @@ export const ListsView: React.FC<ListsViewProps> = ({
     listModal,
     spaceModal,
     deleteTargetList,
+    importBooksTargetList,
     pendingBulkDeleteIds,
     attachModalKind,
     targetListPickerOpen,
@@ -5984,7 +6019,7 @@ export const ListsView: React.FC<ListsViewProps> = ({
                       desktopRole="menu"
                       desktopBackdrop
                       desktopBackdropClassName="fixed inset-0 z-30"
-                      desktopClassName="absolute right-0 top-9 z-40 w-44 rounded-xl border p-1 space-y-0.5"
+                      desktopClassName="absolute right-0 top-9 z-40 w-48 rounded-xl border p-1 space-y-0.5"
                       desktopStyle={{
                         backgroundColor: "var(--bg-elevated)",
                         borderColor: "var(--border-strong)",
@@ -6004,6 +6039,22 @@ export const ListsView: React.FC<ListsViewProps> = ({
                             <FolderPlus className="w-3.5 h-3.5 opacity-75" />
                             <span>New Sublist</span>
                           </button>
+
+                          {isBookTrackingListTitle(currentList.title) && (
+                            <button
+                              type="button"
+                              role="menuitem"
+                              onClick={() => {
+                                setHeaderMenuOpen(false);
+                                setImportBooksTargetList(currentList);
+                              }}
+                              className="w-full flex items-center gap-2 px-2.5 py-2 rounded-lg text-xs font-medium text-left hover:bg-[var(--bg-surface-subtle)] cursor-pointer"
+                              style={{ color: "var(--text-primary)" }}
+                            >
+                              <BookOpen className="w-3.5 h-3.5 opacity-75" />
+                              <span>Import from Library</span>
+                            </button>
+                          )}
 
                           <button
                             type="button"
@@ -9809,6 +9860,46 @@ export const ListsView: React.FC<ListsViewProps> = ({
           />
         );
       })()}
+
+      {/* Import Library Books into Books / Audiobooks / Ebooks List */}
+      <ImportLibraryBooksModal
+        open={Boolean(importBooksTargetList)}
+        listTitle={importBooksTargetList?.title || "List"}
+        books={workspace.books}
+        alreadyLinkedBookIds={linkedBookIdsInTargetList}
+        onClose={() => setImportBooksTargetList(null)}
+        onImport={(selectedBooks) => {
+          if (!importBooksTargetList) return;
+          let importedCount = 0;
+          for (const book of selectedBooks) {
+            if (linkedBookIdsInTargetList.has(book.id)) continue;
+            const created = addListItem(
+              importBooksTargetList.id,
+              book.title?.trim() || "Untitled Book",
+              "inbox",
+            );
+            if (!created) continue;
+            const patch: Partial<ListItem> = {};
+            if (book.author?.trim()) patch.provider = book.author.trim();
+            if (book.coverDataUrl) patch.coverUrl = book.coverDataUrl;
+            if (book.tags && book.tags.length > 0) {
+              patch.tags = [...book.tags];
+            }
+            if (Object.keys(patch).length > 0) {
+              updateListItem(created.id, patch);
+            }
+            setListItemBookLink(created.id, buildBookNoteLink(book));
+            importedCount += 1;
+          }
+          setImportBooksTargetList(null);
+          if (importedCount > 0) {
+            pushToast(
+              `Imported ${importedCount} ${importedCount === 1 ? "book" : "books"} into ${importBooksTargetList.title}`,
+              "success",
+            );
+          }
+        }}
+      />
 
       {/* Bulk Delete Linked Notes Confirmation Modal */}
       {(() => {

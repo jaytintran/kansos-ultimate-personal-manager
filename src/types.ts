@@ -1,4 +1,5 @@
 export type ViewId =
+  | "search"
   | "focus"
   | "timeline"
   | "habits"

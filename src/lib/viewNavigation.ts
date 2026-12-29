@@ -11,6 +11,7 @@ import {
   Languages,
   ListTodo,
   MonitorPlay,
+  Search,
   Target,
   TrendingUp,
   Trophy,
@@ -30,6 +31,12 @@ export interface ViewRegistryItem {
 }
 
 export const KANSO_VIEW_REGISTRY: ViewRegistryItem[] = [
+  {
+    id: "search",
+    label: "Search",
+    description: "Visual search & smart spaces",
+    icon: Search,
+  },
   {
     id: "focus",
     label: "Focus",
@@ -137,7 +144,7 @@ const ALL_VIEW_IDS: ViewId[] = KANSO_VIEW_REGISTRY.map((v) => v.id);
 const VALID_VIEW_ID_SET = new Set<string>(ALL_VIEW_IDS);
 
 export const DEFAULT_DESKTOP_VIEW_GROUPS: ViewId[][] = [
-  ["focus", "timeline", "habits", "achievements", "level-up"],
+  ["search", "focus", "timeline", "habits", "achievements", "level-up"],
   ["notes", "ai-vault", "events", "lists", "dossier"],
   ["library", "streamer", "audio"],
   ["contacts", "finance", "languages"],
@@ -152,6 +159,7 @@ export const DEFAULT_MOBILE_PRIMARY_VIEWS: ViewId[] = [
 ];
 
 export const DEFAULT_MOBILE_MORE_VIEWS: ViewId[] = [
+  "search",
   "ai-vault",
   "events",
   "dossier",

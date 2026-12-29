@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
+import { resolveBookCoverDataUrl } from "../lib/coverStore";
 import {
+  isLocalBookCoverUri,
   LIST_COVER_CHANGE_EVENT,
   listCoverDb,
   type StoredListItemCover,
@@ -21,7 +23,9 @@ export function getEffectiveCoverSourceUrl(
   item: Pick<ListItem, "url" | "coverUrl"> | null | undefined,
 ): string {
   if (!item) return "";
-  const explicitCover = normalizeExternalUrl(item.coverUrl ?? "");
+  const rawCover = (item.coverUrl ?? "").trim();
+  if (rawCover && isLocalBookCoverUri(rawCover)) return rawCover;
+  const explicitCover = normalizeExternalUrl(rawCover);
   if (explicitCover) return explicitCover;
   return normalizeExternalUrl(item.url ?? "");
 }
@@ -246,6 +250,18 @@ export function useListItemCover(
     if (!itemId || !sourceUrl) {
       setSrc(null);
       setLoading(false);
+      return () => {
+        active = false;
+      };
+    }
+
+    if (isLocalBookCoverUri(sourceUrl)) {
+      setLoading(true);
+      void resolveBookCoverDataUrl(sourceUrl).then((dataUrl) => {
+        if (!active) return;
+        setSrc(dataUrl || null);
+        setLoading(false);
+      });
       return () => {
         active = false;
       };

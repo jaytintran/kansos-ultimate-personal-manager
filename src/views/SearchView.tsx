@@ -146,17 +146,6 @@ export const SearchView: React.FC<SearchViewProps> = ({
     [customSpaces],
   );
 
-  // Focus search input when entering Search View
-  useEffect(() => {
-    const id = window.setTimeout(() => {
-      if (activeTabKey === "home") {
-        inputRef.current?.focus();
-      }
-    }, 30);
-    return () => window.clearTimeout(id);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
-
   // Close autocomplete on outside pointer down
   useEffect(() => {
     if (!autocompleteOpen) return;
@@ -787,6 +776,7 @@ export const SearchView: React.FC<SearchViewProps> = ({
                     type="text"
                     value={rawQuery}
                     onFocus={() => setAutocompleteOpen(true)}
+                    onClick={() => setAutocompleteOpen(true)}
                     onChange={(e) => {
                       setRawQuery(e.target.value);
                       setAutocompleteOpen(true);

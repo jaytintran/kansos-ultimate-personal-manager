@@ -133,6 +133,7 @@ import type {
 } from "./views/StreamerView";
 
 const viewImporters: Record<ViewId, () => Promise<unknown>> = {
+  search: () => import("./views/SearchView"),
   focus: () => import("./views/FocusView"),
   timeline: () => import("./views/TimelineView"),
   habits: () => import("./views/HabitsView"),
@@ -350,10 +351,34 @@ const KansoShell: React.FC = () => {
     autoPullStatus,
     dismissAutoPullNotice,
   } = useGistSyncStatus();
-  const navConfig = useMemo(
+  const searchPresentationMode =
+    workspace.settings.searchPresentationMode ?? "view";
+  const isDedicatedSearchTab = searchPresentationMode === "view";
+  const rawNavConfig = useMemo(
     () => resolveNavigationConfig(workspace.settings.navigation),
     [workspace.settings.navigation],
   );
+  const navConfig = useMemo(() => {
+    if (isDedicatedSearchTab) return rawNavConfig;
+    const filterOutSearch = (ids: ViewId[]): ViewId[] =>
+      ids.filter((id) => id !== "search");
+    const hiddenSet = new Set(rawNavConfig.hiddenSet);
+    hiddenSet.add("search");
+    return {
+      ...rawNavConfig,
+      desktopGroupsVisible: rawNavConfig.desktopGroupsVisible
+        .map(filterOutSearch)
+        .filter((g) => g.length > 0),
+      mobilePrimaryVisible: filterOutSearch(rawNavConfig.mobilePrimaryVisible),
+      mobileMoreVisible: filterOutSearch(rawNavConfig.mobileMoreVisible),
+      hiddenSet,
+      resolveSafeView: (candidate?: ViewId): ViewId => {
+        const resolved = rawNavConfig.resolveSafeView(candidate);
+        if (resolved !== "search") return resolved;
+        return rawNavConfig.enabledViews.find((v) => v !== "search") ?? "focus";
+      },
+    };
+  }, [rawNavConfig, isDedicatedSearchTab]);
   const initialView: ViewId = useMemo(() => {
     try {
       const saved = localStorage.getItem(LAST_ACTIVE_VIEW_KEY) as ViewId | null;
@@ -429,7 +454,6 @@ const KansoShell: React.FC = () => {
 
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [globalSearchOpen, setGlobalSearchOpen] = useState(false);
-  const [searchViewOpen, setSearchViewOpen] = useState(false);
   const [moreSheetOpen, setMoreSheetOpen] = useState(false);
   const [libraryZenMode, setLibraryZenMode] = useState(false);
   const [settingsInitialTab, setSettingsInitialTab] =
@@ -633,7 +657,6 @@ const KansoShell: React.FC = () => {
     if (view !== "library") {
       setLibraryZenMode(false);
     }
-    setSearchViewOpen(false);
     setActiveView(view);
   }, []);
 
@@ -662,19 +685,30 @@ const KansoShell: React.FC = () => {
     setActiveKeyboardShortcuts(workspace.settings.keyboardShortcuts);
   }, [workspace.settings.keyboardShortcuts]);
 
+  useEffect(() => {
+    if (!isDedicatedSearchTab && activeView === "search") {
+      activateViewDirect(navConfig.resolveSafeView("focus"));
+    }
+  }, [isDedicatedSearchTab, activeView, navConfig, activateViewDirect]);
+
   const openGlobalSearch = useCallback(
     (mode: "open" | "toggle" = "open") => {
-      const presentation = workspace.settings.searchPresentationMode ?? "view";
       setMoreSheetOpen(false);
-      if (presentation === "modal") {
-        setSearchViewOpen(false);
+      if (!isDedicatedSearchTab) {
         setGlobalSearchOpen((prev) => (mode === "toggle" ? !prev : true));
       } else {
         setGlobalSearchOpen(false);
-        setSearchViewOpen((prev) => (mode === "toggle" ? !prev : true));
+        if (mode === "toggle" && activeViewRef.current === "search") {
+          const prev = [...viewHistoryRef.current]
+            .reverse()
+            .find((v) => v !== "search" && !navConfig.hiddenSet.has(v));
+          navigateToView(prev ?? navConfig.resolveSafeView("focus"));
+        } else {
+          navigateToView("search");
+        }
       }
     },
-    [workspace.settings.searchPresentationMode],
+    [isDedicatedSearchTab, navConfig, navigateToView],
   );
 
   useEffect(() => {
@@ -703,7 +737,7 @@ const KansoShell: React.FC = () => {
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [workspace.settings.keyboardShortcuts]);
+  }, [workspace.settings.keyboardShortcuts, openGlobalSearch]);
 
   useBackHandler(Boolean(contextMenu), BACK_PRIORITY.POPOVER, () => {
     setContextMenu(null);
@@ -970,7 +1004,6 @@ const KansoShell: React.FC = () => {
       if (action.kind === "domain") {
         setDetailTarget(null);
         setMoreSheetOpen(false);
-        setSearchViewOpen(false);
         emitDomainJump(action.payload);
         navigateToView(action.payload.viewId);
       }
@@ -1191,6 +1224,7 @@ const KansoShell: React.FC = () => {
     const hidden = navConfig.hiddenSet;
     if (!showNavCounts) {
       return {
+        search: 0,
         focus: 0,
         timeline: 0,
         habits: 0,
@@ -1299,6 +1333,7 @@ const KansoShell: React.FC = () => {
           .length;
 
     return {
+      search: 0,
       focus: activeFocus,
       timeline: todayTimeline,
       habits: habitsTodayLeft,
@@ -1457,7 +1492,6 @@ const KansoShell: React.FC = () => {
   const activeViewDef = VIEW_META_MAP[activeView];
 
   const isFixedHeightView =
-    searchViewOpen ||
     activeView === "focus" ||
     activeView === "habits" ||
     activeView === "finance" ||
@@ -1563,81 +1597,77 @@ const KansoShell: React.FC = () => {
             </div>
           )}
 
-          <div className={desktopSidebarCollapsed ? "flex justify-center pb-2.5 shrink-0" : "pb-3 shrink-0"}>
-            {desktopSidebarCollapsed ? (
-              <button
-                type="button"
-                onClick={() => openGlobalSearch("open")}
-                onMouseEnter={(e) =>
-                  showRailTooltip(e, "Global Search", "Ctrl/Cmd + Shift + F")
-                }
-                onFocus={(e) =>
-                  showRailTooltip(e, "Global Search", "Ctrl/Cmd + Shift + F")
-                }
-                onMouseLeave={hideRailTooltip}
-                onBlur={hideRailTooltip}
-                className="w-10 h-9 flex items-center justify-center rounded-xl border transition-colors hover:bg-[var(--bg-surface-subtle)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--accent)] cursor-pointer"
-                style={{
-                  backgroundColor:
-                    globalSearchOpen || searchViewOpen
-                      ? "var(--accent-soft)"
-                      : "var(--bg-surface-subtle)",
-                  borderColor:
-                    globalSearchOpen || searchViewOpen
-                      ? "var(--accent)"
-                      : "var(--border-subtle)",
-                  color:
-                    globalSearchOpen || searchViewOpen
-                      ? "var(--accent)"
-                      : "var(--text-secondary)",
-                }}
-                aria-label="Open Global Search"
-              >
-                <Search className="w-4 h-4" />
-              </button>
-            ) : (
-              <button
-                type="button"
-                onClick={() => openGlobalSearch("open")}
-                className="w-full h-9 px-2.5 rounded-xl border flex items-center justify-between gap-2 text-xs transition-colors hover:bg-[var(--bg-surface-hover)] cursor-pointer"
-                style={{
-                  backgroundColor:
-                    globalSearchOpen || searchViewOpen
-                      ? "var(--accent-soft)"
-                      : "var(--bg-surface-subtle)",
-                  borderColor:
-                    globalSearchOpen || searchViewOpen
-                      ? "var(--accent)"
-                      : "var(--border-subtle)",
-                  color:
-                    globalSearchOpen || searchViewOpen
-                      ? "var(--accent)"
-                      : "var(--text-secondary)",
-                }}
-                aria-label="Open Global Search"
-              >
-                <span className="flex items-center gap-2 min-w-0">
-                  <Search className="w-3.5 h-3.5 shrink-0" />
-                  <span className="truncate font-medium">Search...</span>
-                </span>
-                <kbd
-                  className="text-[10px] font-mono tabular-nums px-1.5 py-0.5 rounded border shrink-0"
+          {!isDedicatedSearchTab && (
+            <div className={desktopSidebarCollapsed ? "flex justify-center pb-2.5 shrink-0" : "pb-3 shrink-0"}>
+              {desktopSidebarCollapsed ? (
+                <button
+                  type="button"
+                  onClick={() => openGlobalSearch("open")}
+                  onMouseEnter={(e) =>
+                    showRailTooltip(e, "Global Search", "Ctrl/Cmd + Shift + F")
+                  }
+                  onFocus={(e) =>
+                    showRailTooltip(e, "Global Search", "Ctrl/Cmd + Shift + F")
+                  }
+                  onMouseLeave={hideRailTooltip}
+                  onBlur={hideRailTooltip}
+                  className="w-10 h-9 flex items-center justify-center rounded-xl border transition-colors hover:bg-[var(--bg-surface-subtle)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--accent)] cursor-pointer"
                   style={{
-                    backgroundColor: "var(--bg-surface)",
-                    borderColor: "var(--border-subtle)",
-                    color: "var(--text-muted)",
+                    backgroundColor: globalSearchOpen
+                      ? "var(--accent-soft)"
+                      : "var(--bg-surface-subtle)",
+                    borderColor: globalSearchOpen
+                      ? "var(--accent)"
+                      : "var(--border-subtle)",
+                    color: globalSearchOpen
+                      ? "var(--accent)"
+                      : "var(--text-secondary)",
                   }}
+                  aria-label="Open Global Search"
                 >
-                  {formatShortcutDisplay(
-                    resolveShortcutBinding(
-                      "globalSearch",
-                      workspace.settings.keyboardShortcuts,
-                    ),
-                  )}
-                </kbd>
-              </button>
-            )}
-          </div>
+                  <Search className="w-4 h-4" />
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => openGlobalSearch("open")}
+                  className="w-full h-9 px-2.5 rounded-xl border flex items-center justify-between gap-2 text-xs transition-colors hover:bg-[var(--bg-surface-hover)] cursor-pointer"
+                  style={{
+                    backgroundColor: globalSearchOpen
+                      ? "var(--accent-soft)"
+                      : "var(--bg-surface-subtle)",
+                    borderColor: globalSearchOpen
+                      ? "var(--accent)"
+                      : "var(--border-subtle)",
+                    color: globalSearchOpen
+                      ? "var(--accent)"
+                      : "var(--text-secondary)",
+                  }}
+                  aria-label="Open Global Search"
+                >
+                  <span className="flex items-center gap-2 min-w-0">
+                    <Search className="w-3.5 h-3.5 shrink-0" />
+                    <span className="truncate font-medium">Search...</span>
+                  </span>
+                  <kbd
+                    className="text-[10px] font-mono tabular-nums px-1.5 py-0.5 rounded border shrink-0"
+                    style={{
+                      backgroundColor: "var(--bg-surface)",
+                      borderColor: "var(--border-subtle)",
+                      color: "var(--text-muted)",
+                    }}
+                  >
+                    {formatShortcutDisplay(
+                      resolveShortcutBinding(
+                        "globalSearch",
+                        workspace.settings.keyboardShortcuts,
+                      ),
+                    )}
+                  </kbd>
+                </button>
+              )}
+            </div>
+          )}
 
           <nav
             onScroll={desktopSidebarCollapsed ? hideRailTooltip : undefined}
@@ -1663,7 +1693,7 @@ const KansoShell: React.FC = () => {
                 {groupIds.map((viewId) => {
                   const item = VIEW_META_MAP[viewId];
                   const Icon = item.icon;
-                  const active = !searchViewOpen && activeView === item.id;
+                  const active = activeView === item.id;
                   const count = navCounts[item.id] ?? 0;
                   const isStreamerRowWithControls =
                     item.id === "streamer" && showStreamerAudioControls;
@@ -2031,7 +2061,7 @@ const KansoShell: React.FC = () => {
 
               <button
                 type="button"
-                onClick={() => openModal("appearance")}
+                onClick={() => openModal("workspace")}
                 onMouseEnter={(e) =>
                   showRailTooltip(
                     e,
@@ -2417,7 +2447,7 @@ const KansoShell: React.FC = () => {
               {/* Bottom Row: Wide Settings Button */}
               <button
                 type="button"
-                onClick={() => openModal("appearance")}
+                onClick={() => openModal("workspace")}
                 className="w-full flex items-center justify-between px-3 py-2.5 rounded-xl border text-xs font-semibold transition-colors hover:bg-[var(--bg-surface-subtle)] cursor-pointer"
                 style={{
                   backgroundColor: "var(--bg-surface)",
@@ -2656,7 +2686,7 @@ const KansoShell: React.FC = () => {
 
               <button
                 type="button"
-                onClick={() => openModal("appearance")}
+                onClick={() => openModal("workspace")}
                 className="h-9 w-9 flex items-center justify-center rounded-lg"
                 style={{ color: "var(--text-secondary)" }}
                 aria-label="Settings"
@@ -2779,23 +2809,20 @@ const KansoShell: React.FC = () => {
             </div>
           </div>
         )}
-        {searchViewOpen && (
-          <ViewErrorBoundary viewKey="search">
-            <Suspense fallback={<ViewLoadingFallback />}>
-              <SearchView
-                hiddenViewsSet={navConfig.hiddenSet}
-                onCloseView={() => setSearchViewOpen(false)}
-                onExecuteAction={(action, options) => {
-                  setSearchViewOpen(false);
-                  handleExecuteGlobalSearchAction(action, options);
-                }}
-              />
-            </Suspense>
-          </ViewErrorBoundary>
-        )}
-        <div className={searchViewOpen ? "hidden" : "contents"}>
         <ViewErrorBoundary viewKey={activeView}>
           <Suspense fallback={<ViewLoadingFallback />}>
+            {activeView === "search" && (
+              <SearchView
+                hiddenViewsSet={navConfig.hiddenSet}
+                onCloseView={() => {
+                  const prev = [...viewHistoryRef.current]
+                    .reverse()
+                    .find((v) => v !== "search" && !navConfig.hiddenSet.has(v));
+                  navigateToView(prev ?? navConfig.resolveSafeView("focus"));
+                }}
+                onExecuteAction={handleExecuteGlobalSearchAction}
+              />
+            )}
             {activeView === "focus" && (
               <FocusView
                 onOpenDetail={handleOpenDetail}
@@ -2908,15 +2935,14 @@ const KansoShell: React.FC = () => {
             {activeView === "languages" && <LanguagesView />}
           </Suspense>
         </ViewErrorBoundary>
-        </div>
         {hasVisitedLibrary && !navConfig.hiddenSet.has("library") && (
           <div
             className={
-              !searchViewOpen && activeView === "library"
+              activeView === "library"
                 ? "flex-1 min-h-0 h-full w-full flex flex-col lg:block"
                 : "fixed -left-[9999px] top-0 w-[1024px] h-[600px] opacity-0 pointer-events-none select-none overflow-hidden"
             }
-            aria-hidden={searchViewOpen || activeView !== "library"}
+            aria-hidden={activeView !== "library"}
           >
             <ViewErrorBoundary viewKey="library">
               <Suspense
@@ -2940,11 +2966,11 @@ const KansoShell: React.FC = () => {
         {hasVisitedStreamer && !navConfig.hiddenSet.has("streamer") && (
           <div
             className={
-              !searchViewOpen && activeView === "streamer"
+              activeView === "streamer"
                 ? "flex-1 min-h-0 h-full w-full flex flex-col lg:block"
                 : "fixed -left-[9999px] top-0 w-px h-px opacity-0 pointer-events-none select-none overflow-hidden"
             }
-            aria-hidden={searchViewOpen || activeView !== "streamer"}
+            aria-hidden={activeView !== "streamer"}
           >
             <ViewErrorBoundary viewKey="streamer">
               <Suspense
@@ -2964,11 +2990,11 @@ const KansoShell: React.FC = () => {
         {hasVisitedAudio && !navConfig.hiddenSet.has("audio") && (
           <div
             className={
-              !searchViewOpen && activeView === "audio"
+              activeView === "audio"
                 ? "flex-1 min-h-0 h-full w-full flex flex-col lg:block"
                 : "fixed -left-[9999px] top-0 w-px h-px opacity-0 pointer-events-none select-none overflow-hidden"
             }
-            aria-hidden={searchViewOpen || activeView !== "audio"}
+            aria-hidden={activeView !== "audio"}
           >
             <ViewErrorBoundary viewKey="audio">
               <Suspense
@@ -3530,7 +3556,7 @@ const KansoShell: React.FC = () => {
             <div
               className="h-15 grid items-center px-1 px-safe"
               style={{
-                gridTemplateColumns: `repeat(${navConfig.mobilePrimaryVisible.length + 2}, minmax(0, 1fr))`,
+                gridTemplateColumns: `repeat(${navConfig.mobilePrimaryVisible.length + (isDedicatedSearchTab ? 1 : 2)}, minmax(0, 1fr))`,
               }}
             >
               {navConfig.mobilePrimaryVisible.map((id) => {
@@ -3567,32 +3593,31 @@ const KansoShell: React.FC = () => {
                 );
               })}
 
-              <button
-                type="button"
-                onClick={() => openGlobalSearch("open")}
-                aria-label="Global Search"
-                title="Search"
-                className="flex flex-col items-center justify-center h-full min-w-0 gap-1 py-1 transition-colors cursor-pointer"
-                style={{
-                  color:
-                    globalSearchOpen || searchViewOpen
+              {!isDedicatedSearchTab && (
+                <button
+                  type="button"
+                  onClick={() => openGlobalSearch("open")}
+                  aria-label="Global Search"
+                  title="Search"
+                  className="flex flex-col items-center justify-center h-full min-w-0 gap-1 py-1 transition-colors cursor-pointer"
+                  style={{
+                    color: globalSearchOpen
                       ? "var(--accent)"
                       : "var(--text-muted)",
-                }}
-              >
-                <Search className={`${iconSizeClass} shrink-0`} />
-                {!isIconOnlyMobileNav && (
-                  <span
-                    className={`text-[9.5px] sm:text-[10px] leading-tight tracking-[-0.01em] truncate max-w-full px-0.5 ${
-                      globalSearchOpen || searchViewOpen
-                        ? "font-semibold"
-                        : "font-medium"
-                    }`}
-                  >
-                    Search
-                  </span>
-                )}
-              </button>
+                  }}
+                >
+                  <Search className={`${iconSizeClass} shrink-0`} />
+                  {!isIconOnlyMobileNav && (
+                    <span
+                      className={`text-[9.5px] sm:text-[10px] leading-tight tracking-[-0.01em] truncate max-w-full px-0.5 ${
+                        globalSearchOpen ? "font-semibold" : "font-medium"
+                      }`}
+                    >
+                      Search
+                    </span>
+                  )}
+                </button>
+              )}
 
               <button
                 type="button"
@@ -4136,7 +4161,7 @@ const KansoShell: React.FC = () => {
 
               <button
                 type="button"
-                onClick={() => openModal("appearance")}
+                onClick={() => openModal("workspace")}
                 className="w-full min-h-[64px] py-3.5 px-4 rounded-xl border flex items-center justify-between gap-3 transition-colors active:scale-[0.99] cursor-pointer"
                 style={{
                   backgroundColor: "var(--bg-surface)",
@@ -4220,24 +4245,26 @@ const KansoShell: React.FC = () => {
             </div>
 
             {/* Master Search */}
-            <div className="px-3 pt-3 pb-2 shrink-0">
-              <button
-                type="button"
-                onClick={() => {
-                  setMobileDrawerOpen(false);
-                  openGlobalSearch("open");
-                }}
-                className="w-full h-9 px-3 rounded-lg border flex items-center gap-2 text-xs transition-colors cursor-pointer hover:bg-[var(--bg-surface-hover)]"
-                style={{
-                  backgroundColor: "var(--bg-surface)",
-                  borderColor: "var(--border-subtle)",
-                  color: "var(--text-muted)",
-                }}
-              >
-                <Search className="w-3.5 h-3.5 shrink-0" />
-                <span className="truncate font-medium">Search workspace...</span>
-              </button>
-            </div>
+            {!isDedicatedSearchTab && (
+              <div className="px-3 pt-3 pb-2 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMobileDrawerOpen(false);
+                    openGlobalSearch("open");
+                  }}
+                  className="w-full h-9 px-3 rounded-lg border flex items-center gap-2 text-xs transition-colors cursor-pointer hover:bg-[var(--bg-surface-hover)]"
+                  style={{
+                    backgroundColor: "var(--bg-surface)",
+                    borderColor: "var(--border-subtle)",
+                    color: "var(--text-muted)",
+                  }}
+                >
+                  <Search className="w-3.5 h-3.5 shrink-0" />
+                  <span className="truncate font-medium">Search workspace...</span>
+                </button>
+              </div>
+            )}
 
             {/* Grouped View List (matches desktop sidebar, respects hidden views) */}
             <nav
@@ -4582,7 +4609,7 @@ const KansoShell: React.FC = () => {
                 type="button"
                 onClick={() => {
                   setMobileDrawerOpen(false);
-                  openModal("appearance");
+                  openModal("workspace");
                 }}
                 className="w-full h-9 px-3 rounded-lg border flex items-center justify-between text-xs font-semibold cursor-pointer hover:bg-[var(--bg-surface-hover)]"
                 style={{
