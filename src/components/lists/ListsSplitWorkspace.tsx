@@ -244,6 +244,7 @@ interface ListsSplitWorkspaceProps {
   listTreeById: Map<string, ListCollection>;
   listTreeChildrenMap: Map<string, ListCollection[]>;
   items: ListItem[];
+  allSubtreeItems?: ListItem[];
   listItemBodiesMap?: Map<string, ListItemBodyRecord>;
   groupBy: ListsGroupBy;
   thenBy: ListsGroupBy;
@@ -322,6 +323,7 @@ export const ListsSplitWorkspace: React.FC<ListsSplitWorkspaceProps> = ({
   listTreeById,
   listTreeChildrenMap,
   items,
+  allSubtreeItems,
   listItemBodiesMap,
   includeNested,
   isResourcesScope,
@@ -729,10 +731,17 @@ export const ListsSplitWorkspace: React.FC<ListsSplitWorkspaceProps> = ({
     return hay.includes(needle);
   };
 
+  const subtreeItemsSource = allSubtreeItems ?? items;
+
   const filteredItems = useMemo(() => {
     if (!query) return items;
     return items.filter((item) => matchesItemText(item, query));
   }, [items, query, listItemBodiesMap]);
+
+  const filteredSubtreeItems = useMemo(() => {
+    if (!query) return subtreeItemsSource;
+    return subtreeItemsSource.filter((item) => matchesItemText(item, query));
+  }, [subtreeItemsSource, query, listItemBodiesMap]);
 
   // Helper: collect all descendant list IDs including self (left-pane filtered)
   const getSubtreeItems = useMemo(() => {
@@ -752,11 +761,13 @@ export const ListsSplitWorkspace: React.FC<ListsSplitWorkspaceProps> = ({
           }
         }
       }
-      const listItems = filteredItems.filter((it) => allowed.has(it.listId));
+      const listItems = filteredSubtreeItems.filter((it) =>
+        allowed.has(it.listId),
+      );
       cache.set(listId, listItems);
       return listItems;
     };
-  }, [listTreeChildrenMap, filteredItems]);
+  }, [listTreeChildrenMap, filteredSubtreeItems]);
 
   // Helper: collect all descendant list IDs including self (unfiltered by left search, for right pane)
   const getRawSubtreeItems = useMemo(() => {
@@ -776,11 +787,13 @@ export const ListsSplitWorkspace: React.FC<ListsSplitWorkspaceProps> = ({
           }
         }
       }
-      const listItems = items.filter((it) => allowed.has(it.listId));
+      const listItems = subtreeItemsSource.filter((it) =>
+        allowed.has(it.listId),
+      );
       cache.set(listId, listItems);
       return listItems;
     };
-  }, [listTreeChildrenMap, items]);
+  }, [listTreeChildrenMap, subtreeItemsSource]);
 
   const currentDrillListId = drillSublistId ?? currentList?.id ?? null;
   const currentDrillList = currentDrillListId
@@ -792,14 +805,34 @@ export const ListsSplitWorkspace: React.FC<ListsSplitWorkspaceProps> = ({
   }, [drillSublistId, listTreeChildrenMap, directSublists]);
 
   const levelAllItems = useMemo<ListItem[]>(() => {
-    if (drillSublistId) return getSubtreeItems(drillSublistId);
+    if (drillSublistId) {
+      return includeNested
+        ? getSubtreeItems(drillSublistId)
+        : filteredSubtreeItems.filter((it) => it.listId === drillSublistId);
+    }
     return filteredItems;
-  }, [drillSublistId, getSubtreeItems, filteredItems]);
+  }, [
+    drillSublistId,
+    includeNested,
+    getSubtreeItems,
+    filteredSubtreeItems,
+    filteredItems,
+  ]);
 
   const rawLevelAllItems = useMemo<ListItem[]>(() => {
-    if (drillSublistId) return getRawSubtreeItems(drillSublistId);
+    if (drillSublistId) {
+      return includeNested
+        ? getRawSubtreeItems(drillSublistId)
+        : subtreeItemsSource.filter((it) => it.listId === drillSublistId);
+    }
     return items;
-  }, [drillSublistId, getRawSubtreeItems, items]);
+  }, [
+    drillSublistId,
+    includeNested,
+    getRawSubtreeItems,
+    subtreeItemsSource,
+    items,
+  ]);
 
   // Build nested sublist rows for left rail in Auto lens
   const nestedSublistRows = useMemo<LeftNavRow[]>(() => {
@@ -1290,10 +1323,11 @@ export const ListsSplitWorkspace: React.FC<ListsSplitWorkspaceProps> = ({
     if (!inlineEditorItemId) return null;
     return (
       rightPaneItems.find((i) => i.id === inlineEditorItemId) ??
+      subtreeItemsSource.find((i) => i.id === inlineEditorItemId) ??
       items.find((i) => i.id === inlineEditorItemId) ??
       null
     );
-  }, [inlineEditorItemId, rightPaneItems, items]);
+  }, [inlineEditorItemId, rightPaneItems, subtreeItemsSource, items]);
 
   const parentAncestors = useMemo<ListCollection[]>(() => {
     if (!currentList?.parentId) return [];

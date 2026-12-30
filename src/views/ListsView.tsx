@@ -1945,6 +1945,20 @@ export const ListsView: React.FC<ListsViewProps> = ({
     return workspace.listItems.filter((i) => scopedListIdSet.has(i.listId));
   }, [workspace.listItems, scope, scopedListIdSet, listById]);
 
+  const scopeItemsWithDescendants = useMemo(() => {
+    if (scope.kind !== "list" || includeNested) return scopeItemsAll;
+    const allIds = new Set(
+      getDescendantListIds(scope.listId, listTreeIndex.childrenMap),
+    );
+    return workspace.listItems.filter((i) => allIds.has(i.listId));
+  }, [
+    scope,
+    includeNested,
+    scopeItemsAll,
+    listTreeIndex.childrenMap,
+    workspace.listItems,
+  ]);
+
   const scopeStatusCounts = useMemo(() => {
     const counts: Record<ListItemStatus, number> = {
       inbox: 0,
@@ -2050,100 +2064,121 @@ export const ListsView: React.FC<ListsViewProps> = ({
     localState.sidebarCollapsedDesktop,
   ]);
 
-  const filteredItems = useMemo(() => {
-    const q = search.trim().toLowerCase();
-    return scopeItemsAll
-      .filter((item) => {
-        if (
-          !isSmartScope &&
-          !isResourcesScope &&
-          localState.statusFilter !== "all" &&
-          item.status !== localState.statusFilter
-        ) {
-          return false;
-        }
-        if (
-          localState.tagFilter !== "all" &&
-          !(item.tags || []).includes(localState.tagFilter)
-        ) {
-          return false;
-        }
-        if (!q) return true;
-        const listTitle = listById.get(item.listId)?.title.toLowerCase() || "";
-        const bodyHay =
-          listItemBodiesMap.get(item.id)?.searchText ??
-          (item.content ? item.content : item.contentPreview || "");
-        return (
-          item.title.toLowerCase().includes(q) ||
-          getListItemProvider(item).toLowerCase().includes(q) ||
-          getListItemTopics(item).some((t) => t.toLowerCase().includes(q)) ||
-          (item.url || "").toLowerCase().includes(q) ||
-          bodyHay.toLowerCase().includes(q) ||
-          listTitle.includes(q) ||
-          (item.tags || []).some((t) => t.toLowerCase().includes(q))
-        );
-      })
-      .sort((a, b) => {
-        if (activeLayout.sortBy === "custom") return customListItemCompare(a, b);
-        if (activeLayout.sortBy === "oldest") {
+  const filterAndSortListItems = useCallback(
+    (source: ListItem[]) => {
+      const q = search.trim().toLowerCase();
+      return source
+        .filter((item) => {
+          if (
+            !isSmartScope &&
+            !isResourcesScope &&
+            localState.statusFilter !== "all" &&
+            item.status !== localState.statusFilter
+          ) {
+            return false;
+          }
+          if (
+            localState.tagFilter !== "all" &&
+            !(item.tags || []).includes(localState.tagFilter)
+          ) {
+            return false;
+          }
+          if (!q) return true;
+          const listTitle = listById.get(item.listId)?.title.toLowerCase() || "";
+          const bodyHay =
+            listItemBodiesMap.get(item.id)?.searchText ??
+            (item.content ? item.content : item.contentPreview || "");
           return (
-            new Date(a.createdAt).getTime() - new Date(b.createdAt).getTime()
+            item.title.toLowerCase().includes(q) ||
+            getListItemProvider(item).toLowerCase().includes(q) ||
+            getListItemTopics(item).some((t) => t.toLowerCase().includes(q)) ||
+            (item.url || "").toLowerCase().includes(q) ||
+            bodyHay.toLowerCase().includes(q) ||
+            listTitle.includes(q) ||
+            (item.tags || []).some((t) => t.toLowerCase().includes(q))
           );
-        }
-        if (activeLayout.sortBy === "title") {
-          return a.title.localeCompare(b.title);
-        }
-        if (activeLayout.sortBy === "title-desc") {
-          return b.title.localeCompare(a.title);
-        }
-        if (
-          activeLayout.sortBy === "status" ||
-          activeLayout.sortBy === "status-desc"
-        ) {
-          const dir = activeLayout.sortBy === "status-desc" ? -1 : 1;
-          if (isResourcesScope) {
-            const ta = (a.resourceType || "").trim();
-            const tb = (b.resourceType || "").trim();
-            if (ta !== tb) return ta.localeCompare(tb) * dir;
+        })
+        .sort((a, b) => {
+          if (activeLayout.sortBy === "custom") return customListItemCompare(a, b);
+          if (activeLayout.sortBy === "oldest") {
+            return (
+              new Date(a.createdAt).getTime() - new Date(b.createdAt).getTime()
+            );
+          }
+          if (activeLayout.sortBy === "title") {
             return a.title.localeCompare(b.title);
           }
-          const ia = STATUS_ORDER.indexOf(a.status);
-          const ib = STATUS_ORDER.indexOf(b.status);
-          if (ia !== ib) return (ia - ib) * dir;
-          return a.title.localeCompare(b.title);
-        }
-        if (
-          activeLayout.sortBy === "dueDate" ||
-          activeLayout.sortBy === "dueDate-desc"
-        ) {
-          const da = a.scheduledAt ? a.scheduledAt.slice(0, 10) : "";
-          const db = b.scheduledAt ? b.scheduledAt.slice(0, 10) : "";
-          if (!da && !db) return a.title.localeCompare(b.title);
-          if (!da) return 1;
-          if (!db) return -1;
-          if (da !== db) {
-            return activeLayout.sortBy === "dueDate-desc"
-              ? db.localeCompare(da)
-              : da.localeCompare(db);
+          if (activeLayout.sortBy === "title-desc") {
+            return b.title.localeCompare(a.title);
           }
-          return a.title.localeCompare(b.title);
-        }
-        return (
-          new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()
-        );
-      });
-  }, [
-    scopeItemsAll,
-    isSmartScope,
-    isResourcesScope,
-    localState.statusFilter,
-    localState.tagFilter,
-    search,
-    listItemBodiesMap,
-    listById,
-    activeLayout.sortBy,
-    customListItemCompare,
-  ]);
+          if (
+            activeLayout.sortBy === "status" ||
+            activeLayout.sortBy === "status-desc"
+          ) {
+            const dir = activeLayout.sortBy === "status-desc" ? -1 : 1;
+            if (isResourcesScope) {
+              const ta = (a.resourceType || "").trim();
+              const tb = (b.resourceType || "").trim();
+              if (ta !== tb) return ta.localeCompare(tb) * dir;
+              return a.title.localeCompare(b.title);
+            }
+            const ia = STATUS_ORDER.indexOf(a.status);
+            const ib = STATUS_ORDER.indexOf(b.status);
+            if (ia !== ib) return (ia - ib) * dir;
+            return a.title.localeCompare(b.title);
+          }
+          if (
+            activeLayout.sortBy === "dueDate" ||
+            activeLayout.sortBy === "dueDate-desc"
+          ) {
+            const da = a.scheduledAt ? a.scheduledAt.slice(0, 10) : "";
+            const db = b.scheduledAt ? b.scheduledAt.slice(0, 10) : "";
+            if (!da && !db) return a.title.localeCompare(b.title);
+            if (!da) return 1;
+            if (!db) return -1;
+            if (da !== db) {
+              return activeLayout.sortBy === "dueDate-desc"
+                ? db.localeCompare(da)
+                : da.localeCompare(db);
+            }
+            return a.title.localeCompare(b.title);
+          }
+          return (
+            new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()
+          );
+        });
+    },
+    [
+      isSmartScope,
+      isResourcesScope,
+      localState.statusFilter,
+      localState.tagFilter,
+      search,
+      listItemBodiesMap,
+      listById,
+      activeLayout.sortBy,
+      customListItemCompare,
+    ],
+  );
+
+  const filteredItems = useMemo(
+    () => filterAndSortListItems(scopeItemsAll),
+    [filterAndSortListItems, scopeItemsAll],
+  );
+
+  const splitAllSubtreeItems = useMemo(
+    () =>
+      scope.kind === "list" && !includeNested
+        ? filterAndSortListItems(scopeItemsWithDescendants)
+        : filteredItems,
+    [
+      scope.kind,
+      includeNested,
+      filterAndSortListItems,
+      scopeItemsWithDescendants,
+      filteredItems,
+    ],
+  );
 
   const linkedNotesCountByItemId = useMemo(() => {
     const counts = new Map<string, number>();
@@ -8348,6 +8383,7 @@ export const ListsView: React.FC<ListsViewProps> = ({
                 listTreeById={listTreeIndex.byId}
                 listTreeChildrenMap={listTreeIndex.childrenMap}
                 items={filteredItems}
+                allSubtreeItems={splitAllSubtreeItems}
                 listItemBodiesMap={listItemBodiesMap}
                 groupBy={effectiveGroupBy}
                 thenBy={effectiveThenBy}
