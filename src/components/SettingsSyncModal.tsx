@@ -124,6 +124,13 @@ import { AudioSyncSettingsSection } from "./audio/AudioSyncSettingsSection";
 import { BookSyncSettingsSection } from "./library/BookSyncSettingsSection";
 import { R2SetupGuideModal } from "./R2SetupGuideModal";
 import { EventComposerStylePicker } from "./events/EventComposerStylePicker";
+import { ListItemComposerStylePicker } from "./lists/ListItemComposerStylePicker";
+import {
+  ListItemComposerPreferences,
+  loadListItemComposerPrefs,
+  saveListItemComposerPrefs,
+  subscribeListItemComposerPrefs,
+} from "../lib/listItemComposerPrefs";
 import { ParserRulesPanel } from "./ParserRulesPanel";
 import {
   THEME_DESCRIPTORS,
@@ -229,6 +236,7 @@ const LOCAL_STORAGE_KEY_LABELS: Record<string, string> = {
   kanso_notes_view_mode_v1: "Notes Layout Mode",
   kanso_ai_vault_prefs_v1: "AI Vault Preferences",
   kanso_lists_prefs_v1: "Lists View Preferences",
+  kanso_lists_composer_prefs_v1: "Lists New-Item UI Preferences",
   kanso_events_filters_v1: "Events Filter State",
   kanso_events_composer_prefs_v1: "Events New-Event UI Preferences",
   kanso_streamer_vault_sort_v1: "Streamer Vault Sort Order",
@@ -411,6 +419,8 @@ export const SettingsSyncModal: React.FC<SettingsSyncModalProps> = ({
   const [androidPowerPrefs, updateAndroidPowerPrefs] = useAndroidPowerPrefs();
   const [eventComposerPrefs, setEventComposerPrefs] =
     useState<EventComposerPreferences>(loadEventComposerPrefs);
+  const [listItemComposerPrefs, setListItemComposerPrefs] =
+    useState<ListItemComposerPreferences>(loadListItemComposerPrefs);
   const [showMobileHeader, setShowMobileHeader] = useState<boolean>(
     loadShowMobileHeader,
   );
@@ -423,6 +433,9 @@ export const SettingsSyncModal: React.FC<SettingsSyncModalProps> = ({
   }, []);
   useEffect(() => {
     return subscribeMobileNavMode(setMobileNavMode);
+  }, []);
+  useEffect(() => {
+    return subscribeListItemComposerPrefs(setListItemComposerPrefs);
   }, []);
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
@@ -5771,6 +5784,35 @@ export const SettingsSyncModal: React.FC<SettingsSyncModalProps> = ({
                     const saved = saveEventComposerPrefs(next);
                     setEventComposerPrefs(saved);
                     pushToast("Updated New Event UI style", "success");
+                  }}
+                />
+              </div>
+              )}
+
+              {/* New List Item Composer UI Style (Views -> Notes & Events) */}
+              {tab === "views" && viewsSubTab === "notes" && (
+              <div
+                className="space-y-3 pt-4 border-t"
+                style={{ borderColor: "var(--border-subtle)" }}
+              >
+                <div>
+                  <div className="text-sm font-semibold">
+                    New List Item Composer Style
+                  </div>
+                  <div
+                    className="text-xs mt-0.5"
+                    style={{ color: "var(--text-muted)" }}
+                  >
+                    Choose how + New Item opens in Lists View on Desktop and
+                    Mobile.
+                  </div>
+                </div>
+                <ListItemComposerStylePicker
+                  prefs={listItemComposerPrefs}
+                  onChangePrefs={(next) => {
+                    const saved = saveListItemComposerPrefs(next);
+                    setListItemComposerPrefs(saved);
+                    pushToast("Updated New List Item UI style", "success");
                   }}
                 />
               </div>

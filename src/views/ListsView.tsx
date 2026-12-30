@@ -195,6 +195,15 @@ import {
   isBookTrackingListTitle,
 } from "../components/lists/ImportLibraryBooksModal";
 import { BookListCard } from "../components/lists/BookListCard";
+import {
+  ListItemComposer,
+  type ListItemComposerSubmitPayload,
+} from "../components/lists/ListItemComposer";
+import {
+  loadListItemComposerPrefs,
+  subscribeListItemComposerPrefs,
+  type ListItemComposerPreferences,
+} from "../lib/listItemComposerPrefs";
 import { buildBookNoteLink } from "../components/library/BookLinkPicker";
 import { ListsGlobalDisplayModal } from "../components/lists/ListsGlobalDisplayModal";
 import { useWorkspace } from "../context/WorkspaceContext";
@@ -999,12 +1008,30 @@ export const ListsView: React.FC<ListsViewProps> = ({
     useState<ListCollection | null>(null);
   const [importBooksTargetList, setImportBooksTargetList] =
     useState<ListCollection | null>(null);
+  const [itemComposerPrefs, setItemComposerPrefs] =
+    useState<ListItemComposerPreferences>(loadListItemComposerPrefs);
+  const [itemComposerRequest, setItemComposerRequest] = useState<{
+    listId: string;
+    status: ListItemStatus;
+  } | null>(null);
   const [pendingBulkDeleteIds, setPendingBulkDeleteIds] = useState<string[] | null>(
     null,
   );
   const [attachModalKind, setAttachModalKind] = useState<
     "notes" | "events" | null
   >(null);
+
+  useEffect(() => {
+    return subscribeListItemComposerPrefs(setItemComposerPrefs);
+  }, []);
+
+  useBackHandler(
+    Boolean(itemComposerRequest),
+    BACK_PRIORITY.MODAL,
+    () => {
+      setItemComposerRequest(null);
+    },
+  );
 
   const linkedBookIdsInTargetList = useMemo(() => {
     const result = new Set<string>();
@@ -3482,6 +3509,18 @@ export const ListsView: React.FC<ListsViewProps> = ({
             ? localState.statusFilter
             : "inbox";
 
+    const activeComposerMode = isDesktop
+      ? itemComposerPrefs.desktopMode
+      : itemComposerPrefs.mobileMode;
+
+    if (activeComposerMode !== "instant") {
+      setItemComposerRequest({
+        listId: targetListId,
+        status: initialStatus,
+      });
+      return;
+    }
+
     const created = addListItem(targetListId, "Untitled Item", initialStatus);
     if (!created) return;
 
@@ -3506,11 +3545,59 @@ export const ListsView: React.FC<ListsViewProps> = ({
     isSmartScope,
     scope,
     localState.statusFilter,
+    itemComposerPrefs.desktopMode,
+    itemComposerPrefs.mobileMode,
     addListItem,
     isDesktop,
     inspectorEnabled,
     handleOpenItemTab,
   ]);
+
+  const handleSubmitComposerItem = useCallback(
+    (payload: ListItemComposerSubmitPayload) => {
+      const created = addListItem(
+        payload.listId,
+        payload.title,
+        payload.status,
+      );
+      if (!created) return;
+      const patch: Partial<ListItem> = {};
+      if (payload.url) patch.url = payload.url;
+      if (payload.provider) patch.provider = payload.provider;
+      if (payload.coverUrl) patch.coverUrl = payload.coverUrl;
+      if (payload.faviconUrl) patch.faviconUrl = payload.faviconUrl;
+      if (payload.tags.length > 0) patch.tags = payload.tags;
+      if (payload.topics.length > 0) patch.topics = payload.topics;
+      if (payload.dueDate) {
+        patch.scheduledAt = new Date(
+          `${payload.dueDate}T12:00:00`,
+        ).toISOString();
+      }
+      if (payload.content) {
+        patch.content = payload.content;
+        patch.contentPreview = payload.content.slice(0, 220);
+      }
+      if (Object.keys(patch).length > 0) {
+        updateListItem(created.id, patch);
+      }
+      if (payload.linkedBook) {
+        setListItemBookLink(created.id, buildBookNoteLink(payload.linkedBook));
+      }
+      if (payload.keepOpen) {
+        pushToast(`Added “${payload.title}”`, "success");
+        return;
+      }
+      if (isDesktop && inspectorEnabled) {
+        setLocalState((prev) => ({
+          ...prev,
+          subTab: "items",
+          selectedItemId: created.id,
+          rightPaneMode: "inspector",
+        }));
+      }
+    },
+    [addListItem, updateListItem, pushToast, isDesktop, inspectorEnabled],
+  );
 
   const handleExpandAllLists = useCallback(() => {
     const nextExpanded: Record<string, boolean> = {};
@@ -4649,6 +4736,7 @@ export const ListsView: React.FC<ListsViewProps> = ({
         spaceModal ||
         deleteTargetList ||
         importBooksTargetList ||
+        itemComposerRequest ||
         pendingBulkDeleteIds ||
         attachModalKind ||
         targetListPickerOpen ||
@@ -4715,6 +4803,7 @@ export const ListsView: React.FC<ListsViewProps> = ({
     spaceModal,
     deleteTargetList,
     importBooksTargetList,
+    itemComposerRequest,
     pendingBulkDeleteIds,
     attachModalKind,
     targetListPickerOpen,
@@ -10046,6 +10135,30 @@ export const ListsView: React.FC<ListsViewProps> = ({
           />
         );
       })()}
+
+      {/* Configurable New List Item Composer (Modal / Drawer / Sheet / Quick Bar / Quick Dock / Full Tab) */}
+      <ListItemComposer
+        open={Boolean(itemComposerRequest)}
+        mode={(() => {
+          const raw = isDesktop
+            ? itemComposerPrefs.desktopMode
+            : itemComposerPrefs.mobileMode;
+          return raw === "instant" ? (isDesktop ? "modal" : "sheet") : raw;
+        })()}
+        lists={activeLists}
+        defaultListId={itemComposerRequest?.listId || activeLists[0]?.id || ""}
+        defaultStatus={itemComposerRequest?.status || "inbox"}
+        defaultKeepAdding={itemComposerPrefs.keepAdding}
+        existingItems={workspace.listItems}
+        books={workspace.books}
+        statusOptions={STATUS_ORDER.map((id) => ({
+          id,
+          label: STATUS_META[id].label,
+        }))}
+        onClose={() => setItemComposerRequest(null)}
+        onSubmit={handleSubmitComposerItem}
+        onJumpToExistingItem={(existing) => handleOpenItem(existing)}
+      />
 
       {/* Import Library Books into Books / Audiobooks / Ebooks List */}
       <ImportLibraryBooksModal
