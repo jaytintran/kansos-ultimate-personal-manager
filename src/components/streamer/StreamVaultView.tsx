@@ -1,7 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
-  ArrowUpDown,
   Check,
   CheckSquare,
   ChevronDown,
@@ -1740,9 +1739,10 @@ export const StreamVaultView: React.FC<StreamVaultViewProps> = ({
   });
   const [mobileSidebarOpen, setMobileSidebarOpen] = useState(false);
   const [mobileControlsOpen, setMobileControlsOpen] = useState(false);
+  const [mobileControlsSection, setMobileControlsSection] = useState<'display' | 'filters'>('display');
   const [mobileScopeActionsOpen, setMobileScopeActionsOpen] = useState(false);
   const [openToolbarPopover, setOpenToolbarPopover] = useState<
-    'sort' | 'filters' | 'group' | null
+    'display' | 'filters' | 'load' | 'add' | 'scope' | null
   >(null);
   const toolbarPopoverRef = useRef<HTMLDivElement | null>(null);
   const [confirmClearStackDesktop, setConfirmClearStackDesktop] = useState(false);
@@ -1906,6 +1906,9 @@ export const StreamVaultView: React.FC<StreamVaultViewProps> = ({
   }, [isActiveView]);
 
   useEffect(() => {
+    if (openToolbarPopover !== 'scope') {
+      setConfirmClearStackDesktop(false);
+    }
     if (!openToolbarPopover) return;
     const onPointerDown = (e: MouseEvent | TouchEvent) => {
       if (
@@ -3691,6 +3694,7 @@ export const StreamVaultView: React.FC<StreamVaultViewProps> = ({
       <div className="flex-1 min-w-0 flex flex-col overflow-hidden">
         {/* Vault Context Header & Controls */}
         <div
+          ref={toolbarPopoverRef}
           className="px-3 sm:px-6 pt-3 sm:pt-4 pb-3 sm:pb-3.5 border-b space-y-2.5 sm:space-y-3 shrink-0"
           style={{
             backgroundColor: 'var(--bg-canvas)',
@@ -3849,73 +3853,9 @@ export const StreamVaultView: React.FC<StreamVaultViewProps> = ({
                       </button>
                     </form>
                   ) : (
-                    <>
-                      <h2 className="font-display text-sm sm:text-base font-semibold tracking-tight truncate">
-                        {scopeMeta.title}
-                      </h2>
-                      {scope.kind === 'folder' && currentFolder && (
-                        <button
-                          type="button"
-                          onClick={() => setEditingFolderId(scope.folderId)}
-                          title="Edit folder name & icon"
-                          aria-label={`Edit ${scopeMeta.title}`}
-                          className="hidden md:inline-flex h-6 w-6 rounded-md items-center justify-center transition-colors hover:bg-[var(--bg-surface-hover)] cursor-pointer shrink-0"
-                          style={{ color: 'var(--text-muted)' }}
-                        >
-                          <Pencil className="w-3.5 h-3.5" />
-                        </button>
-                      )}
-                      {scope.kind === 'channel' && (
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setSingleChannelRenameDraft(
-                              scope.channel === 'Unknown Channel' ? '' : scope.channel,
-                            );
-                            setRenamingSingleChannel(true);
-                          }}
-                          title="Rename or merge channel"
-                          aria-label={`Rename ${scope.channel}`}
-                          className="hidden md:inline-flex h-6 w-6 rounded-md items-center justify-center transition-colors hover:bg-[var(--bg-surface-hover)] cursor-pointer shrink-0"
-                          style={{ color: 'var(--text-muted)' }}
-                        >
-                          <Pencil className="w-3.5 h-3.5" />
-                        </button>
-                      )}
-                      {scope.kind === 'topic' && (
-                        <div className="hidden md:inline-flex items-center gap-0.5 shrink-0">
-                          {onRenameTopic && (
-                            <button
-                              type="button"
-                              onClick={() => {
-                                setTopicRenameDraft(
-                                  scope.topic === 'Uncategorized' ? '' : scope.topic,
-                                );
-                                setRenamingTopic(true);
-                              }}
-                              title="Rename topic"
-                              aria-label={`Rename ${scope.topic}`}
-                              className="h-6 w-6 rounded-md inline-flex items-center justify-center transition-colors hover:bg-[var(--bg-surface-hover)] cursor-pointer"
-                              style={{ color: 'var(--text-muted)' }}
-                            >
-                              <Pencil className="w-3.5 h-3.5" />
-                            </button>
-                          )}
-                          {onSetTopicIcon && (
-                            <button
-                              type="button"
-                              onClick={() => setTopicIconModalTarget(scope.topic)}
-                              title="Change topic icon"
-                              aria-label={`Change icon for ${scope.topic}`}
-                              className="h-6 w-6 rounded-md inline-flex items-center justify-center transition-colors hover:bg-[var(--bg-surface-hover)] cursor-pointer"
-                              style={{ color: 'var(--text-muted)' }}
-                            >
-                              <Smile className="w-3.5 h-3.5" />
-                            </button>
-                          )}
-                        </div>
-                      )}
-                    </>
+                    <h2 className="font-display text-sm sm:text-base font-semibold tracking-tight truncate">
+                      {scopeMeta.title}
+                    </h2>
                   )}
 
                   {scope.kind === 'channel' &&
@@ -3931,7 +3871,7 @@ export const StreamVaultView: React.FC<StreamVaultViewProps> = ({
               </div>
             </div>
 
-            {/* Mobile Row 1 Right Actions: Load + More Sheet + Add URL */}
+            {/* Mobile Row 1 Right Actions: Load + Scope More Sheet + Add */}
             <div className="flex md:hidden items-center gap-1.5 shrink-0">
               {scopeMeta.canBatchLoad && visibleStreams.length > 0 && (
                 <button
@@ -3959,7 +3899,8 @@ export const StreamVaultView: React.FC<StreamVaultViewProps> = ({
                 scope.kind === 'in-grid' ||
                 scope.kind === 'folder' ||
                 scope.kind === 'topic' ||
-                scope.kind === 'channel') && (
+                scope.kind === 'channel' ||
+                Boolean(onOpenAudioPicker)) && (
                 <button
                   type="button"
                   onClick={() => setMobileScopeActionsOpen(true)}
@@ -3972,23 +3913,6 @@ export const StreamVaultView: React.FC<StreamVaultViewProps> = ({
                   aria-label="More scope actions"
                 >
                   <MoreHorizontal className="w-4 h-4" />
-                </button>
-              )}
-
-              {onOpenAudioPicker && (
-                <button
-                  type="button"
-                  onClick={onOpenAudioPicker}
-                  className="h-8 w-8 rounded-lg border inline-flex items-center justify-center shrink-0 cursor-pointer"
-                  style={{
-                    backgroundColor: 'var(--bg-surface)',
-                    borderColor: 'var(--border-subtle)',
-                    color: 'var(--accent)',
-                  }}
-                  aria-label="Import from Audio Studio"
-                  title="Import from Audio Studio"
-                >
-                  <Headphones className="w-3.5 h-3.5" />
                 </button>
               )}
 
@@ -4007,14 +3931,14 @@ export const StreamVaultView: React.FC<StreamVaultViewProps> = ({
               </button>
             </div>
 
-            {/* Desktop Row 1 Right Actions */}
-            <div className="hidden md:flex items-center gap-2 shrink-0 flex-wrap">
+            {/* Desktop Row 1 Right Actions: Live Controls / Load Stack Split / Scope Menu / Add Split */}
+            <div className="hidden md:flex items-center gap-2 shrink-0">
               {scope.kind === 'in-grid' && activeStreams.length > 0 && (
                 <div className="inline-flex items-center gap-1.5 shrink-0">
                   <button
                     type="button"
                     onClick={onTogglePauseAll}
-                    className="h-8 px-2.5 rounded-lg border text-xs font-medium inline-flex items-center gap-1.5 hover:bg-[var(--bg-surface-hover)] cursor-pointer"
+                    className="h-8 px-2.5 rounded-lg border text-xs font-medium inline-flex items-center gap-1.5 hover:bg-[var(--bg-surface-hover)] cursor-pointer whitespace-nowrap"
                     style={{
                       backgroundColor: isAllPaused ? 'var(--accent-soft)' : 'var(--bg-surface)',
                       borderColor: isAllPaused ? 'var(--accent)' : 'var(--border-subtle)',
@@ -4028,7 +3952,7 @@ export const StreamVaultView: React.FC<StreamVaultViewProps> = ({
                   <button
                     type="button"
                     onClick={onToggleViewMute}
-                    className="h-8 px-2.5 rounded-lg border text-xs font-medium inline-flex items-center gap-1.5 hover:bg-[var(--bg-surface-hover)] cursor-pointer"
+                    className="h-8 px-2.5 rounded-lg border text-xs font-medium inline-flex items-center gap-1.5 hover:bg-[var(--bg-surface-hover)] cursor-pointer whitespace-nowrap"
                     style={{
                       backgroundColor: allActiveMuted ? 'var(--bg-surface-subtle)' : 'var(--bg-surface)',
                       borderColor: allActiveMuted ? 'var(--danger)' : 'var(--border-subtle)',
@@ -4038,269 +3962,487 @@ export const StreamVaultView: React.FC<StreamVaultViewProps> = ({
                     {allActiveMuted ? <VolumeX className="w-3.5 h-3.5" /> : <Volume2 className="w-3.5 h-3.5" />}
                     <span>{allActiveMuted ? 'Unmute' : 'Mute'}</span>
                   </button>
-
-                  {onClearStack && (
-                    confirmClearStackDesktop ? (
-                      <div
-                        className="inline-flex items-center gap-1 rounded-lg border px-1.5 h-8"
-                        style={{
-                          backgroundColor: 'var(--bg-surface)',
-                          borderColor: 'var(--danger)',
-                        }}
-                      >
-                        <button
-                          type="button"
-                          onClick={() => {
-                            onClearStack();
-                            setConfirmClearStackDesktop(false);
-                          }}
-                          className="h-6 px-2 rounded text-[11px] font-semibold text-white cursor-pointer"
-                          style={{ backgroundColor: 'var(--danger)' }}
-                        >
-                          Clear Stack?
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => setConfirmClearStackDesktop(false)}
-                          className="h-6 px-1.5 rounded text-[11px] font-medium cursor-pointer"
-                          style={{ color: 'var(--text-muted)' }}
-                        >
-                          Cancel
-                        </button>
-                      </div>
-                    ) : (
-                      <button
-                        type="button"
-                        onClick={() => setConfirmClearStackDesktop(true)}
-                        className="h-8 px-2.5 rounded-lg border text-xs font-medium inline-flex items-center gap-1.5 hover:bg-[var(--bg-surface-hover)] cursor-pointer"
-                        style={{
-                          backgroundColor: 'var(--bg-surface)',
-                          borderColor: 'var(--border-subtle)',
-                          color: 'var(--danger)',
-                        }}
-                      >
-                        <Trash2 className="w-3.5 h-3.5" />
-                        <span>Clear Stack</span>
-                      </button>
-                    )
-                  )}
-                </div>
-              )}
-
-              {scope.kind === 'folder' && currentFolder && (
-                <div className="inline-flex items-center gap-1.5 shrink-0">
-                  <button
-                    type="button"
-                    onClick={() => setAddingStreamsToFolderId(currentFolder.id)}
-                    className="h-8 px-2.5 rounded-lg border text-xs font-medium inline-flex items-center gap-1.5 hover:bg-[var(--bg-surface-hover)] cursor-pointer"
-                    style={{
-                      backgroundColor: 'var(--bg-surface)',
-                      borderColor: 'var(--border-subtle)',
-                      color: 'var(--text-primary)',
-                    }}
-                  >
-                    <Plus className="w-3.5 h-3.5" style={{ color: 'var(--accent)' }} />
-                    <span>Add Streams</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setCreatingSubfolder((v) => !v);
-                      setSubfolderDraft('');
-                    }}
-                    className="h-8 px-2.5 rounded-lg border text-xs font-medium inline-flex items-center gap-1.5 hover:bg-[var(--bg-surface-hover)] cursor-pointer"
-                    style={{
-                      backgroundColor: creatingSubfolder ? 'var(--accent-soft)' : 'var(--bg-surface)',
-                      borderColor: creatingSubfolder ? 'var(--accent)' : 'var(--border-subtle)',
-                      color: creatingSubfolder ? 'var(--accent)' : 'var(--text-secondary)',
-                    }}
-                  >
-                    <FolderPlus className="w-3.5 h-3.5" />
-                    <span>Subfolder</span>
-                  </button>
-                </div>
-              )}
-
-              {scope.kind === 'channel' && (
-                <div className="inline-flex items-center gap-1 shrink-0">
-                  <button
-                    type="button"
-                    onClick={() => handleTogglePinChannel(scope.channel)}
-                    className="h-8 w-8 rounded-lg border inline-flex items-center justify-center hover:bg-[var(--bg-surface-hover)] cursor-pointer"
-                    style={{
-                      backgroundColor: channelConfigs[scope.channel]?.pinned
-                        ? 'var(--accent-soft)'
-                        : 'var(--bg-surface)',
-                      borderColor: channelConfigs[scope.channel]?.pinned
-                        ? 'var(--accent)'
-                        : 'var(--border-subtle)',
-                      color: channelConfigs[scope.channel]?.pinned
-                        ? 'var(--accent)'
-                        : 'var(--text-muted)',
-                    }}
-                    title={
-                      channelConfigs[scope.channel]?.pinned
-                        ? 'Unpin channel'
-                        : 'Pin channel to top'
-                    }
-                    aria-label="Pin channel"
-                  >
-                    <Pin
-                      className={`w-3.5 h-3.5 ${
-                        channelConfigs[scope.channel]?.pinned ? 'fill-current' : ''
-                      }`}
-                    />
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setChannelBatchTargets([scope.channel])}
-                    className="h-8 w-8 rounded-lg border inline-flex items-center justify-center hover:bg-[var(--bg-surface-hover)] cursor-pointer"
-                    style={{
-                      backgroundColor: 'var(--bg-surface)',
-                      borderColor: 'var(--border-subtle)',
-                      color: 'var(--text-secondary)',
-                    }}
-                    title={`Batch edit topic & tags for ${scope.channel}`}
-                    aria-label="Batch edit topic and tags"
-                  >
-                    <Tag className="w-3.5 h-3.5" />
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setChannelSettingsTarget(scope.channel)}
-                    className="h-8 w-8 rounded-lg border inline-flex items-center justify-center hover:bg-[var(--bg-surface-hover)] cursor-pointer"
-                    style={{
-                      backgroundColor: 'var(--bg-surface)',
-                      borderColor: 'var(--border-subtle)',
-                      color: 'var(--text-secondary)',
-                    }}
-                    title="Customize icon, color & default topic"
-                    aria-label="Channel settings"
-                  >
-                    <Palette className="w-3.5 h-3.5" />
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      const entry = allChannelsDirectory.find(
-                        (c) => c.name === scope.channel,
-                      );
-                      setChannelDeleteTargets([
-                        {
-                          name: scope.channel,
-                          count: entry?.count ?? visibleStreams.length,
-                        },
-                      ]);
-                    }}
-                    className="h-8 w-8 rounded-lg border inline-flex items-center justify-center hover:bg-[var(--bg-surface-hover)] cursor-pointer"
-                    style={{
-                      backgroundColor: 'var(--bg-surface)',
-                      borderColor: 'var(--border-subtle)',
-                      color: 'var(--danger)',
-                    }}
-                    title={`Delete ${scope.channel} and all its streams`}
-                    aria-label="Delete channel"
-                  >
-                    <Trash2 className="w-3.5 h-3.5" />
-                  </button>
                 </div>
               )}
 
               {scopeMeta.canBatchLoad && visibleStreams.length > 0 && (
-                <div
-                  className="inline-flex items-center rounded-lg border overflow-hidden"
-                  style={{
-                    backgroundColor: 'var(--bg-surface)',
-                    borderColor: 'var(--border-subtle)',
-                  }}
-                >
-                  <button
-                    type="button"
-                    onClick={() =>
-                      onLoadStreamsToGrid(
-                        visibleStreams.map((s) => s.id),
-                        'replace',
-                        scopeMeta.title,
-                      )
-                    }
-                    className="h-8 px-3 text-xs font-medium inline-flex items-center gap-1.5 transition-colors whitespace-nowrap hover:bg-[var(--bg-surface-hover)] cursor-pointer"
-                    style={{ color: 'var(--text-primary)' }}
-                    title={`Replace Live Stack with these ${visibleStreams.length} streams`}
-                  >
-                    <Play className="w-3.5 h-3.5" style={{ color: 'var(--accent)' }} />
-                    <span>Load Stack</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() =>
-                      onLoadStreamsToGrid(
-                        visibleStreams.map((s) => s.id),
-                        'append',
-                        scopeMeta.title,
-                      )
-                    }
-                    className="h-8 px-2.5 border-l text-xs font-medium inline-flex items-center gap-1 transition-colors whitespace-nowrap hover:bg-[var(--bg-surface-hover)] cursor-pointer"
+                <div className="relative">
+                  <div
+                    className="inline-flex items-center rounded-lg border overflow-hidden"
                     style={{
-                      borderColor: 'var(--border-subtle)',
-                      color: 'var(--text-secondary)',
+                      backgroundColor: 'var(--bg-surface)',
+                      borderColor:
+                        openToolbarPopover === 'load'
+                          ? 'var(--accent)'
+                          : 'var(--border-subtle)',
                     }}
-                    title={`Layer these ${visibleStreams.length} streams onto current Live Stack`}
                   >
-                    <Plus className="w-3 h-3" />
-                    <span>Layer</span>
-                  </button>
-                  {scope.kind === 'channel' && singleChannelFavTopIds.length > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setOpenToolbarPopover(null);
+                        onLoadStreamsToGrid(
+                          visibleStreams.map((s) => s.id),
+                          'replace',
+                          scopeMeta.title,
+                        );
+                      }}
+                      className="h-8 px-3 text-xs font-medium inline-flex items-center gap-1.5 transition-colors whitespace-nowrap hover:bg-[var(--bg-surface-hover)] cursor-pointer"
+                      style={{ color: 'var(--text-primary)' }}
+                      title={`Replace Live Stack with these ${visibleStreams.length} streams`}
+                    >
+                      <Play className="w-3.5 h-3.5" style={{ color: 'var(--accent)' }} />
+                      <span>Load Stack</span>
+                    </button>
                     <button
                       type="button"
                       onClick={() =>
-                        onLoadStreamsToGrid(
-                          singleChannelFavTopIds,
-                          'replace',
-                          `${scope.channel} · Favorites & Top`,
-                        )
+                        setOpenToolbarPopover((prev) => (prev === 'load' ? null : 'load'))
                       }
-                      className="h-8 px-2.5 border-l text-xs font-medium inline-flex items-center gap-1 transition-colors whitespace-nowrap hover:bg-[var(--bg-surface-hover)] cursor-pointer"
+                      className="h-8 w-7 border-l inline-flex items-center justify-center transition-colors hover:bg-[var(--bg-surface-hover)] cursor-pointer"
                       style={{
                         borderColor: 'var(--border-subtle)',
-                        color: 'var(--warning)',
+                        color:
+                          openToolbarPopover === 'load'
+                            ? 'var(--accent)'
+                            : 'var(--text-secondary)',
                       }}
-                      title={`Load ${singleChannelFavTopIds.length} favorite or top-rated (4–5★) streams from ${scope.channel}`}
+                      aria-label="More load options"
+                      aria-expanded={openToolbarPopover === 'load'}
+                      aria-haspopup="menu"
                     >
-                      <Star className="w-3 h-3 fill-current" />
-                      <span>Favs ({singleChannelFavTopIds.length})</span>
+                      <ChevronDown className="w-3.5 h-3.5" />
                     </button>
+                  </div>
+
+                  {openToolbarPopover === 'load' && (
+                    <div
+                      role="menu"
+                      className="absolute right-0 top-full mt-1.5 z-40 w-56 rounded-xl border p-1.5 shadow-xl space-y-0.5"
+                      style={{
+                        backgroundColor: 'var(--bg-elevated)',
+                        borderColor: 'var(--border-strong)',
+                        boxShadow: 'var(--shadow-popover)',
+                      }}
+                    >
+                      <button
+                        type="button"
+                        role="menuitem"
+                        onClick={() => {
+                          setOpenToolbarPopover(null);
+                          onLoadStreamsToGrid(
+                            visibleStreams.map((s) => s.id),
+                            'append',
+                            scopeMeta.title,
+                          );
+                        }}
+                        className="w-full h-8 px-2.5 rounded-lg text-xs font-medium text-left flex items-center gap-2 hover:bg-[var(--bg-surface-hover)] cursor-pointer"
+                        style={{ color: 'var(--text-primary)' }}
+                      >
+                        <Plus className="w-3.5 h-3.5 shrink-0" style={{ color: 'var(--accent)' }} />
+                        <span>Layer onto Live Grid</span>
+                      </button>
+
+                      {scope.kind === 'channel' && singleChannelFavTopIds.length > 0 && (
+                        <button
+                          type="button"
+                          role="menuitem"
+                          onClick={() => {
+                            setOpenToolbarPopover(null);
+                            onLoadStreamsToGrid(
+                              singleChannelFavTopIds,
+                              'replace',
+                              `${scope.channel} · Favorites & Top`,
+                            );
+                          }}
+                          className="w-full h-8 px-2.5 rounded-lg text-xs font-medium text-left flex items-center gap-2 hover:bg-[var(--bg-surface-hover)] cursor-pointer"
+                          style={{ color: 'var(--warning)' }}
+                        >
+                          <Star className="w-3.5 h-3.5 fill-current shrink-0" />
+                          <span className="truncate">
+                            Favorites & Top ({singleChannelFavTopIds.length})
+                          </span>
+                        </button>
+                      )}
+                    </div>
                   )}
                 </div>
               )}
 
-              {onOpenAudioPicker && (
-                <button
-                  type="button"
-                  onClick={onOpenAudioPicker}
-                  className="h-8 px-3 rounded-lg border text-xs font-medium inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 hover:bg-[var(--bg-surface-hover)] cursor-pointer"
-                  style={{
-                    backgroundColor: 'var(--bg-surface)',
-                    borderColor: 'var(--border-subtle)',
-                    color: 'var(--text-primary)',
-                  }}
-                >
-                  <Headphones className="w-3.5 h-3.5" style={{ color: 'var(--accent)' }} />
-                  <span>Import Audio</span>
-                </button>
+              {/* Consolidated Scope Actions ("...") Popover */}
+              {((scope.kind === 'in-grid' && activeStreams.length > 0 && Boolean(onClearStack)) ||
+                (scope.kind === 'folder' && Boolean(currentFolder)) ||
+                (scope.kind === 'topic' && (Boolean(onRenameTopic) || Boolean(onSetTopicIcon))) ||
+                scope.kind === 'channel') && (
+                <div className="relative">
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setOpenToolbarPopover((prev) => (prev === 'scope' ? null : 'scope'))
+                    }
+                    className="h-8 w-8 rounded-lg border inline-flex items-center justify-center transition-colors hover:bg-[var(--bg-surface-hover)] cursor-pointer"
+                    style={{
+                      backgroundColor:
+                        openToolbarPopover === 'scope'
+                          ? 'var(--accent-soft)'
+                          : 'var(--bg-surface)',
+                      borderColor:
+                        openToolbarPopover === 'scope'
+                          ? 'var(--accent)'
+                          : 'var(--border-subtle)',
+                      color:
+                        openToolbarPopover === 'scope'
+                          ? 'var(--accent)'
+                          : 'var(--text-secondary)',
+                    }}
+                    title={`${scopeMeta.title} options`}
+                    aria-label={`${scopeMeta.title} options`}
+                    aria-expanded={openToolbarPopover === 'scope'}
+                    aria-haspopup="menu"
+                  >
+                    <MoreHorizontal className="w-4 h-4" />
+                  </button>
+
+                  {openToolbarPopover === 'scope' && (
+                    <div
+                      role="menu"
+                      className="absolute right-0 top-full mt-1.5 z-40 w-60 rounded-xl border p-1.5 shadow-xl space-y-0.5"
+                      style={{
+                        backgroundColor: 'var(--bg-elevated)',
+                        borderColor: 'var(--border-strong)',
+                        boxShadow: 'var(--shadow-popover)',
+                      }}
+                    >
+                      {scope.kind === 'folder' && currentFolder && (
+                        <>
+                          <button
+                            type="button"
+                            role="menuitem"
+                            onClick={() => {
+                              setOpenToolbarPopover(null);
+                              setAddingStreamsToFolderId(currentFolder.id);
+                            }}
+                            className="w-full h-8 px-2.5 rounded-lg text-xs font-medium text-left flex items-center gap-2 hover:bg-[var(--bg-surface-hover)] cursor-pointer"
+                            style={{ color: 'var(--text-primary)' }}
+                          >
+                            <Plus className="w-3.5 h-3.5 shrink-0" style={{ color: 'var(--accent)' }} />
+                            <span>Add Existing Streams</span>
+                          </button>
+                          <button
+                            type="button"
+                            role="menuitem"
+                            onClick={() => {
+                              setOpenToolbarPopover(null);
+                              setCreatingSubfolder(true);
+                              setSubfolderDraft('');
+                            }}
+                            className="w-full h-8 px-2.5 rounded-lg text-xs font-medium text-left flex items-center gap-2 hover:bg-[var(--bg-surface-hover)] cursor-pointer"
+                            style={{ color: 'var(--text-primary)' }}
+                          >
+                            <FolderPlus className="w-3.5 h-3.5 shrink-0" style={{ color: 'var(--text-muted)' }} />
+                            <span>New Subfolder</span>
+                          </button>
+                          <button
+                            type="button"
+                            role="menuitem"
+                            onClick={() => {
+                              setOpenToolbarPopover(null);
+                              setEditingFolderId(currentFolder.id);
+                            }}
+                            className="w-full h-8 px-2.5 rounded-lg text-xs font-medium text-left flex items-center gap-2 hover:bg-[var(--bg-surface-hover)] cursor-pointer"
+                            style={{ color: 'var(--text-primary)' }}
+                          >
+                            <Pencil className="w-3.5 h-3.5 shrink-0" style={{ color: 'var(--text-muted)' }} />
+                            <span>Edit Name & Icon</span>
+                          </button>
+                        </>
+                      )}
+
+                      {scope.kind === 'topic' && (
+                        <>
+                          {onRenameTopic && (
+                            <button
+                              type="button"
+                              role="menuitem"
+                              onClick={() => {
+                                setOpenToolbarPopover(null);
+                                setTopicRenameDraft(
+                                  scope.topic === 'Uncategorized' ? '' : scope.topic,
+                                );
+                                setRenamingTopic(true);
+                              }}
+                              className="w-full h-8 px-2.5 rounded-lg text-xs font-medium text-left flex items-center gap-2 hover:bg-[var(--bg-surface-hover)] cursor-pointer"
+                              style={{ color: 'var(--text-primary)' }}
+                            >
+                              <Pencil className="w-3.5 h-3.5 shrink-0" style={{ color: 'var(--text-muted)' }} />
+                              <span>Rename Topic</span>
+                            </button>
+                          )}
+                          {onSetTopicIcon && (
+                            <button
+                              type="button"
+                              role="menuitem"
+                              onClick={() => {
+                                setOpenToolbarPopover(null);
+                                setTopicIconModalTarget(scope.topic);
+                              }}
+                              className="w-full h-8 px-2.5 rounded-lg text-xs font-medium text-left flex items-center gap-2 hover:bg-[var(--bg-surface-hover)] cursor-pointer"
+                              style={{ color: 'var(--text-primary)' }}
+                            >
+                              <Smile className="w-3.5 h-3.5 shrink-0" style={{ color: 'var(--text-muted)' }} />
+                              <span>Change Topic Icon</span>
+                            </button>
+                          )}
+                        </>
+                      )}
+
+                      {scope.kind === 'channel' && (
+                        <>
+                          <button
+                            type="button"
+                            role="menuitem"
+                            onClick={() => {
+                              setOpenToolbarPopover(null);
+                              handleTogglePinChannel(scope.channel);
+                            }}
+                            className="w-full h-8 px-2.5 rounded-lg text-xs font-medium text-left flex items-center gap-2 hover:bg-[var(--bg-surface-hover)] cursor-pointer"
+                            style={{
+                              color: channelConfigs[scope.channel]?.pinned
+                                ? 'var(--accent)'
+                                : 'var(--text-primary)',
+                            }}
+                          >
+                            <Pin
+                              className={`w-3.5 h-3.5 shrink-0 ${
+                                channelConfigs[scope.channel]?.pinned ? 'fill-current' : ''
+                              }`}
+                            />
+                            <span>
+                              {channelConfigs[scope.channel]?.pinned
+                                ? 'Unpin Channel'
+                                : 'Pin Channel to Top'}
+                            </span>
+                          </button>
+                          <button
+                            type="button"
+                            role="menuitem"
+                            onClick={() => {
+                              setOpenToolbarPopover(null);
+                              setSingleChannelRenameDraft(
+                                scope.channel === 'Unknown Channel' ? '' : scope.channel,
+                              );
+                              setRenamingSingleChannel(true);
+                            }}
+                            className="w-full h-8 px-2.5 rounded-lg text-xs font-medium text-left flex items-center gap-2 hover:bg-[var(--bg-surface-hover)] cursor-pointer"
+                            style={{ color: 'var(--text-primary)' }}
+                          >
+                            <Pencil className="w-3.5 h-3.5 shrink-0" style={{ color: 'var(--text-muted)' }} />
+                            <span>Rename or Merge Channel</span>
+                          </button>
+                          <button
+                            type="button"
+                            role="menuitem"
+                            onClick={() => {
+                              setOpenToolbarPopover(null);
+                              setChannelBatchTargets([scope.channel]);
+                            }}
+                            className="w-full h-8 px-2.5 rounded-lg text-xs font-medium text-left flex items-center gap-2 hover:bg-[var(--bg-surface-hover)] cursor-pointer"
+                            style={{ color: 'var(--text-primary)' }}
+                          >
+                            <Tag className="w-3.5 h-3.5 shrink-0" style={{ color: 'var(--text-muted)' }} />
+                            <span>Batch Edit Topic & Tags</span>
+                          </button>
+                          <button
+                            type="button"
+                            role="menuitem"
+                            onClick={() => {
+                              setOpenToolbarPopover(null);
+                              setChannelSettingsTarget(scope.channel);
+                            }}
+                            className="w-full h-8 px-2.5 rounded-lg text-xs font-medium text-left flex items-center gap-2 hover:bg-[var(--bg-surface-hover)] cursor-pointer"
+                            style={{ color: 'var(--text-primary)' }}
+                          >
+                            <Palette className="w-3.5 h-3.5 shrink-0" style={{ color: 'var(--text-muted)' }} />
+                            <span>Icon, Color & Default Topic</span>
+                          </button>
+                          <div
+                            className="my-1 border-t"
+                            style={{ borderColor: 'var(--border-subtle)' }}
+                          />
+                          <button
+                            type="button"
+                            role="menuitem"
+                            onClick={() => {
+                              setOpenToolbarPopover(null);
+                              const entry = allChannelsDirectory.find(
+                                (c) => c.name === scope.channel,
+                              );
+                              setChannelDeleteTargets([
+                                {
+                                  name: scope.channel,
+                                  count: entry?.count ?? visibleStreams.length,
+                                },
+                              ]);
+                            }}
+                            className="w-full h-8 px-2.5 rounded-lg text-xs font-medium text-left flex items-center gap-2 hover:bg-[var(--bg-surface-hover)] cursor-pointer"
+                            style={{ color: 'var(--danger)' }}
+                          >
+                            <Trash2 className="w-3.5 h-3.5 shrink-0" />
+                            <span>Delete Channel & Streams</span>
+                          </button>
+                        </>
+                      )}
+
+                      {scope.kind === 'in-grid' && activeStreams.length > 0 && onClearStack && (
+                        confirmClearStackDesktop ? (
+                          <div
+                            className="p-1.5 rounded-lg border space-y-1.5"
+                            style={{
+                              backgroundColor: 'var(--bg-surface-subtle)',
+                              borderColor: 'var(--danger)',
+                            }}
+                          >
+                            <div
+                              className="text-[11px] font-medium px-1"
+                              style={{ color: 'var(--danger)' }}
+                            >
+                              Clear {activeStreams.length} active streams?
+                            </div>
+                            <div className="flex items-center gap-1.5">
+                              <button
+                                type="button"
+                                onClick={() => setConfirmClearStackDesktop(false)}
+                                className="flex-1 h-7 rounded-md border text-[11px] font-medium cursor-pointer"
+                                style={{
+                                  backgroundColor: 'var(--bg-surface)',
+                                  borderColor: 'var(--border-subtle)',
+                                  color: 'var(--text-secondary)',
+                                }}
+                              >
+                                Cancel
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  onClearStack();
+                                  setConfirmClearStackDesktop(false);
+                                  setOpenToolbarPopover(null);
+                                }}
+                                className="flex-1 h-7 rounded-md text-[11px] font-semibold text-white cursor-pointer"
+                                style={{ backgroundColor: 'var(--danger)' }}
+                              >
+                                Clear
+                              </button>
+                            </div>
+                          </div>
+                        ) : (
+                          <button
+                            type="button"
+                            role="menuitem"
+                            onClick={() => setConfirmClearStackDesktop(true)}
+                            className="w-full h-8 px-2.5 rounded-lg text-xs font-medium text-left flex items-center gap-2 hover:bg-[var(--bg-surface-hover)] cursor-pointer"
+                            style={{ color: 'var(--danger)' }}
+                          >
+                            <Trash2 className="w-3.5 h-3.5 shrink-0" />
+                            <span>Clear Live Stack</span>
+                          </button>
+                        )
+                      )}
+                    </div>
+                  )}
+                </div>
               )}
 
-              <button
-                type="button"
-                onClick={() => setDrawerState({ open: true, mode: 'create' })}
-                className="h-8 px-3 rounded-lg text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer"
-                style={{
-                  backgroundColor: 'var(--accent)',
-                  color: 'var(--accent-fg)',
-                }}
-              >
-                <Plus className="w-3.5 h-3.5" />
-                <span>Add URL</span>
-              </button>
+              {/* Primary + Add Split Button */}
+              {onOpenAudioPicker ? (
+                <div className="relative">
+                  <div className="inline-flex items-center rounded-lg overflow-hidden">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setOpenToolbarPopover(null);
+                        setDrawerState({ open: true, mode: 'create' });
+                      }}
+                      className="h-8 px-3 text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer transition-opacity hover:opacity-90"
+                      style={{
+                        backgroundColor: 'var(--accent)',
+                        color: 'var(--accent-fg)',
+                      }}
+                    >
+                      <Plus className="w-3.5 h-3.5" />
+                      <span>Add</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setOpenToolbarPopover((prev) => (prev === 'add' ? null : 'add'))
+                      }
+                      className="h-8 w-7 border-l border-white/20 inline-flex items-center justify-center cursor-pointer transition-opacity hover:opacity-90"
+                      style={{
+                        backgroundColor: 'var(--accent)',
+                        color: 'var(--accent-fg)',
+                      }}
+                      aria-label="More add options"
+                      aria-expanded={openToolbarPopover === 'add'}
+                      aria-haspopup="menu"
+                    >
+                      <ChevronDown className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+
+                  {openToolbarPopover === 'add' && (
+                    <div
+                      role="menu"
+                      className="absolute right-0 top-full mt-1.5 z-40 w-48 rounded-xl border p-1.5 shadow-xl space-y-0.5"
+                      style={{
+                        backgroundColor: 'var(--bg-elevated)',
+                        borderColor: 'var(--border-strong)',
+                        boxShadow: 'var(--shadow-popover)',
+                      }}
+                    >
+                      <button
+                        type="button"
+                        role="menuitem"
+                        onClick={() => {
+                          setOpenToolbarPopover(null);
+                          setDrawerState({ open: true, mode: 'create' });
+                        }}
+                        className="w-full h-8 px-2.5 rounded-lg text-xs font-medium text-left flex items-center gap-2 hover:bg-[var(--bg-surface-hover)] cursor-pointer"
+                        style={{ color: 'var(--text-primary)' }}
+                      >
+                        <Plus className="w-3.5 h-3.5 shrink-0" style={{ color: 'var(--accent)' }} />
+                        <span>Add Stream URL</span>
+                      </button>
+                      <button
+                        type="button"
+                        role="menuitem"
+                        onClick={() => {
+                          setOpenToolbarPopover(null);
+                          onOpenAudioPicker();
+                        }}
+                        className="w-full h-8 px-2.5 rounded-lg text-xs font-medium text-left flex items-center gap-2 hover:bg-[var(--bg-surface-hover)] cursor-pointer"
+                        style={{ color: 'var(--text-primary)' }}
+                      >
+                        <Headphones className="w-3.5 h-3.5 shrink-0" style={{ color: 'var(--accent)' }} />
+                        <span>Import Audio</span>
+                      </button>
+                    </div>
+                  )}
+                </div>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => setDrawerState({ open: true, mode: 'create' })}
+                  className="h-8 px-3 rounded-lg text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer"
+                  style={{
+                    backgroundColor: 'var(--accent)',
+                    color: 'var(--accent-fg)',
+                  }}
+                >
+                  <Plus className="w-3.5 h-3.5" />
+                  <span>Add URL</span>
+                </button>
+              )}
             </div>
           </div>
 
@@ -4416,9 +4558,9 @@ export const StreamVaultView: React.FC<StreamVaultViewProps> = ({
               </div>
             )}
 
-          {/* Row 2: Search + Mobile Controls / Desktop Popover Toolbar */}
-          <div ref={toolbarPopoverRef} className="flex items-center gap-1.5 sm:gap-2 flex-wrap">
-            <div className="relative flex-1 min-w-[140px]">
+          {/* Row 2: Search + Unified Display / Filters / Select Toolbar */}
+          <div className="flex items-center gap-1.5 sm:gap-2">
+            <div className="relative flex-1 min-w-[130px]">
               <Search
                 className="w-3.5 h-3.5 absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none"
                 style={{ color: 'var(--text-muted)' }}
@@ -4448,8 +4590,82 @@ export const StreamVaultView: React.FC<StreamVaultViewProps> = ({
               )}
             </div>
 
-            {/* Mobile Row 2: Select + Controls Bottom Sheet Trigger */}
+            {/* Mobile Row 2: Matching Display / Filters / Select Triggers */}
             <div className="flex md:hidden items-center gap-1.5 shrink-0">
+              <button
+                type="button"
+                onClick={() => {
+                  setMobileControlsSection('display');
+                  setMobileControlsOpen(true);
+                }}
+                className="relative h-8 w-8 rounded-lg border inline-flex items-center justify-center shrink-0 cursor-pointer"
+                style={{
+                  backgroundColor:
+                    isCustomSort ||
+                    (scope.kind === 'channels' &&
+                      (isCustomChannelSort || collapseUnpinnedChannels)) ||
+                    (scope.kind === 'all' && groupBy !== 'none')
+                      ? 'var(--accent-soft)'
+                      : 'var(--bg-surface)',
+                  borderColor:
+                    isCustomSort ||
+                    (scope.kind === 'channels' &&
+                      (isCustomChannelSort || collapseUnpinnedChannels)) ||
+                    (scope.kind === 'all' && groupBy !== 'none')
+                      ? 'var(--accent)'
+                      : 'var(--border-subtle)',
+                  color:
+                    isCustomSort ||
+                    (scope.kind === 'channels' &&
+                      (isCustomChannelSort || collapseUnpinnedChannels)) ||
+                    (scope.kind === 'all' && groupBy !== 'none')
+                      ? 'var(--accent)'
+                      : 'var(--text-secondary)',
+                }}
+                title="Display & Sort"
+                aria-label="Display and sort options"
+              >
+                <LayoutGrid className="w-3.5 h-3.5" />
+              </button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  setMobileControlsSection('filters');
+                  setMobileControlsOpen(true);
+                }}
+                className="relative h-8 px-2 rounded-lg border text-xs font-medium inline-flex items-center gap-1 shrink-0 cursor-pointer"
+                style={{
+                  backgroundColor:
+                    activeSecondaryFilterCount > 0
+                      ? 'var(--accent-soft)'
+                      : 'var(--bg-surface)',
+                  borderColor:
+                    activeSecondaryFilterCount > 0
+                      ? 'var(--accent)'
+                      : 'var(--border-subtle)',
+                  color:
+                    activeSecondaryFilterCount > 0
+                      ? 'var(--accent)'
+                      : 'var(--text-secondary)',
+                }}
+                title="Filters & Tags"
+                aria-label="Filters and tags"
+              >
+                <SlidersHorizontal className="w-3.5 h-3.5" />
+                {activeSecondaryFilterCount > 0 && (
+                  <span
+                    className="font-mono text-[10px] font-semibold px-1 rounded"
+                    style={{
+                      backgroundColor: 'var(--accent)',
+                      color: 'var(--accent-fg)',
+                    }}
+                  >
+                    {activeSecondaryFilterCount}
+                  </span>
+                )}
+              </button>
+
               <button
                 type="button"
                 onClick={() => {
@@ -4470,7 +4686,7 @@ export const StreamVaultView: React.FC<StreamVaultViewProps> = ({
                     });
                   }
                 }}
-                className="h-8 px-2.5 rounded-lg border text-xs font-medium inline-flex items-center gap-1 shrink-0 cursor-pointer"
+                className="h-8 px-2 rounded-lg border text-xs font-medium inline-flex items-center gap-1 shrink-0 cursor-pointer"
                 style={{
                   backgroundColor: (
                     scope.kind === 'channels' ? channelBulkMode : bulkMode
@@ -4487,9 +4703,9 @@ export const StreamVaultView: React.FC<StreamVaultViewProps> = ({
                     : 'var(--text-secondary)',
                 }}
                 aria-pressed={scope.kind === 'channels' ? channelBulkMode : bulkMode}
+                aria-label="Select items"
               >
                 <CheckSquare className="w-3.5 h-3.5" />
-                <span>Select</span>
                 {(scope.kind === 'channels'
                   ? selectedChannelNames.size
                   : selectedStreamIds.size) > 0 && (
@@ -4506,175 +4722,368 @@ export const StreamVaultView: React.FC<StreamVaultViewProps> = ({
                   </span>
                 )}
               </button>
-
-              <button
-                type="button"
-                onClick={() => setMobileControlsOpen(true)}
-                className="relative h-8 px-2.5 rounded-lg border text-xs font-medium inline-flex items-center gap-1.5 shrink-0 cursor-pointer"
-                style={{
-                  backgroundColor:
-                    activeSecondaryFilterCount > 0 ||
-                    isCustomSort ||
-                    (scope.kind === 'channels' && isCustomChannelSort) ||
-                    (scope.kind === 'all' && groupBy !== 'none')
-                      ? 'var(--accent-soft)'
-                      : 'var(--bg-surface)',
-                  borderColor:
-                    activeSecondaryFilterCount > 0 ||
-                    isCustomSort ||
-                    (scope.kind === 'channels' && isCustomChannelSort) ||
-                    (scope.kind === 'all' && groupBy !== 'none')
-                      ? 'var(--accent)'
-                      : 'var(--border-subtle)',
-                  color:
-                    activeSecondaryFilterCount > 0 ||
-                    isCustomSort ||
-                    (scope.kind === 'channels' && isCustomChannelSort) ||
-                    (scope.kind === 'all' && groupBy !== 'none')
-                      ? 'var(--accent)'
-                      : 'var(--text-secondary)',
-                }}
-              >
-                <SlidersHorizontal className="w-3.5 h-3.5" />
-                <span>Controls</span>
-                {activeSecondaryFilterCount > 0 && (
-                  <span
-                    className="font-mono text-[10px] font-semibold px-1 rounded"
-                    style={{
-                      backgroundColor: 'var(--accent)',
-                      color: 'var(--accent-fg)',
-                    }}
-                  >
-                    {activeSecondaryFilterCount}
-                  </span>
-                )}
-              </button>
             </div>
 
-            {/* Desktop Row 2: Unified Sort/Reorder Popover + Filters Popover + Group + Select + Density + View Switch */}
-            <div className="hidden md:flex items-center gap-2 shrink-0 flex-wrap">
-              {/* Merged Sort & Reorder Popover */}
+            {/* Desktop Row 2: Always predictable Display + Filters + Select */}
+            <div className="hidden md:flex items-center gap-2 shrink-0">
+              {/* Unified Display Popover (View + Density + Group + Sort + Channel Sections) */}
               <div className="relative">
-                <button
-                  type="button"
-                  onClick={() =>
-                    setOpenToolbarPopover((prev) => (prev === 'sort' ? null : 'sort'))
-                  }
-                  className="h-8 px-2.5 rounded-lg border text-xs font-medium inline-flex items-center gap-1.5 transition-colors whitespace-nowrap cursor-pointer"
-                  style={{
-                    backgroundColor:
-                      openToolbarPopover === 'sort' ||
-                      isCustomSort ||
-                      (scope.kind === 'channels' && isCustomChannelSort)
-                        ? 'var(--accent-soft)'
-                        : 'var(--bg-surface)',
-                    borderColor:
-                      openToolbarPopover === 'sort' ||
-                      isCustomSort ||
-                      (scope.kind === 'channels' && isCustomChannelSort)
-                        ? 'var(--accent)'
-                        : 'var(--border-subtle)',
-                    color:
-                      openToolbarPopover === 'sort' ||
-                      isCustomSort ||
-                      (scope.kind === 'channels' && isCustomChannelSort)
-                        ? 'var(--accent)'
-                        : 'var(--text-secondary)',
-                  }}
-                >
-                  <ArrowUpDown className="w-3.5 h-3.5" />
-                  <span>
-                    {scope.kind === 'channels'
-                      ? isCustomChannelSort || isCustomSort
-                        ? 'Sort: Custom Order'
-                        : `Sort: ${
-                            channelSortBy === 'count-desc'
-                              ? 'Most Streams'
-                              : channelSortBy === 'count-asc'
-                                ? 'Fewest'
-                                : channelSortBy === 'listens'
-                                  ? 'Listens'
-                                  : channelSortBy === 'recent'
-                                    ? 'Latest'
-                                    : channelSortBy === 'title-asc'
-                                      ? 'A–Z'
-                                      : 'Z–A'
-                          }`
-                      : sortBy === 'custom'
-                        ? 'Sort: Custom Order'
-                        : sortBy === 'recent'
-                          ? 'Sort: Recent'
-                          : sortBy === 'listens'
-                            ? 'Sort: Listens'
-                            : sortBy === 'rating'
-                              ? 'Sort: Rating'
-                              : sortBy === 'title'
-                                ? 'Sort: Title'
-                                : 'Sort: Channel'}
-                  </span>
-                  <ChevronDown className="w-3 h-3 opacity-70" />
-                </button>
+                {(() => {
+                  const hasDisplayCustomization =
+                    cardDensity === 'compact' ||
+                    isCustomSort ||
+                    (scope.kind === 'channels' &&
+                      (isCustomChannelSort || collapseUnpinnedChannels)) ||
+                    (scope.kind === 'all' && groupBy !== 'none');
+                  return (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setOpenToolbarPopover((prev) =>
+                          prev === 'display' ? null : 'display',
+                        )
+                      }
+                      className="h-8 px-2.5 rounded-lg border text-xs font-medium inline-flex items-center gap-1.5 transition-colors whitespace-nowrap cursor-pointer"
+                      style={{
+                        backgroundColor:
+                          openToolbarPopover === 'display' || hasDisplayCustomization
+                            ? 'var(--accent-soft)'
+                            : 'var(--bg-surface)',
+                        borderColor:
+                          openToolbarPopover === 'display' || hasDisplayCustomization
+                            ? 'var(--accent)'
+                            : 'var(--border-subtle)',
+                        color:
+                          openToolbarPopover === 'display' || hasDisplayCustomization
+                            ? 'var(--accent)'
+                            : 'var(--text-secondary)',
+                      }}
+                      aria-expanded={openToolbarPopover === 'display'}
+                      aria-haspopup="menu"
+                    >
+                      <LayoutGrid className="w-3.5 h-3.5" />
+                      <span>Display</span>
+                      {hasDisplayCustomization && (
+                        <span
+                          className="w-1.5 h-1.5 rounded-full shrink-0"
+                          style={{ backgroundColor: 'var(--accent)' }}
+                        />
+                      )}
+                    </button>
+                  );
+                })()}
 
-                {openToolbarPopover === 'sort' && (
+                {openToolbarPopover === 'display' && (
                   <div
-                    className="absolute right-0 top-full mt-1.5 z-40 w-72 rounded-xl border p-3 shadow-xl space-y-3"
+                    className="absolute right-0 top-full mt-1.5 z-40 w-[300px] rounded-xl border p-3.5 shadow-xl space-y-3.5"
                     style={{
                       backgroundColor: 'var(--bg-elevated)',
                       borderColor: 'var(--border-strong)',
                       boxShadow: 'var(--shadow-popover)',
                     }}
                   >
-                    {scope.kind === 'channels' ? (
-                      <>
+                    {/* View Mode */}
+                    <div className="space-y-1.5">
+                      <span
+                        className="text-[11px] font-semibold uppercase tracking-wider block"
+                        style={{ color: 'var(--text-muted)' }}
+                      >
+                        Layout
+                      </span>
+                      {scope.kind === 'channels' ? (
+                        <div className="grid grid-cols-3 gap-1">
+                          {(
+                            [
+                              ['carousels', 'Carousels', GalleryHorizontal],
+                              ['directory', 'Directory', LayoutGrid],
+                              ['split', 'Split', Columns2],
+                            ] as const
+                          ).map(([id, label, Icon]) => {
+                            const active = channelsViewMode === id;
+                            return (
+                              <button
+                                key={id}
+                                type="button"
+                                onClick={() => setChannelsViewMode(id)}
+                                className="h-8 px-2 rounded-lg border text-xs font-medium inline-flex items-center justify-center gap-1 transition-colors cursor-pointer"
+                                style={{
+                                  backgroundColor: active
+                                    ? 'var(--accent-soft)'
+                                    : 'var(--bg-surface)',
+                                  borderColor: active
+                                    ? 'var(--accent)'
+                                    : 'var(--border-subtle)',
+                                  color: active
+                                    ? 'var(--accent)'
+                                    : 'var(--text-secondary)',
+                                }}
+                              >
+                                <Icon className="w-3.5 h-3.5 shrink-0" />
+                                <span className="truncate">{label}</span>
+                              </button>
+                            );
+                          })}
+                        </div>
+                      ) : (
+                        <div className="grid grid-cols-2 gap-1.5">
+                          {(
+                            [
+                              ['grid', 'Cards', LayoutGrid],
+                              ['table', 'Table', List],
+                            ] as const
+                          ).map(([id, label, Icon]) => {
+                            const active = viewMode === id;
+                            return (
+                              <button
+                                key={id}
+                                type="button"
+                                onClick={() => setViewMode(id)}
+                                className="h-8 px-2.5 rounded-lg border text-xs font-medium inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
+                                style={{
+                                  backgroundColor: active
+                                    ? 'var(--accent-soft)'
+                                    : 'var(--bg-surface)',
+                                  borderColor: active
+                                    ? 'var(--accent)'
+                                    : 'var(--border-subtle)',
+                                  color: active
+                                    ? 'var(--accent)'
+                                    : 'var(--text-secondary)',
+                                }}
+                              >
+                                <Icon className="w-3.5 h-3.5 shrink-0" />
+                                <span>{label}</span>
+                              </button>
+                            );
+                          })}
+                        </div>
+                      )}
+                    </div>
+
+                    {/* Card Density */}
+                    {(scope.kind === 'channels'
+                      ? channelsViewMode !== 'split'
+                      : viewMode === 'grid') && (
+                      <div className="flex items-center justify-between gap-2">
+                        <span
+                          className="text-xs font-medium"
+                          style={{ color: 'var(--text-secondary)' }}
+                        >
+                          Card Density
+                        </span>
+                        <div
+                          className="inline-flex items-center p-0.5 rounded-lg border"
+                          style={{
+                            backgroundColor: 'var(--bg-surface)',
+                            borderColor: 'var(--border-subtle)',
+                          }}
+                        >
+                          {(['standard', 'compact'] as const).map((d) => {
+                            const active = cardDensity === d;
+                            return (
+                              <button
+                                key={d}
+                                type="button"
+                                onClick={() => setCardDensity(d)}
+                                className="h-6.5 px-2.5 rounded-md text-[11px] font-medium capitalize transition-colors cursor-pointer"
+                                style={{
+                                  backgroundColor: active
+                                    ? 'var(--accent-soft)'
+                                    : 'transparent',
+                                  color: active ? 'var(--accent)' : 'var(--text-muted)',
+                                }}
+                              >
+                                {d}
+                              </button>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    )}
+
+                    {/* Group By (All Saved scope) */}
+                    {scope.kind === 'all' && (
+                      <div
+                        className="pt-2.5 border-t space-y-1.5"
+                        style={{ borderColor: 'var(--border-subtle)' }}
+                      >
+                        <span
+                          className="text-[11px] font-semibold uppercase tracking-wider block"
+                          style={{ color: 'var(--text-muted)' }}
+                        >
+                          Group By
+                        </span>
+                        <div className="grid grid-cols-3 gap-1">
+                          {(
+                            [
+                              ['none', 'None'],
+                              ['topic', 'Topic'],
+                              ['channel', 'Channel'],
+                            ] as const
+                          ).map(([id, label]) => {
+                            const active = groupBy === id;
+                            return (
+                              <button
+                                key={id}
+                                type="button"
+                                onClick={() => setGroupBy(id)}
+                                className="h-7 px-2 rounded-lg border text-xs font-medium transition-colors cursor-pointer"
+                                style={{
+                                  backgroundColor: active
+                                    ? 'var(--accent-soft)'
+                                    : 'var(--bg-surface)',
+                                  borderColor: active
+                                    ? 'var(--accent)'
+                                    : 'var(--border-subtle)',
+                                  color: active
+                                    ? 'var(--accent)'
+                                    : 'var(--text-secondary)',
+                                }}
+                              >
+                                {label}
+                              </button>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    )}
+
+                    {/* Channels Collapse Unpinned Toggle */}
+                    {scope.kind === 'channels' &&
+                      channelsOverviewData.some((c) => c.meta.pinned) &&
+                      channelsOverviewData.some((c) => !c.meta.pinned) && (
+                        <div
+                          className="pt-2.5 border-t flex items-center justify-between gap-2"
+                          style={{ borderColor: 'var(--border-subtle)' }}
+                        >
+                          <span
+                            className="text-xs font-medium"
+                            style={{ color: 'var(--text-secondary)' }}
+                          >
+                            Unpinned Channels
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => setCollapseUnpinnedChannels((v) => !v)}
+                            className="h-7 px-2.5 rounded-lg border text-[11px] font-medium inline-flex items-center gap-1 cursor-pointer"
+                            style={{
+                              backgroundColor: collapseUnpinnedChannels
+                                ? 'var(--accent-soft)'
+                                : 'var(--bg-surface)',
+                              borderColor: collapseUnpinnedChannels
+                                ? 'var(--accent)'
+                                : 'var(--border-subtle)',
+                              color: collapseUnpinnedChannels
+                                ? 'var(--accent)'
+                                : 'var(--text-secondary)',
+                            }}
+                          >
+                            <span>
+                              {collapseUnpinnedChannels ? 'Collapsed' : 'Expanded'}
+                            </span>
+                          </button>
+                        </div>
+                      )}
+
+                    {/* Sort Order */}
+                    <div
+                      className="pt-2.5 border-t space-y-2.5"
+                      style={{ borderColor: 'var(--border-subtle)' }}
+                    >
+                      {scope.kind === 'channels' ? (
+                        <>
+                          <div className="space-y-1.5">
+                            <span
+                              className="text-[11px] font-semibold uppercase tracking-wider block"
+                              style={{ color: 'var(--text-muted)' }}
+                            >
+                              Channels Order
+                            </span>
+                            <div className="grid grid-cols-2 gap-1">
+                              {(
+                                [
+                                  ['count-desc', 'Most Streams'],
+                                  ['count-asc', 'Fewest'],
+                                  ['listens', 'Total Listens'],
+                                  ['recent', 'Latest Added'],
+                                  ['title-asc', 'Title A–Z'],
+                                  ['title-desc', 'Title Z–A'],
+                                  ['custom', 'Custom Order'],
+                                ] as const
+                              ).map(([id, label]) => (
+                                <button
+                                  key={id}
+                                  type="button"
+                                  onClick={() => setChannelSortBy(id)}
+                                  className="h-7 px-2 rounded-lg text-xs font-medium text-left flex items-center justify-between hover:bg-[var(--bg-surface-hover)] cursor-pointer"
+                                  style={{
+                                    backgroundColor:
+                                      channelSortBy === id
+                                        ? 'var(--accent-soft)'
+                                        : 'transparent',
+                                    color:
+                                      channelSortBy === id
+                                        ? 'var(--accent)'
+                                        : 'var(--text-secondary)',
+                                  }}
+                                >
+                                  <span className="truncate">{label}</span>
+                                  {channelSortBy === id && (
+                                    <Check className="w-3 h-3 shrink-0" />
+                                  )}
+                                </button>
+                              ))}
+                            </div>
+                          </div>
+
+                          <div
+                            className="pt-2 border-t space-y-1.5"
+                            style={{ borderColor: 'var(--border-subtle)' }}
+                          >
+                            <span
+                              className="text-[11px] font-semibold uppercase tracking-wider block"
+                              style={{ color: 'var(--text-muted)' }}
+                            >
+                              In-Channel Streams
+                            </span>
+                            <div className="grid grid-cols-2 gap-1">
+                              {(
+                                [
+                                  ['recent', 'Recently Added'],
+                                  ['listens', 'Most Listened'],
+                                  ['rating', 'Highest Rated'],
+                                  ['title', 'Title (A–Z)'],
+                                  ['custom', 'Custom Order'],
+                                ] as const
+                              ).map(([id, label]) => (
+                                <button
+                                  key={id}
+                                  type="button"
+                                  onClick={() => setSortBy(id)}
+                                  className="h-7 px-2 rounded-lg text-xs font-medium text-left flex items-center justify-between hover:bg-[var(--bg-surface-hover)] cursor-pointer"
+                                  style={{
+                                    backgroundColor:
+                                      sortBy === id ? 'var(--accent-soft)' : 'transparent',
+                                    color:
+                                      sortBy === id
+                                        ? 'var(--accent)'
+                                        : 'var(--text-secondary)',
+                                  }}
+                                >
+                                  <span className="truncate">{label}</span>
+                                  {sortBy === id && <Check className="w-3 h-3 shrink-0" />}
+                                </button>
+                              ))}
+                            </div>
+                          </div>
+                        </>
+                      ) : (
                         <div className="space-y-1.5">
                           <span
                             className="text-[11px] font-semibold uppercase tracking-wider block"
                             style={{ color: 'var(--text-muted)' }}
                           >
-                            Channels Order
-                          </span>
-                          <div className="grid grid-cols-2 gap-1">
-                            {(
-                              [
-                                ['count-desc', 'Most Streams'],
-                                ['count-asc', 'Fewest Streams'],
-                                ['listens', 'Total Listens'],
-                                ['recent', 'Latest Added'],
-                                ['title-asc', 'Title A–Z'],
-                                ['title-desc', 'Title Z–A'],
-                                ['custom', 'Custom Order'],
-                              ] as const
-                            ).map(([id, label]) => (
-                              <button
-                                key={id}
-                                type="button"
-                                onClick={() => setChannelSortBy(id)}
-                                className="h-7 px-2 rounded-lg text-xs font-medium text-left flex items-center justify-between hover:bg-[var(--bg-surface-hover)] cursor-pointer"
-                                style={{
-                                  backgroundColor:
-                                    channelSortBy === id ? 'var(--accent-soft)' : 'transparent',
-                                  color:
-                                    channelSortBy === id
-                                      ? 'var(--accent)'
-                                      : 'var(--text-secondary)',
-                                }}
-                              >
-                                <span className="truncate">{label}</span>
-                                {channelSortBy === id && <Check className="w-3 h-3 shrink-0" />}
-                              </button>
-                            ))}
-                          </div>
-                        </div>
-
-                        <div
-                          className="pt-2.5 border-t space-y-1.5"
-                          style={{ borderColor: 'var(--border-subtle)' }}
-                        >
-                          <span
-                            className="text-[11px] font-semibold uppercase tracking-wider block"
-                            style={{ color: 'var(--text-muted)' }}
-                          >
-                            In-Channel Streams
+                            Sort Streams
                           </span>
                           <div className="grid grid-cols-2 gap-1">
                             {(
@@ -4683,6 +5092,7 @@ export const StreamVaultView: React.FC<StreamVaultViewProps> = ({
                                 ['listens', 'Most Listened'],
                                 ['rating', 'Highest Rated'],
                                 ['title', 'Title (A–Z)'],
+                                ['channel', 'Channel (A–Z)'],
                                 ['custom', 'Custom Order'],
                               ] as const
                             ).map(([id, label]) => (
@@ -4705,57 +5115,14 @@ export const StreamVaultView: React.FC<StreamVaultViewProps> = ({
                               </button>
                             ))}
                           </div>
+                          {scope.kind === 'all' && groupBy !== 'none' && sortBy === 'custom' && (
+                            <p className="text-[11px]" style={{ color: 'var(--text-muted)' }}>
+                              Set Group By to None to drag-reorder cards.
+                            </p>
+                          )}
                         </div>
-                      </>
-                    ) : (
-                      <div className="space-y-2">
-                        <span
-                          className="text-[11px] font-semibold uppercase tracking-wider block"
-                          style={{ color: 'var(--text-muted)' }}
-                        >
-                          Sort Streams
-                        </span>
-
-                        <div className="space-y-0.5">
-                          {(
-                            [
-                              ['recent', 'Recently Added'],
-                              ['listens', 'Most Listened'],
-                              ['rating', 'Highest Rated'],
-                              ['title', 'Title (A–Z)'],
-                              ['channel', 'Channel (A–Z)'],
-                              ['custom', 'Custom Order'],
-                            ] as const
-                          ).map(([id, label]) => (
-                            <button
-                              key={id}
-                              type="button"
-                              onClick={() => {
-                                setSortBy(id);
-                                setOpenToolbarPopover(null);
-                              }}
-                              className="w-full h-8 px-2.5 rounded-lg text-xs font-medium text-left flex items-center justify-between hover:bg-[var(--bg-surface-hover)] cursor-pointer"
-                              style={{
-                                backgroundColor:
-                                  sortBy === id ? 'var(--accent-soft)' : 'transparent',
-                                color:
-                                  sortBy === id
-                                    ? 'var(--accent)'
-                                    : 'var(--text-secondary)',
-                              }}
-                            >
-                              <span>{label}</span>
-                              {sortBy === id && <Check className="w-3.5 h-3.5" />}
-                            </button>
-                          ))}
-                        </div>
-                        {scope.kind === 'all' && groupBy !== 'none' && sortBy === 'custom' && (
-                          <p className="text-[11px]" style={{ color: 'var(--text-muted)' }}>
-                            Set Group By to None to drag-reorder cards.
-                          </p>
-                        )}
-                      </div>
-                    )}
+                      )}
+                    </div>
                   </div>
                 )}
               </div>
@@ -4969,100 +5336,6 @@ export const StreamVaultView: React.FC<StreamVaultViewProps> = ({
                 )}
               </div>
 
-              {/* Group By Popover (All Saved only) */}
-              {scope.kind === 'all' && (
-                <div className="relative">
-                  <button
-                    type="button"
-                    onClick={() =>
-                      setOpenToolbarPopover((prev) => (prev === 'group' ? null : 'group'))
-                    }
-                    className="h-8 px-2.5 rounded-lg border text-xs font-medium inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer"
-                    style={{
-                      backgroundColor:
-                        groupBy !== 'none' ? 'var(--accent-soft)' : 'var(--bg-surface)',
-                      borderColor:
-                        groupBy !== 'none' ? 'var(--accent)' : 'var(--border-subtle)',
-                      color: groupBy !== 'none' ? 'var(--accent)' : 'var(--text-secondary)',
-                    }}
-                  >
-                    <Layers className="w-3.5 h-3.5" />
-                    <span>
-                      {groupBy === 'none'
-                        ? 'Group'
-                        : groupBy === 'topic'
-                          ? 'Group: Topic'
-                          : 'Group: Channel'}
-                    </span>
-                    <ChevronDown className="w-3 h-3 opacity-70" />
-                  </button>
-
-                  {openToolbarPopover === 'group' && (
-                    <div
-                      className="absolute right-0 top-full mt-1.5 z-40 w-44 rounded-xl border p-1.5 shadow-xl space-y-0.5"
-                      style={{
-                        backgroundColor: 'var(--bg-elevated)',
-                        borderColor: 'var(--border-strong)',
-                        boxShadow: 'var(--shadow-popover)',
-                      }}
-                    >
-                      {(
-                        [
-                          ['none', 'None (Flat List)'],
-                          ['topic', 'By Topic / Theme'],
-                          ['channel', 'By Channel'],
-                        ] as const
-                      ).map(([id, label]) => (
-                        <button
-                          key={id}
-                          type="button"
-                          onClick={() => {
-                            setGroupBy(id);
-                            setOpenToolbarPopover(null);
-                          }}
-                          className="w-full h-8 px-2.5 rounded-lg text-xs font-medium text-left flex items-center justify-between hover:bg-[var(--bg-surface-hover)] cursor-pointer"
-                          style={{
-                            backgroundColor:
-                              groupBy === id ? 'var(--accent-soft)' : 'transparent',
-                            color:
-                              groupBy === id ? 'var(--accent)' : 'var(--text-secondary)',
-                          }}
-                        >
-                          <span>{label}</span>
-                          {groupBy === id && <Check className="w-3.5 h-3.5" />}
-                        </button>
-                      ))}
-                    </div>
-                  )}
-                </div>
-              )}
-
-              {/* Channels Collapse Unpinned quick button */}
-              {scope.kind === 'channels' &&
-                channelsOverviewData.some((c) => c.meta.pinned) &&
-                channelsOverviewData.some((c) => !c.meta.pinned) && (
-                  <button
-                    type="button"
-                    onClick={() => setCollapseUnpinnedChannels((v) => !v)}
-                    className="h-8 px-2.5 rounded-lg border text-xs font-medium inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer"
-                    style={{
-                      backgroundColor: collapseUnpinnedChannels
-                        ? 'var(--accent-soft)'
-                        : 'var(--bg-surface)',
-                      borderColor: collapseUnpinnedChannels
-                        ? 'var(--accent)'
-                        : 'var(--border-subtle)',
-                      color: collapseUnpinnedChannels
-                        ? 'var(--accent)'
-                        : 'var(--text-secondary)',
-                    }}
-                    title="Collapse or expand unpinned channels"
-                  >
-                    <Layers className="w-3.5 h-3.5" />
-                    <span>{collapseUnpinnedChannels ? 'Unpinned Hidden' : 'Collapse Unpinned'}</span>
-                  </button>
-                )}
-
               {/* Select Toggle for Bulk Edit */}
               <button
                 type="button"
@@ -5121,154 +5394,23 @@ export const StreamVaultView: React.FC<StreamVaultViewProps> = ({
                   </span>
                 )}
               </button>
-
-              {/* Standard / Compact Card Density Toggle */}
-              {(scope.kind === 'channels'
-                ? channelsViewMode !== 'split'
-                : viewMode === 'grid') && (
-                <button
-                  type="button"
-                  onClick={() =>
-                    setCardDensity((prev) =>
-                      prev === 'standard' ? 'compact' : 'standard',
-                    )
-                  }
-                  className="h-8 px-2.5 rounded-lg border text-xs font-medium inline-flex items-center gap-1 whitespace-nowrap cursor-pointer"
-                  style={{
-                    backgroundColor:
-                      cardDensity === 'compact' ? 'var(--accent-soft)' : 'var(--bg-surface)',
-                    borderColor:
-                      cardDensity === 'compact' ? 'var(--accent)' : 'var(--border-subtle)',
-                    color:
-                      cardDensity === 'compact' ? 'var(--accent)' : 'var(--text-secondary)',
-                  }}
-                  title="Toggle Standard vs Compact card density"
-                >
-                  <span>{cardDensity === 'compact' ? 'Compact' : 'Standard'}</span>
-                </button>
-              )}
-
-              {/* View Mode Switcher */}
-              {scope.kind === 'channels' ? (
-                <div
-                  className="inline-flex items-center h-8 gap-0.5 p-0.5 rounded-lg border shrink-0"
-                  style={{
-                    backgroundColor: 'var(--bg-surface)',
-                    borderColor: 'var(--border-subtle)',
-                  }}
-                  role="group"
-                  aria-label="Channels view mode"
-                >
-                  <button
-                    type="button"
-                    onClick={() => setChannelsViewMode('carousels')}
-                    className="h-full px-2 rounded-md text-xs font-medium inline-flex items-center gap-1.5 transition-colors whitespace-nowrap cursor-pointer"
-                    style={{
-                      backgroundColor:
-                        channelsViewMode === 'carousels'
-                          ? 'var(--accent-soft)'
-                          : 'transparent',
-                      color:
-                        channelsViewMode === 'carousels'
-                          ? 'var(--accent)'
-                          : 'var(--text-muted)',
-                    }}
-                    aria-label="Horizontal carousels view"
-                  >
-                    <GalleryHorizontal className="w-3.5 h-3.5" />
-                    <span className="hidden lg:inline">Carousels</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setChannelsViewMode('directory')}
-                    className="h-full px-2 rounded-md text-xs font-medium inline-flex items-center gap-1.5 transition-colors whitespace-nowrap cursor-pointer"
-                    style={{
-                      backgroundColor:
-                        channelsViewMode === 'directory'
-                          ? 'var(--accent-soft)'
-                          : 'transparent',
-                      color:
-                        channelsViewMode === 'directory'
-                          ? 'var(--accent)'
-                          : 'var(--text-muted)',
-                    }}
-                    aria-label="Directory cards grid view"
-                  >
-                    <LayoutGrid className="w-3.5 h-3.5" />
-                    <span className="hidden lg:inline">Directory</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setChannelsViewMode('split')}
-                    className="h-full px-2 rounded-md text-xs font-medium inline-flex items-center gap-1.5 transition-colors whitespace-nowrap cursor-pointer"
-                    style={{
-                      backgroundColor:
-                        channelsViewMode === 'split'
-                          ? 'var(--accent-soft)'
-                          : 'transparent',
-                      color:
-                        channelsViewMode === 'split'
-                          ? 'var(--accent)'
-                          : 'var(--text-muted)',
-                    }}
-                    aria-label="Split master-detail list view"
-                  >
-                    <Columns2 className="w-3.5 h-3.5" />
-                    <span className="hidden lg:inline">Split</span>
-                  </button>
-                </div>
-              ) : (
-                <div
-                  className="inline-flex items-center h-8 gap-0.5 p-0.5 rounded-lg border shrink-0"
-                  style={{
-                    backgroundColor: 'var(--bg-surface)',
-                    borderColor: 'var(--border-subtle)',
-                  }}
-                  role="group"
-                  aria-label="Vault display mode"
-                >
-                  <button
-                    type="button"
-                    onClick={() => setViewMode('grid')}
-                    className="h-full px-2 rounded-md text-xs font-medium inline-flex items-center gap-1.5 transition-colors whitespace-nowrap cursor-pointer"
-                    style={{
-                      backgroundColor: viewMode === 'grid' ? 'var(--accent-soft)' : 'transparent',
-                      color: viewMode === 'grid' ? 'var(--accent)' : 'var(--text-muted)',
-                    }}
-                    aria-label="Grid cards view"
-                  >
-                    <LayoutGrid className="w-3.5 h-3.5" />
-                    <span>Cards</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setViewMode('table')}
-                    className="h-full px-2 rounded-md text-xs font-medium inline-flex items-center gap-1.5 transition-colors whitespace-nowrap cursor-pointer"
-                    style={{
-                      backgroundColor: viewMode === 'table' ? 'var(--accent-soft)' : 'transparent',
-                      color: viewMode === 'table' ? 'var(--accent)' : 'var(--text-muted)',
-                    }}
-                    aria-label="Dense table view"
-                  >
-                    <List className="w-3.5 h-3.5" />
-                    <span>Table</span>
-                  </button>
-                </div>
-              )}
             </div>
           </div>
 
-          {/* Active Filter & Tag Indicator Strip */}
+          {/* Active Filter & Tag Indicator Strip (single scrollable row) */}
           {activeSecondaryFilterCount > 0 && (
-            <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
-              <span className="text-[11px]" style={{ color: 'var(--text-muted)' }}>
+            <div className="flex flex-nowrap overflow-x-auto no-scrollbar items-center gap-1.5 pt-0.5">
+              <span
+                className="text-[11px] shrink-0 whitespace-nowrap"
+                style={{ color: 'var(--text-muted)' }}
+              >
                 Filtered:
               </span>
               {minRating > 0 && (
                 <button
                   type="button"
                   onClick={() => setMinRating(0)}
-                  className="h-6 px-2 rounded-md border text-[11px] font-medium inline-flex items-center gap-1"
+                  className="h-6 px-2 rounded-md border text-[11px] font-medium inline-flex items-center gap-1 shrink-0 whitespace-nowrap cursor-pointer"
                   style={{
                     backgroundColor: 'var(--accent-soft)',
                     borderColor: 'var(--accent)',
@@ -5283,7 +5425,7 @@ export const StreamVaultView: React.FC<StreamVaultViewProps> = ({
                 <button
                   type="button"
                   onClick={() => setGridStatusFilter('all')}
-                  className="h-6 px-2 rounded-md border text-[11px] font-medium inline-flex items-center gap-1"
+                  className="h-6 px-2 rounded-md border text-[11px] font-medium inline-flex items-center gap-1 shrink-0 whitespace-nowrap cursor-pointer"
                   style={{
                     backgroundColor: 'var(--accent-soft)',
                     borderColor: 'var(--accent)',
@@ -5298,7 +5440,7 @@ export const StreamVaultView: React.FC<StreamVaultViewProps> = ({
                 <button
                   type="button"
                   onClick={() => setUntaggedOnly(false)}
-                  className="h-6 px-2 rounded-md border text-[11px] font-medium inline-flex items-center gap-1"
+                  className="h-6 px-2 rounded-md border text-[11px] font-medium inline-flex items-center gap-1 shrink-0 whitespace-nowrap cursor-pointer"
                   style={{
                     backgroundColor: 'var(--accent-soft)',
                     borderColor: 'var(--accent)',
@@ -5313,7 +5455,7 @@ export const StreamVaultView: React.FC<StreamVaultViewProps> = ({
                 <button
                   type="button"
                   onClick={() => setPinnedOnlyChannels(false)}
-                  className="h-6 px-2 rounded-md border text-[11px] font-medium inline-flex items-center gap-1"
+                  className="h-6 px-2 rounded-md border text-[11px] font-medium inline-flex items-center gap-1 shrink-0 whitespace-nowrap cursor-pointer"
                   style={{
                     backgroundColor: 'var(--accent-soft)',
                     borderColor: 'var(--accent)',
@@ -5329,7 +5471,7 @@ export const StreamVaultView: React.FC<StreamVaultViewProps> = ({
                   key={tag}
                   type="button"
                   onClick={() => handleToggleTag(tag)}
-                  className="h-6 px-2 rounded-md border text-[11px] font-medium inline-flex items-center gap-1"
+                  className="h-6 px-2 rounded-md border text-[11px] font-medium inline-flex items-center gap-1 shrink-0 whitespace-nowrap cursor-pointer"
                   style={{
                     backgroundColor: 'var(--accent-soft)',
                     borderColor: 'var(--accent)',
@@ -5343,7 +5485,7 @@ export const StreamVaultView: React.FC<StreamVaultViewProps> = ({
               <button
                 type="button"
                 onClick={resetSecondaryFilters}
-                className="text-[11px] font-medium px-1.5"
+                className="text-[11px] font-medium px-1.5 shrink-0 whitespace-nowrap cursor-pointer"
                 style={{ color: 'var(--text-muted)' }}
               >
                 Clear all
@@ -5871,6 +6013,7 @@ export const StreamVaultView: React.FC<StreamVaultViewProps> = ({
       <StreamVaultControlsSheet
         open={mobileControlsOpen}
         onClose={() => setMobileControlsOpen(false)}
+        section={mobileControlsSection}
         scope={scope}
         viewMode={viewMode}
         onChangeViewMode={setViewMode}
@@ -6017,6 +6160,7 @@ export const StreamVaultView: React.FC<StreamVaultViewProps> = ({
             : undefined
         }
         onOpenCreateDrawer={() => setDrawerState({ open: true, mode: 'create' })}
+        onOpenAudioPicker={onOpenAudioPicker}
       />
 
       {/* Folder Add Existing Streams Modal */}

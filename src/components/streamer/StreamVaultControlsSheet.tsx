@@ -7,6 +7,7 @@ import {
   FolderPlus,
   GalleryHorizontal,
   Hash,
+  Headphones,
   Layers,
   LayoutGrid,
   List,
@@ -46,6 +47,7 @@ export type VaultGridStatusFilter = 'all' | 'stacked' | 'unstacked';
 interface StreamVaultControlsSheetProps {
   open: boolean;
   onClose: () => void;
+  section?: 'all' | 'display' | 'filters';
   scope: VaultScope;
   viewMode: VaultViewMode;
   onChangeViewMode: (mode: VaultViewMode) => void;
@@ -97,6 +99,7 @@ const CHANNEL_SORT_OPTIONS: { id: ChannelsSortMode; label: string }[] = [
 export const StreamVaultControlsSheet: React.FC<StreamVaultControlsSheetProps> = ({
   open,
   onClose,
+  section = 'all',
   scope,
   viewMode,
   onChangeViewMode,
@@ -134,15 +137,29 @@ export const StreamVaultControlsSheet: React.FC<StreamVaultControlsSheetProps> =
     (untaggedOnly ? 1 : 0) +
     (isChannels && pinnedOnlyChannels ? 1 : 0);
 
+  const showDisplay = section === 'all' || section === 'display';
+  const showFilters = section === 'all' || section === 'filters';
+  const sheetTitle =
+    section === 'display'
+      ? isChannels
+        ? 'Channels Display & Sort'
+        : 'Display & Sort'
+      : section === 'filters'
+        ? 'Filters & Tags'
+        : isChannels
+          ? 'Channels View & Filters'
+          : 'Vault View & Filters';
+
   return (
     <BottomSheet
       isOpen={open}
       onClose={onClose}
-      title={isChannels ? 'Channels View & Filters' : 'Vault View & Filters'}
-      ariaLabel={isChannels ? 'Channels view and filters' : 'Vault view and filters'}
+      title={sheetTitle}
+      ariaLabel={sheetTitle}
     >
       <div className="p-4 space-y-5">
         {/* VIEW MODE */}
+        {showDisplay && (
         <section className="space-y-2">
           <div
             className="text-[11px] font-semibold uppercase tracking-wider"
@@ -243,9 +260,10 @@ export const StreamVaultControlsSheet: React.FC<StreamVaultControlsSheetProps> =
             </div>
           )}
         </section>
+        )}
 
         {/* GROUP BY (All Saved only) */}
-        {scope.kind === 'all' && (
+        {showDisplay && scope.kind === 'all' && (
           <section className="space-y-2">
             <div
               className="text-[11px] font-semibold uppercase tracking-wider"
@@ -283,7 +301,7 @@ export const StreamVaultControlsSheet: React.FC<StreamVaultControlsSheetProps> =
         )}
 
         {/* CHANNELS QUICK DISPLAY TOGGLES */}
-        {isChannels && (
+        {showDisplay && isChannels && (
           <section className="space-y-2">
             <div
               className="text-[11px] font-semibold uppercase tracking-wider"
@@ -325,7 +343,7 @@ export const StreamVaultControlsSheet: React.FC<StreamVaultControlsSheetProps> =
         )}
 
         {/* SORT & CUSTOM REORDER */}
-        {isChannels ? (
+        {showDisplay && (isChannels ? (
           <section className="space-y-3">
             <div
               className="text-[11px] font-semibold uppercase tracking-wider"
@@ -413,9 +431,10 @@ export const StreamVaultControlsSheet: React.FC<StreamVaultControlsSheetProps> =
               })}
             </div>
           </section>
-        )}
+        ))}
 
         {/* FILTERS & TAGS */}
+        {showFilters && (
         <section className="space-y-2.5">
           <div className="flex items-center justify-between gap-2">
             <div
@@ -530,6 +549,7 @@ export const StreamVaultControlsSheet: React.FC<StreamVaultControlsSheetProps> =
             </div>
           )}
         </section>
+        )}
       </div>
     </BottomSheet>
   );
@@ -567,8 +587,9 @@ interface StreamVaultScopeActionsSheetProps {
   onBatchEditChannel?: () => void;
   onOpenChannelSettings?: () => void;
   onDeleteChannel?: () => void;
-  // Add URL
+  // Add URL / Import Audio
   onOpenCreateDrawer: () => void;
+  onOpenAudioPicker?: () => void;
 }
 
 export const StreamVaultScopeActionsSheet: React.FC<StreamVaultScopeActionsSheetProps> = ({
@@ -600,6 +621,7 @@ export const StreamVaultScopeActionsSheet: React.FC<StreamVaultScopeActionsSheet
   onOpenChannelSettings,
   onDeleteChannel,
   onOpenCreateDrawer,
+  onOpenAudioPicker,
 }) => {
   const [confirmClear, setConfirmClear] = useState(false);
 
@@ -1021,6 +1043,28 @@ export const StreamVaultScopeActionsSheet: React.FC<StreamVaultScopeActionsSheet
           </span>
           <ChevronRight className="w-4 h-4 opacity-50" />
         </button>
+
+        {onOpenAudioPicker && (
+          <button
+            type="button"
+            onClick={() => {
+              onClose();
+              onOpenAudioPicker();
+            }}
+            className={rowClass}
+            style={{
+              backgroundColor: 'var(--bg-surface)',
+              borderColor: 'var(--border-subtle)',
+              color: 'var(--text-primary)',
+            }}
+          >
+            <span className="inline-flex items-center gap-2">
+              <Headphones className="w-4 h-4" style={{ color: 'var(--accent)' }} />
+              <span>Import from Audio Studio</span>
+            </span>
+            <ChevronRight className="w-4 h-4 opacity-50" />
+          </button>
+        )}
       </div>
     </BottomSheet>
   );

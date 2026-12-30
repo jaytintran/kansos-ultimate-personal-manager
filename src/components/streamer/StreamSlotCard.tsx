@@ -1752,11 +1752,11 @@ export const StreamSlotCard: React.FC<StreamSlotCardProps> = ({
           title={`Controls (${summaryLabel})`}
           className={`${
             mobilePill
-              ? 'h-8 px-3 rounded-full text-[11px] gap-1.5 md:h-6.5 md:px-2 md:rounded-lg md:text-[10.5px] md:gap-1'
+              ? 'h-8 w-8 rounded-full md:h-6.5 md:w-6.5 md:rounded-lg'
               : compact
-                ? 'h-6.5 px-2 rounded-lg text-[10.5px] gap-1'
-                : 'h-7 px-2.5 rounded-lg text-[11px] gap-1.5'
-          } relative border font-medium inline-flex items-center shrink-0 transition-colors cursor-pointer hover:bg-[var(--bg-surface-hover)]`}
+                ? 'h-6.5 w-6.5 rounded-lg'
+                : 'h-7 w-7 rounded-lg'
+          } relative border font-medium inline-flex items-center justify-center shrink-0 transition-colors cursor-pointer hover:bg-[var(--bg-surface-hover)]`}
           style={{
             backgroundColor:
               loopMenuOpen || hasCustomControls
@@ -1775,7 +1775,6 @@ export const StreamSlotCard: React.FC<StreamSlotCardProps> = ({
           <SlidersHorizontal
             className={`${compact && !mobilePill ? 'w-3 h-3' : 'w-3.5 h-3.5'} shrink-0`}
           />
-          <span>Controls</span>
         </button>
 
         {loopMenuOpen &&
@@ -2927,11 +2926,11 @@ export const StreamSlotCard: React.FC<StreamSlotCardProps> = ({
                 )}
               </button>
 
-              <div className="w-1/2 shrink-0 flex items-center md:col-start-5 md:row-start-1 md:w-full">
+              <div className="w-1/2 pr-2 shrink-0 flex items-center md:col-start-5 md:row-start-1 md:w-full">
                 {renderVolumeSlider({ mobileTall: !isDesktopGridViewport })}
               </div>
 
-              <div className="ml-auto shrink-0 md:ml-0 md:col-start-6 md:row-start-1 md:justify-self-start">
+              <div className="ml-auto shrink-0 md:ml-1 md:col-start-6 md:row-start-1 md:justify-self-start">
                 {renderLoopControls(true, !isDesktopGridViewport)}
               </div>
             </div>
@@ -3252,11 +3251,13 @@ export const StreamSlotCard: React.FC<StreamSlotCardProps> = ({
                 )}
               </button>
 
-              <div className="flex-1 min-w-[56px] md:w-24 lg:w-28 md:flex-none flex items-center">
+              <div className="flex-1 min-w-[56px] pr-1.5 md:w-24 lg:w-28 md:flex-none flex items-center">
                 {renderVolumeSlider({ mobileTall: !isDesktopGridViewport })}
               </div>
 
-              {renderLoopControls(!isDesktopGridViewport)}
+              <div className="shrink-0 ml-0.5">
+                {renderLoopControls(!isDesktopGridViewport)}
+              </div>
 
               <button
                 type="button"
@@ -3544,7 +3545,9 @@ export const StreamSlotCard: React.FC<StreamSlotCardProps> = ({
 
                 {renderVolumeSlider()}
 
-                {renderLoopControls(true)}
+                <div className="shrink-0 ml-1.5">
+                  {renderLoopControls(true)}
+                </div>
               </div>
             ) : isMobileMixer ? (
               /* Mobile Mixer Mode (< md): Audio Console Channel Strip */
@@ -3797,7 +3800,9 @@ export const StreamSlotCard: React.FC<StreamSlotCardProps> = ({
 
                 {renderVolumeSlider()}
 
-                {renderLoopControls(compactDense)}
+                <div className="shrink-0 ml-1.5">
+                  {renderLoopControls(compactDense)}
+                </div>
               </div>
             )}
           </div>
