@@ -472,19 +472,21 @@ export const BookmarkThumbTile: React.FC<{
           <img
             src={coverSrc}
             alt=""
+            draggable={false}
             referrerPolicy="no-referrer"
             loading="lazy"
             onError={() => setFailedCover(coverSrc)}
-            className="w-full h-full object-cover"
+            className="w-full h-full object-cover select-none"
           />
         ) : showFavicon && safeFavicon ? (
           <img
             src={safeFavicon}
             alt=""
+            draggable={false}
             referrerPolicy="no-referrer"
             loading="lazy"
             onError={() => setFailedFavicon(safeFavicon)}
-            className="w-4 h-4 object-contain"
+            className="w-4 h-4 object-contain select-none"
           />
         ) : useMonogramStyle ? (
           <span
@@ -531,10 +533,11 @@ export const BookmarkThumbTile: React.FC<{
               <img
                 src={safeFavicon}
                 alt=""
+                draggable={false}
                 referrerPolicy="no-referrer"
                 loading="lazy"
                 onError={() => setFailedFavicon(safeFavicon)}
-                className="w-6 h-6 object-contain"
+                className="w-6 h-6 object-contain select-none"
               />
             </div>
           ) : (
@@ -1256,8 +1259,6 @@ export const GridListCard: React.FC<CommonItemHandlersProps> = ({
     urlMode !== "off" && Boolean(validUrl && !ytCourseInfo);
   const showBookLink =
     urlMode !== "off" && Boolean(bookLink && linkedBookTitle && onJumpToBook);
-  const showWordCount = Boolean(item.wordCount && item.wordCount > 0);
-
   const hasFooterMeta =
     !visibility.hideGridFooter &&
     (showDueDate ||
@@ -1266,7 +1267,6 @@ export const GridListCard: React.FC<CommonItemHandlersProps> = ({
       showTopics ||
       showBookLink ||
       showLinkedNotes ||
-      showWordCount ||
       (visibility.subtitle && Boolean(getListItemProvider(item))));
 
   const snippetBody = visibility.content && snippet?.trim() ? snippet.trim() : "";
@@ -1473,7 +1473,6 @@ export const GridListCard: React.FC<CommonItemHandlersProps> = ({
               <span>{linkedNotesCount}</span>
             </span>
           )}
-          {showWordCount && <span>{item.wordCount}w</span>}
         </div>
 
         <div className="flex items-center gap-2 shrink-0 min-w-0">
@@ -1516,9 +1515,10 @@ export const GridListCard: React.FC<CommonItemHandlersProps> = ({
             <img
               src={ytCourseInfo.thumbnailUrl}
               alt={item.title}
+              draggable={false}
               referrerPolicy="no-referrer"
               onError={() => setFailedSrc(ytCourseInfo.thumbnailUrl)}
-              className={`w-full h-full object-cover transition-transform duration-200 group-hover/thumb:scale-[1.03] ${
+              className={`w-full h-full object-cover select-none transition-transform duration-200 group-hover/thumb:scale-[1.03] ${
                 isDone ? "opacity-60 grayscale-[55%]" : ""
               }`}
             />
@@ -1562,10 +1562,11 @@ export const GridListCard: React.FC<CommonItemHandlersProps> = ({
           <img
             src={src}
             alt={item.title}
+            draggable={false}
             referrerPolicy="no-referrer"
             loading="lazy"
             onError={() => setFailedSrc(src)}
-            className={`w-full h-full object-cover transition-transform duration-200 group-hover:scale-[1.02] ${
+            className={`w-full h-full object-cover select-none transition-transform duration-200 group-hover:scale-[1.02] ${
               isDone ? "opacity-60 grayscale-[55%]" : ""
             }`}
           />
@@ -1781,10 +1782,11 @@ export const GridListCard: React.FC<CommonItemHandlersProps> = ({
               <img
                 src={thumbSrc}
                 alt={item.title}
+                draggable={false}
                 referrerPolicy="no-referrer"
                 loading="lazy"
                 onError={() => setFailedSrc(thumbSrc)}
-                className={`w-full h-full object-cover ${
+                className={`w-full h-full object-cover select-none ${
                   isDone ? "opacity-65 grayscale-[35%]" : ""
                 }`}
               />

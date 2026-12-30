@@ -45,6 +45,7 @@ interface ListKanbanBoardProps {
   itemDropTarget: { itemId: string; position: "before" | "after" } | null;
   onClearDragStates: () => void;
   onDropOnColumn: (itemId: string, col: KanbanColumnDef) => void;
+  onDropItemsOnColumn?: (itemIds: string[], col: KanbanColumnDef) => void;
   onDropOnItem: (
     draggedId: string,
     targetItemId: string,
@@ -56,6 +57,41 @@ interface ListKanbanBoardProps {
 }
 
 const KANBAN_COL_DRAG_MIME = "application/x-kanso-kanban-col-id";
+const LIST_ITEM_MIME = "application/x-kanso-list-item-id";
+const LIST_ITEMS_MIME = "application/x-kanso-list-item-ids";
+
+function hasListItemDrag(e: React.DragEvent): boolean {
+  return (
+    e.dataTransfer.types.includes(LIST_ITEM_MIME) ||
+    e.dataTransfer.types.includes(LIST_ITEMS_MIME)
+  );
+}
+
+function getDraggedItemIds(
+  e: React.DragEvent,
+  fallbackId: string | null,
+): string[] {
+  const multiRaw = e.dataTransfer.getData(LIST_ITEMS_MIME);
+  if (multiRaw) {
+    try {
+      const parsed = JSON.parse(multiRaw);
+      if (Array.isArray(parsed)) {
+        const clean = Array.from(
+          new Set(
+            parsed.filter(
+              (x): x is string => typeof x === "string" && x.length > 0,
+            ),
+          ),
+        );
+        if (clean.length > 0) return clean;
+      }
+    } catch {
+      // ignore invalid json
+    }
+  }
+  const single = e.dataTransfer.getData(LIST_ITEM_MIME) || fallbackId;
+  return single ? [single] : [];
+}
 
 export const ListKanbanBoard: React.FC<ListKanbanBoardProps> = ({
   columns,
@@ -64,6 +100,7 @@ export const ListKanbanBoard: React.FC<ListKanbanBoardProps> = ({
   draggingItemId,
   onClearDragStates,
   onDropOnColumn,
+  onDropItemsOnColumn,
   onInlineAddInColumn,
   onReorderColumns,
   renderCard,
@@ -77,8 +114,36 @@ export const ListKanbanBoard: React.FC<ListKanbanBoardProps> = ({
     position: "before" | "after";
   } | null>(null);
   const activeDragColIdRef = React.useRef<string | null>(null);
+  const boardScrollRef = React.useRef<HTMLDivElement | null>(null);
 
   const canReorder = Boolean(onReorderColumns) && columns.length >= 2;
+
+  const dispatchDropOnColumn = (itemIds: string[], col: KanbanColumnDef) => {
+    if (onDropItemsOnColumn) {
+      onDropItemsOnColumn(itemIds, col);
+      return;
+    }
+    for (const id of itemIds) {
+      onDropOnColumn(id, col);
+    }
+  };
+
+  const handleBoardDragOver = (e: React.DragEvent<HTMLDivElement>) => {
+    const isColDrag =
+      Boolean(activeDragColIdRef.current) ||
+      e.dataTransfer.types.includes(KANBAN_COL_DRAG_MIME);
+    const isItemDrag = Boolean(draggingItemId) || hasListItemDrag(e);
+    if (!isColDrag && !isItemDrag) return;
+    const container = boardScrollRef.current;
+    if (!container) return;
+    const rect = container.getBoundingClientRect();
+    const edge = 72;
+    if (e.clientX < rect.left + edge) {
+      container.scrollLeft -= 16;
+    } else if (e.clientX > rect.right - edge) {
+      container.scrollLeft += 16;
+    }
+  };
 
   const clearColDrag = () => {
     activeDragColIdRef.current = null;
@@ -163,7 +228,11 @@ export const ListKanbanBoard: React.FC<ListKanbanBoardProps> = ({
   };
 
   return (
-    <div className="h-full min-h-[380px] flex items-stretch gap-3 overflow-x-auto pb-2 snap-x snap-mandatory sm:snap-none">
+    <div
+      ref={boardScrollRef}
+      onDragOver={handleBoardDragOver}
+      className="h-full min-h-[380px] flex items-stretch gap-3 overflow-x-auto pb-2 snap-x snap-mandatory sm:snap-none"
+    >
       {columns.map((col) => {
         const isDroppedCollapsed = Boolean(col.collapsible && droppedCollapsed);
         const isHover = hoverColId === col.id && draggingItemId !== null;
@@ -190,11 +259,7 @@ export const ListKanbanBoard: React.FC<ListKanbanBoardProps> = ({
                   handleColDragOver(e, col.id);
                   return;
                 }
-                if (
-                  !e.dataTransfer.types.includes(
-                    "application/x-kanso-list-item-id",
-                  )
-                ) {
+                if (!hasListItemDrag(e) && !draggingItemId) {
                   return;
                 }
                 e.preventDefault();
@@ -217,21 +282,15 @@ export const ListKanbanBoard: React.FC<ListKanbanBoardProps> = ({
                   handleColDrop(e, col.id);
                   return;
                 }
-                if (
-                  !e.dataTransfer.types.includes(
-                    "application/x-kanso-list-item-id",
-                  )
-                ) {
+                if (!hasListItemDrag(e) && !draggingItemId) {
                   return;
                 }
-                const draggedId = e.dataTransfer.getData(
-                  "application/x-kanso-list-item-id",
-                );
+                const draggedIds = getDraggedItemIds(e, draggingItemId);
                 setHoverColId(null);
                 onClearDragStates();
-                if (!draggedId) return;
+                if (draggedIds.length === 0) return;
                 e.preventDefault();
-                onDropOnColumn(draggedId, col);
+                dispatchDropOnColumn(draggedIds, col);
               }}
               onClick={onToggleDroppedCollapsed}
               role="button"
@@ -311,11 +370,7 @@ export const ListKanbanBoard: React.FC<ListKanbanBoardProps> = ({
                 handleColDragOver(e, col.id);
                 return;
               }
-              if (
-                !e.dataTransfer.types.includes(
-                  "application/x-kanso-list-item-id",
-                )
-              ) {
+              if (!hasListItemDrag(e) && !draggingItemId) {
                 return;
               }
               e.preventDefault();
@@ -338,21 +393,15 @@ export const ListKanbanBoard: React.FC<ListKanbanBoardProps> = ({
                 handleColDrop(e, col.id);
                 return;
               }
-              if (
-                !e.dataTransfer.types.includes(
-                  "application/x-kanso-list-item-id",
-                )
-              ) {
+              if (!hasListItemDrag(e) && !draggingItemId) {
                 return;
               }
-              const draggedId = e.dataTransfer.getData(
-                "application/x-kanso-list-item-id",
-              );
+              const draggedIds = getDraggedItemIds(e, draggingItemId);
               setHoverColId(null);
               onClearDragStates();
-              if (!draggedId) return;
+              if (draggedIds.length === 0) return;
               e.preventDefault();
-              onDropOnColumn(draggedId, col);
+              dispatchDropOnColumn(draggedIds, col);
             }}
             className={`relative w-[84vw] max-w-[320px] sm:w-[308px] h-full min-h-0 shrink-0 snap-start rounded-2xl border flex flex-col overflow-hidden transition-all ${
               isColDragging ? "opacity-45" : ""

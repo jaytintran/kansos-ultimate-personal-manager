@@ -244,6 +244,7 @@ import {
   formatCompactDayHeading,
   getEntryDayKey,
   getTodayKey,
+  addDaysToKey,
   toLocalDateKey,
 } from "../utils/date";
 import {
@@ -1798,6 +1799,8 @@ export const ListsView: React.FC<ListsViewProps> = ({
 
   // Drag & drop state
   const activeDragItemIdRef = useRef<string | null>(null);
+  const activeDragItemIdsRef = useRef<string[]>([]);
+  const splitRightItemOrderRef = useRef<string[]>([]);
   const itemElRefs = useRef<Map<string, HTMLDivElement>>(new Map());
   const statusDropZoneRefs = useRef<Map<ListItemStatus, HTMLElement>>(
     new Map(),
@@ -1812,13 +1815,19 @@ export const ListsView: React.FC<ListsViewProps> = ({
     useState<ListItemStatus | null>(null);
   const [sublistGroupDropTarget, setSublistGroupDropTarget] =
     useState<string | null>(null);
+  const [itemGroupDropTarget, setItemGroupDropTarget] = useState<{
+    kind: ListsGroupOrderKind;
+    key: string;
+  } | null>(null);
 
   const clearAllDragStates = useCallback(() => {
     activeDragItemIdRef.current = null;
+    activeDragItemIdsRef.current = [];
     setDraggingItemId(null);
     setItemDropTarget(null);
     setStatusGroupDropTarget(null);
     setSublistGroupDropTarget(null);
+    setItemGroupDropTarget(null);
     setSublistRowDropTargetId(null);
   }, []);
 
@@ -2590,117 +2599,384 @@ export const ListsView: React.FC<ListsViewProps> = ({
     effectiveBaseDirectSublists,
   ]);
 
+  const hasDraggedListItem = useCallback((e: React.DragEvent): boolean => {
+    return (
+      e.dataTransfer.types.includes("application/x-kanso-list-item-id") ||
+      e.dataTransfer.types.includes("application/x-kanso-list-item-ids") ||
+      Boolean(activeDragItemIdRef.current)
+    );
+  }, []);
+
+  const getDraggedItemIds = useCallback((e: React.DragEvent): string[] => {
+    const multiRaw = e.dataTransfer.getData("application/x-kanso-list-item-ids");
+    if (multiRaw) {
+      try {
+        const parsed = JSON.parse(multiRaw);
+        if (Array.isArray(parsed)) {
+          const clean = Array.from(
+            new Set(parsed.filter((x): x is string => typeof x === "string" && x.length > 0)),
+          );
+          if (clean.length > 0) return clean;
+        }
+      } catch {
+        // ignore invalid json
+      }
+    }
+    if (activeDragItemIdsRef.current.length > 0) {
+      return Array.from(new Set(activeDragItemIdsRef.current));
+    }
+    const single =
+      e.dataTransfer.getData("application/x-kanso-list-item-id") ||
+      activeDragItemIdRef.current;
+    return single ? [single] : [];
+  }, []);
+
   const isSingleColumnForElement = useCallback(
     (el: HTMLElement | null) => {
       if (activeLayout.viewMode === "board") return true;
-      if (activeLayout.viewMode !== "grid") return true;
-      const parent = el?.parentElement;
-      if (parent) {
-        const cols = getComputedStyle(parent)
-          .gridTemplateColumns.split(" ")
-          .filter(Boolean).length;
-        if (cols > 0) return cols === 1;
+      if (activeLayout.viewMode === "table") return true;
+      if (el) {
+        let node: HTMLElement | null = el.parentElement;
+        while (node) {
+          const style = getComputedStyle(node);
+          if (style.display === "grid") {
+            const cols = style.gridTemplateColumns
+              .trim()
+              .split(/\s+/)
+              .filter(Boolean).length;
+            if (cols > 0) return cols === 1;
+            break;
+          }
+          if (node.dataset.listsScrollContainer === "true") break;
+          node = node.parentElement;
+        }
+        if (activeLayout.viewMode === "split") return true;
       }
       return typeof window !== "undefined" ? window.innerWidth < 640 : false;
     },
     [activeLayout.viewMode],
   );
 
-  const handleMoveItemToList = useCallback(
-    (itemId: string, targetListId: string) => {
-      const item = workspace.listItems.find((i) => i.id === itemId);
-      if (!item || item.listId === targetListId) return;
+  const appendItemsToGroupEnd = useCallback(
+    (itemIds: string[], groupItemIds: string[]) => {
+      if (!isCustomSort || itemIds.length === 0) return;
+      const draggedSet = new Set(itemIds);
+      const globalSorted = [...scopeItemsAll].sort(customListItemCompare);
+      const draggedItems = globalSorted.filter((i) => draggedSet.has(i.id));
+      if (draggedItems.length === 0) return;
+      const remaining = globalSorted.filter((i) => !draggedSet.has(i.id));
+      const groupSet = new Set(groupItemIds);
+      let insertAt = remaining.length;
+      if (groupSet.size > 0) {
+        let lastIdx = -1;
+        for (let i = 0; i < remaining.length; i += 1) {
+          if (groupSet.has(remaining[i].id)) lastIdx = i;
+        }
+        if (lastIdx >= 0) insertAt = lastIdx + 1;
+      }
+      const nextGlobal = [
+        ...remaining.slice(0, insertAt),
+        ...draggedItems,
+        ...remaining.slice(insertAt),
+      ];
+      const sortOrderById: Record<string, number> = {};
+      let changed = false;
+      nextGlobal.forEach((item, idx) => {
+        sortOrderById[item.id] = idx;
+        if (item.sortOrder !== idx) changed = true;
+      });
+      if (changed) {
+        reorderListItems(sortOrderById);
+      }
+    },
+    [isCustomSort, scopeItemsAll, customListItemCompare, reorderListItems],
+  );
+
+  const handleMoveItemsToList = useCallback(
+    (itemIds: string[], targetListId: string, groupItemIds?: string[]) => {
       const targetList = activeLists.find((l) => l.id === targetListId);
       if (!targetList) return;
-      updateListItem(itemId, { listId: targetListId });
-      pushToast(`Moved to "${targetList.title}"`, "success");
+      const uniqueIds = Array.from(new Set(itemIds));
+      let moved = 0;
+      for (const id of uniqueIds) {
+        const item = workspace.listItems.find((i) => i.id === id);
+        if (!item || item.listId === targetListId) continue;
+        updateListItem(id, { listId: targetListId });
+        moved += 1;
+      }
+      if (groupItemIds) {
+        appendItemsToGroupEnd(uniqueIds, groupItemIds);
+      }
+      if (moved > 0) {
+        pushToast(
+          moved === 1
+            ? `Moved to "${targetList.title}"`
+            : `Moved ${moved} items to "${targetList.title}"`,
+          "success",
+        );
+      }
     },
-    [workspace.listItems, activeLists, updateListItem, pushToast],
+    [
+      workspace.listItems,
+      activeLists,
+      updateListItem,
+      appendItemsToGroupEnd,
+      pushToast,
+    ],
+  );
+
+  const handleMoveItemToList = useCallback(
+    (itemId: string, targetListId: string) => {
+      handleMoveItemsToList([itemId], targetListId);
+    },
+    [handleMoveItemsToList],
+  );
+
+  const handleChangeItemsStatus = useCallback(
+    (
+      itemIds: string[],
+      targetStatus: ListItemStatus,
+      groupItemIds?: string[],
+    ) => {
+      const uniqueIds = Array.from(new Set(itemIds));
+      let moved = 0;
+      for (const id of uniqueIds) {
+        const item = workspace.listItems.find((i) => i.id === id);
+        if (!item || item.status === targetStatus) continue;
+        updateListItem(id, { status: targetStatus });
+        moved += 1;
+      }
+      if (groupItemIds) {
+        appendItemsToGroupEnd(uniqueIds, groupItemIds);
+      }
+      if (moved > 0) {
+        pushToast(
+          moved === 1
+            ? `Moved to ${STATUS_META[targetStatus].label}`
+            : `Moved ${moved} items to ${STATUS_META[targetStatus].label}`,
+          "success",
+        );
+      }
+    },
+    [workspace.listItems, updateListItem, appendItemsToGroupEnd, pushToast],
   );
 
   const handleChangeItemStatus = useCallback(
     (itemId: string, targetStatus: ListItemStatus) => {
-      const item = workspace.listItems.find((i) => i.id === itemId);
-      if (!item || item.status === targetStatus) return;
-      updateListItem(itemId, { status: targetStatus });
-      pushToast(`Moved to ${STATUS_META[targetStatus].label}`, "success");
+      handleChangeItemsStatus([itemId], targetStatus);
     },
-    [workspace.listItems, updateListItem, pushToast],
+    [handleChangeItemsStatus],
+  );
+
+  const handleChangeItemsTag = useCallback(
+    (itemIds: string[], targetTag: string | null, groupItemIds?: string[]) => {
+      const uniqueIds = Array.from(new Set(itemIds));
+      let changed = 0;
+      for (const id of uniqueIds) {
+        const item = workspace.listItems.find((i) => i.id === id);
+        if (!item) continue;
+        const existing = item.tags || [];
+        if (targetTag === null) {
+          if (existing.length === 0) continue;
+          updateListItem(id, { tags: [] });
+          changed += 1;
+        } else {
+          if (existing[0]?.toLowerCase() === targetTag.toLowerCase()) continue;
+          const nextTags = [
+            targetTag,
+            ...existing.filter(
+              (t) => t.toLowerCase() !== targetTag.toLowerCase(),
+            ),
+          ];
+          updateListItem(id, { tags: nextTags });
+          changed += 1;
+        }
+      }
+      if (groupItemIds) {
+        appendItemsToGroupEnd(uniqueIds, groupItemIds);
+      }
+      if (changed > 0) {
+        pushToast(
+          targetTag === null
+            ? changed === 1
+              ? "Cleared tags"
+              : `Cleared tags on ${changed} items`
+            : changed === 1
+              ? `Tagged #${targetTag}`
+              : `Tagged ${changed} items #${targetTag}`,
+          "success",
+        );
+      }
+    },
+    [workspace.listItems, updateListItem, appendItemsToGroupEnd, pushToast],
   );
 
   const handleChangeItemTag = useCallback(
     (itemId: string, targetTag: string | null) => {
-      const item = workspace.listItems.find((i) => i.id === itemId);
-      if (!item) return;
-      if (targetTag === null) {
-        if (!item.tags || item.tags.length === 0) return;
-        updateListItem(itemId, { tags: [] });
-        pushToast("Cleared tags", "success");
-        return;
-      }
-      const existing = item.tags || [];
-      if (existing.some((t) => t.toLowerCase() === targetTag.toLowerCase())) {
-        return;
-      }
-      updateListItem(itemId, { tags: [targetTag, ...existing] });
-      pushToast(`Tagged #${targetTag}`, "success");
+      handleChangeItemsTag([itemId], targetTag);
     },
-    [workspace.listItems, updateListItem, pushToast],
+    [handleChangeItemsTag],
+  );
+
+  const handleChangeItemsDate = useCallback(
+    (
+      itemIds: string[],
+      dateBucketOrKey: string,
+      groupItemIds?: string[],
+    ) => {
+      const today = getTodayKey();
+      let resolvedKey = dateBucketOrKey;
+      if (dateBucketOrKey === "today") resolvedKey = today;
+      else if (dateBucketOrKey === "yesterday")
+        resolvedKey = addDaysToKey(today, -1);
+      else if (dateBucketOrKey === "week") resolvedKey = addDaysToKey(today, -3);
+      else if (dateBucketOrKey === "month")
+        resolvedKey = addDaysToKey(today, -14);
+      else if (dateBucketOrKey === "older")
+        resolvedKey = addDaysToKey(today, -45);
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(resolvedKey)) return;
+
+      const scheduledAt = new Date(`${resolvedKey}T12:00:00`).toISOString();
+      const uniqueIds = Array.from(new Set(itemIds));
+      let changed = 0;
+      for (const id of uniqueIds) {
+        const item = workspace.listItems.find((i) => i.id === id);
+        if (!item) continue;
+        if (item.scheduledAt?.slice(0, 10) === resolvedKey) continue;
+        updateListItem(id, { scheduledAt });
+        changed += 1;
+      }
+      if (groupItemIds) {
+        appendItemsToGroupEnd(uniqueIds, groupItemIds);
+      }
+      if (changed > 0) {
+        const label = formatCompactDayHeading(resolvedKey);
+        pushToast(
+          changed === 1
+            ? `Scheduled for ${label}`
+            : `Scheduled ${changed} items for ${label}`,
+          "success",
+        );
+      }
+    },
+    [workspace.listItems, updateListItem, appendItemsToGroupEnd, pushToast],
+  );
+
+  const handleChangeItemsProvider = useCallback(
+    (
+      itemIds: string[],
+      provider: string | null,
+      groupItemIds?: string[],
+    ) => {
+      const nextVal = provider && provider.trim() ? provider.trim() : undefined;
+      const uniqueIds = Array.from(new Set(itemIds));
+      let changed = 0;
+      for (const id of uniqueIds) {
+        const item = workspace.listItems.find((i) => i.id === id);
+        if (!item) continue;
+        const current = getListItemProvider(item);
+        if ((nextVal ?? "") === current) continue;
+        updateListItem(id, { provider: nextVal, subtitle: undefined });
+        changed += 1;
+      }
+      if (groupItemIds) {
+        appendItemsToGroupEnd(uniqueIds, groupItemIds);
+      }
+      if (changed > 0) {
+        pushToast(
+          nextVal
+            ? changed === 1
+              ? `Set provider to ${nextVal}`
+              : `Updated provider on ${changed} items`
+            : changed === 1
+              ? "Cleared provider"
+              : `Cleared provider on ${changed} items`,
+          "success",
+        );
+      }
+    },
+    [workspace.listItems, updateListItem, appendItemsToGroupEnd, pushToast],
   );
 
   const handleDropItemOnItem = useCallback(
-    (draggedId: string, targetItemId: string, position: "before" | "after") => {
-      if (!draggedId || !targetItemId || draggedId === targetItemId) return;
-      const draggedItem = scopeItemsAll.find((i) => i.id === draggedId);
+    (
+      draggedInput: string | string[],
+      targetItemId: string,
+      position: "before" | "after",
+      visibleOrderOverride?: string[],
+    ) => {
+      const rawIds = Array.isArray(draggedInput)
+        ? draggedInput
+        : [draggedInput];
+      const draggedIds = Array.from(
+        new Set(rawIds.filter((id) => Boolean(id) && id !== targetItemId)),
+      );
+      if (draggedIds.length === 0 || !targetItemId) return;
       const targetItem = scopeItemsAll.find((i) => i.id === targetItemId);
-      if (!draggedItem || !targetItem) return;
+      if (!targetItem) return;
+      const draggedItems = draggedIds
+        .map((id) => scopeItemsAll.find((i) => i.id === id))
+        .filter((i): i is ListItem => Boolean(i));
+      if (draggedItems.length === 0) return;
 
       // Cross-list drop on Kanban Smart Tab or Sublists Board/Grouping
       const isSublistCrossMove =
         !isSmartScope &&
         ((activeLayout.viewMode === "board" && effectiveBoardBy === "sublist") ||
-          (activeLayout.viewMode !== "board" && effectiveGroupBy === "sublist")) &&
-        draggedItem.listId !== targetItem.listId;
+          (activeLayout.viewMode !== "board" &&
+            activeLayout.viewMode !== "split" &&
+            effectiveGroupBy === "sublist"));
       if (
-        (isSmartScope && draggedItem.listId !== targetItem.listId) ||
-        isSublistCrossMove
+        (isSmartScope && draggedItems.some((i) => i.listId !== targetItem.listId)) ||
+        (isSublistCrossMove && draggedItems.some((i) => i.listId !== targetItem.listId))
       ) {
-        handleMoveItemToList(draggedId, targetItem.listId);
+        handleMoveItemsToList(draggedIds, targetItem.listId);
         return;
       }
 
-      const shouldChangeStatus =
+      const isStatusGroupingActive =
         !isSmartScope &&
         ((activeLayout.viewMode === "board" && effectiveBoardBy === "status") ||
-          (activeLayout.viewMode !== "board" && effectiveGroupBy === "status")) &&
-        draggedItem.status !== targetItem.status;
+          (activeLayout.viewMode !== "board" &&
+            activeLayout.viewMode !== "split" &&
+            effectiveGroupBy === "status"));
+      const shouldChangeStatus =
+        isStatusGroupingActive &&
+        draggedItems.some((i) => i.status !== targetItem.status);
 
       if (!isCustomSort) {
         if (shouldChangeStatus) {
-          handleChangeItemStatus(draggedId, targetItem.status);
+          handleChangeItemsStatus(draggedIds, targetItem.status);
         }
         return;
       }
 
-      const visibleIds = renderedItemOrder.map((i) => i.id);
-      if (
-        !visibleIds.includes(draggedId) ||
-        !visibleIds.includes(targetItemId)
-      ) {
+      const visibleIds =
+        visibleOrderOverride ??
+        (activeLayout.viewMode === "split" &&
+        splitRightItemOrderRef.current.length > 0
+          ? splitRightItemOrderRef.current
+          : renderedItemOrder.map((i) => i.id));
+      const visibleSet = new Set(visibleIds);
+      const orderedDraggedIds = visibleIds.filter((id) =>
+        draggedIds.includes(id),
+      );
+      if (orderedDraggedIds.length === 0 || !visibleSet.has(targetItemId)) {
         if (shouldChangeStatus) {
-          handleChangeItemStatus(draggedId, targetItem.status);
+          handleChangeItemsStatus(draggedIds, targetItem.status);
         }
         return;
       }
 
-      const remainingVisible = visibleIds.filter((id) => id !== draggedId);
+      const draggedSet = new Set(orderedDraggedIds);
+      const remainingVisible = visibleIds.filter((id) => !draggedSet.has(id));
       const targetIndex = remainingVisible.indexOf(targetItemId);
       if (targetIndex === -1) return;
 
       const insertIndex = position === "before" ? targetIndex : targetIndex + 1;
       const nextVisibleIds = [
         ...remainingVisible.slice(0, insertIndex),
-        draggedId,
+        ...orderedDraggedIds,
         ...remainingVisible.slice(insertIndex),
       ];
 
@@ -2709,7 +2985,6 @@ export const ListsView: React.FC<ListsViewProps> = ({
       );
       if (!orderChanged && !shouldChangeStatus) return;
 
-      const visibleSet = new Set(visibleIds);
       const globalSorted = [...scopeItemsAll].sort(customListItemCompare);
       const byId = new Map(scopeItemsAll.map((i) => [i.id, i]));
       let visibleCursor = 0;
@@ -2734,20 +3009,30 @@ export const ListsView: React.FC<ListsViewProps> = ({
         sortOrderById[item.id] = idx;
       });
 
-      reorderListItems(
-        sortOrderById,
-        shouldChangeStatus
-          ? { id: draggedId, status: targetItem.status }
-          : undefined,
-      );
-      if (shouldChangeStatus) {
-        pushToast(`Moved to ${STATUS_META[targetItem.status].label}`, "success");
+      if (orderedDraggedIds.length === 1) {
+        reorderListItems(
+          sortOrderById,
+          shouldChangeStatus
+            ? { id: orderedDraggedIds[0], status: targetItem.status }
+            : undefined,
+        );
+        if (shouldChangeStatus) {
+          pushToast(
+            `Moved to ${STATUS_META[targetItem.status].label}`,
+            "success",
+          );
+        }
+      } else {
+        reorderListItems(sortOrderById);
+        if (shouldChangeStatus) {
+          handleChangeItemsStatus(orderedDraggedIds, targetItem.status);
+        }
       }
     },
     [
       scopeItemsAll,
       isSmartScope,
-      handleMoveItemToList,
+      handleMoveItemsToList,
       effectiveGroupBy,
       effectiveBoardBy,
       activeLayout.viewMode,
@@ -2755,7 +3040,7 @@ export const ListsView: React.FC<ListsViewProps> = ({
       renderedItemOrder,
       customListItemCompare,
       reorderListItems,
-      handleChangeItemStatus,
+      handleChangeItemsStatus,
       pushToast,
     ],
   );
@@ -4033,10 +4318,11 @@ export const ListsView: React.FC<ListsViewProps> = ({
 
   const handleGroupContainerDragOver = useCallback(
     (e: React.DragEvent<HTMLElement>) => {
-      if (
-        !activeDragGroupKeyRef.current &&
-        !e.dataTransfer.types.includes("application/x-kanso-list-group-key")
-      ) {
+      const isGroupDrag =
+        Boolean(activeDragGroupKeyRef.current) ||
+        e.dataTransfer.types.includes("application/x-kanso-list-group-key");
+      const isItemDrag = hasDraggedListItem(e);
+      if (!isGroupDrag && !isItemDrag) {
         return;
       }
       const container = groupScrollContainerRef.current;
@@ -4049,7 +4335,7 @@ export const ListsView: React.FC<ListsViewProps> = ({
         container.scrollTop += 14;
       }
     },
-    [],
+    [hasDraggedListItem],
   );
 
   const handleGroupSectionDragOver = useCallback(
@@ -4115,29 +4401,25 @@ export const ListsView: React.FC<ListsViewProps> = ({
     ],
   );
 
-  const handleDropOnKanbanColumn = useCallback(
-    (itemId: string, col: KanbanColumnDef) => {
+  const handleDropItemsOnKanbanColumn = useCallback(
+    (itemIds: string[], col: KanbanColumnDef) => {
+      const groupItemIds = col.items.map((i) => i.id);
       if (col.status) {
-        handleChangeItemStatus(itemId, col.status);
+        handleChangeItemsStatus(itemIds, col.status, groupItemIds);
       } else if (col.listId) {
-        handleMoveItemToList(itemId, col.listId);
-      } else if (col.tag) {
-        const item = workspace.listItems.find((i) => i.id === itemId);
-        if (!item) return;
-        const existing = item.tags || [];
-        if (existing[0] === col.tag) return;
-        const nextTags = [col.tag, ...existing.filter((t) => t !== col.tag)];
-        updateListItem(itemId, { tags: nextTags });
-        pushToast(`Tagged #${col.tag}`, "neutral");
+        handleMoveItemsToList(itemIds, col.listId, groupItemIds);
+      } else if (col.tag !== undefined) {
+        handleChangeItemsTag(itemIds, col.tag || null, groupItemIds);
       }
     },
-    [
-      handleChangeItemStatus,
-      handleMoveItemToList,
-      workspace.listItems,
-      updateListItem,
-      pushToast,
-    ],
+    [handleChangeItemsStatus, handleMoveItemsToList, handleChangeItemsTag],
+  );
+
+  const handleDropOnKanbanColumn = useCallback(
+    (itemId: string, col: KanbanColumnDef) => {
+      handleDropItemsOnKanbanColumn([itemId], col);
+    },
+    [handleDropItemsOnKanbanColumn],
   );
 
   const handleInlineAddInKanbanColumn = useCallback(
@@ -4389,39 +4671,60 @@ export const ListsView: React.FC<ListsViewProps> = ({
     },
     draggable: true,
     onDragStart: (e: React.DragEvent<HTMLDivElement>) => {
+      const dragIds =
+        selectedIds.has(item.id) && selectedIds.size > 1
+          ? Array.from(selectedIds)
+          : [item.id];
       e.dataTransfer.setData("application/x-kanso-list-item-id", item.id);
+      if (dragIds.length > 1) {
+        e.dataTransfer.setData(
+          "application/x-kanso-list-item-ids",
+          JSON.stringify(dragIds),
+        );
+      }
       e.dataTransfer.effectAllowed = "move";
       activeDragItemIdRef.current = item.id;
+      activeDragItemIdsRef.current = dragIds;
       setDraggingItemId(item.id);
     },
     onDragEnd: clearAllDragStates,
     onDragOver: (e: React.DragEvent<HTMLDivElement>) => {
-      if (!e.dataTransfer.types.includes("application/x-kanso-list-item-id")) {
+      if (!hasDraggedListItem(e)) {
         return;
       }
-      const draggedId = activeDragItemIdRef.current;
-      if (!draggedId || draggedId === item.id) return;
-      const draggedItem = scopeItemsAll.find((i) => i.id === draggedId);
+      const draggedIds =
+        activeDragItemIdsRef.current.length > 0
+          ? activeDragItemIdsRef.current
+          : activeDragItemIdRef.current
+            ? [activeDragItemIdRef.current]
+            : [];
+      if (draggedIds.length === 0 || draggedIds.includes(item.id)) return;
+      const draggedItems = draggedIds
+        .map((id) => scopeItemsAll.find((i) => i.id === id))
+        .filter((i): i is ListItem => Boolean(i));
       const crossStatus =
         !isSmartScope &&
         ((activeLayout.viewMode === "board" && effectiveBoardBy === "status") ||
-          (activeLayout.viewMode !== "board" && effectiveGroupBy === "status")) &&
-        draggedItem &&
-        draggedItem.status !== item.status;
+          (activeLayout.viewMode !== "board" &&
+            activeLayout.viewMode !== "split" &&
+            effectiveGroupBy === "status")) &&
+        draggedItems.some((i) => i.status !== item.status);
       const crossList =
-        draggedItem &&
-        draggedItem.listId !== item.listId &&
+        draggedItems.some((i) => i.listId !== item.listId) &&
         ((isSmartScope && activeLayout.viewMode === "board") ||
           (!isSmartScope &&
             ((activeLayout.viewMode === "board" &&
               effectiveBoardBy === "sublist") ||
               (activeLayout.viewMode !== "board" &&
+                activeLayout.viewMode !== "split" &&
                 effectiveGroupBy === "sublist"))));
       if (!isCustomSort && !crossStatus && !crossList) return;
 
       e.preventDefault();
       e.dataTransfer.dropEffect = "move";
       setStatusGroupDropTarget(null);
+      setSublistGroupDropTarget(null);
+      setItemGroupDropTarget(null);
       const rect = e.currentTarget.getBoundingClientRect();
       const isRowSingle = isSingleColumnForElement(e.currentTarget);
       const position: "before" | "after" = isRowSingle
@@ -4443,12 +4746,10 @@ export const ListsView: React.FC<ListsViewProps> = ({
       }
     },
     onDrop: (e: React.DragEvent<HTMLDivElement>) => {
-      if (!e.dataTransfer.types.includes("application/x-kanso-list-item-id")) {
+      if (!hasDraggedListItem(e)) {
         return;
       }
-      const draggedId =
-        e.dataTransfer.getData("application/x-kanso-list-item-id") ||
-        activeDragItemIdRef.current;
+      const draggedIds = getDraggedItemIds(e);
       const rect = e.currentTarget.getBoundingClientRect();
       const isRowSingle = isSingleColumnForElement(e.currentTarget);
       const position: "before" | "after" = isRowSingle
@@ -4459,10 +4760,10 @@ export const ListsView: React.FC<ListsViewProps> = ({
           ? "before"
           : "after";
       clearAllDragStates();
-      if (!draggedId || draggedId === item.id) return;
+      if (draggedIds.length === 0 || draggedIds.includes(item.id)) return;
       e.preventDefault();
       e.stopPropagation();
-      handleDropItemOnItem(draggedId, item.id, position);
+      handleDropItemOnItem(draggedIds, item.id, position);
     },
   });
 
@@ -8140,6 +8441,14 @@ export const ListsView: React.FC<ListsViewProps> = ({
                 onDropItemOnSublist={handleMoveItemToList}
                 onDropItemOnStatus={handleChangeItemStatus}
                 onDropItemOnTag={handleChangeItemTag}
+                onDropItemsOnSublist={handleMoveItemsToList}
+                onDropItemsOnStatus={handleChangeItemsStatus}
+                onDropItemsOnTag={handleChangeItemsTag}
+                onDropItemsOnDate={handleChangeItemsDate}
+                onDropItemsOnProvider={handleChangeItemsProvider}
+                onRightItemOrderChange={(ids) => {
+                  splitRightItemOrderRef.current = ids;
+                }}
                 onClearDragStates={clearAllDragStates}
                 renderCard={(item) => renderCard(item, false)}
                 renderTableRow={(item) => renderItemRowImpl(item, true)}
@@ -8212,6 +8521,7 @@ export const ListsView: React.FC<ListsViewProps> = ({
                     itemDropTarget={itemDropTarget}
                     onClearDragStates={clearAllDragStates}
                     onDropOnColumn={handleDropOnKanbanColumn}
+                    onDropItemsOnColumn={handleDropItemsOnKanbanColumn}
                     onDropOnItem={handleDropItemOnItem}
                     onInlineAddInColumn={handleInlineAddInKanbanColumn}
                     onReorderColumns={
@@ -8224,6 +8534,7 @@ export const ListsView: React.FC<ListsViewProps> = ({
             ) : (
               <section
                 ref={groupScrollContainerRef}
+                data-lists-scroll-container="true"
                 onDragOver={handleGroupContainerDragOver}
                 className={`flex-1 min-w-0 overflow-y-auto overscroll-none px-4 sm:px-6 py-4 space-y-4 ${
                   selectionMode || selectedIds.size > 0 ? "pb-24" : ""
@@ -8297,8 +8608,112 @@ export const ListsView: React.FC<ListsViewProps> = ({
                             isSublistGroup &&
                             sublistGroupId !== null &&
                             sublistGroupDropTarget === sublistGroupId;
+                          const isTagGroup =
+                            !isSmartScope && effectiveGroupBy === "tag";
+                          const isDateGroup =
+                            !isSmartScope &&
+                            effectiveGroupBy === "date" &&
+                            group.key.startsWith("date:");
+                          const canAcceptItemGroupDrop =
+                            isStatusGroup ||
+                            isSublistGroup ||
+                            isTagGroup ||
+                            isDateGroup;
+                          const isGenericGroupDropHover =
+                            isGroupOrderKind(effectiveGroupBy) &&
+                            itemGroupDropTarget?.kind === effectiveGroupBy &&
+                            itemGroupDropTarget?.key === group.key;
                           const isGroupDropHover =
-                            isStatusDropHover || isSublistDropHover;
+                            isStatusDropHover ||
+                            isSublistDropHover ||
+                            isGenericGroupDropHover;
+                          const handleGroupItemDragOver = (
+                            e: React.DragEvent<HTMLElement>,
+                          ) => {
+                            if (
+                              !canAcceptItemGroupDrop ||
+                              !hasDraggedListItem(e)
+                            ) {
+                              return;
+                            }
+                            if (
+                              (e.target as HTMLElement)?.closest?.(
+                                "[data-list-item-id]",
+                              )
+                            ) {
+                              return;
+                            }
+                            e.preventDefault();
+                            e.dataTransfer.dropEffect = "move";
+                            setItemDropTarget(null);
+                            if (isStatusGroup && statusKey) {
+                              setStatusGroupDropTarget(statusKey);
+                            } else if (isSublistGroup && sublistGroupId) {
+                              setSublistGroupDropTarget(sublistGroupId);
+                            }
+                            if (isGroupOrderKind(effectiveGroupBy)) {
+                              setItemGroupDropTarget((prev) =>
+                                prev?.kind === effectiveGroupBy &&
+                                prev.key === group.key
+                                  ? prev
+                                  : {
+                                      kind: effectiveGroupBy,
+                                      key: group.key,
+                                    },
+                              );
+                            }
+                          };
+                          const handleGroupItemDrop = (
+                            e: React.DragEvent<HTMLElement>,
+                          ) => {
+                            if (
+                              !canAcceptItemGroupDrop ||
+                              !hasDraggedListItem(e)
+                            ) {
+                              return;
+                            }
+                            const itemIds = getDraggedItemIds(e);
+                            clearAllDragStates();
+                            if (itemIds.length === 0) return;
+                            const targetGroupItemIds = group.items.map(
+                              (i) => i.id,
+                            );
+                            if (isStatusGroup && statusKey) {
+                              e.preventDefault();
+                              handleChangeItemsStatus(
+                                itemIds,
+                                statusKey,
+                                targetGroupItemIds,
+                              );
+                            } else if (isSublistGroup && sublistGroupId) {
+                              e.preventDefault();
+                              handleMoveItemsToList(
+                                itemIds,
+                                sublistGroupId,
+                                targetGroupItemIds,
+                              );
+                            } else if (isTagGroup) {
+                              e.preventDefault();
+                              const nextTag =
+                                group.key === "Untagged"
+                                  ? null
+                                  : group.key.startsWith("#")
+                                    ? group.key.slice(1)
+                                    : group.key;
+                              handleChangeItemsTag(
+                                itemIds,
+                                nextTag,
+                                targetGroupItemIds,
+                              );
+                            } else if (isDateGroup) {
+                              e.preventDefault();
+                              handleChangeItemsDate(
+                                itemIds,
+                                group.key.slice("date:".length),
+                                targetGroupItemIds,
+                              );
+                            }
+                          };
 
                           const gridClassName = resolveListsGridClassName(
                             activeLayout.gridColumns,
@@ -9006,24 +9421,66 @@ export const ListsView: React.FC<ListsViewProps> = ({
                           return (
                             <section
                               key={group.key}
-                              onDragOver={(e) =>
-                                handleGroupSectionDragOver(e, group.key)
-                              }
-                              onDrop={(e) =>
-                                handleGroupSectionDrop(e, group.key)
-                              }
+                              onDragOver={(e) => {
+                                if (
+                                  activeDragGroupKeyRef.current ||
+                                  e.dataTransfer.types.includes(
+                                    "application/x-kanso-list-group-key",
+                                  )
+                                ) {
+                                  handleGroupSectionDragOver(e, group.key);
+                                  return;
+                                }
+                                handleGroupItemDragOver(e);
+                              }}
+                              onDragLeave={(e) => {
+                                if (
+                                  !e.currentTarget.contains(
+                                    e.relatedTarget as Node,
+                                  )
+                                ) {
+                                  if (statusKey) {
+                                    setStatusGroupDropTarget((prev) =>
+                                      prev === statusKey ? null : prev,
+                                    );
+                                  }
+                                  if (sublistGroupId) {
+                                    setSublistGroupDropTarget((prev) =>
+                                      prev === sublistGroupId ? null : prev,
+                                    );
+                                  }
+                                  setItemGroupDropTarget((prev) =>
+                                    prev?.kind === effectiveGroupBy &&
+                                    prev.key === group.key
+                                      ? null
+                                      : prev,
+                                  );
+                                }
+                              }}
+                              onDrop={(e) => {
+                                if (
+                                  activeDragGroupKeyRef.current ||
+                                  e.dataTransfer.types.includes(
+                                    "application/x-kanso-list-group-key",
+                                  )
+                                ) {
+                                  handleGroupSectionDrop(e, group.key);
+                                  return;
+                                }
+                                handleGroupItemDrop(e);
+                              }}
                               className={`relative group/panel transition-all ${
                                 isGroupDragging ? "opacity-45" : ""
                               } ${
                                 hasCardFrame
                                   ? `rounded-lg border overflow-hidden shadow-sm ${
                                       isGroupDropHover
-                                        ? "ring-2 ring-[var(--accent)]"
+                                        ? "ring-1 ring-[var(--accent)]/60"
                                         : ""
                                     }`
                                   : `space-y-2.5 rounded-lg ${
                                       isGroupDropHover
-                                        ? "p-2 ring-2 ring-[var(--accent)]"
+                                        ? "p-2 ring-1 ring-[var(--accent)]/60"
                                         : ""
                                     }`
                               }`}
@@ -9106,31 +9563,7 @@ export const ListsView: React.FC<ListsViewProps> = ({
                                             );
                                         }}
                                         type="button"
-                                        onDragOver={(e) => {
-                                          if (
-                                            !e.dataTransfer.types.includes(
-                                              "application/x-kanso-list-item-id",
-                                            )
-                                          ) {
-                                            return;
-                                          }
-                                          if (isStatusGroup && statusKey) {
-                                            e.preventDefault();
-                                            e.dataTransfer.dropEffect = "move";
-                                            setItemDropTarget(null);
-                                            setStatusGroupDropTarget(statusKey);
-                                          } else if (
-                                            isSublistGroup &&
-                                            sublistGroupId
-                                          ) {
-                                            e.preventDefault();
-                                            e.dataTransfer.dropEffect = "move";
-                                            setItemDropTarget(null);
-                                            setSublistGroupDropTarget(
-                                              sublistGroupId,
-                                            );
-                                          }
-                                        }}
+                                        onDragOver={handleGroupItemDragOver}
                                         onDragLeave={(e) => {
                                           if (
                                             !e.currentTarget.contains(
@@ -9152,39 +9585,15 @@ export const ListsView: React.FC<ListsViewProps> = ({
                                                     : prev,
                                               );
                                             }
-                                          }
-                                        }}
-                                        onDrop={(e) => {
-                                          if (
-                                            !e.dataTransfer.types.includes(
-                                              "application/x-kanso-list-item-id",
-                                            )
-                                          ) {
-                                            return;
-                                          }
-                                          const itemId =
-                                            e.dataTransfer.getData(
-                                              "application/x-kanso-list-item-id",
-                                            ) || activeDragItemIdRef.current;
-                                          clearAllDragStates();
-                                          if (!itemId) return;
-                                          if (isStatusGroup && statusKey) {
-                                            e.preventDefault();
-                                            handleChangeItemStatus(
-                                              itemId,
-                                              statusKey,
-                                            );
-                                          } else if (
-                                            isSublistGroup &&
-                                            sublistGroupId
-                                          ) {
-                                            e.preventDefault();
-                                            handleMoveItemToList(
-                                              itemId,
-                                              sublistGroupId,
+                                            setItemGroupDropTarget((prev) =>
+                                              prev?.kind === effectiveGroupBy &&
+                                              prev.key === group.key
+                                                ? null
+                                                : prev,
                                             );
                                           }
                                         }}
+                                        onDrop={handleGroupItemDrop}
                                         aria-expanded={!collapsed}
                                         onClick={() => {
                                           const nextCollapsed = !collapsed;
@@ -9575,11 +9984,7 @@ export const ListsView: React.FC<ListsViewProps> = ({
                                         statusDropZoneRefs.current.delete(st);
                                     }}
                                     onDragOver={(e) => {
-                                      if (
-                                        !e.dataTransfer.types.includes(
-                                          "application/x-kanso-list-item-id",
-                                        )
-                                      ) {
+                                      if (!hasDraggedListItem(e)) {
                                         return;
                                       }
                                       e.preventDefault();
@@ -9599,21 +10004,14 @@ export const ListsView: React.FC<ListsViewProps> = ({
                                       }
                                     }}
                                     onDrop={(e) => {
-                                      if (
-                                        !e.dataTransfer.types.includes(
-                                          "application/x-kanso-list-item-id",
-                                        )
-                                      ) {
+                                      if (!hasDraggedListItem(e)) {
                                         return;
                                       }
-                                      const itemId =
-                                        e.dataTransfer.getData(
-                                          "application/x-kanso-list-item-id",
-                                        ) || activeDragItemIdRef.current;
+                                      const itemIds = getDraggedItemIds(e);
                                       clearAllDragStates();
-                                      if (!itemId) return;
+                                      if (itemIds.length === 0) return;
                                       e.preventDefault();
-                                      handleChangeItemStatus(itemId, st);
+                                      handleChangeItemsStatus(itemIds, st);
                                     }}
                                     className="h-9 px-3 rounded-xl border border-dashed inline-flex items-center gap-1.5 text-xs font-medium transition-colors"
                                     style={{

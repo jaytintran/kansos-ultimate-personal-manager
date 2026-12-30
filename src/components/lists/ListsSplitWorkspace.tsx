@@ -93,6 +93,7 @@ const DEFAULT_SPLIT_WIDTH = 288;
 const MIN_SPLIT_WIDTH = 236;
 const MAX_SPLIT_WIDTH = 520;
 const LIST_ITEM_MIME = "application/x-kanso-list-item-id";
+const LIST_ITEMS_MIME = "application/x-kanso-list-item-ids";
 
 const LENS_OPTIONS: ReadonlyArray<{
   id: ListsSplitLens;
@@ -277,6 +278,32 @@ interface ListsSplitWorkspaceProps {
   onDropItemOnSublist: (itemId: string, targetListId: string) => void;
   onDropItemOnStatus: (itemId: string, status: ListItemStatus) => void;
   onDropItemOnTag: (itemId: string, tag: string | null) => void;
+  onDropItemsOnSublist?: (
+    itemIds: string[],
+    targetListId: string,
+    groupItemIds?: string[],
+  ) => void;
+  onDropItemsOnStatus?: (
+    itemIds: string[],
+    status: ListItemStatus,
+    groupItemIds?: string[],
+  ) => void;
+  onDropItemsOnTag?: (
+    itemIds: string[],
+    tag: string | null,
+    groupItemIds?: string[],
+  ) => void;
+  onDropItemsOnDate?: (
+    itemIds: string[],
+    dateBucketOrKey: string,
+    groupItemIds?: string[],
+  ) => void;
+  onDropItemsOnProvider?: (
+    itemIds: string[],
+    provider: string | null,
+    groupItemIds?: string[],
+  ) => void;
+  onRightItemOrderChange?: (itemIds: string[]) => void;
   onClearDragStates: () => void;
   renderCard: (item: ListItem) => React.ReactNode;
   renderTableRow: (item: ListItem) => React.ReactNode;
@@ -316,6 +343,12 @@ export const ListsSplitWorkspace: React.FC<ListsSplitWorkspaceProps> = ({
   onDropItemOnSublist,
   onDropItemOnStatus,
   onDropItemOnTag,
+  onDropItemsOnSublist,
+  onDropItemsOnStatus,
+  onDropItemsOnTag,
+  onDropItemsOnDate,
+  onDropItemsOnProvider,
+  onRightItemOrderChange,
   onClearDragStates,
   renderCard,
   renderTableRow,
@@ -430,6 +463,23 @@ export const ListsSplitWorkspace: React.FC<ListsSplitWorkspaceProps> = ({
     () => (initSnap?.inlineEditorItemId ? "editor" : "rail"),
   );
   const [dragHoverTarget, setDragHoverTarget] = useState<string | null>(null);
+  const [rightDropHoverKey, setRightDropHoverKey] = useState<string | null>(
+    null,
+  );
+  const rightScrollContainerRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    const clearHover = () => {
+      setDragHoverTarget(null);
+      setRightDropHoverKey(null);
+    };
+    window.addEventListener("dragend", clearHover);
+    window.addEventListener("drop", clearHover);
+    return () => {
+      window.removeEventListener("dragend", clearHover);
+      window.removeEventListener("drop", clearHover);
+    };
+  }, []);
   const [quickAddOpen, setQuickAddOpen] = useState(false);
   const [quickAddText, setQuickAddText] = useState("");
   const [rowContextMenu, setRowContextMenu] = useState<
@@ -1392,14 +1442,118 @@ export const ListsSplitWorkspace: React.FC<ListsSplitWorkspaceProps> = ({
     effectiveRightGroupOptions.find((g) => g.id === effectiveRightGroupBy) ||
     effectiveRightGroupOptions[0];
 
-  const getDraggedItemId = (e: React.DragEvent): string | null =>
-    e.dataTransfer.getData(LIST_ITEM_MIME) ||
-    activeDragItemIdRef.current ||
-    draggingItemId ||
-    null;
+  const getDraggedItemIds = (e: React.DragEvent): string[] => {
+    const multiRaw = e.dataTransfer.getData(LIST_ITEMS_MIME);
+    if (multiRaw) {
+      try {
+        const parsed = JSON.parse(multiRaw);
+        if (Array.isArray(parsed)) {
+          const clean = Array.from(
+            new Set(
+              parsed.filter(
+                (x): x is string => typeof x === "string" && x.length > 0,
+              ),
+            ),
+          );
+          if (clean.length > 0) return clean;
+        }
+      } catch {
+        // ignore invalid json
+      }
+    }
+    const single =
+      e.dataTransfer.getData(LIST_ITEM_MIME) ||
+      activeDragItemIdRef.current ||
+      draggingItemId ||
+      null;
+    return single ? [single] : [];
+  };
 
   const hasListItemMime = (e: React.DragEvent): boolean =>
-    e.dataTransfer.types.includes(LIST_ITEM_MIME) || Boolean(draggingItemId);
+    e.dataTransfer.types.includes(LIST_ITEM_MIME) ||
+    e.dataTransfer.types.includes(LIST_ITEMS_MIME) ||
+    Boolean(draggingItemId);
+
+  const dispatchDropOnSublist = (
+    itemIds: string[],
+    targetListId: string,
+    groupItemIds?: string[],
+  ) => {
+    if (onDropItemsOnSublist) {
+      onDropItemsOnSublist(itemIds, targetListId, groupItemIds);
+      return;
+    }
+    for (const id of itemIds) onDropItemOnSublist(id, targetListId);
+  };
+
+  const dispatchDropOnStatus = (
+    itemIds: string[],
+    status: ListItemStatus,
+    groupItemIds?: string[],
+  ) => {
+    if (onDropItemsOnStatus) {
+      onDropItemsOnStatus(itemIds, status, groupItemIds);
+      return;
+    }
+    for (const id of itemIds) onDropItemOnStatus(id, status);
+  };
+
+  const dispatchDropOnTag = (
+    itemIds: string[],
+    tag: string | null,
+    groupItemIds?: string[],
+  ) => {
+    if (onDropItemsOnTag) {
+      onDropItemsOnTag(itemIds, tag, groupItemIds);
+      return;
+    }
+    for (const id of itemIds) onDropItemOnTag(id, tag);
+  };
+
+  const dispatchDropOnDate = (
+    itemIds: string[],
+    dateBucketOrKey: string,
+    groupItemIds?: string[],
+  ) => {
+    onDropItemsOnDate?.(itemIds, dateBucketOrKey, groupItemIds);
+  };
+
+  const dispatchDropOnProvider = (
+    itemIds: string[],
+    provider: string | null,
+    groupItemIds?: string[],
+  ) => {
+    onDropItemsOnProvider?.(itemIds, provider, groupItemIds);
+  };
+
+  const handleRightPaneDragOver = (e: React.DragEvent<HTMLDivElement>) => {
+    if (!hasListItemMime(e)) return;
+    const container = rightScrollContainerRef.current;
+    if (!container) return;
+    const rect = container.getBoundingClientRect();
+    const edge = 64;
+    if (e.clientY < rect.top + edge) {
+      container.scrollTop -= 14;
+    } else if (e.clientY > rect.bottom - edge) {
+      container.scrollTop += 14;
+    }
+  };
+
+  useEffect(() => {
+    if (!onRightItemOrderChange) return;
+    const flatIds: string[] = [];
+    for (const sec of rightSections) {
+      const showHeading = Boolean(sec.label);
+      const collapsed =
+        showHeading &&
+        Boolean(collapsedRightSections[sec.key] ?? sec.defaultCollapsed);
+      if (collapsed) continue;
+      for (const it of sec.items) {
+        flatIds.push(it.id);
+      }
+    }
+    onRightItemOrderChange(flatIds);
+  }, [rightSections, collapsedRightSections, onRightItemOrderChange]);
 
   const handleQuickAddSubmit = (e?: React.FormEvent) => {
     e?.preventDefault();
@@ -1885,12 +2039,13 @@ export const ListsSplitWorkspace: React.FC<ListsSplitWorkspaceProps> = ({
                     )
                   }
                   onDrop={(e) => {
-                    const itemId = getDraggedItemId(e);
+                    const itemIds = getDraggedItemIds(e);
                     setDragHoverTarget(null);
+                    setRightDropHoverKey(null);
                     onClearDragStates();
-                    if (!itemId) return;
+                    if (itemIds.length === 0) return;
                     e.preventDefault();
-                    onDropItemOnSublist(itemId, sub.id);
+                    dispatchDropOnSublist(itemIds, sub.id);
                   }}
                   className={`group relative w-full pr-2 ${
                     isCompact ? "py-1.5" : "py-2"
@@ -1986,8 +2141,13 @@ export const ListsSplitWorkspace: React.FC<ListsSplitWorkspaceProps> = ({
               const active = previewBucketKey === bucket.key;
               const focused = focusedRowKey === bucket.key;
               const isDropTarget = dragHoverTarget === bucket.key;
+              const isDateBucket = bucket.key.startsWith("date:");
+              const isProviderBucket = bucket.key.startsWith("provider:");
               const canDrop =
-                Boolean(bucket.status) || bucket.tag !== undefined;
+                Boolean(bucket.status) ||
+                bucket.tag !== undefined ||
+                (isDateBucket && Boolean(onDropItemsOnDate)) ||
+                (isProviderBucket && Boolean(onDropItemsOnProvider));
               const StatusIcon = bucket.status
                 ? statusMeta[bucket.status].icon
                 : null;
@@ -2035,15 +2195,31 @@ export const ListsSplitWorkspace: React.FC<ListsSplitWorkspaceProps> = ({
                   onDrop={
                     canDrop
                       ? (e) => {
-                          const itemId = getDraggedItemId(e);
+                          const itemIds = getDraggedItemIds(e);
                           setDragHoverTarget(null);
+                          setRightDropHoverKey(null);
                           onClearDragStates();
-                          if (!itemId) return;
+                          if (itemIds.length === 0) return;
                           e.preventDefault();
                           if (bucket.status) {
-                            onDropItemOnStatus(itemId, bucket.status);
+                            dispatchDropOnStatus(itemIds, bucket.status);
                           } else if (bucket.tag !== undefined) {
-                            onDropItemOnTag(itemId, bucket.tag);
+                            dispatchDropOnTag(itemIds, bucket.tag);
+                          } else if (isDateBucket) {
+                            dispatchDropOnDate(
+                              itemIds,
+                              bucket.key.slice("date:".length),
+                            );
+                          } else if (isProviderBucket) {
+                            const provLabel = bucket.key.slice(
+                              "provider:".length,
+                            );
+                            dispatchDropOnProvider(
+                              itemIds,
+                              provLabel === "No Provider / Author"
+                                ? null
+                                : provLabel,
+                            );
                           }
                         }
                       : undefined
@@ -2452,7 +2628,12 @@ export const ListsSplitWorkspace: React.FC<ListsSplitWorkspaceProps> = ({
               </div>
             </div>
 
-            <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain p-3 sm:p-4 space-y-4">
+            <div
+              ref={rightScrollContainerRef}
+              data-lists-scroll-container="true"
+              onDragOver={handleRightPaneDragOver}
+              className="flex-1 min-h-0 overflow-y-auto overscroll-contain p-3 sm:p-4 space-y-4"
+            >
               {rightPaneItems.length === 0 ? (
                 <div
                   className="rounded-xl border border-dashed py-12 px-4 text-center space-y-2"
@@ -2488,11 +2669,149 @@ export const ListsSplitWorkspace: React.FC<ListsSplitWorkspaceProps> = ({
                     Boolean(
                       collapsedRightSections[sec.key] ?? sec.defaultCollapsed,
                     );
+                  const secDropTarget = (() => {
+                    if (sec.key.startsWith("st:")) {
+                      return {
+                        kind: "status" as const,
+                        status: sec.key.slice(3) as ListItemStatus,
+                      };
+                    }
+                    if (sec.key.startsWith("branch:")) {
+                      const rawId = sec.key.slice("branch:".length);
+                      const listId =
+                        rawId === "direct" ? currentDrillList?.id : rawId;
+                      return listId ? { kind: "sublist" as const, listId } : null;
+                    }
+                    if (sec.key.startsWith("sub:")) {
+                      const rawId = sec.key.slice("sub:".length);
+                      return rawId && rawId !== "__none__"
+                        ? { kind: "sublist" as const, listId: rawId }
+                        : null;
+                    }
+                    if (sec.key.startsWith("tt:")) {
+                      const label = sec.key.slice(3);
+                      if (label === "Untagged") {
+                        return { kind: "tag" as const, tag: null };
+                      }
+                      if (label.startsWith("#")) {
+                        return { kind: "tag" as const, tag: label.slice(1) };
+                      }
+                      return null;
+                    }
+                    if (sec.key.startsWith("date:") && onDropItemsOnDate) {
+                      return {
+                        kind: "date" as const,
+                        bucket: sec.key.slice("date:".length),
+                      };
+                    }
+                    if (sec.key.startsWith("prov:") && onDropItemsOnProvider) {
+                      const provLabel = sec.key.slice("prov:".length);
+                      return {
+                        kind: "provider" as const,
+                        provider:
+                          provLabel === "No Provider / Author"
+                            ? null
+                            : provLabel,
+                      };
+                    }
+                    return null;
+                  })();
+                  const isSectionDropHover =
+                    Boolean(secDropTarget) && rightDropHoverKey === sec.key;
+                  const handleSecDragOver = (
+                    e: React.DragEvent<HTMLElement>,
+                  ) => {
+                    if (!secDropTarget || !hasListItemMime(e)) return;
+                    if (
+                      (e.target as HTMLElement)?.closest?.(
+                        "[data-list-item-id]",
+                      )
+                    ) {
+                      setRightDropHoverKey((prev) =>
+                        prev === sec.key ? null : prev,
+                      );
+                      return;
+                    }
+                    e.preventDefault();
+                    e.dataTransfer.dropEffect = "move";
+                    setRightDropHoverKey((prev) =>
+                      prev === sec.key ? prev : sec.key,
+                    );
+                  };
+                  const handleSecDrop = (e: React.DragEvent<HTMLElement>) => {
+                    if (!secDropTarget || !hasListItemMime(e)) return;
+                    const itemIds = getDraggedItemIds(e);
+                    setRightDropHoverKey(null);
+                    setDragHoverTarget(null);
+                    onClearDragStates();
+                    if (itemIds.length === 0) return;
+                    e.preventDefault();
+                    const groupItemIds = sec.items.map((i) => i.id);
+                    if (secDropTarget.kind === "status") {
+                      dispatchDropOnStatus(
+                        itemIds,
+                        secDropTarget.status,
+                        groupItemIds,
+                      );
+                    } else if (secDropTarget.kind === "sublist") {
+                      dispatchDropOnSublist(
+                        itemIds,
+                        secDropTarget.listId,
+                        groupItemIds,
+                      );
+                    } else if (secDropTarget.kind === "tag") {
+                      dispatchDropOnTag(
+                        itemIds,
+                        secDropTarget.tag,
+                        groupItemIds,
+                      );
+                    } else if (secDropTarget.kind === "date") {
+                      dispatchDropOnDate(
+                        itemIds,
+                        secDropTarget.bucket,
+                        groupItemIds,
+                      );
+                    } else if (secDropTarget.kind === "provider") {
+                      dispatchDropOnProvider(
+                        itemIds,
+                        secDropTarget.provider,
+                        groupItemIds,
+                      );
+                    }
+                  };
                   return (
-                    <div key={sec.key} className="space-y-2">
+                    <div
+                      key={sec.key}
+                      onDragOver={handleSecDragOver}
+                      onDragLeave={(e) => {
+                        if (
+                          !e.currentTarget.contains(e.relatedTarget as Node)
+                        ) {
+                          setRightDropHoverKey((prev) =>
+                            prev === sec.key ? null : prev,
+                          );
+                        }
+                      }}
+                      onDrop={handleSecDrop}
+                      className={`space-y-2 rounded-xl transition-all ${
+                        isSectionDropHover
+                          ? "p-2 -m-2 border ring-1 ring-[var(--accent)]/60"
+                          : ""
+                      }`}
+                      style={
+                        isSectionDropHover
+                          ? {
+                              backgroundColor: "var(--accent-soft)",
+                              borderColor: "var(--accent)",
+                            }
+                          : undefined
+                      }
+                    >
                       {showHeading && (
                         <button
                           type="button"
+                          onDragOver={handleSecDragOver}
+                          onDrop={handleSecDrop}
                           onClick={() =>
                             setCollapsedRightSections((prev) => ({
                               ...prev,
@@ -2503,7 +2822,11 @@ export const ListsSplitWorkspace: React.FC<ListsSplitWorkspaceProps> = ({
                           }
                           aria-expanded={!collapsed}
                           className="w-full flex items-center justify-between gap-2 px-0.5 py-0.5 text-left cursor-pointer hover:text-[var(--text-primary)]"
-                          style={{ color: "var(--text-muted)" }}
+                          style={{
+                            color: isSectionDropHover
+                              ? "var(--accent)"
+                              : "var(--text-muted)",
+                          }}
                         >
                           <span className="inline-flex items-center gap-1.5 text-[10.5px] font-mono uppercase tracking-wider">
                             {collapsed ? (

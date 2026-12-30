@@ -250,10 +250,11 @@ export const BookListCard: React.FC<BookListCardProps> = ({
             <img
               src={itemCoverSrc}
               alt={`Cover of ${item.title}`}
+              draggable={false}
               loading="lazy"
               referrerPolicy="no-referrer"
               onError={() => setFailedSrc(itemCoverSrc)}
-              className={`w-full h-full object-cover ${isDone ? "opacity-75" : ""}`}
+              className={`w-full h-full object-cover select-none ${isDone ? "opacity-75" : ""}`}
             />
           </div>
         ) : (
@@ -494,6 +495,7 @@ export const BookListCard: React.FC<BookListCardProps> = ({
               href={validUrl}
               target="_blank"
               rel="noopener noreferrer"
+              draggable={false}
               onClick={(e) => e.stopPropagation()}
               className="inline-flex items-center gap-1 text-[11px] hover:underline truncate min-w-0"
               style={{ color: "var(--accent)" }}
