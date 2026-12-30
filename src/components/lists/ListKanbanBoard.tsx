@@ -4,6 +4,7 @@ import {
   ChevronLeft,
   ChevronRight,
   Clock,
+  GripVertical,
   Inbox,
   Leaf,
   PauseCircle,
@@ -11,6 +12,7 @@ import {
   XCircle,
 } from "lucide-react";
 import type { ListCollection, ListItem, ListItemStatus } from "../../types";
+import { moveKeyInArray } from "../../lib/listGroupOrder";
 
 export interface KanbanColumnDef {
   id: string;
@@ -49,8 +51,11 @@ interface ListKanbanBoardProps {
     position: "before" | "after",
   ) => void;
   onInlineAddInColumn: (col: KanbanColumnDef, rawText: string) => void;
+  onReorderColumns?: (orderedColIds: string[]) => void;
   renderCard: (item: ListItem) => React.ReactNode;
 }
+
+const KANBAN_COL_DRAG_MIME = "application/x-kanso-kanban-col-id";
 
 export const ListKanbanBoard: React.FC<ListKanbanBoardProps> = ({
   columns,
@@ -60,11 +65,91 @@ export const ListKanbanBoard: React.FC<ListKanbanBoardProps> = ({
   onClearDragStates,
   onDropOnColumn,
   onInlineAddInColumn,
+  onReorderColumns,
   renderCard,
 }) => {
   const [hoverColId, setHoverColId] = useState<string | null>(null);
   const [addingColId, setAddingColId] = useState<string | null>(null);
   const [draftText, setDraftText] = useState("");
+  const [draggingColId, setDraggingColId] = useState<string | null>(null);
+  const [colDropTarget, setColDropTarget] = useState<{
+    colId: string;
+    position: "before" | "after";
+  } | null>(null);
+  const activeDragColIdRef = React.useRef<string | null>(null);
+
+  const canReorder = Boolean(onReorderColumns) && columns.length >= 2;
+
+  const clearColDrag = () => {
+    activeDragColIdRef.current = null;
+    setDraggingColId(null);
+    setColDropTarget(null);
+  };
+
+  const handleColDragStart = (
+    e: React.DragEvent<HTMLElement>,
+    colId: string,
+  ) => {
+    if (!canReorder) return;
+    e.stopPropagation();
+    activeDragColIdRef.current = colId;
+    setDraggingColId(colId);
+    setColDropTarget(null);
+    e.dataTransfer.effectAllowed = "move";
+    e.dataTransfer.setData(KANBAN_COL_DRAG_MIME, colId);
+  };
+
+  const handleColDragOver = (
+    e: React.DragEvent<HTMLElement>,
+    targetColId: string,
+  ) => {
+    if (!canReorder) return;
+    const isColDrag =
+      Boolean(activeDragColIdRef.current) ||
+      e.dataTransfer.types.includes(KANBAN_COL_DRAG_MIME);
+    if (!isColDrag) return;
+    const draggedId = activeDragColIdRef.current || draggingColId;
+    if (draggedId === targetColId) return;
+    e.preventDefault();
+    e.stopPropagation();
+    e.dataTransfer.dropEffect = "move";
+    const rect = e.currentTarget.getBoundingClientRect();
+    const position: "before" | "after" =
+      e.clientX < rect.left + rect.width / 2 ? "before" : "after";
+    setColDropTarget((prev) =>
+      prev?.colId === targetColId && prev.position === position
+        ? prev
+        : { colId: targetColId, position },
+    );
+  };
+
+  const handleColDrop = (
+    e: React.DragEvent<HTMLElement>,
+    targetColId: string,
+  ) => {
+    if (!canReorder || !onReorderColumns) return;
+    const isColDrag =
+      Boolean(activeDragColIdRef.current) ||
+      e.dataTransfer.types.includes(KANBAN_COL_DRAG_MIME);
+    if (!isColDrag) return;
+    const draggedId =
+      e.dataTransfer.getData(KANBAN_COL_DRAG_MIME) ||
+      activeDragColIdRef.current;
+    const rect = e.currentTarget.getBoundingClientRect();
+    const position: "before" | "after" =
+      e.clientX < rect.left + rect.width / 2 ? "before" : "after";
+    clearColDrag();
+    if (!draggedId || draggedId === targetColId) return;
+    e.preventDefault();
+    e.stopPropagation();
+    const nextIds = moveKeyInArray(
+      columns.map((c) => c.id),
+      draggedId,
+      targetColId,
+      position,
+    );
+    onReorderColumns(nextIds);
+  };
 
   const submitAdd = (col: KanbanColumnDef) => {
     const trimmed = draftText.trim();
@@ -82,13 +167,29 @@ export const ListKanbanBoard: React.FC<ListKanbanBoardProps> = ({
       {columns.map((col) => {
         const isDroppedCollapsed = Boolean(col.collapsible && droppedCollapsed);
         const isHover = hoverColId === col.id && draggingItemId !== null;
+        const isColDragging = draggingColId === col.id;
+        const isDropBefore =
+          colDropTarget?.colId === col.id &&
+          colDropTarget.position === "before";
+        const isDropAfter =
+          colDropTarget?.colId === col.id && colDropTarget.position === "after";
         const StatusIcon = col.status ? STATUS_ICON_MAP[col.status] : null;
 
         if (isDroppedCollapsed) {
           return (
             <div
               key={col.id}
+              draggable={canReorder}
+              onDragStart={(e) => handleColDragStart(e, col.id)}
+              onDragEnd={clearColDrag}
               onDragOver={(e) => {
+                if (
+                  e.dataTransfer.types.includes(KANBAN_COL_DRAG_MIME) ||
+                  activeDragColIdRef.current
+                ) {
+                  handleColDragOver(e, col.id);
+                  return;
+                }
                 if (
                   !e.dataTransfer.types.includes(
                     "application/x-kanso-list-item-id",
@@ -103,9 +204,19 @@ export const ListKanbanBoard: React.FC<ListKanbanBoardProps> = ({
               onDragLeave={(e) => {
                 if (!e.currentTarget.contains(e.relatedTarget as Node)) {
                   setHoverColId((prev) => (prev === col.id ? null : prev));
+                  setColDropTarget((prev) =>
+                    prev?.colId === col.id ? null : prev,
+                  );
                 }
               }}
               onDrop={(e) => {
+                if (
+                  e.dataTransfer.types.includes(KANBAN_COL_DRAG_MIME) ||
+                  activeDragColIdRef.current
+                ) {
+                  handleColDrop(e, col.id);
+                  return;
+                }
                 if (
                   !e.dataTransfer.types.includes(
                     "application/x-kanso-list-item-id",
@@ -132,7 +243,9 @@ export const ListKanbanBoard: React.FC<ListKanbanBoardProps> = ({
                 }
               }}
               title="Expand Dropped column (or drop an item here)"
-              className={`w-12 shrink-0 h-full min-h-[260px] rounded-2xl border py-3 px-1.5 flex flex-col items-center justify-between gap-2 cursor-pointer transition-colors ${
+              className={`relative w-12 shrink-0 h-full min-h-[260px] rounded-2xl border py-3 px-1.5 flex flex-col items-center justify-between gap-2 cursor-pointer transition-all ${
+                isColDragging ? "opacity-45" : ""
+              } ${
                 isHover
                   ? "ring-1 ring-[var(--accent)] bg-[var(--accent-soft)]/50"
                   : "hover:bg-[var(--bg-surface-subtle)]"
@@ -146,6 +259,18 @@ export const ListKanbanBoard: React.FC<ListKanbanBoardProps> = ({
                   : "var(--border-subtle)",
               }}
             >
+              {isDropBefore && (
+                <div
+                  className="absolute -left-2 top-2 bottom-2 w-1 rounded-full pointer-events-none z-20"
+                  style={{ backgroundColor: "var(--accent)" }}
+                />
+              )}
+              {isDropAfter && (
+                <div
+                  className="absolute -right-2 top-2 bottom-2 w-1 rounded-full pointer-events-none z-20"
+                  style={{ backgroundColor: "var(--accent)" }}
+                />
+              )}
               <ChevronLeft
                 className="w-3.5 h-3.5 shrink-0"
                 style={{ color: "var(--text-muted)" }}
@@ -180,6 +305,13 @@ export const ListKanbanBoard: React.FC<ListKanbanBoardProps> = ({
             aria-label={`${col.label} column`}
             onDragOver={(e) => {
               if (
+                e.dataTransfer.types.includes(KANBAN_COL_DRAG_MIME) ||
+                activeDragColIdRef.current
+              ) {
+                handleColDragOver(e, col.id);
+                return;
+              }
+              if (
                 !e.dataTransfer.types.includes(
                   "application/x-kanso-list-item-id",
                 )
@@ -193,9 +325,19 @@ export const ListKanbanBoard: React.FC<ListKanbanBoardProps> = ({
             onDragLeave={(e) => {
               if (!e.currentTarget.contains(e.relatedTarget as Node)) {
                 setHoverColId((prev) => (prev === col.id ? null : prev));
+                setColDropTarget((prev) =>
+                  prev?.colId === col.id ? null : prev,
+                );
               }
             }}
             onDrop={(e) => {
+              if (
+                e.dataTransfer.types.includes(KANBAN_COL_DRAG_MIME) ||
+                activeDragColIdRef.current
+              ) {
+                handleColDrop(e, col.id);
+                return;
+              }
               if (
                 !e.dataTransfer.types.includes(
                   "application/x-kanso-list-item-id",
@@ -212,9 +354,9 @@ export const ListKanbanBoard: React.FC<ListKanbanBoardProps> = ({
               e.preventDefault();
               onDropOnColumn(draggedId, col);
             }}
-            className={`w-[84vw] max-w-[320px] sm:w-[308px] h-full min-h-0 shrink-0 snap-start rounded-2xl border flex flex-col overflow-hidden transition-colors ${
-              isHover ? "ring-1 ring-[var(--accent)]" : ""
-            }`}
+            className={`relative w-[84vw] max-w-[320px] sm:w-[308px] h-full min-h-0 shrink-0 snap-start rounded-2xl border flex flex-col overflow-hidden transition-all ${
+              isColDragging ? "opacity-45" : ""
+            } ${isHover ? "ring-1 ring-[var(--accent)]" : ""}`}
             style={{
               backgroundColor: isHover
                 ? "var(--accent-soft)"
@@ -222,9 +364,27 @@ export const ListKanbanBoard: React.FC<ListKanbanBoardProps> = ({
               borderColor: isHover ? "var(--accent)" : "var(--border-subtle)",
             }}
           >
+            {isDropBefore && (
+              <div
+                className="absolute left-0 top-2 bottom-2 w-1 rounded-full pointer-events-none z-20"
+                style={{ backgroundColor: "var(--accent)" }}
+              />
+            )}
+            {isDropAfter && (
+              <div
+                className="absolute right-0 top-2 bottom-2 w-1 rounded-full pointer-events-none z-20"
+                style={{ backgroundColor: "var(--accent)" }}
+              />
+            )}
             {/* Sticky Column Header */}
             <div
-              className="sticky top-0 z-10 shrink-0 flex items-center justify-between gap-2 px-3 py-2.5 border-b"
+              draggable={canReorder}
+              onDragStart={(e) => handleColDragStart(e, col.id)}
+              onDragEnd={clearColDrag}
+              title={canReorder ? "Drag to reorder column" : undefined}
+              className={`sticky top-0 z-10 shrink-0 flex items-center justify-between gap-2 px-3 py-2.5 border-b ${
+                canReorder ? "cursor-grab active:cursor-grabbing" : ""
+              }`}
               style={{
                 backgroundColor: isHover
                   ? "var(--accent-soft)"
@@ -233,6 +393,12 @@ export const ListKanbanBoard: React.FC<ListKanbanBoardProps> = ({
               }}
             >
               <div className="flex items-center gap-1.5 min-w-0">
+                {canReorder && (
+                  <GripVertical
+                    className="w-3.5 h-3.5 shrink-0 opacity-45 hover:opacity-90"
+                    style={{ color: "var(--text-muted)" }}
+                  />
+                )}
                 {StatusIcon ? (
                   <StatusIcon
                     className="w-3.5 h-3.5 shrink-0"

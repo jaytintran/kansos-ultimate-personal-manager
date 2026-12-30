@@ -32,9 +32,16 @@ import type {
   ListItem,
   ListItemBodyRecord,
   ListItemStatus,
+  ListsScopeGroupPrefs,
 } from "../../types";
 import type { ListsGroupBy } from "./ListsModals";
 import { getDirectChildBranchId } from "../../lib/listTree";
+import {
+  applyCustomGroupOrder,
+  getCollapsedGroupSet,
+  getHiddenGroupSet,
+  getSavedGroupOrder,
+} from "../../lib/listGroupOrder";
 import {
   getListItemProvider,
   getListItemTags,
@@ -247,6 +254,7 @@ interface ListsSplitWorkspaceProps {
   draggingItemId: string | null;
   activeDragItemIdRef: React.MutableRefObject<string | null>;
   gridClassName: string;
+  groupPrefs?: ListsScopeGroupPrefs;
   onChangeGroupBy: (next: ListsGroupBy) => void;
   onChangeThenBy: (next: ListsGroupBy) => void;
   onToggleIncludeNested: (next: boolean) => void;
@@ -295,6 +303,7 @@ export const ListsSplitWorkspace: React.FC<ListsSplitWorkspaceProps> = ({
   draggingItemId,
   activeDragItemIdRef,
   gridClassName,
+  groupPrefs,
   onToggleIncludeNested,
   onNavigateToSublist,
   onOpenSublistInTab,
@@ -780,7 +789,16 @@ export const ListsSplitWorkspace: React.FC<ListsSplitWorkspaceProps> = ({
       }
     };
 
-    for (const d of levelDirectSublists) {
+    const hiddenSublists = getHiddenGroupSet(groupPrefs, "sublist");
+    const savedSublistOrder = getSavedGroupOrder(groupPrefs, "sublist");
+    const orderedDirectSublists = applyCustomGroupOrder(
+      levelDirectSublists.map((sub) => ({ key: `sublist:${sub.id}`, sub })),
+      savedSublistOrder,
+    )
+      .filter((entry) => !hiddenSublists.has(entry.key))
+      .map((entry) => entry.sub);
+
+    for (const d of orderedDirectSublists) {
       visit(d, 0);
     }
     return out;
@@ -792,6 +810,7 @@ export const ListsSplitWorkspace: React.FC<ListsSplitWorkspaceProps> = ({
     query,
     expandedSublistIds,
     getSubtreeItems,
+    groupPrefs,
   ]);
 
   // Grouping buckets for non-auto lenses
@@ -799,13 +818,21 @@ export const ListsSplitWorkspace: React.FC<ListsSplitWorkspaceProps> = ({
     if (activeLens === "auto") return [];
 
     if (activeLens === "status") {
-      return statusOrder.map((st) => ({
+      const hidden = getHiddenGroupSet(groupPrefs, "status");
+      const raw = statusOrder.map((st) => ({
         key: `status:${st}`,
+        orderKey: st,
         label: statusMeta[st].label,
         status: st,
         color: statusMeta[st].color,
         items: levelAllItems.filter((item) => item.status === st),
       }));
+      return applyCustomGroupOrder(
+        raw.map((b) => ({ ...b, key: b.orderKey, rawKey: b.key })),
+        getSavedGroupOrder(groupPrefs, "status"),
+      )
+        .filter((b) => !hidden.has(b.orderKey))
+        .map(({ rawKey, orderKey: _ok, ...rest }) => ({ ...rest, key: rawKey }));
     }
 
     if (activeLens === "tags_topics") {
@@ -829,7 +856,8 @@ export const ListsSplitWorkspace: React.FC<ListsSplitWorkspaceProps> = ({
           }
         }
       }
-      return Array.from(map.entries())
+      const hidden = getHiddenGroupSet(groupPrefs, "tag");
+      const raw = Array.from(map.entries())
         .sort(([a], [b]) =>
           a === "Untagged"
             ? 1
@@ -838,11 +866,15 @@ export const ListsSplitWorkspace: React.FC<ListsSplitWorkspaceProps> = ({
               : a.localeCompare(b),
         )
         .map(([label, data]) => ({
-          key: `tagtopic:${label}`,
+          key: label,
+          rawKey: `tagtopic:${label}`,
           label,
           tag: label === "Untagged" ? null : data.tag ?? undefined,
           items: data.items,
         }));
+      return applyCustomGroupOrder(raw, getSavedGroupOrder(groupPrefs, "tag"))
+        .filter((b) => !hidden.has(b.key))
+        .map(({ rawKey, ...rest }) => ({ ...rest, key: rawKey }));
     }
 
     if (activeLens === "provider") {
@@ -854,7 +886,8 @@ export const ListsSplitWorkspace: React.FC<ListsSplitWorkspaceProps> = ({
         arr.push(item);
         map.set(label, arr);
       }
-      return Array.from(map.entries())
+      const hidden = getHiddenGroupSet(groupPrefs, "provider");
+      const raw = Array.from(map.entries())
         .sort(([a], [b]) =>
           a === "No Provider / Author"
             ? 1
@@ -867,6 +900,10 @@ export const ListsSplitWorkspace: React.FC<ListsSplitWorkspaceProps> = ({
           label,
           items: arr,
         }));
+      return applyCustomGroupOrder(
+        raw,
+        getSavedGroupOrder(groupPrefs, "provider"),
+      ).filter((b) => !hidden.has(b.key));
     }
 
     const todayKey = getTodayKey();
@@ -890,8 +927,12 @@ export const ListsSplitWorkspace: React.FC<ListsSplitWorkspaceProps> = ({
       else if (key >= monthAgoKey) groups[3].items.push(item);
       else groups[4].items.push(item);
     }
-    return groups.filter((g) => g.items.length > 0);
-  }, [activeLens, levelAllItems, statusOrder, statusMeta]);
+    const hidden = getHiddenGroupSet(groupPrefs, "date");
+    return applyCustomGroupOrder(
+      groups.filter((g) => g.items.length > 0),
+      getSavedGroupOrder(groupPrefs, "date"),
+    ).filter((g) => !hidden.has(g.key));
+  }, [activeLens, levelAllItems, statusOrder, statusMeta, groupPrefs]);
 
   // Active previewed sublist or bucket
   const activePreviewSublist = useMemo(() => {
@@ -969,24 +1010,56 @@ export const ListsSplitWorkspace: React.FC<ListsSplitWorkspaceProps> = ({
 
   // Right Canvas collapsible grouping sections
   const rightSections = useMemo(() => {
+    const applyOrderAndHide = (
+      groups: Array<{
+        key: string;
+        orderKey?: string;
+        label: string;
+        items: ListItem[];
+        defaultCollapsed?: boolean;
+      }>,
+      kind: "status" | "sublist" | "tag" | "date" | "provider",
+    ) => {
+      const hidden = getHiddenGroupSet(groupPrefs, kind);
+      const collapsedSet = getCollapsedGroupSet(groupPrefs, kind);
+      return applyCustomGroupOrder(
+        groups.map((g) => ({
+          ...g,
+          key: g.orderKey ?? g.key,
+          rawKey: g.key,
+        })),
+        getSavedGroupOrder(groupPrefs, kind),
+      )
+        .filter((g) => !hidden.has(g.key))
+        .map(({ rawKey, orderKey: _ok, ...rest }) => ({
+          ...rest,
+          key: rawKey,
+          defaultCollapsed: collapsedSet.has(rest.key),
+        }));
+    };
+
     if (effectiveRightGroupBy === "none") {
-      return [{ key: "flat", label: "", items: rightPaneItems }];
+      return [{ key: "flat", label: "", items: rightPaneItems, defaultCollapsed: false }];
     }
 
     if (effectiveRightGroupBy === "auto") {
       if (activePreviewSublist || !currentDrillList || levelDirectSublists.length === 0) {
         if (isResourcesScope) {
-          return [{ key: "flat", label: "", items: rightPaneItems }];
+          return [{ key: "flat", label: "", items: rightPaneItems, defaultCollapsed: false }];
         }
-        const groups = statusOrder
-          .map((st) => ({
-            key: `st:${st}`,
-            label: statusMeta[st].label,
-            items: rightPaneItems.filter((it) => it.status === st),
-          }))
-          .filter((g) => g.items.length > 0);
-        return groups.length <= 1
-          ? [{ key: "flat", label: "", items: rightPaneItems }]
+        const groups = applyOrderAndHide(
+          statusOrder
+            .map((st) => ({
+              key: `st:${st}`,
+              orderKey: st,
+              label: statusMeta[st].label,
+              items: rightPaneItems.filter((it) => it.status === st),
+            }))
+            .filter((g) => g.items.length > 0),
+          "status",
+        );
+        return groups.length === 0
+          ? [{ key: "flat", label: "", items: rightPaneItems, defaultCollapsed: false }]
           : groups;
       }
 
@@ -1000,31 +1073,50 @@ export const ListsSplitWorkspace: React.FC<ListsSplitWorkspaceProps> = ({
         arr.push(it);
         byBranch.set(branch, arr);
       }
-      const groups: Array<{ key: string; label: string; items: ListItem[] }> =
-        [];
+      const rawGroups: Array<{
+        key: string;
+        orderKey: string;
+        label: string;
+        items: ListItem[];
+      }> = [];
       const directArr = byBranch.get("__direct__") || [];
       if (directArr.length > 0) {
-        groups.push({ key: "branch:direct", label: "Direct Items", items: directArr });
+        rawGroups.push({
+          key: "branch:direct",
+          orderKey: `sublist:__direct__:${currentDrillList.id}`,
+          label: "Direct Items",
+          items: directArr,
+        });
       }
       for (const sub of levelDirectSublists) {
         const arr = byBranch.get(sub.id) || [];
         if (arr.length > 0) {
-          groups.push({ key: `branch:${sub.id}`, label: sub.title, items: arr });
+          rawGroups.push({
+            key: `branch:${sub.id}`,
+            orderKey: `sublist:${sub.id}`,
+            label: sub.title,
+            items: arr,
+          });
         }
       }
-      return groups.length <= 1
-        ? [{ key: "flat", label: "", items: rightPaneItems }]
+      const groups = applyOrderAndHide(rawGroups, "sublist");
+      return groups.length === 0
+        ? [{ key: "flat", label: "", items: rightPaneItems, defaultCollapsed: false }]
         : groups;
     }
 
     if (effectiveRightGroupBy === "status") {
-      return statusOrder
-        .map((st) => ({
-          key: `st:${st}`,
-          label: statusMeta[st].label,
-          items: rightPaneItems.filter((it) => it.status === st),
-        }))
-        .filter((g) => g.items.length > 0);
+      return applyOrderAndHide(
+        statusOrder
+          .map((st) => ({
+            key: `st:${st}`,
+            orderKey: st,
+            label: statusMeta[st].label,
+            items: rightPaneItems.filter((it) => it.status === st),
+          }))
+          .filter((g) => g.items.length > 0),
+        "status",
+      );
     }
 
     if (effectiveRightGroupBy === "sublist") {
@@ -1037,9 +1129,17 @@ export const ListsSplitWorkspace: React.FC<ListsSplitWorkspaceProps> = ({
         curr.items.push(it);
         map.set(key, curr);
       }
-      return Array.from(map.entries())
-        .sort(([, a], [, b]) => a.label.localeCompare(b.label))
-        .map(([k, g]) => ({ key: `sub:${k}`, label: g.label, items: g.items }));
+      return applyOrderAndHide(
+        Array.from(map.entries())
+          .sort(([, a], [, b]) => a.label.localeCompare(b.label))
+          .map(([k, g]) => ({
+            key: `sub:${k}`,
+            orderKey: `sublist:${k}`,
+            label: g.label,
+            items: g.items,
+          })),
+        "sublist",
+      );
     }
 
     if (effectiveRightGroupBy === "tags_topics") {
@@ -1057,11 +1157,19 @@ export const ListsSplitWorkspace: React.FC<ListsSplitWorkspaceProps> = ({
         arr.push(it);
         map.set(label, arr);
       }
-      return Array.from(map.entries())
-        .sort(([a], [b]) =>
-          a === "Untagged" ? 1 : b === "Untagged" ? -1 : a.localeCompare(b),
-        )
-        .map(([label, arr]) => ({ key: `tt:${label}`, label, items: arr }));
+      return applyOrderAndHide(
+        Array.from(map.entries())
+          .sort(([a], [b]) =>
+            a === "Untagged" ? 1 : b === "Untagged" ? -1 : a.localeCompare(b),
+          )
+          .map(([label, arr]) => ({
+            key: `tt:${label}`,
+            orderKey: label,
+            label,
+            items: arr,
+          })),
+        "tag",
+      );
     }
 
     if (effectiveRightGroupBy === "provider") {
@@ -1073,15 +1181,23 @@ export const ListsSplitWorkspace: React.FC<ListsSplitWorkspaceProps> = ({
         arr.push(it);
         map.set(label, arr);
       }
-      return Array.from(map.entries())
-        .sort(([a], [b]) =>
-          a === "No Provider / Author"
-            ? 1
-            : b === "No Provider / Author"
-              ? -1
-              : a.localeCompare(b),
-        )
-        .map(([label, arr]) => ({ key: `prov:${label}`, label, items: arr }));
+      return applyOrderAndHide(
+        Array.from(map.entries())
+          .sort(([a], [b]) =>
+            a === "No Provider / Author"
+              ? 1
+              : b === "No Provider / Author"
+                ? -1
+                : a.localeCompare(b),
+          )
+          .map(([label, arr]) => ({
+            key: `prov:${label}`,
+            orderKey: `provider:${label}`,
+            label,
+            items: arr,
+          })),
+        "provider",
+      );
     }
 
     const todayKey = getTodayKey();
@@ -1103,7 +1219,10 @@ export const ListsSplitWorkspace: React.FC<ListsSplitWorkspaceProps> = ({
       else if (key >= monthAgoKey) groups[3].items.push(it);
       else groups[4].items.push(it);
     }
-    return groups.filter((g) => g.items.length > 0);
+    return applyOrderAndHide(
+      groups.filter((g) => g.items.length > 0),
+      "date",
+    );
   }, [
     effectiveRightGroupBy,
     rightPaneItems,
@@ -1114,6 +1233,7 @@ export const ListsSplitWorkspace: React.FC<ListsSplitWorkspaceProps> = ({
     statusOrder,
     statusMeta,
     listTreeById,
+    groupPrefs,
   ]);
 
   const activeEditorItem = useMemo(() => {
@@ -2364,7 +2484,10 @@ export const ListsSplitWorkspace: React.FC<ListsSplitWorkspaceProps> = ({
                 rightSections.map((sec) => {
                   const showHeading = Boolean(sec.label);
                   const collapsed =
-                    showHeading && Boolean(collapsedRightSections[sec.key]);
+                    showHeading &&
+                    Boolean(
+                      collapsedRightSections[sec.key] ?? sec.defaultCollapsed,
+                    );
                   return (
                     <div key={sec.key} className="space-y-2">
                       {showHeading && (
@@ -2373,7 +2496,9 @@ export const ListsSplitWorkspace: React.FC<ListsSplitWorkspaceProps> = ({
                           onClick={() =>
                             setCollapsedRightSections((prev) => ({
                               ...prev,
-                              [sec.key]: !prev[sec.key],
+                              [sec.key]: !(
+                                prev[sec.key] ?? sec.defaultCollapsed ?? false
+                              ),
                             }))
                           }
                           aria-expanded={!collapsed}

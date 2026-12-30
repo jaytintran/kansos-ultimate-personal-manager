@@ -190,6 +190,24 @@ import {
   ListsViewMode,
   MobileListsFilterSheet,
 } from "../components/lists/ListsModals";
+import { ListsDisplayTabsPanel } from "../components/lists/ListsDisplayTabsPanel";
+import {
+  OrganizeGroupsModal,
+  type OrganizeGroupEntry,
+} from "../components/lists/OrganizeGroupsModal";
+import {
+  applyCustomGroupOrder,
+  getCollapsedGroupSet,
+  getHiddenGroupSet,
+  getSavedGroupOrder,
+  isGroupOrderKind,
+  moveKeyInArray,
+  resetGroupOrder,
+  setGroupOrder,
+  showAllGroupKeys,
+  toggleGroupCollapsedKey,
+  toggleGroupHiddenKey,
+} from "../lib/listGroupOrder";
 import {
   ImportLibraryBooksModal,
   isBookTrackingListTitle,
@@ -218,6 +236,7 @@ import {
   ListItemJumpRequest,
   ListItemUrlDisplay,
   ListItemStatus,
+  ListsGroupOrderKind,
   ListSpace,
 } from "../types";
 import { BACK_PRIORITY, useBackHandler } from "../utils/androidBackNav";
@@ -866,6 +885,8 @@ export const ListsView: React.FC<ListsViewProps> = ({
     updateList,
     deleteList,
     reorderLists,
+    reorderSublistSiblings,
+    updateListGroupPrefs,
     addListItem,
     updateListItem,
     deleteListItem,
@@ -968,6 +989,15 @@ export const ListsView: React.FC<ListsViewProps> = ({
   const [filterMenuOpen, setFilterMenuOpen] = useState(false);
   const [splitModeInspectorOpen, setSplitModeInspectorOpen] = useState(false);
   const [displayMenuOpen, setDisplayMenuOpen] = useState(false);
+  const [organizeGroupsOpen, setOrganizeGroupsOpen] = useState(false);
+  const [draggingGroupKey, setDraggingGroupKey] = useState<string | null>(null);
+  const [groupDropTarget, setGroupDropTarget] = useState<{
+    key: string;
+    position: "before" | "after";
+  } | null>(null);
+  const activeDragGroupKeyRef = useRef<string | null>(null);
+  const preGroupDragCollapsedRef = useRef<Record<string, boolean> | null>(null);
+  const groupScrollContainerRef = useRef<HTMLElement | null>(null);
   const [openTableColMenu, setOpenTableColMenu] = useState<{
     tableKey: string;
     col: ListsTableColumnKey;
@@ -2311,8 +2341,22 @@ export const ListsView: React.FC<ListsViewProps> = ({
     ],
   );
 
+  const scopeGroupPrefs = workspace.listGroupPrefs?.[scopeKey];
+
+  const allPrimaryGroups = useMemo(() => {
+    const raw = groupItems(filteredItems, effectiveGroupBy);
+    if (!isGroupOrderKind(effectiveGroupBy)) return raw;
+    return applyCustomGroupOrder(
+      raw,
+      getSavedGroupOrder(scopeGroupPrefs, effectiveGroupBy),
+    );
+  }, [filteredItems, effectiveGroupBy, groupItems, scopeGroupPrefs]);
+
   const groupedTree = useMemo(() => {
-    const primary = groupItems(filteredItems, effectiveGroupBy);
+    const hiddenSet = isGroupOrderKind(effectiveGroupBy)
+      ? getHiddenGroupSet(scopeGroupPrefs, effectiveGroupBy)
+      : new Set<string>();
+    const primary = allPrimaryGroups.filter((g) => !hiddenSet.has(g.key));
     return primary.map((g) => {
       if (effectiveThenBy === "none") {
         return {
@@ -2357,7 +2401,13 @@ export const ListsView: React.FC<ListsViewProps> = ({
           hasSubGroups: nestedGroups.length > 0,
         };
       }
-      const subGroups = groupItems(g.items, effectiveThenBy);
+      const rawSubGroups = groupItems(g.items, effectiveThenBy);
+      const subGroups = isGroupOrderKind(effectiveThenBy)
+        ? applyCustomGroupOrder(
+            rawSubGroups,
+            getSavedGroupOrder(scopeGroupPrefs, effectiveThenBy),
+          )
+        : rawSubGroups;
       return {
         ...g,
         subGroups,
@@ -2365,11 +2415,12 @@ export const ListsView: React.FC<ListsViewProps> = ({
       };
     });
   }, [
-    filteredItems,
+    allPrimaryGroups,
     effectiveGroupBy,
     effectiveThenBy,
     groupItems,
     listTreeIndex.childrenMap,
+    scopeGroupPrefs,
   ]);
 
   const renderedItemOrder = useMemo(() => {
@@ -3673,36 +3724,62 @@ export const ListsView: React.FC<ListsViewProps> = ({
     setLocalState((prev) => ({ ...prev, subTab: tab }));
   };
 
-  // Kanban columns & callbacks
-  const kanbanColumns = useMemo<KanbanColumnDef[]>(() => {
-    if (isSmartScope) {
-      return buildKanbanColumnsForSmartTab(
-        filteredItems,
-        flattenedLists.map((n) => n.list),
-      );
-    }
+  const getKanbanCanonicalKey = useCallback((col: KanbanColumnDef): string => {
+    if (col.status) return col.status;
+    if (col.id.startsWith("sublist:")) return col.id;
+    if (col.tag) return `#${col.tag}`;
+    if (col.id === "tag:__untagged__") return "Untagged";
+    return col.id;
+  }, []);
+
+  const kanbanOrderKind = useMemo<ListsGroupOrderKind | null>(() => {
+    if (isSmartScope) return null;
     if (
       effectiveBoardBy === "sublist" &&
       effectiveBaseList &&
       effectiveHasSublists
     ) {
-      return buildKanbanColumnsForSublists(
+      return "sublist";
+    }
+    if (isResourcesScope) return "tag";
+    return "status";
+  }, [isSmartScope, effectiveBoardBy, effectiveBaseList, effectiveHasSublists, isResourcesScope]);
+
+  // Kanban columns & callbacks
+  const allKanbanColumns = useMemo<KanbanColumnDef[]>(() => {
+    let raw: KanbanColumnDef[];
+    if (isSmartScope) {
+      raw = buildKanbanColumnsForSmartTab(
+        filteredItems,
+        flattenedLists.map((n) => n.list),
+      );
+    } else if (
+      effectiveBoardBy === "sublist" &&
+      effectiveBaseList &&
+      effectiveHasSublists
+    ) {
+      raw = buildKanbanColumnsForSublists(
         filteredItems,
         effectiveBaseList,
         effectiveBaseDirectSublists,
         (itemListId, baseId) =>
           getDirectChildBranchId(itemListId, baseId, listTreeIndex.byId),
       );
-    }
-    if (isResourcesScope) {
-      return buildKanbanColumnsForTags(
+    } else if (isResourcesScope) {
+      raw = buildKanbanColumnsForTags(
         filteredItems,
         currentList?.color || "#10b981",
       );
+    } else {
+      raw = buildKanbanColumnsForList(filteredItems, STATUS_META, STATUS_ORDER);
     }
-    return buildKanbanColumnsForList(filteredItems, STATUS_META, STATUS_ORDER);
+    if (!kanbanOrderKind) return raw;
+    return applyCustomGroupOrder(
+      raw.map((col) => ({ ...col, key: getKanbanCanonicalKey(col), colId: col.id })),
+      getSavedGroupOrder(scopeGroupPrefs, kanbanOrderKind),
+    ).map(({ colId, key: _k, ...rest }) => ({ ...rest, id: colId }));
   }, [
-    scope.kind,
+    isSmartScope,
     filteredItems,
     flattenedLists,
     effectiveBoardBy,
@@ -3712,7 +3789,331 @@ export const ListsView: React.FC<ListsViewProps> = ({
     listTreeIndex.byId,
     isResourcesScope,
     currentList?.color,
+    kanbanOrderKind,
+    scopeGroupPrefs,
+    getKanbanCanonicalKey,
   ]);
+
+  const kanbanColumns = useMemo<KanbanColumnDef[]>(() => {
+    if (!kanbanOrderKind) return allKanbanColumns;
+    const hiddenSet = getHiddenGroupSet(scopeGroupPrefs, kanbanOrderKind);
+    return allKanbanColumns.filter(
+      (col) => !hiddenSet.has(getKanbanCanonicalKey(col)),
+    );
+  }, [allKanbanColumns, kanbanOrderKind, scopeGroupPrefs, getKanbanCanonicalKey]);
+
+  const activeOrganizeKind = useMemo<ListsGroupOrderKind | null>(() => {
+    if (activeLayout.viewMode === "board") {
+      return kanbanOrderKind;
+    }
+    if (isGroupOrderKind(effectiveGroupBy)) {
+      return effectiveGroupBy;
+    }
+    return null;
+  }, [activeLayout.viewMode, kanbanOrderKind, effectiveGroupBy]);
+
+  const handleReorderGroups = useCallback(
+    (kind: ListsGroupOrderKind, orderedKeys: string[]) => {
+      updateListGroupPrefs(scopeKey, (prev) =>
+        setGroupOrder(prev, kind, orderedKeys),
+      );
+      if (kind === "sublist") {
+        const orderedSublistIds = orderedKeys
+          .filter(
+            (k) => k.startsWith("sublist:") && !k.startsWith("sublist:__direct__:"),
+          )
+          .map((k) => k.slice("sublist:".length))
+          .filter(Boolean);
+        if (orderedSublistIds.length >= 2) {
+          reorderSublistSiblings(orderedSublistIds);
+        }
+      }
+    },
+    [scopeKey, updateListGroupPrefs, reorderSublistSiblings],
+  );
+
+  const handleToggleGroupHidden = useCallback(
+    (kind: ListsGroupOrderKind, key: string) => {
+      updateListGroupPrefs(scopeKey, (prev) =>
+        toggleGroupHiddenKey(prev, kind, key),
+      );
+    },
+    [scopeKey, updateListGroupPrefs],
+  );
+
+  const handleToggleGroupCollapsed = useCallback(
+    (kind: ListsGroupOrderKind, key: string) => {
+      const nextCollapsed = !getCollapsedGroupSet(scopeGroupPrefs, kind).has(key);
+      updateListGroupPrefs(scopeKey, (prev) =>
+        toggleGroupCollapsedKey(prev, kind, key),
+      );
+      if (kind === "status" && key === "dropped") {
+        setLocalState((prev) => ({ ...prev, droppedCollapsed: nextCollapsed }));
+      }
+      setLocalState((prev) => {
+        const fullKey = `${scopeKey}:${key}`;
+        const nextMap = { ...prev.collapsedGroups };
+        if (nextCollapsed) nextMap[fullKey] = true;
+        else delete nextMap[fullKey];
+        return { ...prev, collapsedGroups: nextMap };
+      });
+    },
+    [scopeKey, scopeGroupPrefs, updateListGroupPrefs],
+  );
+
+  const handleResetGroupOrder = useCallback(
+    (kind: ListsGroupOrderKind) => {
+      updateListGroupPrefs(scopeKey, (prev) => resetGroupOrder(prev, kind));
+    },
+    [scopeKey, updateListGroupPrefs],
+  );
+
+  const handleShowAllGroups = useCallback(
+    (kind: ListsGroupOrderKind) => {
+      updateListGroupPrefs(scopeKey, (prev) => showAllGroupKeys(prev, kind));
+    },
+    [scopeKey, updateListGroupPrefs],
+  );
+
+  const handleReorderKanbanColumns = useCallback(
+    (orderedColIds: string[]) => {
+      if (!kanbanOrderKind) return;
+      const colById = new Map(allKanbanColumns.map((c) => [c.id, c]));
+      const visibleKeys = orderedColIds
+        .map((id) => colById.get(id))
+        .filter((c): c is KanbanColumnDef => Boolean(c))
+        .map(getKanbanCanonicalKey);
+      const visibleSet = new Set(visibleKeys);
+      const remainingKeys = allKanbanColumns
+        .map(getKanbanCanonicalKey)
+        .filter((k) => !visibleSet.has(k));
+      handleReorderGroups(kanbanOrderKind, [...visibleKeys, ...remainingKeys]);
+    },
+    [kanbanOrderKind, allKanbanColumns, getKanbanCanonicalKey, handleReorderGroups],
+  );
+
+  const organizeEntries = useMemo<OrganizeGroupEntry[]>(() => {
+    if (!activeOrganizeKind) return [];
+    const hiddenSet = getHiddenGroupSet(scopeGroupPrefs, activeOrganizeKind);
+    const collapsedSet = getCollapsedGroupSet(scopeGroupPrefs, activeOrganizeKind);
+    if (activeLayout.viewMode === "board") {
+      return allKanbanColumns.map((col) => {
+        const key = getKanbanCanonicalKey(col);
+        return {
+          key,
+          label: col.label,
+          color: col.color,
+          count: col.items.length,
+          listId: col.listId,
+          isDirect: col.id.startsWith("sublist:__direct__:"),
+          hidden: hiddenSet.has(key),
+          collapsed:
+            activeOrganizeKind === "status" && key === "dropped"
+              ? localState.droppedCollapsed || collapsedSet.has(key)
+              : collapsedSet.has(key),
+        };
+      });
+    }
+    return allPrimaryGroups
+      .filter((g) => Boolean(g.label))
+      .map((g) => ({
+        key: g.key,
+        label: g.label,
+        color:
+          g.color ||
+          (activeOrganizeKind === "status" && STATUS_META[g.key as ListItemStatus]
+            ? STATUS_META[g.key as ListItemStatus].color
+            : undefined),
+        count: g.items.length,
+        listId: g.listId,
+        isDirect: g.isDirect,
+        hidden: hiddenSet.has(g.key),
+        collapsed:
+          localState.collapsedGroups[`${scopeKey}:${g.key}`] ??
+          collapsedSet.has(g.key),
+      }));
+  }, [
+    activeOrganizeKind,
+    activeLayout.viewMode,
+    allKanbanColumns,
+    allPrimaryGroups,
+    scopeGroupPrefs,
+    getKanbanCanonicalKey,
+    localState.droppedCollapsed,
+    localState.collapsedGroups,
+    scopeKey,
+  ]);
+
+  const handleResetLayout = useCallback(() => {
+    updateActiveLayout({
+      viewMode: prefs.viewMode,
+      cardStyle: normalizeListsCardStyle(prefs.cardStyle),
+      gridColumns: normalizeListsGridColumns(prefs.gridColumns),
+      colorCardsByStatus: Boolean(prefs.colorCardsByStatus),
+    });
+    setPrefs((prev) => ({ ...prev, truncateTitles: true }));
+  }, [updateActiveLayout, prefs.viewMode, prefs.cardStyle, prefs.gridColumns, prefs.colorCardsByStatus]);
+
+  const handleResetOrganize = useCallback(() => {
+    updateActiveLayout({
+      groupBy: isSmartScope
+        ? "none"
+        : hasSublists && includeNested
+          ? "sublist"
+          : isResourcesScope
+            ? "none"
+            : "status",
+      thenBy: "none",
+      sortBy: "custom",
+    });
+    if (activeOrganizeKind) {
+      updateListGroupPrefs(scopeKey, (prev) =>
+        showAllGroupKeys(resetGroupOrder(prev, activeOrganizeKind), activeOrganizeKind),
+      );
+    }
+  }, [
+    updateActiveLayout,
+    isSmartScope,
+    hasSublists,
+    includeNested,
+    isResourcesScope,
+    activeOrganizeKind,
+    updateListGroupPrefs,
+    scopeKey,
+  ]);
+
+  const handleResetDisplayAll = useCallback(() => {
+    handleResetLayout();
+    handleResetOrganize();
+    setLocalState((prev) => ({
+      ...prev,
+      statusFilter: "all",
+      tagFilter: "all",
+    }));
+    resetItemVisibility();
+  }, [handleResetLayout, handleResetOrganize, resetItemVisibility]);
+
+  const clearGroupHeaderDrag = useCallback(() => {
+    if (preGroupDragCollapsedRef.current) {
+      const restored = preGroupDragCollapsedRef.current;
+      preGroupDragCollapsedRef.current = null;
+      setLocalState((prev) => ({ ...prev, collapsedGroups: restored }));
+    }
+    activeDragGroupKeyRef.current = null;
+    setDraggingGroupKey(null);
+    setGroupDropTarget(null);
+  }, []);
+
+  const handleGroupHeaderDragStart = useCallback(
+    (e: React.DragEvent<HTMLElement>, groupKeyValue: string) => {
+      if (!isGroupOrderKind(effectiveGroupBy) || groupedTree.length < 2) return;
+      e.stopPropagation();
+      activeDragGroupKeyRef.current = groupKeyValue;
+      setDraggingGroupKey(groupKeyValue);
+      setGroupDropTarget(null);
+      e.dataTransfer.effectAllowed = "move";
+      e.dataTransfer.setData("application/x-kanso-list-group-key", groupKeyValue);
+      // Snapshot current collapsed state & temporarily collapse all groups for easy reordering
+      preGroupDragCollapsedRef.current = { ...localState.collapsedGroups };
+      window.setTimeout(() => {
+        if (activeDragGroupKeyRef.current !== groupKeyValue) return;
+        setLocalState((prev) => {
+          const allCollapsed: Record<string, boolean> = { ...prev.collapsedGroups };
+          for (const g of groupedTree) {
+            if (g.label) {
+              allCollapsed[`${scopeKey}:${g.key}`] = true;
+            }
+          }
+          return { ...prev, collapsedGroups: allCollapsed };
+        });
+      }, 0);
+    },
+    [effectiveGroupBy, groupedTree, localState.collapsedGroups, scopeKey],
+  );
+
+  const handleGroupContainerDragOver = useCallback(
+    (e: React.DragEvent<HTMLElement>) => {
+      if (
+        !activeDragGroupKeyRef.current &&
+        !e.dataTransfer.types.includes("application/x-kanso-list-group-key")
+      ) {
+        return;
+      }
+      const container = groupScrollContainerRef.current;
+      if (!container) return;
+      const rect = container.getBoundingClientRect();
+      const edge = 64;
+      if (e.clientY < rect.top + edge) {
+        container.scrollTop -= 14;
+      } else if (e.clientY > rect.bottom - edge) {
+        container.scrollTop += 14;
+      }
+    },
+    [],
+  );
+
+  const handleGroupSectionDragOver = useCallback(
+    (e: React.DragEvent<HTMLElement>, targetGroupKey: string) => {
+      if (!isGroupOrderKind(effectiveGroupBy)) return;
+      const isGroupDrag =
+        Boolean(activeDragGroupKeyRef.current) ||
+        e.dataTransfer.types.includes("application/x-kanso-list-group-key");
+      if (!isGroupDrag) return;
+      const draggedKey = activeDragGroupKeyRef.current || draggingGroupKey;
+      if (!draggedKey || draggedKey === targetGroupKey) return;
+      e.preventDefault();
+      e.stopPropagation();
+      e.dataTransfer.dropEffect = "move";
+      const rect = e.currentTarget.getBoundingClientRect();
+      const position: "before" | "after" =
+        e.clientY < rect.top + rect.height / 2 ? "before" : "after";
+      setGroupDropTarget((prev) =>
+        prev?.key === targetGroupKey && prev.position === position
+          ? prev
+          : { key: targetGroupKey, position },
+      );
+    },
+    [effectiveGroupBy, draggingGroupKey],
+  );
+
+  const handleGroupSectionDrop = useCallback(
+    (e: React.DragEvent<HTMLElement>, targetGroupKey: string) => {
+      if (!isGroupOrderKind(effectiveGroupBy)) return;
+      const isGroupDrag =
+        Boolean(activeDragGroupKeyRef.current) ||
+        e.dataTransfer.types.includes("application/x-kanso-list-group-key");
+      if (!isGroupDrag) return;
+      const draggedKey =
+        e.dataTransfer.getData("application/x-kanso-list-group-key") ||
+        activeDragGroupKeyRef.current;
+      const rect = e.currentTarget.getBoundingClientRect();
+      const position: "before" | "after" =
+        e.clientY < rect.top + rect.height / 2 ? "before" : "after";
+      clearGroupHeaderDrag();
+      if (!draggedKey || draggedKey === targetGroupKey) return;
+      e.preventDefault();
+      e.stopPropagation();
+      const visibleKeys = groupedTree.map((g) => g.key);
+      const nextVisibleKeys = moveKeyInArray(
+        visibleKeys,
+        draggedKey,
+        targetGroupKey,
+        position,
+      );
+      const visibleSet = new Set(nextVisibleKeys);
+      const hiddenKeys = allPrimaryGroups
+        .map((g) => g.key)
+        .filter((k) => !visibleSet.has(k));
+      handleReorderGroups(effectiveGroupBy, [...nextVisibleKeys, ...hiddenKeys]);
+    },
+    [
+      effectiveGroupBy,
+      groupedTree,
+      allPrimaryGroups,
+      clearGroupHeaderDrag,
+      handleReorderGroups,
+    ],
+  );
 
   const handleDropOnKanbanColumn = useCallback(
     (itemId: string, col: KanbanColumnDef) => {
@@ -6158,7 +6559,7 @@ export const ListsView: React.FC<ListsViewProps> = ({
                   <DisplayDotButton
                     label="Display"
                     isOpen={mobileFilterOpen}
-                    hasChanges={listsDisplayHasChanges || listsFilterHasChanges}
+                    hasChanges={false}
                     onClick={() => setMobileFilterOpen(true)}
                     className="lg:hidden"
                   />
@@ -6168,7 +6569,7 @@ export const ListsView: React.FC<ListsViewProps> = ({
                     <DisplayDotButton
                       label="Display"
                       isOpen={displayMenuOpen}
-                      hasChanges={listsDisplayHasChanges}
+                      hasChanges={false}
                       onClick={() => {
                         setDisplayMenuOpen((o) => !o);
                         setFilterMenuOpen(false);
@@ -6365,14 +6766,14 @@ export const ListsView: React.FC<ListsViewProps> = ({
                   <DisplayDotButton
                     label="Display"
                     isOpen={mobileFilterOpen}
-                    hasChanges={listsDisplayHasChanges || listsFilterHasChanges}
+                    hasChanges={false}
                     onClick={() => setMobileFilterOpen(true)}
                     className="lg:hidden"
                   />
                   <DisplayDotButton
                     label="Display"
                     isOpen={displayMenuOpen}
-                    hasChanges={listsDisplayHasChanges}
+                    hasChanges={false}
                     onClick={() => {
                       setDisplayMenuOpen((o) => !o);
                       setFilterMenuOpen(false);
@@ -6956,603 +7357,87 @@ export const ListsView: React.FC<ListsViewProps> = ({
                     boxShadow: "var(--shadow-popover)",
                   }}
                 >
-                  <div className="space-y-3">
-                        {/* Layout Switcher: Grid | Table | Kanban */}
-                        <div className="space-y-1.5">
-                          <span
-                            className="text-xs font-semibold block"
-                            style={{ color: "var(--text-primary)" }}
-                          >
-                            Layout
-                          </span>
-                          <div className={`grid ${isDesktop ? "grid-cols-4" : "grid-cols-3"} gap-1`}>
-                            {(
-                              [
-                                { id: "grid", icon: LayoutGrid, label: "Grid" },
-                                { id: "table", icon: Table2, label: "Table" },
-                                { id: "board", icon: Columns3, label: "Kanban" },
-                                ...(isDesktop
-                                  ? [{ id: "split", icon: Columns2, label: "2-Pane" }]
-                                  : []),
-                              ] as {
-                                id: ListsViewMode;
-                                icon: React.ComponentType<{
-                                  className?: string;
-                                }>;
-                                label: string;
-                              }[]
-                            ).map((vm) => {
-                              const Icon = vm.icon;
-                              const active = effectiveDisplayMode === vm.id;
-                              return (
-                                <button
-                                  key={vm.id}
-                                  type="button"
-                                  onClick={() =>
-                                    updateActiveLayout({ viewMode: vm.id })
-                                  }
-                                  aria-pressed={active}
-                                  className="h-11 px-1 rounded-lg border flex flex-col items-center justify-center gap-1 transition-colors hover:bg-[var(--bg-surface-subtle)] cursor-pointer"
-                                  style={{
-                                    backgroundColor: active
-                                      ? "var(--accent-soft)"
-                                      : "var(--bg-surface)",
-                                    borderColor: active
-                                      ? "var(--accent)"
-                                      : "var(--border-subtle)",
-                                    color: active
-                                      ? "var(--accent)"
-                                      : "var(--text-secondary)",
-                                  }}
-                                >
-                                  <Icon className="w-3.5 h-3.5 shrink-0" />
-                                  <span className="text-[11px] font-medium leading-none">
-                                    {vm.label}
-                                  </span>
-                                </button>
-                              );
-                            })}
-                          </div>
-                        </div>
-
-                        {activeLayout.viewMode === "grid" &&
-                          !isBookTrackingScope && (
-                            <div
-                              className="pt-2.5 border-t space-y-1.5"
-                              style={{ borderColor: "var(--border-subtle)" }}
-                            >
-                              <div className="flex items-center justify-between gap-2">
-                                <span
-                                  className="text-xs font-semibold"
-                                  style={{ color: "var(--text-primary)" }}
-                                >
-                                  Card Design
-                                </span>
-                              </div>
-                              <ListsCardStylePicker
-                                value={activeCardStyle}
-                                compact
-                                onChange={(cs) =>
-                                  updateActiveLayout({
-                                    cardStyle: cs,
-                                  })
-                                }
-                              />
-                            </div>
-                          )}
-
-                        {(effectiveDisplayMode === "grid" ||
-                          effectiveDisplayMode === "split") && (
-                          <div
-                            className="pt-2.5 border-t space-y-1.5"
-                            style={{ borderColor: "var(--border-subtle)" }}
-                          >
-                            <div className="flex items-center justify-between gap-2">
-                              <span
-                                className="text-xs font-semibold"
-                                style={{ color: "var(--text-primary)" }}
-                              >
-                                Cards per Row
-                              </span>
-                              <span
-                                className="text-[11px] font-mono tabular-nums"
-                                style={{ color: "var(--text-muted)" }}
-                              >
-                                {activeLayout.gridColumns
-                                  ? `${activeLayout.gridColumns}`
-                                  : "Auto"}
-                              </span>
-                            </div>
-                            <div className="grid grid-cols-6 gap-1">
-                              {(
-                                [
-                                  { value: undefined, label: "Auto" },
-                                  { value: 2, label: "2" },
-                                  { value: 3, label: "3" },
-                                  { value: 4, label: "4" },
-                                  { value: 5, label: "5" },
-                                  { value: 6, label: "6" },
-                                ] as {
-                                  value: number | undefined;
-                                  label: string;
-                                }[]
-                              ).map((opt) => {
-                                const active =
-                                  activeLayout.gridColumns === opt.value;
-                                return (
-                                  <button
-                                    key={opt.label}
-                                    type="button"
-                                    aria-pressed={active}
-                                    onClick={() =>
-                                      updateActiveLayout({
-                                        gridColumns: opt.value,
-                                      })
-                                    }
-                                    className="h-7 rounded-lg border text-[11px] font-medium transition-colors hover:bg-[var(--bg-surface-subtle)] cursor-pointer"
-                                    style={{
-                                      backgroundColor: active
-                                        ? "var(--accent-soft)"
-                                        : "var(--bg-surface)",
-                                      borderColor: active
-                                        ? "var(--accent)"
-                                        : "var(--border-subtle)",
-                                      color: active
-                                        ? "var(--accent)"
-                                        : "var(--text-secondary)",
-                                    }}
-                                  >
-                                    {opt.label}
-                                  </button>
-                                );
-                              })}
-                            </div>
-                          </div>
-                        )}
-
-                        {!isResourcesScope &&
-                          (activeLayout.viewMode === "grid" ||
-                            activeLayout.viewMode === "board" ||
-                            activeLayout.viewMode === "split") && (
-                            <div
-                              className="pt-2.5 border-t"
-                              style={{ borderColor: "var(--border-subtle)" }}
-                            >
-                              <button
-                                type="button"
-                                onClick={() =>
-                                  updateActiveLayout({
-                                    colorCardsByStatus:
-                                      !activeLayout.colorCardsByStatus,
-                                  })
-                                }
-                                aria-pressed={Boolean(
-                                  activeLayout.colorCardsByStatus,
-                                )}
-                                className="w-full h-8 px-2.5 rounded-lg border text-xs font-medium flex items-center justify-between gap-2 whitespace-nowrap transition-colors hover:bg-[var(--bg-surface-subtle)] cursor-pointer"
-                                style={{
-                                  backgroundColor:
-                                    activeLayout.colorCardsByStatus
-                                      ? "var(--accent-soft)"
-                                      : "var(--bg-surface)",
-                                  borderColor: activeLayout.colorCardsByStatus
-                                    ? "var(--accent)"
-                                    : "var(--border-subtle)",
-                                  color: activeLayout.colorCardsByStatus
-                                    ? "var(--accent)"
-                                    : "var(--text-secondary)",
-                                }}
-                              >
-                                <span className="inline-flex items-center gap-1.5 min-w-0">
-                                  <Palette className="w-3.5 h-3.5 shrink-0" />
-                                  <span className="truncate">
-                                    Color Cards by Status
-                                  </span>
-                                </span>
-                                <span className="font-mono text-[10px] shrink-0">
-                                  {activeLayout.colorCardsByStatus
-                                    ? "On"
-                                    : "Off"}
-                                </span>
-                              </button>
-                            </div>
-                          )}
-
-                        {activeLayout.viewMode === "board" &&
-                        currentList &&
-                        effectiveHasSublists &&
-                        includeNested &&
-                        !isResourcesScope ? (
-                          <div
-                            className="pt-2.5 border-t space-y-1"
-                            style={{ borderColor: "var(--border-subtle)" }}
-                          >
-                            <label
-                              className="text-[11px] font-medium"
-                              style={{ color: "var(--text-muted)" }}
-                            >
-                              Board Columns
-                            </label>
-                            <ThemedSelect
-                              value={effectiveBoardBy}
-                              onChange={(v) =>
-                                setLocalState((prev) => ({
-                                  ...prev,
-                                  boardByByScope: {
-                                    ...prev.boardByByScope,
-                                    [scopeKey]: v as "status" | "sublist",
-                                  },
-                                }))
-                              }
-                              options={[
-                                { value: "sublist", label: "Sublists" },
-                                { value: "status", label: "Status" },
-                              ]}
-                              ariaLabel="Board columns"
-                              menuTitle="Board Columns"
-                              fullWidth
-                            />
-                          </div>
-                        ) : (
-                          activeLayout.viewMode !== "board" && (
-                            <div
-                              className="pt-2.5 border-t space-y-2.5"
-                              style={{ borderColor: "var(--border-subtle)" }}
-                            >
-                              <div className="space-y-1">
-                                <label
-                                  className="text-[11px] font-medium"
-                                  style={{ color: "var(--text-muted)" }}
-                                >
-                                  Group By
-                                </label>
-                                <ThemedSelect
-                                  value={effectiveGroupBy}
-                                  onChange={(v) =>
-                                    updateActiveLayout({
-                                      groupBy: v as ListsGroupBy,
-                                    })
-                                  }
-                                  options={[
-                                    ...(effectiveHasSublists && includeNested
-                                      ? [{ value: "sublist", label: "Sublist" }]
-                                      : []),
-                                    ...(!isResourcesScope
-                                      ? [{ value: "status", label: "Status" }]
-                                      : []),
-                                    { value: "date", label: "Due / Updated" },
-                                    { value: "tag", label: "Tag" },
-                                    { value: "none", label: "None" },
-                                  ]}
-                                  ariaLabel="Group by"
-                                  menuTitle="Group By"
-                                  fullWidth
-                                />
-                              </div>
-
-                              {effectiveGroupBy !== "none" && (
-                                <div className="space-y-1">
-                                  <label
-                                    className="text-[11px] font-medium"
-                                    style={{ color: "var(--text-muted)" }}
-                                  >
-                                    Then By
-                                  </label>
-                                  <ThemedSelect
-                                    value={effectiveThenBy}
-                                    onChange={(v) =>
-                                      updateActiveLayout({
-                                        thenBy: v as ListsGroupBy,
-                                      })
-                                    }
-                                    options={[
-                                      { value: "none", label: "None" },
-                                      ...(effectiveHasSublists && includeNested
-                                        ? [{ value: "sublist", label: "Sublist" }]
-                                        : []),
-                                      ...(effectiveGroupBy !== "tag"
-                                        ? [{ value: "tag", label: "Tag" }]
-                                        : []),
-                                      ...(effectiveGroupBy !== "date"
-                                        ? [{ value: "date", label: "Due / Updated" }]
-                                        : []),
-                                      ...(!isResourcesScope &&
-                                      effectiveGroupBy !== "status"
-                                        ? [{ value: "status", label: "Status" }]
-                                        : []),
-                                    ]}
-                                    ariaLabel="Then by"
-                                    menuTitle="Then By"
-                                    fullWidth
-                                  />
-                                </div>
-                              )}
-                            </div>
-                          )
-                        )}
-
-                        <div className="space-y-1">
-                          <label
-                            className="text-[11px] font-medium"
-                            style={{ color: "var(--text-muted)" }}
-                          >
-                            Sort Order
-                          </label>
-                          <ThemedSelect
-                            value={activeLayout.sortBy}
-                            onChange={(v) =>
-                              updateActiveLayout({
-                                sortBy: v as ListsSortMode,
-                              })
-                            }
-                            options={[
-                              { value: "custom", label: "Custom Drag Order" },
-                              { value: "newest", label: "Recently Added" },
-                              { value: "oldest", label: "Oldest First" },
-                              { value: "title", label: "Title A-Z" },
-                              { value: "title-desc", label: "Title Z-A" },
-                              ...(!isResourcesScope
-                                ? [
-                                    { value: "status", label: "Status" },
-                                    {
-                                      value: "status-desc",
-                                      label: "Status (Reversed)",
-                                    },
-                                  ]
-                                : []),
-                              { value: "dueDate", label: "Due Date (Soonest)" },
-                              {
-                                value: "dueDate-desc",
-                                label: "Due Date (Latest)",
-                              },
-                            ]}
-                            ariaLabel="Sort items"
-                            menuTitle="Sort Order"
-                            fullWidth
-                          />
-                        </div>
-
-                        <div className="space-y-1">
-                          <span
-                            className="text-[11px] font-medium block"
-                            style={{ color: "var(--text-muted)" }}
-                          >
-                            Item Titles
-                          </span>
-                          <div className="grid grid-cols-2 gap-1">
-                            {(
-                              [
-                                { truncate: true, label: "Truncate" },
-                                { truncate: false, label: "Wrap" },
-                              ] as const
-                            ).map((opt) => {
-                              const active = prefs.truncateTitles === opt.truncate;
-                              return (
-                                <button
-                                  key={opt.label}
-                                  type="button"
-                                  onClick={() =>
-                                    setPrefs((prev) => ({
-                                      ...prev,
-                                      truncateTitles: opt.truncate,
-                                    }))
-                                  }
-                                  aria-pressed={active}
-                                  className="h-7 px-2 rounded-lg border text-[11px] font-medium whitespace-nowrap transition-colors cursor-pointer"
-                                  style={{
-                                    backgroundColor: active
-                                      ? "var(--accent-soft)"
-                                      : "var(--bg-surface)",
-                                    borderColor: active
-                                      ? "var(--accent)"
-                                      : "var(--border-subtle)",
-                                    color: active
-                                      ? "var(--accent)"
-                                      : "var(--text-secondary)",
-                                  }}
-                                >
-                                  {opt.label}
-                                </button>
-                              );
-                            })}
-                          </div>
-                        </div>
-
-                        <div
-                          className="pt-2.5 border-t space-y-1.5"
-                          style={{ borderColor: "var(--border-subtle)" }}
-                        >
-                          {(() => {
-                            const countMeta = countVisibleItemProperties(
-                              activeItemVisibility,
-                              { hideStatusControls: isResourcesScope },
-                            );
-                            return (
-                              <div className="flex items-center justify-between gap-2">
-                                <div className="flex items-center gap-1.5">
-                                  <span
-                                    className="text-xs font-semibold"
-                                    style={{ color: "var(--text-primary)" }}
-                                  >
-                                    Show on Items
-                                  </span>
-                                  <span
-                                    className="inline-flex items-center gap-1 text-[10.5px] font-mono tabular-nums"
-                                    style={{ color: "var(--text-muted)" }}
-                                    title={`${countMeta.visible} of ${countMeta.total} properties visible`}
-                                  >
-                                    <Eye className="w-3 h-3" />
-                                    <span>{countMeta.visible}</span>
-                                  </span>
-                                </div>
-                                <button
-                                  type="button"
-                                  onClick={resetItemVisibility}
-                                  className="inline-flex items-center gap-1 text-[11px] font-medium hover:underline cursor-pointer"
-                                  style={{ color: "var(--accent)" }}
-                                >
-                                  <RotateCcw className="w-3 h-3" />
-                                  <span>Reset</span>
-                                </button>
-                              </div>
-                            );
-                          })()}
-
-                          <div className="space-y-2">
-                            {LISTS_VISIBILITY_GROUPS.map((group) => {
-                              const items = group.items.filter(
-                                (opt) =>
-                                  !(isResourcesScope && opt.hideWhenStatusHidden),
-                              );
-                              return (
-                                <div key={group.id} className="space-y-1">
-                                  <div
-                                    className="text-[10px] font-semibold uppercase tracking-wider"
-                                    style={{ color: "var(--text-muted)" }}
-                                  >
-                                    {group.label}
-                                  </div>
-
-                                  {group.id === "content" && (
-                                    <div className="grid grid-cols-4 gap-1 pb-0.5">
-                                      {LISTS_URL_DISPLAY_OPTIONS.map((opt) => {
-                                        const active =
-                                          activeItemVisibility.urlDisplay === opt.id;
-                                        return (
-                                          <button
-                                            key={opt.id}
-                                            type="button"
-                                            onClick={() =>
-                                              setItemUrlDisplay(opt.id)
-                                            }
-                                            aria-pressed={active}
-                                            className="h-6 rounded-md border text-[10.5px] font-medium cursor-pointer transition-colors"
-                                            style={{
-                                              backgroundColor: active
-                                                ? "var(--accent-soft)"
-                                                : "var(--bg-surface)",
-                                              borderColor: active
-                                                ? "var(--accent)"
-                                                : "var(--border-subtle)",
-                                              color: active
-                                                ? "var(--accent)"
-                                                : "var(--text-secondary)",
-                                            }}
-                                            title={`URL display: ${opt.label}`}
-                                          >
-                                            {opt.label}
-                                          </button>
-                                        );
-                                      })}
-                                    </div>
-                                  )}
-
-                                  <div className="grid grid-cols-2 gap-1">
-                                    {items.map(({ key, label }) => {
-                                      const shown = Boolean(
-                                        activeItemVisibility[key],
-                                      );
-                                      return (
-                                        <button
-                                          key={key}
-                                          type="button"
-                                          onClick={() =>
-                                            toggleItemVisibility(key)
-                                          }
-                                          aria-pressed={shown}
-                                          className="h-7 px-2 rounded-lg border text-[11px] font-medium flex items-center justify-between gap-1 transition-colors hover:bg-[var(--bg-surface-subtle)] cursor-pointer"
-                                          style={{
-                                            backgroundColor: "var(--bg-surface)",
-                                            borderColor: "var(--border-subtle)",
-                                            color: shown
-                                              ? "var(--text-primary)"
-                                              : "var(--text-muted)",
-                                          }}
-                                        >
-                                          <span className="truncate">{label}</span>
-                                          {shown ? (
-                                            <Eye
-                                              className="w-3 h-3 shrink-0"
-                                              style={{ color: "var(--accent)" }}
-                                            />
-                                          ) : (
-                                            <EyeOff
-                                              className="w-3 h-3 shrink-0 opacity-55"
-                                              style={{
-                                                color: "var(--text-muted)",
-                                              }}
-                                            />
-                                          )}
-                                        </button>
-                                      );
-                                    })}
-                                  </div>
-                                </div>
-                              );
-                            })}
-                          </div>
-
-                          {activeLayout.viewMode === "grid" && (
-                            <button
-                              type="button"
-                              onClick={() =>
-                                toggleItemVisibility("hideGridFooter")
-                              }
-                              aria-pressed={activeItemVisibility.hideGridFooter}
-                              className="w-full h-7 px-2.5 rounded-lg border text-[11px] font-medium flex items-center justify-between gap-2 transition-colors hover:bg-[var(--bg-surface-subtle)] cursor-pointer"
-                              style={{
-                                backgroundColor:
-                                  activeItemVisibility.hideGridFooter
-                                    ? "var(--accent-soft)"
-                                    : "var(--bg-surface)",
-                                borderColor:
-                                  activeItemVisibility.hideGridFooter
-                                    ? "var(--accent)"
-                                    : "var(--border-subtle)",
-                                color: activeItemVisibility.hideGridFooter
-                                  ? "var(--accent)"
-                                  : "var(--text-secondary)",
-                              }}
-                            >
-                              <span>Hide Card Footer</span>
-                              <span className="font-mono text-[10px]">
-                                {activeItemVisibility.hideGridFooter
-                                  ? "On"
-                                  : "Off"}
-                              </span>
-                            </button>
-                          )}
-                        </div>
-
-                        {collapsibleGroupKeys.length > 0 && (
-                          <div
-                            className="pt-2 border-t flex flex-wrap items-center gap-1.5"
-                            style={{ borderColor: "var(--border-subtle)" }}
-                          >
-                            <button
-                              type="button"
-                              onClick={handleToggleCollapseAllGroups}
-                              className="h-7 px-2.5 rounded-md border text-[11px] font-medium inline-flex items-center gap-1.5 hover:bg-[var(--bg-surface-subtle)] cursor-pointer"
-                              style={{
-                                backgroundColor: "var(--bg-surface)",
-                                borderColor: "var(--border-subtle)",
-                                color: "var(--text-secondary)",
-                              }}
-                            >
-                              {areAllGroupsCollapsed ? (
-                                <ChevronsUpDown className="w-3 h-3" />
-                              ) : (
-                                <ChevronsDownUp className="w-3 h-3" />
-                              )}
-                              <span>
-                                {areAllGroupsCollapsed
-                                  ? "Expand all groups"
-                                  : "Collapse all groups"}
-                              </span>
-                            </button>
-                          </div>
-                        )}
-                  </div>
+                  <ListsDisplayTabsPanel
+                    isDesktop={isDesktop}
+                    isSmartScope={isSmartScope}
+                    hideStatusControls={isResourcesScope}
+                    isBookTrackingList={isBookTrackingScope}
+                    hasSublists={effectiveHasSublists}
+                    includeNested={includeNested}
+                    onChangeIncludeNested={setIncludeNestedForScope}
+                    viewMode={effectiveDisplayMode}
+                    boardBy={effectiveBoardBy}
+                    onChangeBoardBy={(mode) =>
+                      setLocalState((prev) => ({
+                        ...prev,
+                        boardByByScope: {
+                          ...prev.boardByByScope,
+                          [scopeKey]: mode,
+                        },
+                      }))
+                    }
+                    cardStyle={activeCardStyle}
+                    gridColumns={activeLayout.gridColumns}
+                    colorCardsByStatus={Boolean(activeLayout.colorCardsByStatus)}
+                    truncateTitles={prefs.truncateTitles}
+                    groupBy={effectiveGroupBy}
+                    thenBy={effectiveThenBy}
+                    sortBy={activeLayout.sortBy}
+                    statusFilter={localState.statusFilter}
+                    tagFilter={localState.tagFilter}
+                    uniqueTags={scopeUniqueTags}
+                    statusOptions={STATUS_ORDER.map((st) => ({
+                      id: st,
+                      label: STATUS_META[st].label,
+                      count: scopeStatusCounts[st],
+                    }))}
+                    visibility={activeItemVisibility}
+                    canOrganizeGroups={
+                      Boolean(activeOrganizeKind) && organizeEntries.length > 0
+                    }
+                    onOpenOrganizeGroups={() => {
+                      setDisplayMenuOpen(false);
+                      setOrganizeGroupsOpen(true);
+                    }}
+                    collapsibleGroupCount={collapsibleGroupKeys.length}
+                    areAllGroupsCollapsed={areAllGroupsCollapsed}
+                    onToggleCollapseAllGroups={handleToggleCollapseAllGroups}
+                    onChangeViewMode={(vm) => updateActiveLayout({ viewMode: vm })}
+                    onChangeCardStyle={(cs) => updateActiveLayout({ cardStyle: cs })}
+                    onChangeGridColumns={(cols) =>
+                      updateActiveLayout({ gridColumns: cols })
+                    }
+                    onToggleColorCardsByStatus={() =>
+                      updateActiveLayout({
+                        colorCardsByStatus: !activeLayout.colorCardsByStatus,
+                      })
+                    }
+                    onChangeTruncateTitles={(truncate) =>
+                      setPrefs((prev) => ({ ...prev, truncateTitles: truncate }))
+                    }
+                    onChangeGroupBy={(gb) => updateActiveLayout({ groupBy: gb })}
+                    onChangeThenBy={(tb) => updateActiveLayout({ thenBy: tb })}
+                    onChangeSortBy={(sb) => updateActiveLayout({ sortBy: sb })}
+                    onChangeStatusFilter={(st) =>
+                      setLocalState((prev) => ({ ...prev, statusFilter: st }))
+                    }
+                    onChangeTagFilter={(tag) =>
+                      setLocalState((prev) => ({ ...prev, tagFilter: tag }))
+                    }
+                    onToggleVisibility={toggleItemVisibility}
+                    onChangeUrlDisplay={setItemUrlDisplay}
+                    onResetVisibility={resetItemVisibility}
+                    onResetLayout={handleResetLayout}
+                    onResetOrganize={handleResetOrganize}
+                    onResetFilters={() =>
+                      setLocalState((prev) => ({
+                        ...prev,
+                        statusFilter: "all",
+                        tagFilter: "all",
+                      }))
+                    }
+                    onResetAll={handleResetDisplayAll}
+                  />
                 </ResponsivePopoverSheet>
               </div>
             </div>
@@ -8177,6 +8062,7 @@ export const ListsView: React.FC<ListsViewProps> = ({
                   true,
                   activeCardStyle,
                 )}
+                groupPrefs={scopeGroupPrefs}
                 onChangeGroupBy={(nextGroup) =>
                   updateActiveLayout({ groupBy: nextGroup })
                 }
@@ -8295,25 +8181,49 @@ export const ListsView: React.FC<ListsViewProps> = ({
                 <div className="flex-1 min-h-0 flex flex-col overflow-hidden">
                   <ListKanbanBoard
                     columns={kanbanColumns}
-                    droppedCollapsed={localState.droppedCollapsed}
-                    onToggleDroppedCollapsed={() =>
+                    droppedCollapsed={
+                      localState.droppedCollapsed ||
+                      getCollapsedGroupSet(scopeGroupPrefs, "status").has("dropped")
+                    }
+                    onToggleDroppedCollapsed={() => {
+                      const next = !(
+                        localState.droppedCollapsed ||
+                        getCollapsedGroupSet(scopeGroupPrefs, "status").has("dropped")
+                      );
                       setLocalState((prev) => ({
                         ...prev,
-                        droppedCollapsed: !prev.droppedCollapsed,
-                      }))
-                    }
+                        droppedCollapsed: next,
+                      }));
+                      updateListGroupPrefs(scopeKey, (prev) => {
+                        const curr = new Set(prev.collapsed?.status ?? []);
+                        if (next) curr.add("dropped");
+                        else curr.delete("dropped");
+                        return {
+                          ...prev,
+                          collapsed: {
+                            ...(prev.collapsed ?? {}),
+                            status: Array.from(curr),
+                          },
+                        };
+                      });
+                    }}
                     draggingItemId={draggingItemId}
                     itemDropTarget={itemDropTarget}
                     onClearDragStates={clearAllDragStates}
                     onDropOnColumn={handleDropOnKanbanColumn}
                     onDropOnItem={handleDropItemOnItem}
                     onInlineAddInColumn={handleInlineAddInKanbanColumn}
+                    onReorderColumns={
+                      kanbanOrderKind ? handleReorderKanbanColumns : undefined
+                    }
                     renderCard={(item) => renderCard(item, true)}
                   />
                 </div>
               </div>
             ) : (
               <section
+                ref={groupScrollContainerRef}
+                onDragOver={handleGroupContainerDragOver}
                 className={`flex-1 min-w-0 overflow-y-auto overscroll-none px-4 sm:px-6 py-4 space-y-4 ${
                   selectionMode || selectedIds.size > 0 ? "pb-24" : ""
                 }`}
@@ -8358,9 +8268,13 @@ export const ListsView: React.FC<ListsViewProps> = ({
                       <div className="space-y-5 pb-2">
                         {groupedTree.map((group) => {
                           const groupKey = `${scopeKey}:${group.key}`;
-                          const collapsed = Boolean(
-                            localState.collapsedGroups[groupKey],
-                          );
+                          const collapsed =
+                            localState.collapsedGroups[groupKey] ??
+                            (isGroupOrderKind(effectiveGroupBy) &&
+                              getCollapsedGroupSet(
+                                scopeGroupPrefs,
+                                effectiveGroupBy,
+                              ).has(group.key));
                           const isStatusGroup =
                             !isSmartScope && effectiveGroupBy === "status";
                           const statusKey = isStatusGroup
@@ -9076,10 +8990,30 @@ export const ListsView: React.FC<ListsViewProps> = ({
                           const showOuterBody =
                             !hasCardFrame || !collapsed || isAddingHere;
 
+                          const canDragGroupHeader =
+                            isGroupOrderKind(effectiveGroupBy) &&
+                            Boolean(group.label) &&
+                            groupedTree.length >= 2;
+                          const isGroupDragging = draggingGroupKey === group.key;
+                          const isGroupReorderBefore =
+                            groupDropTarget?.key === group.key &&
+                            groupDropTarget.position === "before";
+                          const isGroupReorderAfter =
+                            groupDropTarget?.key === group.key &&
+                            groupDropTarget.position === "after";
+
                           return (
                             <section
                               key={group.key}
-                              className={`group/panel transition-colors ${
+                              onDragOver={(e) =>
+                                handleGroupSectionDragOver(e, group.key)
+                              }
+                              onDrop={(e) =>
+                                handleGroupSectionDrop(e, group.key)
+                              }
+                              className={`relative group/panel transition-all ${
+                                isGroupDragging ? "opacity-45" : ""
+                              } ${
                                 hasCardFrame
                                   ? `rounded-lg border overflow-hidden shadow-sm ${
                                       isGroupDropHover
@@ -9109,6 +9043,18 @@ export const ListsView: React.FC<ListsViewProps> = ({
                                     }
                               }
                             >
+                              {isGroupReorderBefore && (
+                                <div
+                                  className="absolute -top-1 left-2 right-2 h-0.5 rounded-full pointer-events-none z-20"
+                                  style={{ backgroundColor: "var(--accent)" }}
+                                />
+                              )}
+                              {isGroupReorderAfter && (
+                                <div
+                                  className="absolute -bottom-1 left-2 right-2 h-0.5 rounded-full pointer-events-none z-20"
+                                  style={{ backgroundColor: "var(--accent)" }}
+                                />
+                              )}
                               {group.label &&
                                 (() => {
                                   const TierStatusIcon =
@@ -9119,9 +9065,16 @@ export const ListsView: React.FC<ListsViewProps> = ({
                                     !collapsed || isAddingHere;
                                   return (
                                     <div
+                                      draggable={canDragGroupHeader}
+                                      onDragStart={(e) =>
+                                        handleGroupHeaderDragStart(e, group.key)
+                                      }
+                                      onDragEnd={clearGroupHeaderDrag}
                                       className={`flex items-center justify-between gap-2 px-3 py-2 transition-colors ${
-                                        hasBorderBottom ? "border-b" : ""
-                                      }`}
+                                        canDragGroupHeader
+                                          ? "cursor-grab active:cursor-grabbing"
+                                          : ""
+                                      } ${hasBorderBottom ? "border-b" : ""}`}
                                       style={{
                                         borderColor: "var(--border-subtle)",
                                         backgroundColor: isGroupDropHover
@@ -9129,6 +9082,15 @@ export const ListsView: React.FC<ListsViewProps> = ({
                                           : "var(--bg-elevated)",
                                       }}
                                     >
+                                      {canDragGroupHeader && (
+                                        <span
+                                          className="shrink-0 opacity-40 group-hover/panel:opacity-80 transition-opacity"
+                                          style={{ color: "var(--text-muted)" }}
+                                          title="Drag to reorder group"
+                                        >
+                                          <GripVertical className="w-3.5 h-3.5" />
+                                        </span>
+                                      )}
                                       <button
                                         ref={(el) => {
                                           if (!statusKey) return;
@@ -9223,16 +9185,38 @@ export const ListsView: React.FC<ListsViewProps> = ({
                                           }
                                         }}
                                         aria-expanded={!collapsed}
-                                        onClick={() =>
+                                        onClick={() => {
+                                          const nextCollapsed = !collapsed;
                                           setLocalState((prev) => ({
                                             ...prev,
                                             collapsedGroups: {
                                               ...prev.collapsedGroups,
-                                              [groupKey]:
-                                                !prev.collapsedGroups[groupKey],
+                                              [groupKey]: nextCollapsed,
                                             },
-                                          }))
-                                        }
+                                          }));
+                                          if (isGroupOrderKind(effectiveGroupBy)) {
+                                            updateListGroupPrefs(
+                                              scopeKey,
+                                              (prev) => {
+                                                const curr = new Set(
+                                                  prev.collapsed?.[effectiveGroupBy] ??
+                                                    [],
+                                                );
+                                                if (nextCollapsed)
+                                                  curr.add(group.key);
+                                                else curr.delete(group.key);
+                                                return {
+                                                  ...prev,
+                                                  collapsed: {
+                                                    ...(prev.collapsed ?? {}),
+                                                    [effectiveGroupBy]:
+                                                      Array.from(curr),
+                                                  },
+                                                };
+                                              },
+                                            );
+                                          }
+                                        }}
                                         className="flex-1 min-w-0 flex items-center gap-2 text-[13px] font-semibold tracking-tight py-0.5 rounded-md transition-colors cursor-pointer text-left"
                                         style={{
                                           color: isGroupDropHover
@@ -10286,8 +10270,20 @@ export const ListsView: React.FC<ListsViewProps> = ({
         onClose={() => setMobileFilterOpen(false)}
         isSmartScope={isSmartScope}
         hideStatusControls={isResourcesScope}
-        hasSublists={effectiveHasSublists && includeNested}
+        hasSublists={effectiveHasSublists}
+        includeNested={includeNested}
+        onChangeIncludeNested={setIncludeNestedForScope}
         viewMode={activeLayout.viewMode}
+        boardBy={effectiveBoardBy}
+        onChangeBoardBy={(mode) =>
+          setLocalState((prev) => ({
+            ...prev,
+            boardByByScope: {
+              ...prev.boardByByScope,
+              [scopeKey]: mode,
+            },
+          }))
+        }
         cardStyle={activeCardStyle}
         isBookTrackingList={isBookTrackingScope}
         gridColumns={activeLayout.gridColumns}
@@ -10305,6 +10301,13 @@ export const ListsView: React.FC<ListsViewProps> = ({
           count: scopeStatusCounts[st],
         }))}
         visibility={activeItemVisibility}
+        canOrganizeGroups={
+          Boolean(activeOrganizeKind) && organizeEntries.length > 0
+        }
+        onOpenOrganizeGroups={() => setOrganizeGroupsOpen(true)}
+        collapsibleGroupCount={collapsibleGroupKeys.length}
+        areAllGroupsCollapsed={areAllGroupsCollapsed}
+        onToggleCollapseAllGroups={handleToggleCollapseAllGroups}
         onChangeViewMode={(vm) => updateActiveLayout({ viewMode: vm })}
         onChangeCardStyle={(cs) => updateActiveLayout({ cardStyle: cs })}
         onChangeGridColumns={(cols) =>
@@ -10330,25 +10333,40 @@ export const ListsView: React.FC<ListsViewProps> = ({
         onToggleVisibility={toggleItemVisibility}
         onChangeUrlDisplay={setItemUrlDisplay}
         onResetVisibility={resetItemVisibility}
-        onResetFilters={() => {
+        onResetLayout={handleResetLayout}
+        onResetOrganize={handleResetOrganize}
+        onResetFilters={() =>
           setLocalState((prev) => ({
             ...prev,
             statusFilter: "all",
             tagFilter: "all",
-          }));
-          updateActiveLayout({
-            groupBy: isSmartScope
-              ? "none"
-              : hasSublists && includeNested
-                ? "sublist"
-                : isResourcesScope
-                  ? "none"
-                  : "status",
-            thenBy: "none",
-            sortBy: "custom",
-          });
-        }}
+          }))
+        }
+        onResetAll={handleResetDisplayAll}
       />
+
+      {activeOrganizeKind && (
+        <OrganizeGroupsModal
+          open={organizeGroupsOpen}
+          onClose={() => setOrganizeGroupsOpen(false)}
+          kind={activeOrganizeKind}
+          groups={organizeEntries}
+          hasCustomOrder={
+            getSavedGroupOrder(scopeGroupPrefs, activeOrganizeKind).length > 0
+          }
+          onReorder={(orderedKeys) =>
+            handleReorderGroups(activeOrganizeKind, orderedKeys)
+          }
+          onToggleHidden={(key) =>
+            handleToggleGroupHidden(activeOrganizeKind, key)
+          }
+          onToggleCollapsed={(key) =>
+            handleToggleGroupCollapsed(activeOrganizeKind, key)
+          }
+          onResetOrder={() => handleResetGroupOrder(activeOrganizeKind)}
+          onShowAll={() => handleShowAllGroups(activeOrganizeKind)}
+        />
+      )}
 
       {/* Unified Global Lists Settings (anchored popover on desktop, bottom sheet on mobile) */}
       <ListsGlobalDisplayModal

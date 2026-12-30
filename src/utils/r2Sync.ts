@@ -63,10 +63,8 @@ import {
   WORKSPACE_SECTION_KEYS,
   type WorkspaceSectionsDataMap,
 } from "./gist";
-import {
-  collectR2SyncedViewPreferences,
-  stripR2LocalDisplayPreferences,
-} from "./viewPreferences";
+import { saveLastRemoteSettingsSnapshot } from "../lib/syncScope";
+import { collectR2SyncedViewPreferences } from "./viewPreferences";
 import { DEFAULT_DOSSIER_BIO, normalizeDossierBio } from "../lib/dossierUtils";
 import {
   isCompassEmpty,
@@ -1708,7 +1706,8 @@ export async function pullWorkspaceFromR2(
       "Reconstructed R2 workspace does not match a valid Kanso schema.",
     );
   }
-  workspaceObj.viewPreferences = stripR2LocalDisplayPreferences(
+  saveLastRemoteSettingsSnapshot(
+    workspaceObj.settings,
     workspaceObj.viewPreferences,
   );
 
@@ -2385,6 +2384,10 @@ export function mergeR2WorkspaceForPullThenPush(
       remote.listSpaces,
       localWorkspace.listSpaces,
     ),
+    listGroupPrefs: {
+      ...(remote.listGroupPrefs ?? {}),
+      ...(localWorkspace.listGroupPrefs ?? {}),
+    },
     // Keep local Library books/audio untouched; synced shelf orders merged cleanly
     books: localWorkspace.books,
     libraryFolders: localWorkspace.libraryFolders,

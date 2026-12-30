@@ -21,6 +21,12 @@ import {
   shouldExternalizeListItemBody,
 } from "../lib/bodyStore";
 import { hydrateWorkspaceForPortableExport } from "../lib/coverStore";
+import {
+  filterSettingsForPush,
+  filterViewPrefsForPush,
+  getSyncScopeMetadataForPush,
+  type SyncScopeMetadata,
+} from "../lib/syncScope";
 import { stripHtmlToText } from "./noteMarkdown";
 import type {
   AiChatBodyRecord,
@@ -47,7 +53,6 @@ import {
   DEFAULT_STREAMER_MASTER_VOLUME,
   stripSlotToSyncDefaults,
 } from "./streamerLocalAudio";
-import { DEFAULT_TIMELINE_LOCAL_PREFS } from "./timelineLocalPrefs";
 import { collectSyncedViewPreferences } from "./viewPreferences";
 
 const SHARD_MAP_STORAGE_KEY = "kanso_gist_shard_map_v1";
@@ -537,6 +542,7 @@ export interface WorkspaceSectionsDataMap {
     version: number;
     settings: KansoWorkspace["settings"];
     viewPreferences: Record<string, string>;
+    syncScopeMetadata?: SyncScopeMetadata;
     customTabs: NonNullable<KansoWorkspace["customTabs"]>;
     scratchpads: NonNullable<KansoWorkspace["scratchpads"]>;
     libraryFolderOrder?: Record<string, LibraryFolderOrderEntry>;
@@ -556,6 +562,7 @@ export interface WorkspaceSectionsDataMap {
     lists: KansoWorkspace["lists"];
     listItems: ListItem[];
     listSpaces?: NonNullable<KansoWorkspace["listSpaces"]>;
+    listGroupPrefs?: KansoWorkspace["listGroupPrefs"];
   };
   streamer: {
     streams: KansoWorkspace["streams"];
@@ -641,12 +648,11 @@ export function buildWorkspaceSectionsData(params: {
     : workspace.streamerState;
 
   const syncedSettings = workspace.settings
-    ? {
-        ...workspace.settings,
-        timelineDisplayMode: DEFAULT_TIMELINE_LOCAL_PREFS.displayMode,
-        timelineContentLength: DEFAULT_TIMELINE_LOCAL_PREFS.contentLength,
-      }
+    ? filterSettingsForPush(workspace.settings)
     : workspace.settings;
+
+  const syncedViewPreferences = filterViewPrefsForPush(viewPreferences);
+  const syncScopeMetadata = getSyncScopeMetadataForPush();
 
   const syncedFolderOrder: Record<string, LibraryFolderOrderEntry> = {
     ...(workspace.libraryFolderOrder ?? {}),
@@ -676,7 +682,8 @@ export function buildWorkspaceSectionsData(params: {
     core: {
       version: workspace.version ?? 3,
       settings: syncedSettings,
-      viewPreferences,
+      viewPreferences: syncedViewPreferences,
+      ...(syncScopeMetadata ? { syncScopeMetadata } : {}),
       customTabs: workspace.customTabs ?? [],
       scratchpads: workspace.scratchpads ?? [],
       libraryFolderOrder: syncedFolderOrder,
@@ -698,6 +705,7 @@ export function buildWorkspaceSectionsData(params: {
       lists: workspace.lists ?? [],
       listItems: slimListItems,
       listSpaces: workspace.listSpaces ?? [],
+      listGroupPrefs: workspace.listGroupPrefs ?? {},
     },
     streamer: {
       streams: workspace.streams ?? [],
@@ -818,6 +826,9 @@ export function assembleWorkspaceFromSections(
     updatedAt,
     settings: sections.core.settings,
     viewPreferences: sections.core.viewPreferences,
+    ...(sections.core.syncScopeMetadata
+      ? { syncScopeMetadata: sections.core.syncScopeMetadata }
+      : {}),
     customTabs: sections.core.customTabs ?? [],
     scratchpads: sections.core.scratchpads ?? [],
     entries: sections.entries.entries ?? [],
@@ -828,6 +839,7 @@ export function assembleWorkspaceFromSections(
     lists: sections.lists.lists ?? [],
     listItems: sections.lists.listItems ?? [],
     listSpaces: sections.lists.listSpaces ?? [],
+    listGroupPrefs: sections.lists.listGroupPrefs ?? {},
     streams: sections.streamer.streams ?? [],
     streamFolders: sections.streamer.streamFolders ?? [],
     streamPlaylistFolders: sections.streamer.streamPlaylistFolders ?? [],

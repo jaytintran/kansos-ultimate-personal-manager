@@ -1257,8 +1257,23 @@ export interface KansoWorkspace {
   levelUpSkills?: LevelUpSkillNode[];
   levelUpConfig?: LevelUpConfig;
   levelUpCompass?: LevelUpCompass;
+  listGroupPrefs?: Record<string, ListsScopeGroupPrefs>;
+  syncScopeMetadata?: import("./lib/syncScope").SyncScopeMetadata;
   settings: WorkspaceSettings;
   viewPreferences?: Record<string, string>;
+}
+
+export type ListsGroupOrderKind =
+  | "status"
+  | "sublist"
+  | "tag"
+  | "date"
+  | "provider";
+
+export interface ListsScopeGroupPrefs {
+  order?: Partial<Record<ListsGroupOrderKind, string[]>>;
+  hidden?: Partial<Record<ListsGroupOrderKind, string[]>>;
+  collapsed?: Partial<Record<ListsGroupOrderKind, string[]>>;
 }
 
 import type {

@@ -1,4 +1,9 @@
 import type { BookVoiceOverride } from "../types/library";
+import {
+  filterViewPrefsForPull,
+  filterViewPrefsForPush,
+  loadSyncScopeState,
+} from "../lib/syncScope";
 
 export const VIEW_PREFERENCE_SYNC_EVENT = "kanso:view-prefs-synced";
 
@@ -32,9 +37,9 @@ interface VoicePrefsShape {
 }
 
 /**
- * Collects device-agnostic app & view preferences from localStorage for Gist sync.
- * Excludes hardware-specific voice URIs, per-book voice overrides, Gist credentials,
- * and Android SAF storage mode/folder URIs.
+ * Collects device-agnostic app & view preferences from localStorage for Gist/R2 sync.
+ * Excludes hardware-specific voice URIs, per-book voice overrides, credentials,
+ * Android SAF storage URIs, and any keys marked local-only in Sync Scope.
  */
 export function collectSyncedViewPreferences(): Record<string, string> {
   const result: Record<string, string> = {};
@@ -76,35 +81,28 @@ export function collectSyncedViewPreferences(): Record<string, string> {
 }
 
 /**
- * Collects only non-display preferences for Cloudflare R2 sync.
- * Display Modes and Display Popover UI options stay strictly device-local on R2.
+ * Collects view preferences filtered by the active Sync Scope rules.
+ * Preserves remote cloud values for any key marked local-only.
  */
 export function collectR2SyncedViewPreferences(): Record<string, string> {
   const full = collectSyncedViewPreferences();
-  return stripR2LocalDisplayPreferences(full) ?? {};
+  return filterViewPrefsForPush(full);
 }
 
 /**
- * Removes all Display Mode and Display Popover UI preference keys from an
- * incoming R2 workspace snapshot so pulling never overwrites device-local layout.
+ * Removes all view preference keys marked local-only in Sync Scope from an
+ * incoming snapshot so pulling never overwrites device-local layout.
  */
 export function stripR2LocalDisplayPreferences(
   incoming?: Record<string, string> | null,
 ): Record<string, string> | undefined {
-  if (!incoming || typeof incoming !== "object") return undefined;
-  const localOnlySet = new Set<string>(SYNCED_VIEW_PREFERENCE_KEYS);
-  const filtered: Record<string, string> = {};
-  for (const [key, value] of Object.entries(incoming)) {
-    if (!localOnlySet.has(key) && typeof value === "string") {
-      filtered[key] = value;
-    }
-  }
-  return filtered;
+  return filterViewPrefsForPull(incoming);
 }
 
 /**
- * Applies synced view preferences pulled from Gist into localStorage and notifies
+ * Applies synced view preferences pulled from Gist/R2 into localStorage and notifies
  * mounted views so they refresh their UI state immediately.
+ * Respects local-only view preference keys configured in Sync Scope.
  */
 export function applySyncedViewPreferences(
   incoming?: Record<string, unknown> | null,
@@ -114,9 +112,11 @@ export function applySyncedViewPreferences(
   }
 
   const allowedSet = new Set<string>(SYNCED_VIEW_PREFERENCE_KEYS);
+  const scopeState = loadSyncScopeState();
+  const localOnlySet = new Set<string>(scopeState.localOnlyViewPrefKeys);
 
   for (const [key, value] of Object.entries(incoming)) {
-    if (allowedSet.has(key) && typeof value === "string") {
+    if (allowedSet.has(key) && !localOnlySet.has(key) && typeof value === "string") {
       try {
         localStorage.setItem(key, value);
       } catch {

@@ -139,6 +139,7 @@ import {
 import { ViewsSettingsPanel } from "./settings/ViewsSettingsPanel";
 import { StorageSettingsPanel } from "./settings/StorageSettingsPanel";
 import { ShortcutsSettingsPanel } from "./settings/ShortcutsSettingsPanel";
+import { SyncScopeSettingsPanel } from "./settings/SyncScopeSettingsPanel";
 import { UI_STYLE_DESCRIPTORS } from "./settings/UiStyleSettingsPanel";
 import {
   EventComposerPreferences,
@@ -168,7 +169,7 @@ export type SettingsModalTab =
 
 type GeneralSubTab = "interface" | "shortcuts" | "system";
 type ViewsSubTab = "navigation" | "focus" | "timeline" | "notes";
-type SyncSubTab = "provider" | "automation" | "media" | "backup";
+type SyncSubTab = "provider" | "scope" | "automation" | "media" | "backup";
 
 interface SettingsSyncModalProps {
   open: boolean;
@@ -230,6 +231,7 @@ const LOCAL_STORAGE_KEY_LABELS: Record<string, string> = {
   kanso_r2_hash_cache_v1: "Cloudflare R2 Local SHA-256 Hash Cache",
   kanso_book_sync_config_v1: "Cloudflare R2 Worker URL, Token & Book Sync Config",
   kanso_gist_config_v1: "GitHub Gist Sync Config & Token",
+  kanso_sync_scope_v1: "Sync Scope (Cloud vs. Per-Device Rules)",
   kanso_habits_view_mode_v1: "Habits View Mode",
   kanso_habits_range_v1: "Habits Matrix Range",
   kanso_notes_sort_v1: "Notes Sort Order",
@@ -1848,7 +1850,7 @@ export const SettingsSyncModal: React.FC<SettingsSyncModalProps> = ({
             <div className="space-y-5">
               {/* Sync Sub-Tabs */}
               <div
-                className="grid grid-cols-2 sm:grid-cols-4 gap-1 p-1 rounded-xl border"
+                className="grid grid-cols-2 sm:grid-cols-5 gap-1 p-1 rounded-xl border"
                 style={{
                   backgroundColor: "var(--bg-surface-subtle)",
                   borderColor: "var(--border-subtle)",
@@ -1859,6 +1861,7 @@ export const SettingsSyncModal: React.FC<SettingsSyncModalProps> = ({
                 {(
                   [
                     { id: "provider", label: "Provider", icon: Server },
+                    { id: "scope", label: "Scope", icon: ShieldCheck },
                     { id: "automation", label: "Automation", icon: RefreshCw },
                     { id: "media", label: "Media", icon: BookOpen },
                     { id: "backup", label: "Backup", icon: Download },
@@ -1896,6 +1899,10 @@ export const SettingsSyncModal: React.FC<SettingsSyncModalProps> = ({
                   );
                 })}
               </div>
+
+              {syncSubTab === "scope" && (
+                <SyncScopeSettingsPanel onToast={pushToast} />
+              )}
 
               {/* Top Active Provider Selector */}
               {syncSubTab === "provider" && (

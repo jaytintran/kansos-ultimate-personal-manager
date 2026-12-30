@@ -70,6 +70,7 @@ import {
   ListItemStatus,
   ListSpace,
   ListSpaceLayout,
+  ListsScopeGroupPrefs,
   NoteBodyRecord,
   NoteNotebook,
   NoteSpace,
@@ -336,6 +337,12 @@ import {
   seedStreamerLocalTabs,
   type StreamerLocalTabsState,
 } from "../utils/streamerLocalTabs";
+import {
+  applyIncomingSyncScopeMetadata,
+  isSettingKeyLocalOnly,
+  mergeSettingsOnPull,
+  saveLastRemoteSettingsSnapshot,
+} from "../lib/syncScope";
 import { applySyncedViewPreferences } from "../utils/viewPreferences";
 
 const STORAGE_WORKSPACE_KEY = "kanso_workspace_v1";
@@ -509,7 +516,7 @@ function haveSyncableSettingsChanged(
     ...Object.keys(next),
   ]) as Set<keyof WorkspaceSettings>;
   for (const key of keys) {
-    if (key === "timelineDisplayMode" || key === "timelineContentLength") {
+    if (isSettingKeyLocalOnly(key)) {
       continue;
     }
     if (prev[key] !== next[key]) return true;
@@ -541,6 +548,7 @@ function hasSyncableWorkspaceChanged(
     prev.lists !== next.lists ||
     prev.listItems !== next.listItems ||
     prev.listSpaces !== next.listSpaces ||
+    prev.listGroupPrefs !== next.listGroupPrefs ||
     prev.scratchpads !== next.scratchpads ||
     prev.customTabs !== next.customTabs ||
     prev.noteNotebooks !== next.noteNotebooks ||
@@ -2137,6 +2145,11 @@ interface WorkspaceContextValue {
     draggedId: string,
     targetId: string,
     position: "before" | "after" | "inside",
+  ) => void;
+  reorderSublistSiblings: (orderedIds: string[]) => void;
+  updateListGroupPrefs: (
+    scopeKey: string,
+    updater: (prev: ListsScopeGroupPrefs) => ListsScopeGroupPrefs,
   ) => void;
   addListItem: (
     listId: string,
@@ -8934,6 +8947,54 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
     [mutateWorkspace],
   );
 
+  const reorderSublistSiblings = useCallback(
+    (orderedIds: string[]) => {
+      if (orderedIds.length < 2) return;
+      mutateWorkspace((prev) => {
+        const current = prev.lists ?? [];
+        const idSet = new Set(orderedIds);
+        const presentOrdered = orderedIds
+          .map((id) => current.find((l) => l.id === id))
+          .filter((l): l is ListCollection => Boolean(l));
+        if (presentOrdered.length < 2) return prev;
+        let cursor = 0;
+        const nextLists = current.map((l) => {
+          if (!idSet.has(l.id)) return l;
+          return presentOrdered[cursor++] ?? l;
+        });
+        if (nextLists.every((l, idx) => l.id === current[idx]?.id)) {
+          return prev;
+        }
+        return {
+          ...prev,
+          lists: nextLists,
+        };
+      });
+    },
+    [mutateWorkspace],
+  );
+
+  const updateListGroupPrefs = useCallback(
+    (
+      scopeKey: string,
+      updater: (prev: ListsScopeGroupPrefs) => ListsScopeGroupPrefs,
+    ) => {
+      mutateWorkspace((prev) => {
+        const existingMap = prev.listGroupPrefs ?? {};
+        const prevScope = existingMap[scopeKey] ?? {};
+        const nextScope = updater(prevScope);
+        return {
+          ...prev,
+          listGroupPrefs: {
+            ...existingMap,
+            [scopeKey]: nextScope,
+          },
+        };
+      });
+    },
+    [mutateWorkspace],
+  );
+
   const reorderListItems = useCallback(
     (
       sortOrderById: Record<string, number>,
@@ -15519,6 +15580,10 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
       }
       const empty = createEmptyWorkspace();
       const { viewPreferences: incomingViewPrefs, ...cleanNext } = next;
+      saveLastRemoteSettingsSnapshot(cleanNext.settings, incomingViewPrefs);
+      const effectiveScopeState = applyIncomingSyncScopeMetadata(
+        cleanNext.syncScopeMetadata,
+      );
 
       const normalizedLib = preserveLocalLibrary
         ? null
@@ -15713,6 +15778,11 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
           listSpaces: Array.isArray(cleanNext.listSpaces)
             ? cleanNext.listSpaces
             : [],
+          listGroupPrefs:
+            cleanNext.listGroupPrefs &&
+            typeof cleanNext.listGroupPrefs === "object"
+              ? cleanNext.listGroupPrefs
+              : {},
           aiChats: Array.isArray(cleanNext.aiChats)
             ? cleanNext.aiChats
             : [],
@@ -15839,25 +15909,32 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
           levelUpCompass: cleanNext.levelUpCompass
             ? normalizeLevelUpCompass(cleanNext.levelUpCompass)
             : createDefaultCompass(),
-          settings: {
-            ...empty.settings,
-            ...(cleanNext.settings || {}),
-            ...normalizeFontSettings(cleanNext.settings),
-            timelineDisplayMode: normalizeTimelineDisplayMode(
-              cleanNext.settings?.timelineDisplayMode,
-            ),
-            timelineContentLength:
-              cleanNext.settings?.timelineContentLength || "4",
-            logTimestampMode:
-              cleanNext.settings?.logTimestampMode || "created-only",
-            epubPrefs: {
-              ...empty.settings.epubPrefs!,
-              ...(cleanNext.settings?.epubPrefs || {}),
-            },
-            navigation: sanitizeNavigationSettings(
-              cleanNext.settings?.navigation,
-            ),
-          },
+          settings: (() => {
+            const incomingMerged = {
+              ...empty.settings,
+              ...(cleanNext.settings || {}),
+              ...normalizeFontSettings(cleanNext.settings),
+              timelineDisplayMode: normalizeTimelineDisplayMode(
+                cleanNext.settings?.timelineDisplayMode,
+              ),
+              timelineContentLength:
+                cleanNext.settings?.timelineContentLength || "4",
+              logTimestampMode:
+                cleanNext.settings?.logTimestampMode || "created-only",
+              epubPrefs: {
+                ...empty.settings.epubPrefs!,
+                ...(cleanNext.settings?.epubPrefs || {}),
+              },
+              navigation: sanitizeNavigationSettings(
+                cleanNext.settings?.navigation,
+              ),
+            };
+            return mergeSettingsOnPull(
+              prev.settings,
+              incomingMerged,
+              effectiveScopeState,
+            );
+          })(),
         });
       });
 
@@ -17013,6 +17090,8 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
       renameList,
       deleteList,
       reorderLists,
+      reorderSublistSiblings,
+      updateListGroupPrefs,
       addListItem,
       updateListItem,
       batchMutateListTaxonomy,
@@ -17308,6 +17387,8 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
       renameList,
       deleteList,
       reorderLists,
+      reorderSublistSiblings,
+      updateListGroupPrefs,
       addListItem,
       updateListItem,
       batchMutateListTaxonomy,
