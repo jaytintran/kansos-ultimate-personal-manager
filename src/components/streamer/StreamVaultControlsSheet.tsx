@@ -20,6 +20,7 @@ import {
   RotateCcw,
   SlidersHorizontal,
   Smile,
+  Sparkles,
   Star,
   Tag,
   Trash2,
@@ -262,8 +263,8 @@ export const StreamVaultControlsSheet: React.FC<StreamVaultControlsSheetProps> =
         </section>
         )}
 
-        {/* GROUP BY (All Saved only) */}
-        {showDisplay && scope.kind === 'all' && (
+        {/* GROUP BY (all non-channels scopes) */}
+        {showDisplay && scope.kind !== 'channels' && (
           <section className="space-y-2">
             <div
               className="text-[11px] font-semibold uppercase tracking-wider"
@@ -587,9 +588,10 @@ interface StreamVaultScopeActionsSheetProps {
   onBatchEditChannel?: () => void;
   onOpenChannelSettings?: () => void;
   onDeleteChannel?: () => void;
-  // Add URL / Import Audio
+  // Add URL / Import Audio / Cleanup
   onOpenCreateDrawer: () => void;
   onOpenAudioPicker?: () => void;
+  onOpenCleanup?: () => void;
 }
 
 export const StreamVaultScopeActionsSheet: React.FC<StreamVaultScopeActionsSheetProps> = ({
@@ -622,6 +624,7 @@ export const StreamVaultScopeActionsSheet: React.FC<StreamVaultScopeActionsSheet
   onDeleteChannel,
   onOpenCreateDrawer,
   onOpenAudioPicker,
+  onOpenCleanup,
 }) => {
   const [confirmClear, setConfirmClear] = useState(false);
 
@@ -1061,6 +1064,28 @@ export const StreamVaultScopeActionsSheet: React.FC<StreamVaultScopeActionsSheet
             <span className="inline-flex items-center gap-2">
               <Headphones className="w-4 h-4" style={{ color: 'var(--accent)' }} />
               <span>Import from Audio Studio</span>
+            </span>
+            <ChevronRight className="w-4 h-4 opacity-50" />
+          </button>
+        )}
+
+        {onOpenCleanup && (
+          <button
+            type="button"
+            onClick={() => {
+              onClose();
+              onOpenCleanup();
+            }}
+            className={rowClass}
+            style={{
+              backgroundColor: 'var(--bg-surface)',
+              borderColor: 'var(--border-subtle)',
+              color: 'var(--text-primary)',
+            }}
+          >
+            <span className="inline-flex items-center gap-2">
+              <Sparkles className="w-4 h-4" style={{ color: 'var(--accent)' }} />
+              <span>Cleanup Duplicates & Orphans</span>
             </span>
             <ChevronRight className="w-4 h-4 opacity-50" />
           </button>

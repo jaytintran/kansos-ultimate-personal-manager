@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import {
+  Award,
   Check,
   ChevronDown,
   ChevronRight,
@@ -8,6 +9,7 @@ import {
   FolderOpen,
   FolderPlus,
   Hash,
+  Heart,
   Layers,
   MoreVertical,
   Pencil,
@@ -16,7 +18,6 @@ import {
   Radio,
   RotateCcw,
   Smile,
-  Star,
   Tag,
   Trash2,
   Tv,
@@ -42,6 +43,8 @@ interface StreamVaultSidebarProps {
   folders: StreamFolder[];
   topicIcons?: Record<string, string>;
   topicOrder?: string[];
+  savedTopics?: string[];
+  savedTags?: string[];
   activeIdSet: Set<string>;
   scope: VaultScope;
   selectedTags: string[];
@@ -60,9 +63,16 @@ interface StreamVaultSidebarProps {
   ) => void;
   onDeleteFolder: (id: string) => void;
   onSetTopicIcon?: (topic: string, icon: string | undefined) => void;
+  onCreateTopic?: (topic: string) => boolean;
+  onRenameTopic?: (fromTopic: string, targetTopic: string) => number;
+  onDeleteTopic?: (topic: string) => number;
   onReorderTopics?: (orderedTopics: string[]) => void;
   onResetTopicOrder?: () => void;
+  onCreateTag?: (tag: string) => boolean;
+  onRenameTag?: (fromTag: string, targetTag: string) => number;
+  onDeleteTag?: (tag: string) => number;
   onLoadFolderToGrid: (folderId: string, folderName: string) => void;
+  onLoadTopicToGrid?: (topic: string) => void;
   onLoadChannelToGrid: (channel: string) => void;
   onCloseMobile?: () => void;
 }
@@ -119,6 +129,8 @@ export const StreamVaultSidebar: React.FC<StreamVaultSidebarProps> = ({
   folders,
   topicIcons = {},
   topicOrder = [],
+  savedTopics = [],
+  savedTags = [],
   activeIdSet,
   scope,
   selectedTags,
@@ -133,9 +145,16 @@ export const StreamVaultSidebar: React.FC<StreamVaultSidebarProps> = ({
   onReorderFolders,
   onDeleteFolder,
   onSetTopicIcon,
+  onCreateTopic,
+  onRenameTopic,
+  onDeleteTopic,
   onReorderTopics,
   onResetTopicOrder,
+  onCreateTag,
+  onRenameTag,
+  onDeleteTag,
   onLoadFolderToGrid,
+  onLoadTopicToGrid,
   onLoadChannelToGrid,
   onCloseMobile,
 }) => {
@@ -145,6 +164,28 @@ export const StreamVaultSidebar: React.FC<StreamVaultSidebarProps> = ({
   const [renamingFolderId, setRenamingFolderId] = useState<string | null>(null);
   const [renameValue, setRenameValue] = useState('');
   const [renameIconOpen, setRenameIconOpen] = useState(false);
+
+  // Topics CRUD UI state
+  const [creatingTopic, setCreatingTopic] = useState(false);
+  const [newTopicName, setNewTopicName] = useState('');
+  const [renamingTopicName, setRenamingTopicName] = useState<string | null>(null);
+  const [topicRenameDraft, setTopicRenameDraft] = useState('');
+
+  // Tags CRUD UI state
+  const [creatingTag, setCreatingTag] = useState(false);
+  const [newTagName, setNewTagName] = useState('');
+  const [renamingTagName, setRenamingTagName] = useState<string | null>(null);
+  const [tagRenameDraft, setTagRenameDraft] = useState('');
+
+  // Merge / Delete confirmation dialog for Topics & Tags
+  const [confirmModal, setConfirmModal] = useState<
+    | { kind: 'merge-topic'; fromTopic: string; targetTopic: string; count: number }
+    | { kind: 'delete-topic'; topic: string; count: number }
+    | { kind: 'merge-tag'; fromTag: string; targetTag: string; count: number }
+    | { kind: 'delete-tag'; tag: string; count: number }
+    | null
+  >(null);
+
   const [iconPickerTarget, setIconPickerTarget] = useState<
     | { kind: 'folder'; folderId: string }
     | { kind: 'topic'; topic: string }
@@ -155,7 +196,8 @@ export const StreamVaultSidebar: React.FC<StreamVaultSidebarProps> = ({
     y: number;
     target:
       | { kind: 'folder'; folder: StreamFolder }
-      | { kind: 'topic'; topicName: string };
+      | { kind: 'topic'; topicName: string }
+      | { kind: 'tag'; tagName: string };
   } | null>(null);
   const [sectionsOpen, setSectionsOpen] = useState({
     folders: true,
@@ -251,12 +293,25 @@ export const StreamVaultSidebar: React.FC<StreamVaultSidebarProps> = ({
     return map;
   }, [folders, streams]);
 
-  // Topics / Themes derived from stream.category (respecting custom topicOrder when set)
+  // Topics / Themes derived from stream.category + savedTopics (respecting custom topicOrder)
   const topics = useMemo(() => {
     const countsMap = new Map<string, number>();
+    const canonicalName = new Map<string, string>();
     for (const s of streams) {
       const cat = s.category.trim() || 'Uncategorized';
-      countsMap.set(cat, (countsMap.get(cat) || 0) + 1);
+      const lower = cat.toLowerCase();
+      if (!canonicalName.has(lower)) canonicalName.set(lower, cat);
+      const label = canonicalName.get(lower)!;
+      countsMap.set(label, (countsMap.get(label) || 0) + 1);
+    }
+    for (const raw of savedTopics) {
+      const clean = raw.trim();
+      if (!clean || clean.toLowerCase() === 'uncategorized') continue;
+      const lower = clean.toLowerCase();
+      if (!canonicalName.has(lower)) {
+        canonicalName.set(lower, clean);
+        countsMap.set(clean, 0);
+      }
     }
     const orderIndex = new Map<string, number>();
     topicOrder.forEach((raw, idx) => {
@@ -276,7 +331,7 @@ export const StreamVaultSidebar: React.FC<StreamVaultSidebarProps> = ({
         }
         return b.count - a.count || a.name.localeCompare(b.name);
       });
-  }, [streams, topicOrder]);
+  }, [streams, savedTopics, topicOrder]);
 
   const hasCustomTopicOrder = topicOrder.length > 0;
 
@@ -302,7 +357,7 @@ export const StreamVaultSidebar: React.FC<StreamVaultSidebarProps> = ({
     return rawPos;
   };
 
-  // Multi-tags directory
+  // Multi-tags directory (including empty user-created tags)
   const allTags = useMemo(() => {
     const countsMap = new Map<string, number>();
     for (const s of streams) {
@@ -311,10 +366,14 @@ export const StreamVaultSidebar: React.FC<StreamVaultSidebarProps> = ({
         if (t) countsMap.set(t, (countsMap.get(t) || 0) + 1);
       }
     }
+    for (const raw of savedTags) {
+      const t = raw.trim().replace(/^#+/, '').toLowerCase();
+      if (t && !countsMap.has(t)) countsMap.set(t, 0);
+    }
     return Array.from(countsMap.entries())
       .map(([name, count]) => ({ name, count }))
       .sort((a, b) => b.count - a.count || a.name.localeCompare(b.name));
-  }, [streams]);
+  }, [streams, savedTags]);
 
   const handleSelectAndClose = (nextScope: VaultScope) => {
     onSelectScope(nextScope);
@@ -346,6 +405,85 @@ export const StreamVaultSidebar: React.FC<StreamVaultSidebarProps> = ({
     setRenamingFolderId(null);
     setRenameValue('');
     setRenameIconOpen(false);
+  };
+
+  const handleSubmitNewTopic = (e: React.FormEvent) => {
+    e.preventDefault();
+    const trimmed = newTopicName.trim();
+    if (!trimmed) {
+      setCreatingTopic(false);
+      return;
+    }
+    onCreateTopic?.(trimmed);
+    setNewTopicName('');
+    setCreatingTopic(false);
+  };
+
+  const handleSubmitRenameTopic = (e: React.FormEvent) => {
+    e.preventDefault();
+    const from = renamingTopicName;
+    const target = topicRenameDraft.trim();
+    setRenamingTopicName(null);
+    setTopicRenameDraft('');
+    if (!from || !target || from.trim().toLowerCase() === target.toLowerCase()) {
+      return;
+    }
+    const existingMatch = topics.find(
+      (t) =>
+        t.name.toLowerCase() === target.toLowerCase() &&
+        t.name.toLowerCase() !== from.toLowerCase(),
+    );
+    const sourceEntry = topics.find((t) => t.name === from);
+    if (existingMatch) {
+      setConfirmModal({
+        kind: 'merge-topic',
+        fromTopic: from,
+        targetTopic: existingMatch.name,
+        count: sourceEntry?.count ?? 0,
+      });
+      return;
+    }
+    onRenameTopic?.(from, target);
+    if (scope.kind === 'topic' && scope.topic === from) {
+      onSelectScope({ kind: 'topic', topic: target });
+    }
+  };
+
+  const handleSubmitNewTag = (e: React.FormEvent) => {
+    e.preventDefault();
+    const normalized = newTagName.trim().replace(/^#+/, '').toLowerCase();
+    if (!normalized) {
+      setCreatingTag(false);
+      return;
+    }
+    onCreateTag?.(normalized);
+    setNewTagName('');
+    setCreatingTag(false);
+  };
+
+  const handleSubmitRenameTag = (e: React.FormEvent) => {
+    e.preventDefault();
+    const from = renamingTagName;
+    const target = tagRenameDraft.trim().replace(/^#+/, '').toLowerCase();
+    setRenamingTagName(null);
+    setTagRenameDraft('');
+    if (!from || !target || from === target) return;
+    const existingMatch = allTags.find((t) => t.name === target && t.name !== from);
+    const sourceEntry = allTags.find((t) => t.name === from);
+    if (existingMatch) {
+      setConfirmModal({
+        kind: 'merge-tag',
+        fromTag: from,
+        targetTag: existingMatch.name,
+        count: sourceEntry?.count ?? 0,
+      });
+      return;
+    }
+    onRenameTag?.(from, target);
+    if (selectedTags.includes(from)) {
+      onToggleTag(from);
+      if (!selectedTags.includes(target)) onToggleTag(target);
+    }
   };
 
   const renderFolderNodes = (parentId: string | null, depth: number): React.ReactNode => {
@@ -698,61 +836,114 @@ export const StreamVaultSidebar: React.FC<StreamVaultSidebarProps> = ({
   return (
     <div className="flex flex-col h-full overflow-hidden">
       <div ref={scrollContainerRef} className="flex-1 overflow-y-auto px-3 py-3 space-y-5">
-        {/* Smart Views */}
-        <div className="space-y-0.5">
-          {[
-            { id: 'channels' as const, label: 'Channels', icon: Tv, count: totalChannels },
-            { id: 'all' as const, label: 'All Saved', icon: Layers, count: counts.all },
-            { id: 'in-grid' as const, label: 'In Live Grid', icon: Radio, count: counts.inGrid },
-            { id: 'favorites' as const, label: 'Favorites', icon: Star, count: counts.favorites },
-            { id: 'top-rated' as const, label: 'Top Rated (4+)', icon: Star, count: counts.topRated },
-          ].map((item) => {
-            const Icon = item.icon;
-            const active = scope.kind === item.id;
-            const isFavDropOver =
-              item.id === 'favorites' &&
-              activePointerDropTarget?.kind === 'sidebar-favorites';
+        {/* Browse Section */}
+        <div className="space-y-1">
+          <div
+            className="px-2 text-[10px] font-semibold uppercase tracking-wider"
+            style={{ color: 'var(--text-muted)' }}
+          >
+            Browse
+          </div>
+          {(() => {
+            const active = scope.kind === 'channels';
             return (
               <button
-                key={item.id}
                 type="button"
-                data-vault-drop-kind={item.id === 'favorites' ? 'sidebar-favorites' : undefined}
-                data-vault-drop-label={item.id === 'favorites' ? 'Favorites' : undefined}
-                onClick={() => handleSelectAndClose({ kind: item.id })}
+                onClick={() => handleSelectAndClose({ kind: 'channels' })}
                 className={`w-full rounded-lg flex items-center justify-between gap-2 transition-colors hover:bg-[var(--bg-surface-hover)] cursor-pointer ${
                   isMobileDrawer
                     ? 'min-h-[36px] px-2.5 py-2 text-[13px]'
                     : 'min-h-[28px] px-2 py-1 text-[12.5px]'
-                } ${active ? 'font-normal' : 'font-medium'} ${
-                  isFavDropOver ? 'ring-1 ring-[var(--accent)]' : ''
-                }`}
+                } ${active ? 'font-normal' : 'font-medium'}`}
                 style={{
-                  backgroundColor: isFavDropOver ? 'var(--accent-soft)' : undefined,
-                  color:
-                    isFavDropOver || active ? 'var(--accent)' : 'var(--text-secondary)',
+                  color: active ? 'var(--accent)' : 'var(--text-secondary)',
                 }}
               >
                 <span className="inline-flex items-center gap-2 min-w-0 truncate">
-                  <Icon
-                    className={`w-3.5 h-3.5 shrink-0 ${
-                      item.id === 'favorites' && active ? 'fill-current' : ''
-                    }`}
+                  <Tv
+                    className="w-3.5 h-3.5 shrink-0"
                     style={{
-                      color:
-                        isFavDropOver || active ? 'var(--accent)' : 'var(--text-muted)',
+                      color: active ? 'var(--accent)' : 'var(--text-muted)',
                     }}
                   />
-                  <span className="truncate">{item.label}</span>
+                  <span className="truncate">Channels</span>
                 </span>
                 <span
                   className="text-[11px] font-mono tabular-nums shrink-0"
                   style={{ color: active ? 'var(--accent)' : 'var(--text-muted)' }}
                 >
-                  {item.count}
+                  {totalChannels}
                 </span>
               </button>
             );
-          })}
+          })()}
+        </div>
+
+        {/* Smart Lists Section */}
+        <div
+          className="space-y-1 pt-3 border-t"
+          style={{ borderColor: 'var(--border-subtle)' }}
+        >
+          <div
+            className="px-2 text-[10px] font-semibold uppercase tracking-wider"
+            style={{ color: 'var(--text-muted)' }}
+          >
+            Smart Lists
+          </div>
+          <div className="space-y-0.5">
+            {[
+              { id: 'all' as const, label: 'All Saved', icon: Layers, count: counts.all },
+              { id: 'in-grid' as const, label: 'In Live Grid', icon: Radio, count: counts.inGrid },
+              { id: 'favorites' as const, label: 'Favorites', icon: Heart, count: counts.favorites },
+              { id: 'top-rated' as const, label: 'Top Rated (4+)', icon: Award, count: counts.topRated },
+            ].map((item) => {
+              const Icon = item.icon;
+              const active = scope.kind === item.id;
+              const isFavDropOver =
+                item.id === 'favorites' &&
+                activePointerDropTarget?.kind === 'sidebar-favorites';
+              return (
+                <button
+                  key={item.id}
+                  type="button"
+                  data-vault-drop-kind={item.id === 'favorites' ? 'sidebar-favorites' : undefined}
+                  data-vault-drop-label={item.id === 'favorites' ? 'Favorites' : undefined}
+                  onClick={() => handleSelectAndClose({ kind: item.id })}
+                  className={`w-full rounded-lg flex items-center justify-between gap-2 transition-colors hover:bg-[var(--bg-surface-hover)] cursor-pointer ${
+                    isMobileDrawer
+                      ? 'min-h-[36px] px-2.5 py-2 text-[13px]'
+                      : 'min-h-[28px] px-2 py-1 text-[12.5px]'
+                  } ${active ? 'font-normal' : 'font-medium'} ${
+                    isFavDropOver ? 'ring-1 ring-[var(--accent)]' : ''
+                  }`}
+                  style={{
+                    backgroundColor: isFavDropOver ? 'var(--accent-soft)' : undefined,
+                    color:
+                      isFavDropOver || active ? 'var(--accent)' : 'var(--text-secondary)',
+                  }}
+                >
+                  <span className="inline-flex items-center gap-2 min-w-0 truncate">
+                    <Icon
+                      className={`w-3.5 h-3.5 shrink-0 ${
+                        item.id === 'favorites' && active ? 'fill-current' : ''
+                      }`}
+                      style={{
+                        color:
+                          isFavDropOver || active ? 'var(--accent)' : 'var(--text-muted)',
+                      }}
+                    />
+                    <span className="truncate">{item.label}</span>
+                  </span>
+                  <span
+                    className="text-[11px] font-mono tabular-nums shrink-0"
+                    style={{ color: active ? 'var(--accent)' : 'var(--text-muted)' }}
+                  >
+                    {item.count}
+                  </span>
+                </button>
+              );
+            })}
+          </div>
         </div>
 
         {/* Nested Folders & Listening Stacks */}
@@ -854,7 +1045,7 @@ export const StreamVaultSidebar: React.FC<StreamVaultSidebarProps> = ({
               )}
               <span>Topics & Themes</span>
             </button>
-            <div className="flex items-center gap-1.5 shrink-0">
+            <div className="flex items-center gap-0.5 shrink-0">
               {hasCustomTopicOrder && onResetTopicOrder && (
                 <button
                   type="button"
@@ -868,17 +1059,71 @@ export const StreamVaultSidebar: React.FC<StreamVaultSidebarProps> = ({
                   <span>Reset</span>
                 </button>
               )}
-              <span
-                className="text-[11px] font-mono tabular-nums"
-                style={{ color: 'var(--text-muted)' }}
-              >
-                {topics.length}
-              </span>
+              {onCreateTopic && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSectionsOpen((s) => ({ ...s, topics: true }));
+                    setCreatingTopic(true);
+                    setNewTopicName('');
+                  }}
+                  className="h-6 w-6 rounded-md flex items-center justify-center transition-colors hover:bg-[var(--bg-surface-hover)] cursor-pointer"
+                  style={{ color: 'var(--text-muted)' }}
+                  title="New topic"
+                  aria-label="Create new topic"
+                >
+                  <Plus className="w-3.5 h-3.5" />
+                </button>
+              )}
             </div>
           </div>
 
           {sectionsOpen.topics && (
             <div className="space-y-0.5">
+              {creatingTopic && (
+                <form onSubmit={handleSubmitNewTopic} className="flex items-center gap-1 px-1.5 py-1">
+                  <input
+                    type="text"
+                    value={newTopicName}
+                    onChange={(e) => setNewTopicName(e.target.value)}
+                    placeholder="New topic name..."
+                    autoFocus
+                    onKeyDown={(e) => {
+                      if (e.key === 'Escape') {
+                        setCreatingTopic(false);
+                        setNewTopicName('');
+                      }
+                    }}
+                    className="flex-1 min-w-0 h-7 px-2 rounded-md border text-xs outline-none"
+                    style={{
+                      backgroundColor: 'var(--bg-surface)',
+                      borderColor: 'var(--accent)',
+                      color: 'var(--text-primary)',
+                    }}
+                  />
+                  <button
+                    type="submit"
+                    className="h-7 w-7 rounded-md flex items-center justify-center shrink-0 cursor-pointer"
+                    style={{ backgroundColor: 'var(--accent)', color: 'var(--accent-fg)' }}
+                    aria-label="Create topic"
+                  >
+                    <Check className="w-3.5 h-3.5" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setCreatingTopic(false);
+                      setNewTopicName('');
+                    }}
+                    className="h-7 w-7 rounded-md flex items-center justify-center shrink-0 cursor-pointer"
+                    style={{ color: 'var(--text-muted)' }}
+                    aria-label="Cancel new topic"
+                  >
+                    <X className="w-3.5 h-3.5" />
+                  </button>
+                </form>
+              )}
+
               {topics.map((t) => {
                 const active = scope.kind === 'topic' && scope.topic === t.name;
                 const isTopicDropOver =
@@ -891,6 +1136,56 @@ export const StreamVaultSidebar: React.FC<StreamVaultSidebarProps> = ({
                 const isTopicBeingDragged = draggingTopicName === t.name;
                 const isTopicOrderTarget = topicDropTarget?.topicName === t.name;
                 const topicDropPos = isTopicOrderTarget ? topicDropTarget?.position : null;
+                const isRenamingThisTopic = renamingTopicName === t.name;
+
+                if (isRenamingThisTopic) {
+                  return (
+                    <form
+                      key={t.name}
+                      onSubmit={handleSubmitRenameTopic}
+                      className="flex items-center gap-1 px-1.5 py-1"
+                    >
+                      <input
+                        type="text"
+                        value={topicRenameDraft}
+                        onChange={(e) => setTopicRenameDraft(e.target.value)}
+                        autoFocus
+                        onKeyDown={(e) => {
+                          if (e.key === 'Escape') {
+                            setRenamingTopicName(null);
+                            setTopicRenameDraft('');
+                          }
+                        }}
+                        className="flex-1 min-w-0 h-7 px-2 rounded-md border text-xs outline-none"
+                        style={{
+                          backgroundColor: 'var(--bg-surface)',
+                          borderColor: 'var(--accent)',
+                          color: 'var(--text-primary)',
+                        }}
+                      />
+                      <button
+                        type="submit"
+                        className="h-7 w-7 rounded-md flex items-center justify-center shrink-0 cursor-pointer"
+                        style={{ backgroundColor: 'var(--accent)', color: 'var(--accent-fg)' }}
+                        aria-label="Confirm topic rename"
+                      >
+                        <Check className="w-3.5 h-3.5" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setRenamingTopicName(null);
+                          setTopicRenameDraft('');
+                        }}
+                        className="h-7 w-7 rounded-md flex items-center justify-center shrink-0 cursor-pointer"
+                        style={{ color: 'var(--text-muted)' }}
+                        aria-label="Cancel topic rename"
+                      >
+                        <X className="w-3.5 h-3.5" />
+                      </button>
+                    </form>
+                  );
+                }
 
                 return (
                   <div
@@ -1037,24 +1332,8 @@ export const StreamVaultSidebar: React.FC<StreamVaultSidebarProps> = ({
                       <span className="truncate">{t.name}</span>
                     </button>
 
-                    <button
-                      type="button"
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        setIconPickerTarget(
-                          isTopicPickerOpen ? null : { kind: 'topic', topic: t.name }
-                        );
-                      }}
-                      title={`Change icon for ${t.name}`}
-                      aria-label={`Change icon for ${t.name}`}
-                      className="hidden group-hover:flex focus:flex h-6 w-6 rounded items-center justify-center shrink-0 hover:bg-[var(--bg-surface-hover)]"
-                      style={{ color: 'var(--text-muted)' }}
-                    >
-                      <Pencil className="w-3 h-3" />
-                    </button>
-
                     <span
-                      className="group-hover:hidden text-[11px] font-mono tabular-nums shrink-0"
+                      className="lg:group-hover:hidden text-[11px] font-mono tabular-nums shrink-0"
                       style={{
                         color:
                           isTopicDropOver || active ? 'var(--accent)' : 'var(--text-muted)',
@@ -1062,6 +1341,26 @@ export const StreamVaultSidebar: React.FC<StreamVaultSidebarProps> = ({
                     >
                       {t.count}
                     </span>
+
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        const rect = e.currentTarget.getBoundingClientRect();
+                        setContextMenu({
+                          x: rect.left,
+                          y: rect.bottom + 4,
+                          target: { kind: 'topic', topicName: t.name },
+                        });
+                      }}
+                      className="flex lg:hidden lg:group-hover:flex focus:flex h-6 w-6 rounded items-center justify-center shrink-0 hover:bg-[var(--bg-surface-hover)] cursor-pointer"
+                      style={{ color: 'var(--text-muted)' }}
+                      title={`Actions for ${t.name}`}
+                      aria-label={`More actions for ${t.name}`}
+                      aria-haspopup="menu"
+                    >
+                      <MoreVertical className="w-3.5 h-3.5" />
+                    </button>
 
                     <IconPickerPopover
                       open={isTopicPickerOpen}
@@ -1080,45 +1379,178 @@ export const StreamVaultSidebar: React.FC<StreamVaultSidebarProps> = ({
           )}
         </div>
 
-        {/* Multi-Tags Filter */}
-        {allTags.length > 0 && (
-          <div className="space-y-1.5">
-            <button
-              type="button"
-              onClick={() => setSectionsOpen((s) => ({ ...s, tags: !s.tags }))}
-              className="w-full flex items-center justify-between px-1.5 text-[11px] font-semibold tracking-tight"
-              style={{ color: 'var(--text-muted)' }}
-            >
-              <span className="inline-flex items-center gap-1">
+        {/* Multi-Tags Filter & CRUD */}
+        {(allTags.length > 0 || Boolean(onCreateTag)) && (
+          <div className="space-y-1">
+            <div className="flex items-center justify-between px-1.5">
+              <button
+                type="button"
+                onClick={() => setSectionsOpen((s) => ({ ...s, tags: !s.tags }))}
+                className="flex items-center gap-1 text-[11px] font-semibold tracking-tight cursor-pointer"
+                style={{ color: 'var(--text-muted)' }}
+              >
                 {sectionsOpen.tags ? (
                   <ChevronDown className="w-3 h-3" />
                 ) : (
                   <ChevronRight className="w-3 h-3" />
                 )}
                 <span>Tags</span>
-              </span>
-              <span className="font-mono tabular-nums">{allTags.length}</span>
-            </button>
+              </button>
+              <div className="flex items-center gap-1 shrink-0">
+                <span
+                  className="text-[11px] font-mono tabular-nums"
+                  style={{ color: 'var(--text-muted)' }}
+                >
+                  {allTags.length}
+                </span>
+                {onCreateTag && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setSectionsOpen((s) => ({ ...s, tags: true }));
+                      setCreatingTag(true);
+                      setNewTagName('');
+                    }}
+                    className="h-6 w-6 rounded-md flex items-center justify-center transition-colors hover:bg-[var(--bg-surface-hover)] cursor-pointer"
+                    style={{ color: 'var(--text-muted)' }}
+                    title="New tag"
+                    aria-label="Create new tag"
+                  >
+                    <Plus className="w-3.5 h-3.5" />
+                  </button>
+                )}
+              </div>
+            </div>
 
             {sectionsOpen.tags && (
               <div className="space-y-0.5">
+                {creatingTag && (
+                  <form onSubmit={handleSubmitNewTag} className="flex items-center gap-1 px-1.5 py-1">
+                    <input
+                      type="text"
+                      value={newTagName}
+                      onChange={(e) => setNewTagName(e.target.value)}
+                      placeholder="New tag..."
+                      autoFocus
+                      onKeyDown={(e) => {
+                        if (e.key === 'Escape') {
+                          setCreatingTag(false);
+                          setNewTagName('');
+                        }
+                      }}
+                      className="flex-1 min-w-0 h-7 px-2 rounded-md border text-xs outline-none font-mono"
+                      style={{
+                        backgroundColor: 'var(--bg-surface)',
+                        borderColor: 'var(--accent)',
+                        color: 'var(--text-primary)',
+                      }}
+                    />
+                    <button
+                      type="submit"
+                      className="h-7 w-7 rounded-md flex items-center justify-center shrink-0 cursor-pointer"
+                      style={{ backgroundColor: 'var(--accent)', color: 'var(--accent-fg)' }}
+                      aria-label="Create tag"
+                    >
+                      <Check className="w-3.5 h-3.5" />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setCreatingTag(false);
+                        setNewTagName('');
+                      }}
+                      className="h-7 w-7 rounded-md flex items-center justify-center shrink-0 cursor-pointer"
+                      style={{ color: 'var(--text-muted)' }}
+                      aria-label="Cancel new tag"
+                    >
+                      <X className="w-3.5 h-3.5" />
+                    </button>
+                  </form>
+                )}
+
+                {allTags.length === 0 && !creatingTag && (
+                  <p className="text-[11px] px-2.5 py-1" style={{ color: 'var(--text-muted)' }}>
+                    No tags yet. Click + to add one.
+                  </p>
+                )}
+
                 {allTags.map((tag) => {
                   const active = selectedTags.includes(tag.name);
+                  if (renamingTagName === tag.name) {
+                    return (
+                      <form
+                        key={tag.name}
+                        onSubmit={handleSubmitRenameTag}
+                        className="flex items-center gap-1 px-1.5 py-1"
+                      >
+                        <input
+                          type="text"
+                          value={tagRenameDraft}
+                          onChange={(e) => setTagRenameDraft(e.target.value)}
+                          autoFocus
+                          onKeyDown={(e) => {
+                            if (e.key === 'Escape') {
+                              setRenamingTagName(null);
+                              setTagRenameDraft('');
+                            }
+                          }}
+                          className="flex-1 min-w-0 h-7 px-2 rounded-md border text-xs outline-none font-mono"
+                          style={{
+                            backgroundColor: 'var(--bg-surface)',
+                            borderColor: 'var(--accent)',
+                            color: 'var(--text-primary)',
+                          }}
+                        />
+                        <button
+                          type="submit"
+                          className="h-7 w-7 rounded-md flex items-center justify-center shrink-0 cursor-pointer"
+                          style={{ backgroundColor: 'var(--accent)', color: 'var(--accent-fg)' }}
+                          aria-label="Confirm tag rename"
+                        >
+                          <Check className="w-3.5 h-3.5" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setRenamingTagName(null);
+                            setTagRenameDraft('');
+                          }}
+                          className="h-7 w-7 rounded-md flex items-center justify-center shrink-0 cursor-pointer"
+                          style={{ color: 'var(--text-muted)' }}
+                          aria-label="Cancel tag rename"
+                        >
+                          <X className="w-3.5 h-3.5" />
+                        </button>
+                      </form>
+                    );
+                  }
+
                   return (
-                    <button
+                    <div
                       key={tag.name}
-                      type="button"
-                      onClick={() => onToggleTag(tag.name)}
-                      className={`w-full flex items-center justify-between gap-2 rounded-lg transition-colors hover:bg-[var(--bg-surface-hover)] cursor-pointer ${
-                        isMobileDrawer
-                          ? 'min-h-[36px] px-2.5 py-1.5 text-[13px]'
-                          : 'min-h-[28px] px-2 py-1 text-[12px]'
-                      }`}
+                      onContextMenu={(e) => {
+                        e.preventDefault();
+                        e.stopPropagation();
+                        setContextMenu({
+                          x: e.clientX,
+                          y: e.clientY,
+                          target: { kind: 'tag', tagName: tag.name },
+                        });
+                      }}
+                      className="relative group flex items-center justify-between gap-1 rounded-lg px-2 transition-colors hover:bg-[var(--bg-surface-hover)]"
                       style={{
                         color: active ? 'var(--accent)' : 'var(--text-secondary)',
                       }}
                     >
-                      <span className="flex items-center gap-2 min-w-0">
+                      <button
+                        type="button"
+                        onClick={() => onToggleTag(tag.name)}
+                        className={`flex-1 min-w-0 flex items-center gap-2 text-left cursor-pointer ${
+                          isMobileDrawer
+                            ? 'min-h-[36px] py-1.5 text-[13px]'
+                            : 'min-h-[28px] py-0.5 text-[12px]'
+                        }`}
+                      >
                         <Hash
                           className={`w-3 h-3 shrink-0 ${active ? '' : 'opacity-65'}`}
                           style={{
@@ -1130,18 +1562,37 @@ export const StreamVaultSidebar: React.FC<StreamVaultSidebarProps> = ({
                             active ? 'font-normal' : 'font-medium'
                           }`}
                         >
-                          #{tag.name}
+                          {tag.name}
                         </span>
-                      </span>
+                      </button>
                       <span
-                        className="text-[11px] font-mono tabular-nums shrink-0"
+                        className="lg:group-hover:hidden text-[11px] font-mono tabular-nums shrink-0"
                         style={{
                           color: active ? 'var(--accent)' : 'var(--text-muted)',
                         }}
                       >
                         {tag.count}
                       </span>
-                    </button>
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          const rect = e.currentTarget.getBoundingClientRect();
+                          setContextMenu({
+                            x: rect.left,
+                            y: rect.bottom + 4,
+                            target: { kind: 'tag', tagName: tag.name },
+                          });
+                        }}
+                        className="flex lg:hidden lg:group-hover:flex focus:flex h-6 w-6 rounded items-center justify-center shrink-0 hover:bg-[var(--bg-surface-hover)] cursor-pointer"
+                        style={{ color: 'var(--text-muted)' }}
+                        title={`Actions for tag ${tag.name}`}
+                        aria-label={`More actions for tag ${tag.name}`}
+                        aria-haspopup="menu"
+                      >
+                        <MoreVertical className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
                   );
                 })}
               </div>
@@ -1279,41 +1730,270 @@ export const StreamVaultSidebar: React.FC<StreamVaultSidebarProps> = ({
                   <span>Delete Folder</span>
                 </button>
               </>
+            ) : contextMenu.target.kind === 'topic' ? (
+              <>
+                {(() => {
+                  const topicName = contextMenu.target.kind === 'topic' ? contextMenu.target.topicName : '';
+                  const entry = topics.find((t) => t.name === topicName);
+                  const isUncategorized = topicName.toLowerCase() === 'uncategorized';
+                  return (
+                    <>
+                      {onLoadTopicToGrid && (entry?.count ?? 0) > 0 && (
+                        <>
+                          <button
+                            type="button"
+                            role="menuitem"
+                            onClick={() => {
+                              onLoadTopicToGrid(topicName);
+                              setContextMenu(null);
+                            }}
+                            className="w-full h-8 px-2.5 rounded-lg text-xs font-medium flex items-center gap-2 hover:bg-[var(--bg-surface-hover)] text-left cursor-pointer"
+                            style={{ color: 'var(--text-primary)' }}
+                          >
+                            <Play className="w-3.5 h-3.5 fill-current" style={{ color: 'var(--accent)' }} />
+                            <span>Load Topic</span>
+                          </button>
+                          <div className="my-1 border-t" style={{ borderColor: 'var(--border-subtle)' }} />
+                        </>
+                      )}
+                      <button
+                        type="button"
+                        role="menuitem"
+                        onClick={() => {
+                          setContextMenu(null);
+                          setIconPickerTarget({ kind: 'topic', topic: topicName });
+                        }}
+                        className="w-full h-8 px-2.5 rounded-lg text-xs font-medium flex items-center gap-2 hover:bg-[var(--bg-surface-hover)] text-left cursor-pointer"
+                        style={{ color: 'var(--text-primary)' }}
+                      >
+                        <Smile className="w-3.5 h-3.5" style={{ color: 'var(--accent)' }} />
+                        <span>Change Icon...</span>
+                      </button>
+                      {topicIcons[topicName.trim().toLowerCase()] && (
+                        <button
+                          type="button"
+                          role="menuitem"
+                          onClick={() => {
+                            onSetTopicIcon?.(topicName, undefined);
+                            setContextMenu(null);
+                          }}
+                          className="w-full h-8 px-2.5 rounded-lg text-xs font-medium flex items-center gap-2 hover:bg-[var(--bg-surface-hover)] text-left cursor-pointer"
+                          style={{ color: 'var(--text-secondary)' }}
+                        >
+                          <RotateCcw className="w-3.5 h-3.5" />
+                          <span>Reset to Default Icon</span>
+                        </button>
+                      )}
+                      {onRenameTopic && (
+                        <button
+                          type="button"
+                          role="menuitem"
+                          onClick={() => {
+                            setRenamingTopicName(topicName);
+                            setTopicRenameDraft(isUncategorized ? '' : topicName);
+                            setContextMenu(null);
+                          }}
+                          className="w-full h-8 px-2.5 rounded-lg text-xs font-medium flex items-center gap-2 hover:bg-[var(--bg-surface-hover)] text-left cursor-pointer"
+                          style={{ color: 'var(--text-primary)' }}
+                        >
+                          <Pencil className="w-3.5 h-3.5" />
+                          <span>{isUncategorized ? 'Assign Name...' : 'Rename Topic'}</span>
+                        </button>
+                      )}
+                      {onDeleteTopic && !isUncategorized && (
+                        <>
+                          <div className="my-1 border-t" style={{ borderColor: 'var(--border-subtle)' }} />
+                          <button
+                            type="button"
+                            role="menuitem"
+                            onClick={() => {
+                              setConfirmModal({
+                                kind: 'delete-topic',
+                                topic: topicName,
+                                count: entry?.count ?? 0,
+                              });
+                              setContextMenu(null);
+                            }}
+                            className="w-full h-8 px-2.5 rounded-lg text-xs font-medium flex items-center gap-2 hover:bg-[var(--bg-surface-hover)] text-left cursor-pointer"
+                            style={{ color: 'var(--danger)' }}
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                            <span>Delete Topic</span>
+                          </button>
+                        </>
+                      )}
+                    </>
+                  );
+                })()}
+              </>
             ) : (
               <>
-                <button
-                  type="button"
-                  role="menuitem"
-                  onClick={() => {
-                    const topicName = contextMenu.target.kind === 'topic' ? contextMenu.target.topicName : '';
-                    setContextMenu(null);
-                    setIconPickerTarget({ kind: 'topic', topic: topicName });
-                  }}
-                  className="w-full h-8 px-2.5 rounded-lg text-xs font-medium flex items-center gap-2 hover:bg-[var(--bg-surface-hover)] text-left"
-                  style={{ color: 'var(--text-primary)' }}
-                >
-                  <Smile className="w-3.5 h-3.5" style={{ color: 'var(--accent)' }} />
-                  <span>Change Icon...</span>
-                </button>
-                {topicIcons[contextMenu.target.topicName.trim().toLowerCase()] && (
-                  <button
-                    type="button"
-                    role="menuitem"
-                    onClick={() => {
-                      if (contextMenu.target.kind === 'topic') {
-                        onSetTopicIcon?.(contextMenu.target.topicName, undefined);
-                      }
-                      setContextMenu(null);
-                    }}
-                    className="w-full h-8 px-2.5 rounded-lg text-xs font-medium flex items-center gap-2 hover:bg-[var(--bg-surface-hover)] text-left"
-                    style={{ color: 'var(--text-secondary)' }}
-                  >
-                    <RotateCcw className="w-3.5 h-3.5" />
-                    <span>Reset to Default Icon</span>
-                  </button>
-                )}
+                {(() => {
+                  const tagName = contextMenu.target.kind === 'tag' ? contextMenu.target.tagName : '';
+                  const entry = allTags.find((t) => t.name === tagName);
+                  const isFiltered = selectedTags.includes(tagName);
+                  return (
+                    <>
+                      <button
+                        type="button"
+                        role="menuitem"
+                        onClick={() => {
+                          onToggleTag(tagName);
+                          setContextMenu(null);
+                        }}
+                        className="w-full h-8 px-2.5 rounded-lg text-xs font-medium flex items-center gap-2 hover:bg-[var(--bg-surface-hover)] text-left cursor-pointer"
+                        style={{ color: 'var(--text-primary)' }}
+                      >
+                        <Hash className="w-3.5 h-3.5" style={{ color: 'var(--accent)' }} />
+                        <span>{isFiltered ? 'Remove Filter' : 'Filter by Tag'}</span>
+                      </button>
+                      {onRenameTag && (
+                        <button
+                          type="button"
+                          role="menuitem"
+                          onClick={() => {
+                            setRenamingTagName(tagName);
+                            setTagRenameDraft(tagName);
+                            setContextMenu(null);
+                          }}
+                          className="w-full h-8 px-2.5 rounded-lg text-xs font-medium flex items-center gap-2 hover:bg-[var(--bg-surface-hover)] text-left cursor-pointer"
+                          style={{ color: 'var(--text-primary)' }}
+                        >
+                          <Pencil className="w-3.5 h-3.5" />
+                          <span>Rename Tag</span>
+                        </button>
+                      )}
+                      {onDeleteTag && (
+                        <>
+                          <div className="my-1 border-t" style={{ borderColor: 'var(--border-subtle)' }} />
+                          <button
+                            type="button"
+                            role="menuitem"
+                            onClick={() => {
+                              setConfirmModal({
+                                kind: 'delete-tag',
+                                tag: tagName,
+                                count: entry?.count ?? 0,
+                              });
+                              setContextMenu(null);
+                            }}
+                            className="w-full h-8 px-2.5 rounded-lg text-xs font-medium flex items-center gap-2 hover:bg-[var(--bg-surface-hover)] text-left cursor-pointer"
+                            style={{ color: 'var(--danger)' }}
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                            <span>Delete Tag</span>
+                          </button>
+                        </>
+                      )}
+                    </>
+                  );
+                })()}
               </>
             )}
+          </div>,
+          document.body,
+        )}
+
+      {/* Merge / Delete Confirmation Modal for Topics & Tags */}
+      {confirmModal &&
+        typeof document !== 'undefined' &&
+        createPortal(
+          <div
+            className="fixed inset-0 z-[100] flex items-center justify-center p-4"
+            role="dialog"
+            aria-modal="true"
+          >
+            <div
+              className="fixed inset-0 bg-black/50 backdrop-blur-[2px]"
+              onClick={() => setConfirmModal(null)}
+              aria-hidden="true"
+            />
+            <div
+              className="relative z-10 w-full max-w-sm rounded-2xl border p-5 shadow-2xl space-y-4"
+              style={{
+                backgroundColor: 'var(--bg-elevated)',
+                borderColor: 'var(--border-strong)',
+                boxShadow: 'var(--shadow-popover)',
+              }}
+            >
+              <div className="space-y-1">
+                <h3 className="font-display text-sm font-bold">
+                  {confirmModal.kind === 'merge-topic' && 'Merge Topics?'}
+                  {confirmModal.kind === 'delete-topic' && `Delete "${confirmModal.topic}"?`}
+                  {confirmModal.kind === 'merge-tag' && 'Merge Tags?'}
+                  {confirmModal.kind === 'delete-tag' && `Delete "#${confirmModal.tag}"?`}
+                </h3>
+                <p className="text-xs leading-relaxed" style={{ color: 'var(--text-secondary)' }}>
+                  {confirmModal.kind === 'merge-topic' &&
+                    `Topic "${confirmModal.targetTopic}" already exists. Move ${confirmModal.count} ${confirmModal.count === 1 ? 'stream' : 'streams'} from "${confirmModal.fromTopic}" into "${confirmModal.targetTopic}"?`}
+                  {confirmModal.kind === 'delete-topic' &&
+                    `All ${confirmModal.count} ${confirmModal.count === 1 ? 'stream' : 'streams'} in this topic will be kept and moved to Uncategorized.`}
+                  {confirmModal.kind === 'merge-tag' &&
+                    `Tag "#${confirmModal.targetTag}" already exists. Merge ${confirmModal.count} ${confirmModal.count === 1 ? 'stream' : 'streams'} from "#${confirmModal.fromTag}" into "#${confirmModal.targetTag}"?`}
+                  {confirmModal.kind === 'delete-tag' &&
+                    `Removes "#${confirmModal.tag}" from ${confirmModal.count} ${confirmModal.count === 1 ? 'stream' : 'streams'}. All streams will be kept.`}
+                </p>
+              </div>
+              <div className="flex justify-end gap-2">
+                <button
+                  type="button"
+                  onClick={() => setConfirmModal(null)}
+                  className="h-8 px-3 rounded-lg border text-xs font-medium cursor-pointer"
+                  style={{
+                    backgroundColor: 'var(--bg-surface)',
+                    borderColor: 'var(--border-subtle)',
+                    color: 'var(--text-secondary)',
+                  }}
+                >
+                  Cancel
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (confirmModal.kind === 'merge-topic') {
+                      onRenameTopic?.(confirmModal.fromTopic, confirmModal.targetTopic);
+                      if (scope.kind === 'topic' && scope.topic === confirmModal.fromTopic) {
+                        onSelectScope({ kind: 'topic', topic: confirmModal.targetTopic });
+                      }
+                    } else if (confirmModal.kind === 'delete-topic') {
+                      onDeleteTopic?.(confirmModal.topic);
+                      if (scope.kind === 'topic' && scope.topic === confirmModal.topic) {
+                        onSelectScope({ kind: 'all' });
+                      }
+                    } else if (confirmModal.kind === 'merge-tag') {
+                      onRenameTag?.(confirmModal.fromTag, confirmModal.targetTag);
+                      if (selectedTags.includes(confirmModal.fromTag)) {
+                        onToggleTag(confirmModal.fromTag);
+                        if (!selectedTags.includes(confirmModal.targetTag)) {
+                          onToggleTag(confirmModal.targetTag);
+                        }
+                      }
+                    } else if (confirmModal.kind === 'delete-tag') {
+                      onDeleteTag?.(confirmModal.tag);
+                      if (selectedTags.includes(confirmModal.tag)) {
+                        onToggleTag(confirmModal.tag);
+                      }
+                    }
+                    setConfirmModal(null);
+                  }}
+                  className="h-8 px-3.5 rounded-lg text-xs font-semibold text-white cursor-pointer"
+                  style={{
+                    backgroundColor:
+                      confirmModal.kind === 'delete-topic' || confirmModal.kind === 'delete-tag'
+                        ? 'var(--danger)'
+                        : 'var(--accent)',
+                    color:
+                      confirmModal.kind === 'delete-topic' || confirmModal.kind === 'delete-tag'
+                        ? '#ffffff'
+                        : 'var(--accent-fg)',
+                  }}
+                >
+                  {confirmModal.kind === 'merge-topic' || confirmModal.kind === 'merge-tag'
+                    ? 'Merge'
+                    : 'Delete'}
+                </button>
+              </div>
+            </div>
           </div>,
           document.body,
         )}

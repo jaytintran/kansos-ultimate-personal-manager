@@ -100,7 +100,7 @@ interface StreamChannelsOverviewProps {
   mainScrollRef?: React.RefObject<HTMLDivElement | null>;
   splitListScrollRef?: React.RefObject<HTMLDivElement | null>;
   splitDetailScrollRef?: React.RefObject<HTMLDivElement | null>;
-  onToggleSelectStream: (streamId: string) => void;
+  onToggleSelectStream: (streamId: string, shiftKey?: boolean) => void;
   onToggleSelectChannel: (channelName: string) => void;
   onSelectAllChannels: () => void;
   onClearChannelSelection: () => void;
@@ -175,7 +175,7 @@ interface ChannelStreamCardProps {
   onContextMenu?: (streamId: string, e: React.MouseEvent) => void;
   onPointerDown: (streamId: string, e: React.PointerEvent) => void;
   shouldSuppressClick: () => boolean;
-  onToggleSelect: (streamId: string) => void;
+  onToggleSelect: (streamId: string, shiftKey?: boolean) => void;
   onEditStream: (streamId: string) => void;
   onBrokenThumb: (streamId: string) => void;
   onStackStream: (streamId: string) => void;
@@ -259,10 +259,10 @@ const ChannelCarouselStreamCard = React.memo<ChannelStreamCardProps>(({
           type="button"
           draggable={false}
           onDragStart={(e) => e.preventDefault()}
-          onClick={() => {
+          onClick={(e) => {
             if (shouldSuppressClick()) return;
             if (bulkMode) {
-              onToggleSelect(item.id);
+              onToggleSelect(item.id, e.shiftKey);
             } else {
               onEditStream(item.id);
             }
@@ -320,7 +320,7 @@ const ChannelCarouselStreamCard = React.memo<ChannelStreamCardProps>(({
             data-no-stream-drag="true"
             onClick={(e) => {
               e.stopPropagation();
-              onToggleSelect(item.id);
+              onToggleSelect(item.id, e.shiftKey);
             }}
             className="absolute top-2 left-2 w-5 h-5 rounded-md border flex items-center justify-center z-20 shadow-md cursor-pointer"
             style={{
@@ -375,10 +375,10 @@ const ChannelCarouselStreamCard = React.memo<ChannelStreamCardProps>(({
             <div className="min-w-0 flex-1">
               <button
                 type="button"
-                onClick={() => {
+                onClick={(e) => {
                   if (shouldSuppressClick()) return;
                   if (bulkMode) {
-                    onToggleSelect(item.id);
+                    onToggleSelect(item.id, e.shiftKey);
                   } else {
                     onEditStream(item.id);
                   }
@@ -530,7 +530,7 @@ interface ChannelDetailRowProps {
   itemFolderNames: string;
   onPointerDown: (streamId: string, e: React.PointerEvent) => void;
   shouldSuppressClick: () => boolean;
-  onToggleSelect: (streamId: string) => void;
+  onToggleSelect: (streamId: string, shiftKey?: boolean) => void;
   onEditStream: (streamId: string) => void;
   onUpdateStream: (streamId: string, patch: Partial<StreamItem>) => void;
   onOpenInlinePopover?: (
@@ -620,7 +620,7 @@ const ChannelDetailStreamRow = React.memo<ChannelDetailRowProps>(({
             data-no-stream-drag="true"
             onClick={(e) => {
               e.stopPropagation();
-              onToggleSelect(item.id);
+              onToggleSelect(item.id, e.shiftKey);
             }}
             className="w-4 h-4 rounded border flex items-center justify-center shrink-0 cursor-pointer"
             style={{
@@ -647,10 +647,10 @@ const ChannelDetailStreamRow = React.memo<ChannelDetailRowProps>(({
           type="button"
           draggable={false}
           onDragStart={(e) => e.preventDefault()}
-          onClick={() => {
+          onClick={(e) => {
             if (shouldSuppressClick()) return;
             if (bulkMode) {
-              onToggleSelect(item.id);
+              onToggleSelect(item.id, e.shiftKey);
             } else {
               onEditStream(item.id);
             }
@@ -989,10 +989,10 @@ const ChannelSplitMiniCard = React.memo<ChannelDetailRowProps>(({
             type="button"
             draggable={false}
             onDragStart={(e) => e.preventDefault()}
-            onClick={() => {
+            onClick={(e) => {
               if (shouldSuppressClick()) return;
               if (bulkMode) {
-                onToggleSelect(item.id);
+                onToggleSelect(item.id, e.shiftKey);
               } else {
                 onEditStream(item.id);
               }
@@ -1050,7 +1050,7 @@ const ChannelSplitMiniCard = React.memo<ChannelDetailRowProps>(({
               data-no-stream-drag="true"
               onClick={(e) => {
                 e.stopPropagation();
-                onToggleSelect(item.id);
+                onToggleSelect(item.id, e.shiftKey);
               }}
               className="absolute top-1.5 left-1.5 w-4 h-4 rounded border flex items-center justify-center z-20 shadow cursor-pointer"
               style={{
@@ -2429,12 +2429,19 @@ export const StreamChannelsOverview: React.FC<StreamChannelsOverviewProps> = ({
           : null;
       const firstThumb = ch.previewThumbnails.find((t) => !brokenThumbs[t.id]);
 
+      const isStreamDropHover =
+        activeStreamDropTarget?.kind === 'split-channel' &&
+        activeStreamDropTarget.id === ch.name;
+
       return (
         <div
           key={ch.name}
           data-channel-reorder-id={ch.name}
           data-channel-reorder-axis="y"
           data-channel-pinned={isPinned ? 'true' : 'false'}
+          data-vault-drop-kind="split-channel"
+          data-vault-drop-id={ch.name}
+          data-vault-drop-label={ch.name}
           onPointerDown={(e) =>
             onChannelPointerDown(ch.name, ch.streams.length, isPinned, e)
           }
@@ -2444,8 +2451,9 @@ export const StreamChannelsOverview: React.FC<StreamChannelsOverviewProps> = ({
           }}
           className={`relative group flex items-center gap-2 min-h-[28px] px-2 py-1 rounded-lg cursor-pointer transition-colors hover:bg-[var(--bg-surface-hover)] ${
             isDraggingThis ? 'opacity-45' : ''
-          }`}
+          } ${isStreamDropHover ? 'ring-1 ring-[var(--accent)]' : ''}`}
           style={{
+            backgroundColor: isStreamDropHover ? 'var(--accent-soft)' : undefined,
             boxShadow: dropTarget
               ? dropTarget.position === 'before'
                 ? 'inset 0 2px 0 var(--accent)'
@@ -2869,6 +2877,42 @@ export const StreamChannelsOverview: React.FC<StreamChannelsOverviewProps> = ({
                             </button>
                           </div>
                         )}
+                        {/* Inline + New Channel drop target */}
+                        <div
+                          data-vault-drop-kind="split-new-channel"
+                          data-vault-drop-label="New Channel"
+                          className={`mt-1.5 px-2.5 py-2 rounded-lg border border-dashed flex items-center gap-2 text-xs font-medium transition-colors ${
+                            activeStreamDropTarget?.kind === 'split-new-channel'
+                              ? 'ring-1 ring-[var(--accent)]'
+                              : isDraggingStreams
+                                ? 'opacity-100'
+                                : 'opacity-65 hover:opacity-100'
+                          }`}
+                          style={{
+                            borderColor:
+                              activeStreamDropTarget?.kind === 'split-new-channel'
+                                ? 'var(--accent)'
+                                : isDraggingStreams
+                                  ? 'var(--accent)'
+                                  : 'var(--border-subtle)',
+                            backgroundColor:
+                              activeStreamDropTarget?.kind === 'split-new-channel'
+                                ? 'var(--accent-soft)'
+                                : 'transparent',
+                            color:
+                              activeStreamDropTarget?.kind === 'split-new-channel' ||
+                              isDraggingStreams
+                                ? 'var(--accent)'
+                                : 'var(--text-muted)',
+                          }}
+                        >
+                          <Plus className="w-3.5 h-3.5 shrink-0" />
+                          <span className="truncate">
+                            {isDraggingStreams
+                              ? 'Drop to create new channel'
+                              : 'Drag stream here for new channel'}
+                          </span>
+                        </div>
                       </>
                     );
                   })()}

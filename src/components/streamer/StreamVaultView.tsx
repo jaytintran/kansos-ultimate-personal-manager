@@ -1,6 +1,9 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import {
   AlertTriangle,
+  ArrowDown,
+  ArrowUp,
   Check,
   CheckSquare,
   ChevronDown,
@@ -33,6 +36,7 @@ import {
   Search,
   SlidersHorizontal,
   Smile,
+  Sparkles,
   Square,
   Star,
   Tag,
@@ -99,7 +103,12 @@ import {
 import { StreamFolderEditModal } from './StreamFolderEditModal';
 import { StreamTopicIconModal } from './StreamTopicIconModal';
 import { StreamVaultBulkBar } from './StreamVaultBulkBar';
-import { BulkModalType, StreamVaultBulkModal } from './StreamVaultBulkModal';
+import {
+  BulkEditPatch,
+  BulkModalType,
+  StreamVaultBulkModal,
+} from './StreamVaultBulkModal';
+import { StreamVaultCleanupModal } from './StreamVaultCleanupModal';
 import {
   StreamVaultControlsSheet,
   StreamVaultScopeActionsSheet,
@@ -257,8 +266,15 @@ interface StreamVaultViewProps {
   onDeleteFolder: (id: string) => void;
   topicIcons?: Record<string, string>;
   topicOrder?: string[];
+  savedTopics?: string[];
+  savedTags?: string[];
   onSetTopicIcon?: (topic: string, icon: string | undefined) => void;
+  onCreateTopic?: (topic: string) => boolean;
   onRenameTopic?: (fromTopic: string, targetTopic: string) => number;
+  onDeleteTopic?: (topic: string) => number;
+  onCreateTag?: (tag: string) => boolean;
+  onRenameTag?: (fromTag: string, targetTag: string) => number;
+  onDeleteTag?: (tag: string) => number;
   onReorderTopics?: (orderedTopics: string[]) => void;
   onResetTopicOrder?: () => void;
   channelConfigs?: Record<string, StreamChannelMeta>;
@@ -310,7 +326,7 @@ interface VaultStreamRowProps {
   onContextMenu?: (streamId: string, e: React.MouseEvent) => void;
   onPointerDown: (streamId: string, e: React.PointerEvent) => void;
   shouldSuppressClick: () => boolean;
-  onToggleSelect: (streamId: string) => void;
+  onToggleSelect: (streamId: string, shiftKey?: boolean) => void;
   onOpenEdit: (streamId: string) => void;
   onUpdateStream: (streamId: string, patch: Partial<StreamItem>) => void;
   onOpenInlinePopover: (
@@ -427,10 +443,10 @@ const VaultStreamCard = React.memo<VaultStreamRowProps>(({
           type="button"
           draggable={false}
           onDragStart={(e) => e.preventDefault()}
-          onClick={() => {
+          onClick={(e) => {
             if (shouldSuppressClick()) return;
             if (bulkMode) {
-              onToggleSelect(item.id);
+              onToggleSelect(item.id, e.shiftKey);
               return;
             }
             onOpenEdit(item.id);
@@ -480,7 +496,7 @@ const VaultStreamCard = React.memo<VaultStreamRowProps>(({
               aria-checked={isSelected}
               onClick={(e) => {
                 e.stopPropagation();
-                onToggleSelect(item.id);
+                onToggleSelect(item.id, e.shiftKey);
               }}
               className="absolute top-2 left-2 w-5 h-5 rounded-md border flex items-center justify-center z-20 shadow-md cursor-pointer"
               style={{
@@ -840,7 +856,7 @@ interface VaultMobileRowProps {
   itemFolderNames: string;
   onPointerDown: (streamId: string, e: React.PointerEvent) => void;
   shouldSuppressClick: () => boolean;
-  onToggleSelect: (streamId: string) => void;
+  onToggleSelect: (streamId: string, shiftKey?: boolean) => void;
   onOpenEdit: (streamId: string) => void;
   onUpdateStream: (streamId: string, patch: Partial<StreamItem>) => void;
   onOpenInlinePopover: (
@@ -928,7 +944,7 @@ const VaultMobileCompactRow = React.memo<VaultMobileRowProps>(({
           data-no-stream-drag="true"
           onClick={(e) => {
             e.stopPropagation();
-            onToggleSelect(item.id);
+            onToggleSelect(item.id, e.shiftKey);
           }}
           className="w-4 h-4 rounded border flex items-center justify-center shrink-0 cursor-pointer"
           style={{
@@ -954,10 +970,10 @@ const VaultMobileCompactRow = React.memo<VaultMobileRowProps>(({
         type="button"
         draggable={false}
         onDragStart={(e) => e.preventDefault()}
-        onClick={() => {
+        onClick={(e) => {
           if (shouldSuppressClick()) return;
           if (bulkMode) {
-            onToggleSelect(item.id);
+            onToggleSelect(item.id, e.shiftKey);
             return;
           }
           onOpenEdit(item.id);
@@ -1209,7 +1225,7 @@ interface VaultDesktopTableRowProps {
   previewText: string;
   onPointerDown: (streamId: string, e: React.PointerEvent) => void;
   shouldSuppressClick: () => boolean;
-  onToggleSelect: (streamId: string) => void;
+  onToggleSelect: (streamId: string, shiftKey?: boolean) => void;
   onOpenEdit: (streamId: string) => void;
   onUpdateStream: (streamId: string, patch: Partial<StreamItem>) => void;
   onOpenInlinePopover: (
@@ -1307,7 +1323,7 @@ const VaultDesktopTableRow = React.memo<VaultDesktopTableRowProps>(({
               data-no-stream-drag="true"
               onClick={(e) => {
                 e.stopPropagation();
-                onToggleSelect(item.id);
+                onToggleSelect(item.id, e.shiftKey);
               }}
               className="w-4 h-4 rounded border flex items-center justify-center shrink-0 cursor-pointer shadow-sm"
               style={{
@@ -1332,10 +1348,10 @@ const VaultDesktopTableRow = React.memo<VaultDesktopTableRowProps>(({
             type="button"
             draggable={false}
             onDragStart={(e) => e.preventDefault()}
-            onClick={() => {
+            onClick={(e) => {
               if (shouldSuppressClick()) return;
               if (bulkMode) {
-                onToggleSelect(item.id);
+                onToggleSelect(item.id, e.shiftKey);
                 return;
               }
               onOpenEdit(item.id);
@@ -1662,8 +1678,15 @@ export const StreamVaultView: React.FC<StreamVaultViewProps> = ({
   onDeleteFolder,
   topicIcons = {},
   topicOrder = [],
+  savedTopics = [],
+  savedTags = [],
   onSetTopicIcon,
+  onCreateTopic,
   onRenameTopic,
+  onDeleteTopic,
+  onCreateTag,
+  onRenameTag,
+  onDeleteTag,
   onReorderTopics,
   onResetTopicOrder,
   channelConfigs = {},
@@ -1806,11 +1829,32 @@ export const StreamVaultView: React.FC<StreamVaultViewProps> = ({
   const [topicRenameDraft, setTopicRenameDraft] = useState('');
   const [topicIconModalTarget, setTopicIconModalTarget] = useState<string | null>(null);
 
-  const toggleSelectStream = useCallback((streamId: string) => {
+  // Phase 2: Cleanup helper modal & Split Mode drop-to-new-channel modal
+  const [cleanupModalOpen, setCleanupModalOpen] = useState(false);
+  const [pendingNewChannelDropIds, setPendingNewChannelDropIds] = useState<string[] | null>(null);
+  const [newChannelDropDraft, setNewChannelDropDraft] = useState('');
+  const lastSelectedStreamIdRef = useRef<string | null>(null);
+
+  const toggleSelectStream = useCallback((streamId: string, shiftKey?: boolean) => {
     setSelectedStreamIds((prev) => {
       const next = new Set(prev);
+      if (shiftKey && lastSelectedStreamIdRef.current && lastSelectedStreamIdRef.current !== streamId) {
+        const anchorId = lastSelectedStreamIdRef.current;
+        const orderIds = visibleStreamsRef.current.map((s) => s.id);
+        const aIdx = orderIds.indexOf(anchorId);
+        const bIdx = orderIds.indexOf(streamId);
+        if (aIdx !== -1 && bIdx !== -1) {
+          const [start, end] = aIdx < bIdx ? [aIdx, bIdx] : [bIdx, aIdx];
+          for (let i = start; i <= end; i++) {
+            next.add(orderIds[i]);
+          }
+          lastSelectedStreamIdRef.current = streamId;
+          return next;
+        }
+      }
       if (next.has(streamId)) next.delete(streamId);
       else next.add(streamId);
+      lastSelectedStreamIdRef.current = streamId;
       return next;
     });
   }, []);
@@ -2000,18 +2044,32 @@ export const StreamVaultView: React.FC<StreamVaultViewProps> = ({
 
   const existingTopics = useMemo(() => {
     const set = new Set<string>();
+    for (const t of savedTopics) {
+      if (t?.trim()) set.add(t.trim());
+    }
     for (const s of streams) {
       if (s.category?.trim()) set.add(s.category.trim());
     }
     return Array.from(set).sort((a, b) => a.localeCompare(b));
-  }, [streams]);
+  }, [streams, savedTopics]);
 
   const existingTags = useMemo(() => {
     const set = new Set<string>();
+    for (const t of savedTags) {
+      if (t?.trim()) set.add(t.trim().toLowerCase());
+    }
     for (const s of streams) {
       for (const t of s.tags) {
         if (t.trim()) set.add(t.trim().toLowerCase());
       }
+    }
+    return Array.from(set).sort((a, b) => a.localeCompare(b));
+  }, [streams, savedTags]);
+
+  const existingChannels = useMemo(() => {
+    const set = new Set<string>();
+    for (const s of streams) {
+      if (s.channel?.trim()) set.add(s.channel.trim());
     }
     return Array.from(set).sort((a, b) => a.localeCompare(b));
   }, [streams]);
@@ -2119,7 +2177,8 @@ export const StreamVaultView: React.FC<StreamVaultViewProps> = ({
     return b.addedAt.localeCompare(a.addedAt) || a.id.localeCompare(b.id);
   }, []);
 
-  const isCustomSort = sortBy === 'custom' && !(scope.kind === 'all' && groupBy !== 'none');
+  const isCustomSort =
+    sortBy === 'custom' && !(scope.kind !== 'channels' && groupBy !== 'none');
   const isCustomChannelSort = channelSortBy === 'custom';
 
   const compareChannelEntries = useCallback(
@@ -2530,7 +2589,7 @@ export const StreamVaultView: React.FC<StreamVaultViewProps> = ({
   }, [folders, streams]);
 
   const groupedVisibleStreams = useMemo(() => {
-    if (scope.kind !== 'all' || groupBy === 'none') return null;
+    if (scope.kind === 'channels' || groupBy === 'none') return null;
     const map = new Map<string, StreamItem[]>();
     for (const s of visibleStreams) {
       const key =
@@ -2545,6 +2604,69 @@ export const StreamVaultView: React.FC<StreamVaultViewProps> = ({
       .map(([name, items]) => ({ name, items }))
       .sort((a, b) => b.items.length - a.items.length || a.name.localeCompare(b.name));
   }, [scope.kind, groupBy, visibleStreams]);
+
+  const visibleStreamsRef = useRef<StreamItem[]>(visibleStreams);
+  visibleStreamsRef.current = visibleStreams;
+
+  // Cmd/Ctrl+A selects all visible streams (when not typing in a field)
+  useEffect(() => {
+    if (!isActiveView || scope.kind === 'channels') return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (!(e.metaKey || e.ctrlKey) || e.key.toLowerCase() !== 'a' || e.altKey || e.shiftKey) return;
+      const target = e.target as HTMLElement | null;
+      if (
+        target &&
+        (target.tagName === 'INPUT' ||
+          target.tagName === 'TEXTAREA' ||
+          target.tagName === 'SELECT' ||
+          target.isContentEditable)
+      ) {
+        return;
+      }
+      if (
+        drawerState.open ||
+        bulkModalType ||
+        pendingFolderDrop ||
+        folderPickerStreamIds ||
+        editingFolderId ||
+        addingStreamsToFolderId ||
+        topicIconModalTarget ||
+        cleanupModalOpen ||
+        pendingNewChannelDropIds ||
+        channelSettingsTarget ||
+        pendingChannelMerge ||
+        channelBatchTargets ||
+        channelDeleteTargets
+      ) {
+        return;
+      }
+      const list = visibleStreamsRef.current;
+      if (list.length === 0) return;
+      e.preventDefault();
+      setBulkMode(true);
+      setSelectedStreamIds(new Set(list.map((s) => s.id)));
+      onNotify(`Selected all ${list.length} visible streams`, 'neutral');
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [
+    isActiveView,
+    scope.kind,
+    drawerState.open,
+    bulkModalType,
+    pendingFolderDrop,
+    folderPickerStreamIds,
+    editingFolderId,
+    addingStreamsToFolderId,
+    topicIconModalTarget,
+    cleanupModalOpen,
+    pendingNewChannelDropIds,
+    channelSettingsTarget,
+    pendingChannelMerge,
+    channelBatchTargets,
+    channelDeleteTargets,
+    onNotify,
+  ]);
 
   useEffect(() => {
     setVisibleLimit(STREAM_BATCH_SIZE);
@@ -3017,13 +3139,15 @@ export const StreamVaultView: React.FC<StreamVaultViewProps> = ({
       !editingFolderId &&
       !addingStreamsToFolderId &&
       !topicIconModalTarget &&
+      !cleanupModalOpen &&
+      !pendingNewChannelDropIds &&
       !mobileControlsOpen &&
       !mobileScopeActionsOpen &&
       !anyChannelModalOpen &&
       !vaultCardContextMenu,
     streams,
     selectedIds: selectedStreamIds,
-    allowReorder: !(scope.kind === 'all' && groupBy !== 'none'),
+    allowReorder: !(scope.kind !== 'channels' && groupBy !== 'none'),
     mainScrollRef: isChannelsSplitMode ? splitDetailScrollRef : mainScrollRef,
     sidebarScrollRef,
     dockScrollRef,
@@ -3031,6 +3155,24 @@ export const StreamVaultView: React.FC<StreamVaultViewProps> = ({
     onDropToTopic: handleDropToTopic,
     onDropToFavorites: handleDropToFavorites,
     onDropToMoreFolders: (ids) => setFolderPickerStreamIds(ids),
+    onDropToChannel: (ids, channelName) => {
+      const target = channelName === 'Unknown Channel' ? '' : channelName;
+      for (const id of ids) {
+        onUpdateStream(id, { channel: target });
+      }
+      onNotify(
+        `Moved ${ids.length} ${ids.length === 1 ? 'stream' : 'streams'} to “${channelName}”`,
+        'success',
+      );
+      if (bulkMode && ids.length > 1) {
+        setSelectedStreamIds(new Set());
+        setBulkMode(false);
+      }
+    },
+    onDropToNewChannel: (ids) => {
+      setNewChannelDropDraft('');
+      setPendingNewChannelDropIds(ids);
+    },
     onReorderStreams: handleReorderStreams,
   });
 
@@ -3168,6 +3310,66 @@ export const StreamVaultView: React.FC<StreamVaultViewProps> = ({
       .map((s) => s.id);
     onLoadStreamsToGrid(ids, 'replace', channelName);
   };
+
+  const handleLoadTopicToGrid = (topicName: string) => {
+    const ids = streams
+      .filter((s) => (s.category.trim() || 'Uncategorized') === topicName)
+      .map((s) => s.id);
+    onLoadStreamsToGrid(ids, 'replace', topicName);
+  };
+
+  const handleBulkApplyChannel = useCallback(
+    (newChannel: string) => {
+      for (const id of selectedStreamIds) {
+        onUpdateStream(id, { channel: newChannel });
+      }
+      onNotify(
+        newChannel
+          ? `Moved ${selectedStreamIds.size} streams to “${newChannel}”`
+          : `Cleared channel for ${selectedStreamIds.size} streams`,
+        'success',
+      );
+      setSelectedStreamIds(new Set());
+      setBulkMode(false);
+    },
+    [selectedStreamIds, onUpdateStream, onNotify],
+  );
+
+  const handleBulkApplyEditAll = useCallback(
+    (patch: BulkEditPatch) => {
+      for (const id of selectedStreamIds) {
+        const stream = streams.find((s) => s.id === id);
+        if (!stream) continue;
+        const update: Partial<StreamItem> = {};
+        if (patch.channel !== undefined) update.channel = patch.channel;
+        if (patch.topic !== undefined) update.category = patch.topic;
+        if (patch.tags !== undefined) {
+          update.tags =
+            patch.tagsMode === 'append'
+              ? Array.from(new Set([...stream.tags, ...patch.tags]))
+              : patch.tags;
+        }
+        if (patch.folderIds !== undefined) {
+          update.folderIds =
+            patch.foldersMode === 'append'
+              ? Array.from(new Set([...(stream.folderIds || []), ...patch.folderIds]))
+              : patch.folderIds;
+        }
+        if (patch.favorite === 'yes') update.favorite = true;
+        else if (patch.favorite === 'no') update.favorite = false;
+        if (patch.rating !== undefined && patch.rating !== null) {
+          update.rating = patch.rating;
+        }
+        if (Object.keys(update).length > 0) {
+          onUpdateStream(id, update);
+        }
+      }
+      onNotify(`Updated ${selectedStreamIds.size} selected streams`, 'success');
+      setSelectedStreamIds(new Set());
+      setBulkMode(false);
+    },
+    [selectedStreamIds, streams, onUpdateStream, onNotify],
+  );
 
   const handleBulkApplyTopic = useCallback(
     (newTopic: string) => {
@@ -3508,12 +3710,54 @@ export const StreamVaultView: React.FC<StreamVaultViewProps> = ({
                 color: 'var(--text-muted)',
               }}
             >
-              <th className="py-2.5 pl-3.5 pr-3">Stream</th>
-              <th className="py-2.5 px-3">Channel</th>
+              {(
+                [
+                  { id: 'title', label: 'Stream', className: 'py-2.5 pl-3.5 pr-3' },
+                  { id: 'channel', label: 'Channel', className: 'py-2.5 px-3' },
+                ] as const
+              ).map((col) => {
+                const active = sortBy === col.id;
+                return (
+                  <th key={col.id} className={col.className}>
+                    <button
+                      type="button"
+                      onClick={() => setSortBy(active ? 'recent' : col.id)}
+                      className="inline-flex items-center gap-1 font-semibold hover:text-[var(--text-primary)] transition-colors cursor-pointer"
+                      style={{ color: active ? 'var(--accent)' : undefined }}
+                      title={active ? `Reset sort (currently ${col.label})` : `Sort by ${col.label}`}
+                    >
+                      <span>{col.label}</span>
+                      {active && <ArrowUp className="w-3 h-3" />}
+                    </button>
+                  </th>
+                );
+              })}
               <th className="py-2.5 px-3">Topic & Tags</th>
               <th className="py-2.5 px-3 hidden xl:table-cell">Folders</th>
-              <th className="py-2.5 px-3">Rating</th>
-              <th className="py-2.5 px-3 text-right">Listens</th>
+              <th className="py-2.5 px-3">
+                <button
+                  type="button"
+                  onClick={() => setSortBy(sortBy === 'rating' ? 'recent' : 'rating')}
+                  className="inline-flex items-center gap-1 font-semibold hover:text-[var(--text-primary)] transition-colors cursor-pointer"
+                  style={{ color: sortBy === 'rating' ? 'var(--accent)' : undefined }}
+                  title={sortBy === 'rating' ? 'Reset sort (currently Rating)' : 'Sort by Highest Rated'}
+                >
+                  <span>Rating</span>
+                  {sortBy === 'rating' && <ArrowDown className="w-3 h-3" />}
+                </button>
+              </th>
+              <th className="py-2.5 px-3 text-right">
+                <button
+                  type="button"
+                  onClick={() => setSortBy(sortBy === 'listens' ? 'recent' : 'listens')}
+                  className="inline-flex items-center justify-end gap-1 font-semibold hover:text-[var(--text-primary)] transition-colors cursor-pointer ml-auto"
+                  style={{ color: sortBy === 'listens' ? 'var(--accent)' : undefined }}
+                  title={sortBy === 'listens' ? 'Reset sort (currently Listens)' : 'Sort by Most Listened'}
+                >
+                  <span>Listens</span>
+                  {sortBy === 'listens' && <ArrowDown className="w-3 h-3" />}
+                </button>
+              </th>
               <th className="py-2.5 pl-3 pr-3.5 text-right">Actions</th>
             </tr>
           </thead>
@@ -3607,6 +3851,8 @@ export const StreamVaultView: React.FC<StreamVaultViewProps> = ({
           folders={folders}
           topicIcons={topicIcons}
           topicOrder={topicOrder}
+          savedTopics={savedTopics}
+          savedTags={savedTags}
           activeIdSet={activeIdSet}
           scope={scope}
           selectedTags={selectedTags}
@@ -3620,9 +3866,16 @@ export const StreamVaultView: React.FC<StreamVaultViewProps> = ({
           onReorderFolders={onReorderFolders}
           onDeleteFolder={onDeleteFolder}
           onSetTopicIcon={onSetTopicIcon}
+          onCreateTopic={onCreateTopic}
+          onRenameTopic={onRenameTopic}
+          onDeleteTopic={onDeleteTopic}
+          onCreateTag={onCreateTag}
+          onRenameTag={onRenameTag}
+          onDeleteTag={onDeleteTag}
           onReorderTopics={onReorderTopics}
           onResetTopicOrder={onResetTopicOrder}
           onLoadFolderToGrid={handleLoadFolderToGrid}
+          onLoadTopicToGrid={handleLoadTopicToGrid}
           onLoadChannelToGrid={handleLoadChannelToGrid}
         />
       </aside>
@@ -3669,6 +3922,8 @@ export const StreamVaultView: React.FC<StreamVaultViewProps> = ({
                 folders={folders}
                 topicIcons={topicIcons}
                 topicOrder={topicOrder}
+                savedTopics={savedTopics}
+                savedTags={savedTags}
                 activeIdSet={activeIdSet}
                 scope={scope}
                 selectedTags={selectedTags}
@@ -3680,8 +3935,15 @@ export const StreamVaultView: React.FC<StreamVaultViewProps> = ({
                 onUpdateFolder={onUpdateFolder}
                 onDeleteFolder={onDeleteFolder}
                 onSetTopicIcon={onSetTopicIcon}
+                onCreateTopic={onCreateTopic}
+                onRenameTopic={onRenameTopic}
+                onDeleteTopic={onDeleteTopic}
+                onCreateTag={onCreateTag}
+                onRenameTag={onRenameTag}
+                onDeleteTag={onDeleteTag}
                 onResetTopicOrder={onResetTopicOrder}
                 onLoadFolderToGrid={handleLoadFolderToGrid}
+                onLoadTopicToGrid={handleLoadTopicToGrid}
                 onLoadChannelToGrid={handleLoadChannelToGrid}
                 onCloseMobile={() => setMobileSidebarOpen(false)}
               />
@@ -4073,7 +4335,11 @@ export const StreamVaultView: React.FC<StreamVaultViewProps> = ({
               {((scope.kind === 'in-grid' && activeStreams.length > 0 && Boolean(onClearStack)) ||
                 (scope.kind === 'folder' && Boolean(currentFolder)) ||
                 (scope.kind === 'topic' && (Boolean(onRenameTopic) || Boolean(onSetTopicIcon))) ||
-                scope.kind === 'channel') && (
+                scope.kind === 'channel' ||
+                scope.kind === 'all' ||
+                scope.kind === 'favorites' ||
+                scope.kind === 'top-rated' ||
+                scope.kind === 'channels') && (
                 <div className="relative">
                   <button
                     type="button"
@@ -4348,6 +4614,33 @@ export const StreamVaultView: React.FC<StreamVaultViewProps> = ({
                           </button>
                         )
                       )}
+
+                      {streams.length > 0 && (
+                        <>
+                          {((scope.kind === 'in-grid' && activeStreams.length > 0 && Boolean(onClearStack)) ||
+                            (scope.kind === 'folder' && Boolean(currentFolder)) ||
+                            (scope.kind === 'topic' && (Boolean(onRenameTopic) || Boolean(onSetTopicIcon))) ||
+                            scope.kind === 'channel') && (
+                            <div
+                              className="my-1 border-t"
+                              style={{ borderColor: 'var(--border-subtle)' }}
+                            />
+                          )}
+                          <button
+                            type="button"
+                            role="menuitem"
+                            onClick={() => {
+                              setOpenToolbarPopover(null);
+                              setCleanupModalOpen(true);
+                            }}
+                            className="w-full h-8 px-2.5 rounded-lg text-xs font-medium text-left flex items-center gap-2 hover:bg-[var(--bg-surface-hover)] cursor-pointer"
+                            style={{ color: 'var(--text-primary)' }}
+                          >
+                            <Sparkles className="w-3.5 h-3.5 shrink-0" style={{ color: 'var(--accent)' }} />
+                            <span>Cleanup Duplicates & Orphans</span>
+                          </button>
+                        </>
+                      )}
                     </div>
                   )}
                 </div>
@@ -4604,21 +4897,21 @@ export const StreamVaultView: React.FC<StreamVaultViewProps> = ({
                     isCustomSort ||
                     (scope.kind === 'channels' &&
                       (isCustomChannelSort || collapseUnpinnedChannels)) ||
-                    (scope.kind === 'all' && groupBy !== 'none')
+                    (scope.kind !== 'channels' && groupBy !== 'none')
                       ? 'var(--accent-soft)'
                       : 'var(--bg-surface)',
                   borderColor:
                     isCustomSort ||
                     (scope.kind === 'channels' &&
                       (isCustomChannelSort || collapseUnpinnedChannels)) ||
-                    (scope.kind === 'all' && groupBy !== 'none')
+                    (scope.kind !== 'channels' && groupBy !== 'none')
                       ? 'var(--accent)'
                       : 'var(--border-subtle)',
                   color:
                     isCustomSort ||
                     (scope.kind === 'channels' &&
                       (isCustomChannelSort || collapseUnpinnedChannels)) ||
-                    (scope.kind === 'all' && groupBy !== 'none')
+                    (scope.kind !== 'channels' && groupBy !== 'none')
                       ? 'var(--accent)'
                       : 'var(--text-secondary)',
                 }}
@@ -4734,7 +5027,7 @@ export const StreamVaultView: React.FC<StreamVaultViewProps> = ({
                     isCustomSort ||
                     (scope.kind === 'channels' &&
                       (isCustomChannelSort || collapseUnpinnedChannels)) ||
-                    (scope.kind === 'all' && groupBy !== 'none');
+                    (scope.kind !== 'channels' && groupBy !== 'none');
                   return (
                     <button
                       type="button"
@@ -4901,8 +5194,8 @@ export const StreamVaultView: React.FC<StreamVaultViewProps> = ({
                       </div>
                     )}
 
-                    {/* Group By (All Saved scope) */}
-                    {scope.kind === 'all' && (
+                    {/* Group By (all non-channels scopes) */}
+                    {scope.kind !== 'channels' && (
                       <div
                         className="pt-2.5 border-t space-y-1.5"
                         style={{ borderColor: 'var(--border-subtle)' }}
@@ -5115,7 +5408,7 @@ export const StreamVaultView: React.FC<StreamVaultViewProps> = ({
                               </button>
                             ))}
                           </div>
-                          {scope.kind === 'all' && groupBy !== 'none' && sortBy === 'custom' && (
+                          {groupBy !== 'none' && sortBy === 'custom' && (
                             <p className="text-[11px]" style={{ color: 'var(--text-muted)' }}>
                               Set Group By to None to drag-reorder cards.
                             </p>
@@ -5909,6 +6202,8 @@ export const StreamVaultView: React.FC<StreamVaultViewProps> = ({
           totalVisibleCount={visibleStreams.length}
           onSelectAll={() => setSelectedStreamIds(new Set(visibleStreams.map((s) => s.id)))}
           onClearSelection={() => setSelectedStreamIds(new Set())}
+          onOpenBulkEditAll={() => setBulkModalType('edit-all')}
+          onOpenBulkChannel={() => setBulkModalType('channel')}
           onOpenBulkTopic={() => setBulkModalType('topic')}
           onOpenBulkTags={() => setBulkModalType('tags')}
           onOpenBulkFolders={() => setBulkModalType('folders')}
@@ -5929,13 +6224,16 @@ export const StreamVaultView: React.FC<StreamVaultViewProps> = ({
         type={bulkModalType}
         selectedCount={selectedStreamIds.size}
         folders={folders}
+        existingChannels={existingChannels}
         existingTopics={existingTopics}
         existingTags={existingTags}
         onClose={() => setBulkModalType(null)}
+        onApplyChannel={handleBulkApplyChannel}
         onApplyTopic={handleBulkApplyTopic}
         onApplyTags={handleBulkApplyTags}
         onApplyFolders={handleBulkApplyFolders}
         onApplyRating={handleBulkApplyRating}
+        onApplyBulkEdit={handleBulkApplyEditAll}
         onConfirmDelete={handleBulkConfirmDelete}
       />
 
@@ -6161,7 +6459,124 @@ export const StreamVaultView: React.FC<StreamVaultViewProps> = ({
         }
         onOpenCreateDrawer={() => setDrawerState({ open: true, mode: 'create' })}
         onOpenAudioPicker={onOpenAudioPicker}
+        onOpenCleanup={streams.length > 0 ? () => setCleanupModalOpen(true) : undefined}
       />
+
+      {/* Duplicate & Orphan Cleanup Helper Modal */}
+      <StreamVaultCleanupModal
+        open={cleanupModalOpen}
+        onClose={() => setCleanupModalOpen(false)}
+        streams={streams}
+        folders={folders}
+        availableAudioTrackIds={availableAudioTrackIds}
+        onUpdateStream={onUpdateStream}
+        onDeleteStream={onDeleteStream}
+        onToast={(msg) => onNotify(msg, 'success')}
+      />
+
+      {/* Split Mode Drop-to-New-Channel Prompt Modal */}
+      {pendingNewChannelDropIds &&
+        createPortal(
+          <div
+            className="fixed inset-0 z-50 flex items-center justify-center p-4"
+            role="dialog"
+            aria-modal="true"
+            aria-label="Create new channel"
+          >
+            <div
+              className="fixed inset-0 bg-black/50 backdrop-blur-[2px]"
+              onClick={() => setPendingNewChannelDropIds(null)}
+              aria-hidden="true"
+            />
+            <div
+              className="relative z-10 w-full max-w-sm rounded-2xl border p-5 shadow-2xl space-y-4"
+              style={{
+                backgroundColor: 'var(--bg-elevated)',
+                borderColor: 'var(--border-strong)',
+                boxShadow: 'var(--shadow-popover)',
+              }}
+            >
+              <div className="space-y-1">
+                <h3 className="font-display text-sm font-bold">New Channel</h3>
+                <p className="text-[11px]" style={{ color: 'var(--text-muted)' }}>
+                  Move {pendingNewChannelDropIds.length}{' '}
+                  {pendingNewChannelDropIds.length === 1 ? 'stream' : 'streams'} into a new channel.
+                </p>
+              </div>
+              <input
+                type="text"
+                autoFocus
+                value={newChannelDropDraft}
+                onChange={(e) => setNewChannelDropDraft(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' && newChannelDropDraft.trim()) {
+                    const target = newChannelDropDraft.trim();
+                    for (const id of pendingNewChannelDropIds) {
+                      onUpdateStream(id, { channel: target });
+                    }
+                    onNotify(
+                      `Moved ${pendingNewChannelDropIds.length} ${pendingNewChannelDropIds.length === 1 ? 'stream' : 'streams'} to “${target}”`,
+                      'success',
+                    );
+                    if (bulkMode && pendingNewChannelDropIds.length > 1) {
+                      setSelectedStreamIds(new Set());
+                      setBulkMode(false);
+                    }
+                    setPendingNewChannelDropIds(null);
+                  }
+                  if (e.key === 'Escape') {
+                    setPendingNewChannelDropIds(null);
+                  }
+                }}
+                placeholder="e.g. Deep Ambient"
+                className="w-full h-9 px-3 rounded-lg border text-xs outline-none"
+                style={{
+                  backgroundColor: 'var(--bg-surface)',
+                  borderColor: 'var(--border-subtle)',
+                  color: 'var(--text-primary)',
+                }}
+              />
+              <div className="flex justify-end gap-2">
+                <button
+                  type="button"
+                  onClick={() => setPendingNewChannelDropIds(null)}
+                  className="h-8 px-3 rounded-lg text-xs cursor-pointer"
+                  style={{ color: 'var(--text-muted)' }}
+                >
+                  Cancel
+                </button>
+                <button
+                  type="button"
+                  disabled={!newChannelDropDraft.trim()}
+                  onClick={() => {
+                    const target = newChannelDropDraft.trim();
+                    if (!target) return;
+                    for (const id of pendingNewChannelDropIds) {
+                      onUpdateStream(id, { channel: target });
+                    }
+                    onNotify(
+                      `Moved ${pendingNewChannelDropIds.length} ${pendingNewChannelDropIds.length === 1 ? 'stream' : 'streams'} to “${target}”`,
+                      'success',
+                    );
+                    if (bulkMode && pendingNewChannelDropIds.length > 1) {
+                      setSelectedStreamIds(new Set());
+                      setBulkMode(false);
+                    }
+                    setPendingNewChannelDropIds(null);
+                  }}
+                  className="h-8 px-4 rounded-lg text-xs font-semibold disabled:opacity-40 cursor-pointer"
+                  style={{
+                    backgroundColor: 'var(--accent)',
+                    color: 'var(--accent-fg)',
+                  }}
+                >
+                  Move Streams
+                </button>
+              </div>
+            </div>
+          </div>,
+          document.body,
+        )}
 
       {/* Folder Add Existing Streams Modal */}
       <StreamFolderAddStreamsModal

@@ -1229,6 +1229,8 @@ export interface KansoWorkspace {
   streamPlaylistFolders?: StreamPlaylistFolder[];
   streamTopicIcons?: Record<string, string>;
   streamTopicOrder?: string[];
+  streamSavedTopics?: string[];
+  streamSavedTags?: string[];
   streamChannels?: Record<string, StreamChannelMeta>;
   streamPresets: StreamPreset[];
   streamerState: StreamerState;

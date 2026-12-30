@@ -208,7 +208,12 @@ export const StreamerView = forwardRef<
     reorderStreamPlaylistFolders,
     deleteStreamPlaylistFolder,
     setStreamTopicIcon,
+    createStreamTopic,
     renameStreamTopic,
+    deleteStreamTopic,
+    createStreamTag,
+    renameStreamTag,
+    deleteStreamTag,
     reorderStreamTopics,
     resetStreamTopicOrder,
     updateStreamChannelMeta,
@@ -254,6 +259,8 @@ export const StreamerView = forwardRef<
   const streamPlaylistFolders = workspace.streamPlaylistFolders ?? [];
   const streamTopicIcons = workspace.streamTopicIcons ?? {};
   const streamTopicOrder = workspace.streamTopicOrder ?? [];
+  const streamSavedTopics = workspace.streamSavedTopics ?? [];
+  const streamSavedTags = workspace.streamSavedTags ?? [];
   const streamChannels = workspace.streamChannels ?? {};
 
   const [localAudioPrefs, setLocalAudioPrefs] =
@@ -2824,8 +2831,15 @@ export const StreamerView = forwardRef<
             onDeleteFolder={deleteStreamFolder}
             topicIcons={streamTopicIcons}
             topicOrder={streamTopicOrder}
+            savedTopics={streamSavedTopics}
+            savedTags={streamSavedTags}
             onSetTopicIcon={(topic, icon) => setStreamTopicIcon(topic, icon)}
+            onCreateTopic={createStreamTopic}
             onRenameTopic={renameStreamTopic}
+            onDeleteTopic={deleteStreamTopic}
+            onCreateTag={createStreamTag}
+            onRenameTag={renameStreamTag}
+            onDeleteTag={deleteStreamTag}
             onReorderTopics={reorderStreamTopics}
             onResetTopicOrder={resetStreamTopicOrder}
             channelConfigs={streamChannels}

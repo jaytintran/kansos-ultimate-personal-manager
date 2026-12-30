@@ -1,4 +1,4 @@
-import { ArrowLeft, Folder, FolderMinus, FolderSearch, Layers, MonitorPlay, Star, Tag } from "lucide-react";
+import { ArrowLeft, Folder, FolderMinus, FolderSearch, Layers, MonitorPlay, Plus, Star, Tag, Tv } from "lucide-react";
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import type { StreamItem } from "../types";
@@ -7,6 +7,8 @@ export type VaultPointerDropTarget =
   | { kind: "sidebar-favorites"; label: string }
   | { kind: "sidebar-folder"; id: string; label: string }
   | { kind: "sidebar-topic"; id: string; label: string }
+  | { kind: "split-channel"; id: string; label: string }
+  | { kind: "split-new-channel"; label: string }
   | { kind: "dock-folder"; id: string; label: string; isMember?: boolean }
   | { kind: "dock-more"; label: string }
   | { kind: "stream-reorder"; streamId: string; position: "before" | "after" };
@@ -41,6 +43,8 @@ interface UseVaultStreamDragOptions {
   dockScrollRef: React.RefObject<HTMLDivElement | null>;
   onDropToFolder: (streamIds: string[], folderId: string) => void;
   onDropToTopic: (streamIds: string[], topicName: string) => void;
+  onDropToChannel?: (streamIds: string[], channelName: string) => void;
+  onDropToNewChannel?: (streamIds: string[]) => void;
   onDropToFavorites: (streamIds: string[]) => void;
   onDropToMoreFolders: (streamIds: string[]) => void;
   onReorderStreams: (
@@ -145,6 +149,8 @@ export function useVaultStreamDrag({
   dockScrollRef,
   onDropToFolder,
   onDropToTopic,
+  onDropToChannel,
+  onDropToNewChannel,
   onDropToFavorites,
   onDropToMoreFolders,
   onReorderStreams,
@@ -176,6 +182,8 @@ export function useVaultStreamDrag({
     allowReorder,
     onDropToFolder,
     onDropToTopic,
+    onDropToChannel,
+    onDropToNewChannel,
     onDropToFavorites,
     onDropToMoreFolders,
     onReorderStreams,
@@ -184,6 +192,8 @@ export function useVaultStreamDrag({
     allowReorder,
     onDropToFolder,
     onDropToTopic,
+    onDropToChannel,
+    onDropToNewChannel,
     onDropToFavorites,
     onDropToMoreFolders,
     onReorderStreams,
@@ -216,6 +226,11 @@ export function useVaultStreamDrag({
             case "sidebar-topic":
               if (id) return { kind: "sidebar-topic", id, label: label || id };
               break;
+            case "split-channel":
+              if (id) return { kind: "split-channel", id, label: label || id };
+              break;
+            case "split-new-channel":
+              return { kind: "split-new-channel", label: label || "New Channel" };
             case "dock-folder":
               if (id) {
                 return {
@@ -477,6 +492,12 @@ export function useVaultStreamDrag({
           break;
         case "sidebar-topic":
           cb.onDropToTopic(ids, resolved.id);
+          break;
+        case "split-channel":
+          cb.onDropToChannel?.(ids, resolved.id);
+          break;
+        case "split-new-channel":
+          cb.onDropToNewChannel?.(ids);
           break;
         case "dock-more":
           cb.onDropToMoreFolders(ids);
@@ -805,6 +826,10 @@ export function useVaultStreamDrag({
           return activeDropTarget.label === "Uncategorized"
             ? "Clear topic (Uncategorized)"
             : `Set topic "${activeDropTarget.label}"`;
+        case "split-channel":
+          return `Move to "${activeDropTarget.label}"`;
+        case "split-new-channel":
+          return "Move to new channel…";
         case "dock-folder":
           return activeDropTarget.isMember
             ? `Remove from "${activeDropTarget.label}"`
@@ -825,6 +850,10 @@ export function useVaultStreamDrag({
           return Star;
         case "sidebar-topic":
           return Tag;
+        case "split-channel":
+          return Tv;
+        case "split-new-channel":
+          return Plus;
         case "dock-more":
           return FolderSearch;
         case "dock-folder":

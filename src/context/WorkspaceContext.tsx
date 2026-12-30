@@ -562,6 +562,8 @@ function hasSyncableWorkspaceChanged(
     prev.streamPresets !== next.streamPresets ||
     prev.streamTopicIcons !== next.streamTopicIcons ||
     prev.streamTopicOrder !== next.streamTopicOrder ||
+    prev.streamSavedTopics !== next.streamSavedTopics ||
+    prev.streamSavedTags !== next.streamSavedTags ||
     prev.streamChannels !== next.streamChannels ||
     prev.contacts !== next.contacts ||
     prev.contactCircles !== next.contactCircles ||
@@ -1422,6 +1424,16 @@ function normalizeParsedWorkspace(
         : {},
     streamTopicOrder: Array.isArray(parsed.streamTopicOrder)
       ? parsed.streamTopicOrder.filter(
+          (t): t is string => typeof t === "string" && t.trim().length > 0,
+        )
+      : undefined,
+    streamSavedTopics: Array.isArray(parsed.streamSavedTopics)
+      ? parsed.streamSavedTopics.filter(
+          (t): t is string => typeof t === "string" && t.trim().length > 0,
+        )
+      : undefined,
+    streamSavedTags: Array.isArray(parsed.streamSavedTags)
+      ? parsed.streamSavedTags.filter(
           (t): t is string => typeof t === "string" && t.trim().length > 0,
         )
       : undefined,
@@ -2329,9 +2341,14 @@ interface WorkspaceContextValue {
   ) => void;
   deleteStreamPlaylistFolder: (id: string) => void;
   setStreamTopicIcon: (topic: string, icon: string | undefined) => void;
+  createStreamTopic: (topic: string) => boolean;
   renameStreamTopic: (fromTopic: string, targetTopic: string) => number;
+  deleteStreamTopic: (topic: string) => number;
   reorderStreamTopics: (orderedTopics: string[]) => void;
   resetStreamTopicOrder: () => void;
+  createStreamTag: (tag: string) => boolean;
+  renameStreamTag: (fromTag: string, targetTag: string) => number;
+  deleteStreamTag: (tag: string) => number;
   updateStreamChannelMeta: (
     channelName: string,
     patch: Partial<StreamChannelMeta>,
@@ -10895,12 +10912,212 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
           }
         }
 
+        const nextSavedTopics = Array.isArray(prev.streamSavedTopics)
+          ? Array.from(
+              new Map(
+                prev.streamSavedTopics
+                  .map((t) =>
+                    t.trim().toLowerCase() === fromKey ? resolvedTarget : t.trim(),
+                  )
+                  .filter((t) => t && t.toLowerCase() !== "uncategorized")
+                  .map((t) => [t.toLowerCase(), t]),
+              ).values(),
+            )
+          : undefined;
+
         return {
           ...prev,
           streams: nextStreams,
           streamTopicIcons: nextIcons,
           streamTopicOrder: nextTopicOrder,
+          streamSavedTopics: nextSavedTopics,
           streamChannels: channelsChanged ? nextChannels : prev.streamChannels,
+        };
+      });
+
+      return affectedCount;
+    },
+    [mutateWorkspace],
+  );
+
+  const createStreamTopic = useCallback(
+    (topic: string): boolean => {
+      const trimmed = topic.trim();
+      if (!trimmed || trimmed.toLowerCase() === "uncategorized") return false;
+      const lower = trimmed.toLowerCase();
+      let created = false;
+      mutateWorkspace((prev) => {
+        const existsOnStream = prev.streams.some(
+          (s) => s.category.trim().toLowerCase() === lower,
+        );
+        const existingSaved = prev.streamSavedTopics ?? [];
+        const existsInSaved = existingSaved.some(
+          (t) => t.trim().toLowerCase() === lower,
+        );
+        if (existsOnStream || existsInSaved) return prev;
+        created = true;
+        return {
+          ...prev,
+          streamSavedTopics: [...existingSaved, trimmed],
+        };
+      });
+      return created;
+    },
+    [mutateWorkspace],
+  );
+
+  const deleteStreamTopic = useCallback(
+    (topic: string): number => {
+      const target = topic.trim();
+      if (!target || target.toLowerCase() === "uncategorized") return 0;
+      const lower = target.toLowerCase();
+      let affectedCount = 0;
+
+      mutateWorkspace((prev) => {
+        const nextStreams = prev.streams.map((s) => {
+          if (s.category.trim().toLowerCase() !== lower) return s;
+          affectedCount++;
+          return { ...s, category: "" };
+        });
+
+        const nextIcons = { ...(prev.streamTopicIcons ?? {}) };
+        delete nextIcons[lower];
+
+        const nextTopicOrder = Array.isArray(prev.streamTopicOrder)
+          ? prev.streamTopicOrder.filter((t) => t.trim().toLowerCase() !== lower)
+          : undefined;
+
+        const nextSavedTopics = Array.isArray(prev.streamSavedTopics)
+          ? prev.streamSavedTopics.filter((t) => t.trim().toLowerCase() !== lower)
+          : undefined;
+
+        const nextChannels = { ...(prev.streamChannels ?? {}) };
+        let channelsChanged = false;
+        for (const [chName, meta] of Object.entries(nextChannels)) {
+          if (meta.defaultTopic?.trim().toLowerCase() === lower) {
+            const updated = { ...meta };
+            delete updated.defaultTopic;
+            nextChannels[chName] = updated;
+            channelsChanged = true;
+          }
+        }
+
+        return {
+          ...prev,
+          streams: nextStreams,
+          streamTopicIcons: nextIcons,
+          streamTopicOrder: nextTopicOrder,
+          streamSavedTopics: nextSavedTopics,
+          streamChannels: channelsChanged ? nextChannels : prev.streamChannels,
+        };
+      });
+
+      return affectedCount;
+    },
+    [mutateWorkspace],
+  );
+
+  const createStreamTag = useCallback(
+    (tag: string): boolean => {
+      const normalized = tag.trim().replace(/^#+/, "").toLowerCase();
+      if (!normalized) return false;
+      let created = false;
+      mutateWorkspace((prev) => {
+        const existsOnStream = prev.streams.some((s) =>
+          s.tags.some((t) => t.trim().toLowerCase() === normalized),
+        );
+        const existingSaved = prev.streamSavedTags ?? [];
+        const existsInSaved = existingSaved.some(
+          (t) => t.trim().toLowerCase() === normalized,
+        );
+        if (existsOnStream || existsInSaved) return prev;
+        created = true;
+        return {
+          ...prev,
+          streamSavedTags: [...existingSaved, normalized],
+        };
+      });
+      return created;
+    },
+    [mutateWorkspace],
+  );
+
+  const renameStreamTag = useCallback(
+    (fromTag: string, targetTag: string): number => {
+      const source = fromTag.trim().replace(/^#+/, "").toLowerCase();
+      const target = targetTag.trim().replace(/^#+/, "").toLowerCase();
+      if (!source || !target || source === target) return 0;
+      let affectedCount = 0;
+
+      mutateWorkspace((prev) => {
+        const nextStreams = prev.streams.map((s) => {
+          const hasSource = s.tags.some((t) => t.trim().toLowerCase() === source);
+          if (!hasSource) return s;
+          affectedCount++;
+          const seen = new Set<string>();
+          const nextTags: string[] = [];
+          for (const raw of s.tags) {
+            const norm = raw.trim().toLowerCase();
+            if (!norm) continue;
+            const mapped = norm === source ? target : norm;
+            if (!seen.has(mapped)) {
+              seen.add(mapped);
+              nextTags.push(mapped);
+            }
+          }
+          return { ...s, tags: nextTags };
+        });
+
+        const existingSaved = prev.streamSavedTags ?? [];
+        const nextSavedTags = Array.from(
+          new Set(
+            existingSaved
+              .map((t) => {
+                const norm = t.trim().toLowerCase();
+                return norm === source ? target : norm;
+              })
+              .filter(Boolean),
+          ),
+        );
+
+        return {
+          ...prev,
+          streams: nextStreams,
+          streamSavedTags: nextSavedTags.length > 0 ? nextSavedTags : undefined,
+        };
+      });
+
+      return affectedCount;
+    },
+    [mutateWorkspace],
+  );
+
+  const deleteStreamTag = useCallback(
+    (tag: string): number => {
+      const target = tag.trim().replace(/^#+/, "").toLowerCase();
+      if (!target) return 0;
+      let affectedCount = 0;
+
+      mutateWorkspace((prev) => {
+        const nextStreams = prev.streams.map((s) => {
+          const hasTarget = s.tags.some((t) => t.trim().toLowerCase() === target);
+          if (!hasTarget) return s;
+          affectedCount++;
+          return {
+            ...s,
+            tags: s.tags.filter((t) => t.trim().toLowerCase() !== target),
+          };
+        });
+
+        const nextSavedTags = Array.isArray(prev.streamSavedTags)
+          ? prev.streamSavedTags.filter((t) => t.trim().toLowerCase() !== target)
+          : undefined;
+
+        return {
+          ...prev,
+          streams: nextStreams,
+          streamSavedTags:
+            nextSavedTags && nextSavedTags.length > 0 ? nextSavedTags : undefined,
         };
       });
 
@@ -15844,6 +16061,18 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
                   typeof t === "string" && t.trim().length > 0,
               )
             : undefined,
+          streamSavedTopics: Array.isArray(cleanNext.streamSavedTopics)
+            ? cleanNext.streamSavedTopics.filter(
+                (t): t is string =>
+                  typeof t === "string" && t.trim().length > 0,
+              )
+            : undefined,
+          streamSavedTags: Array.isArray(cleanNext.streamSavedTags)
+            ? cleanNext.streamSavedTags.filter(
+                (t): t is string =>
+                  typeof t === "string" && t.trim().length > 0,
+              )
+            : undefined,
           streamChannels:
             cleanNext.streamChannels &&
             typeof cleanNext.streamChannels === "object"
@@ -17140,9 +17369,14 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
       reorderStreamPlaylistFolders,
       deleteStreamPlaylistFolder,
       setStreamTopicIcon,
+      createStreamTopic,
       renameStreamTopic,
+      deleteStreamTopic,
       reorderStreamTopics,
       resetStreamTopicOrder,
+      createStreamTag,
+      renameStreamTag,
+      deleteStreamTag,
       updateStreamChannelMeta,
       reorderStreamChannels,
       renameOrMergeStreamChannels,
@@ -17437,9 +17671,14 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
       reorderStreamPlaylistFolders,
       deleteStreamPlaylistFolder,
       setStreamTopicIcon,
+      createStreamTopic,
       renameStreamTopic,
+      deleteStreamTopic,
       reorderStreamTopics,
       resetStreamTopicOrder,
+      createStreamTag,
+      renameStreamTag,
+      deleteStreamTag,
       updateStreamChannelMeta,
       reorderStreamChannels,
       renameOrMergeStreamChannels,

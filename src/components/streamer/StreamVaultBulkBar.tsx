@@ -4,9 +4,11 @@ import {
   Folder,
   Layers,
   Play,
+  SlidersHorizontal,
   Star,
   Tag,
   Trash2,
+  Tv,
   X,
 } from 'lucide-react';
 
@@ -15,6 +17,8 @@ interface StreamVaultBulkBarProps {
   totalVisibleCount: number;
   onSelectAll: () => void;
   onClearSelection: () => void;
+  onOpenBulkEditAll?: () => void;
+  onOpenBulkChannel?: () => void;
   onOpenBulkTopic: () => void;
   onOpenBulkTags: () => void;
   onOpenBulkFolders: () => void;
@@ -31,6 +35,8 @@ export const StreamVaultBulkBar: React.FC<StreamVaultBulkBarProps> = ({
   totalVisibleCount,
   onSelectAll,
   onClearSelection,
+  onOpenBulkEditAll,
+  onOpenBulkChannel,
   onOpenBulkTopic,
   onOpenBulkTags,
   onOpenBulkFolders,
@@ -120,6 +126,42 @@ export const StreamVaultBulkBar: React.FC<StreamVaultBulkBarProps> = ({
           >
             <Layers className="w-3 h-3" />
             <span>Stack to Tab</span>
+          </button>
+        )}
+
+        {/* Unified Edit Selected */}
+        {onOpenBulkEditAll && (
+          <button
+            type="button"
+            onClick={onOpenBulkEditAll}
+            className="h-7 px-2.5 text-xs font-semibold rounded-lg border inline-flex items-center gap-1 hover:bg-[var(--bg-surface-hover)] transition-colors whitespace-nowrap cursor-pointer"
+            style={{
+              backgroundColor: 'var(--bg-surface)',
+              borderColor: 'var(--border-strong)',
+              color: 'var(--text-primary)',
+            }}
+            title="Edit all properties for selected streams"
+          >
+            <SlidersHorizontal className="w-3 h-3" />
+            <span>Edit Selected</span>
+          </button>
+        )}
+
+        {/* Channel */}
+        {onOpenBulkChannel && (
+          <button
+            type="button"
+            onClick={onOpenBulkChannel}
+            className="h-7 px-2 text-xs font-medium rounded-lg border inline-flex items-center gap-1 hover:bg-[var(--bg-surface-hover)] transition-colors whitespace-nowrap cursor-pointer"
+            style={{
+              backgroundColor: 'var(--bg-surface)',
+              borderColor: 'var(--border-subtle)',
+              color: 'var(--text-primary)',
+            }}
+            title="Change Channel"
+          >
+            <Tv className="w-3 h-3" />
+            <span className="hidden sm:inline">Channel</span>
           </button>
         )}
 
