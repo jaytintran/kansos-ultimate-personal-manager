@@ -6189,6 +6189,471 @@ export const ListsView: React.FC<ListsViewProps> = ({
     );
   };
 
+  const renderFiltersPopover = () => (
+    <ResponsivePopoverSheet
+      isOpen={filterMenuOpen}
+      onClose={() => setFilterMenuOpen(false)}
+      isMobile={!isDesktop}
+      title="Filters"
+      ariaLabel="Filter items"
+      desktopBackdrop
+      desktopBackdropClassName="fixed inset-0 z-30"
+      desktopClassName="absolute right-0 top-full mt-1.5 z-40 w-[320px] max-w-[calc(100vw-2rem)] rounded-2xl border p-3.5 space-y-3 max-h-[78dvh] overflow-y-auto"
+      desktopStyle={{
+        backgroundColor: "var(--bg-elevated)",
+        borderColor: "var(--border-strong)",
+        boxShadow: "var(--shadow-popover)",
+      }}
+    >
+      <div className="space-y-3">
+        <div className="flex items-center justify-between gap-2">
+          <span
+            className="text-xs font-semibold"
+            style={{ color: "var(--text-primary)" }}
+          >
+            Filters
+          </span>
+          {listsFilterHasChanges && (
+            <button
+              type="button"
+              onClick={() => {
+                setLocalState((prev) => ({
+                  ...prev,
+                  subTab: "items",
+                  statusFilter: "all",
+                  tagFilter: "all",
+                }));
+                if (currentList && effectiveHasSublists) {
+                  setIncludeNestedForScope(true);
+                }
+              }}
+              className="text-[11px] font-medium hover:underline cursor-pointer"
+              style={{ color: "var(--accent)" }}
+            >
+              Reset All
+            </button>
+          )}
+        </div>
+
+        {/* Items | Notes | Events section switch */}
+        {currentList && (
+          <div className="space-y-1.5">
+            <span
+              className="text-[11px] font-medium block"
+              style={{ color: "var(--text-muted)" }}
+            >
+              Section
+            </span>
+            <div
+              role="tablist"
+              aria-label="List canvas sections"
+              className="grid grid-cols-3 p-0.5 rounded-lg border"
+              style={{
+                backgroundColor: "var(--bg-surface)",
+                borderColor: "var(--border-subtle)",
+              }}
+            >
+              <button
+                type="button"
+                role="tab"
+                aria-selected={localState.subTab === "items"}
+                onClick={() => handleSelectContextTab("items")}
+                className="h-7 px-1.5 rounded-md text-[11px] font-medium inline-flex items-center justify-center gap-1 cursor-pointer whitespace-nowrap"
+                style={{
+                  backgroundColor:
+                    localState.subTab === "items"
+                      ? "var(--accent-soft)"
+                      : "transparent",
+                  color:
+                    localState.subTab === "items"
+                      ? "var(--accent)"
+                      : "var(--text-secondary)",
+                }}
+              >
+                <span>Items</span>
+                <span className="font-mono tabular-nums text-[10px] opacity-75">
+                  {scopeItemsAll.length}
+                </span>
+              </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={localState.subTab === "notes"}
+                onClick={() => handleSelectContextTab("notes")}
+                className="h-7 px-1.5 rounded-md text-[11px] font-medium inline-flex items-center justify-center gap-1 cursor-pointer whitespace-nowrap"
+                style={{
+                  backgroundColor:
+                    localState.subTab === "notes"
+                      ? "var(--accent-soft)"
+                      : "transparent",
+                  color:
+                    localState.subTab === "notes"
+                      ? "var(--accent)"
+                      : "var(--text-secondary)",
+                }}
+              >
+                <span>Notes</span>
+                <span className="font-mono tabular-nums text-[10px] opacity-75">
+                  {linkedNotes.length}
+                </span>
+              </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={localState.subTab === "events"}
+                onClick={() => handleSelectContextTab("events")}
+                className="h-7 px-1.5 rounded-md text-[11px] font-medium inline-flex items-center justify-center gap-1 cursor-pointer whitespace-nowrap"
+                style={{
+                  backgroundColor:
+                    localState.subTab === "events"
+                      ? "var(--accent-soft)"
+                      : "transparent",
+                  color:
+                    localState.subTab === "events"
+                      ? "var(--accent)"
+                      : "var(--text-secondary)",
+                }}
+              >
+                <span>Events</span>
+                <span className="font-mono tabular-nums text-[10px] opacity-75">
+                  {linkedEvents.length}
+                </span>
+              </button>
+            </div>
+          </div>
+        )}
+
+        {/* Root Only | All Nested */}
+        {currentList && effectiveHasSublists && (
+          <div
+            className="pt-2.5 border-t space-y-1.5"
+            style={{ borderColor: "var(--border-subtle)" }}
+          >
+            <span
+              className="text-[11px] font-medium block"
+              style={{ color: "var(--text-muted)" }}
+            >
+              Sublist Scope
+            </span>
+            <div className="grid grid-cols-2 gap-1">
+              <button
+                type="button"
+                onClick={() => setIncludeNestedForScope(false)}
+                aria-pressed={!includeNested}
+                className="h-7 px-2 rounded-lg border text-[11px] font-medium cursor-pointer"
+                style={{
+                  backgroundColor: !includeNested
+                    ? "var(--accent-soft)"
+                    : "var(--bg-surface)",
+                  borderColor: !includeNested
+                    ? "var(--accent)"
+                    : "var(--border-subtle)",
+                  color: !includeNested
+                    ? "var(--accent)"
+                    : "var(--text-secondary)",
+                }}
+              >
+                Root Only
+              </button>
+              <button
+                type="button"
+                onClick={() => setIncludeNestedForScope(true)}
+                aria-pressed={includeNested}
+                className="h-7 px-2 rounded-lg border text-[11px] font-medium cursor-pointer"
+                style={{
+                  backgroundColor: includeNested
+                    ? "var(--accent-soft)"
+                    : "var(--bg-surface)",
+                  borderColor: includeNested
+                    ? "var(--accent)"
+                    : "var(--border-subtle)",
+                  color: includeNested
+                    ? "var(--accent)"
+                    : "var(--text-secondary)",
+                }}
+              >
+                All Nested
+              </button>
+            </div>
+          </div>
+        )}
+
+        {/* Status Filter */}
+        {currentList && !isResourcesScope && (
+          <div
+            className="pt-2.5 border-t space-y-1"
+            style={{ borderColor: "var(--border-subtle)" }}
+          >
+            <span
+              className="text-[11px] font-medium block"
+              style={{ color: "var(--text-muted)" }}
+            >
+              Status
+            </span>
+            <div className="space-y-0.5">
+              <button
+                type="button"
+                onClick={() =>
+                  setLocalState((prev) => ({
+                    ...prev,
+                    statusFilter: "all",
+                  }))
+                }
+                className="w-full flex items-center justify-between gap-2 px-2 py-1.5 rounded-lg text-xs font-medium hover:bg-[var(--bg-surface-subtle)] cursor-pointer"
+                style={{
+                  backgroundColor:
+                    localState.statusFilter === "all"
+                      ? "var(--accent-soft)"
+                      : "transparent",
+                  color:
+                    localState.statusFilter === "all"
+                      ? "var(--accent)"
+                      : "var(--text-primary)",
+                }}
+              >
+                <span>All Statuses</span>
+                <span className="font-mono tabular-nums text-[11px] opacity-70">
+                  {scopeItemsAll.length}
+                </span>
+              </button>
+              {STATUS_ORDER.map((st) => {
+                const sm = STATUS_META[st];
+                const Icon = sm.icon;
+                const active = localState.statusFilter === st;
+                return (
+                  <button
+                    key={st}
+                    type="button"
+                    onClick={() =>
+                      setLocalState((prev) => ({
+                        ...prev,
+                        statusFilter:
+                          prev.statusFilter === st ? "all" : st,
+                      }))
+                    }
+                    className="w-full flex items-center justify-between gap-2 px-2 py-1.5 rounded-lg text-xs font-medium hover:bg-[var(--bg-surface-subtle)] cursor-pointer"
+                    style={{
+                      backgroundColor: active
+                        ? "var(--accent-soft)"
+                        : "transparent",
+                      color: active
+                        ? "var(--accent)"
+                        : "var(--text-primary)",
+                    }}
+                  >
+                    <span className="inline-flex items-center gap-2 min-w-0">
+                      <Icon
+                        className="w-3.5 h-3.5 shrink-0"
+                        style={{ color: sm.color }}
+                      />
+                      <span className="truncate">{sm.label}</span>
+                    </span>
+                    <span className="font-mono tabular-nums text-[11px] opacity-70">
+                      {scopeStatusCounts[st]}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        )}
+
+        {/* Tags Filter */}
+        {scopeUniqueTags.length > 0 && (
+          <div
+            className="pt-2.5 border-t space-y-1.5"
+            style={{ borderColor: "var(--border-subtle)" }}
+          >
+            <div className="flex items-center justify-between gap-2">
+              <span
+                className="text-[11px] font-medium"
+                style={{ color: "var(--text-muted)" }}
+              >
+                Tags
+              </span>
+              {localState.tagFilter !== "all" && (
+                <button
+                  type="button"
+                  onClick={() =>
+                    setLocalState((prev) => ({
+                      ...prev,
+                      tagFilter: "all",
+                    }))
+                  }
+                  className="text-[11px] font-medium hover:underline cursor-pointer"
+                  style={{ color: "var(--accent)" }}
+                >
+                  Clear Tag
+                </button>
+              )}
+            </div>
+            <div
+              className="flex items-center gap-1.5 h-7 px-2 rounded-lg border"
+              style={{
+                backgroundColor: "var(--bg-surface)",
+                borderColor: "var(--border-subtle)",
+              }}
+            >
+              <Search
+                className="w-3 h-3 shrink-0"
+                style={{ color: "var(--text-muted)" }}
+              />
+              <input
+                type="text"
+                value={tagDropdownQuery}
+                onChange={(e) => setTagDropdownQuery(e.target.value)}
+                placeholder="Search Tags..."
+                className="flex-1 min-w-0 bg-transparent text-xs outline-none"
+                style={{ color: "var(--text-primary)" }}
+              />
+            </div>
+            <div className="max-h-40 overflow-y-auto flex flex-wrap gap-1">
+              {filteredDropdownTags.length === 0 ? (
+                <div
+                  className="px-2 py-1 text-[11px]"
+                  style={{ color: "var(--text-muted)" }}
+                >
+                  No matching tags
+                </div>
+              ) : (
+                filteredDropdownTags.map((t) => {
+                  const active = localState.tagFilter === t;
+                  return (
+                    <button
+                      key={t}
+                      type="button"
+                      onClick={() =>
+                        setLocalState((prev) => ({
+                          ...prev,
+                          tagFilter: prev.tagFilter === t ? "all" : t,
+                        }))
+                      }
+                      className="h-6 px-2 rounded-md border text-[11px] font-mono inline-flex items-center gap-1 cursor-pointer"
+                      style={{
+                        backgroundColor: active
+                          ? "var(--accent-soft)"
+                          : "var(--bg-surface)",
+                        borderColor: active
+                          ? "var(--accent)"
+                          : "var(--border-subtle)",
+                        color: active
+                          ? "var(--accent)"
+                          : "var(--text-secondary)",
+                      }}
+                    >
+                      <span>#{t}</span>
+                      {active && <Check className="w-2.5 h-2.5" />}
+                    </button>
+                  );
+                })
+              )}
+            </div>
+          </div>
+        )}
+      </div>
+    </ResponsivePopoverSheet>
+  );
+
+  const renderDisplayPopover = () => (
+    <ResponsivePopoverSheet
+      isOpen={displayMenuOpen}
+      onClose={() => setDisplayMenuOpen(false)}
+      isMobile={!isDesktop}
+      title="Display"
+      ariaLabel="Display options"
+      desktopBackdrop
+      desktopBackdropClassName="fixed inset-0 z-30"
+      desktopClassName="absolute right-0 top-full mt-1.5 z-40 w-[344px] max-w-[calc(100vw-2rem)] rounded-2xl border p-2.5 max-h-[76dvh] overflow-y-auto"
+      desktopStyle={{
+        backgroundColor: "var(--bg-elevated)",
+        borderColor: "var(--border-strong)",
+        boxShadow: "var(--shadow-popover)",
+      }}
+    >
+      <ListsDisplayTabsPanel
+        isDesktop={isDesktop}
+        isSmartScope={isSmartScope}
+        hideStatusControls={isResourcesScope}
+        isBookTrackingList={isBookTrackingScope}
+        hasSublists={effectiveHasSublists}
+        includeNested={includeNested}
+        onChangeIncludeNested={setIncludeNestedForScope}
+        viewMode={effectiveDisplayMode}
+        boardBy={effectiveBoardBy}
+        onChangeBoardBy={(mode) =>
+          setLocalState((prev) => ({
+            ...prev,
+            boardByByScope: {
+              ...prev.boardByByScope,
+              [scopeKey]: mode,
+            },
+          }))
+        }
+        cardStyle={activeCardStyle}
+        gridColumns={activeLayout.gridColumns}
+        colorCardsByStatus={Boolean(activeLayout.colorCardsByStatus)}
+        truncateTitles={prefs.truncateTitles}
+        groupBy={effectiveGroupBy}
+        thenBy={effectiveThenBy}
+        sortBy={activeLayout.sortBy}
+        statusFilter={localState.statusFilter}
+        tagFilter={localState.tagFilter}
+        uniqueTags={scopeUniqueTags}
+        statusOptions={STATUS_ORDER.map((st) => ({
+          id: st,
+          label: STATUS_META[st].label,
+          count: scopeStatusCounts[st],
+        }))}
+        visibility={activeItemVisibility}
+        canOrganizeGroups={
+          Boolean(activeOrganizeKind) && organizeEntries.length > 0
+        }
+        onOpenOrganizeGroups={() => {
+          setDisplayMenuOpen(false);
+          setOrganizeGroupsOpen(true);
+        }}
+        collapsibleGroupCount={collapsibleGroupKeys.length}
+        areAllGroupsCollapsed={areAllGroupsCollapsed}
+        onToggleCollapseAllGroups={handleToggleCollapseAllGroups}
+        onChangeViewMode={(vm) => updateActiveLayout({ viewMode: vm })}
+        onChangeCardStyle={(cs) => updateActiveLayout({ cardStyle: cs })}
+        onChangeGridColumns={(cols) =>
+          updateActiveLayout({ gridColumns: cols })
+        }
+        onToggleColorCardsByStatus={() =>
+          updateActiveLayout({
+            colorCardsByStatus: !activeLayout.colorCardsByStatus,
+          })
+        }
+        onChangeTruncateTitles={(truncate) =>
+          setPrefs((prev) => ({ ...prev, truncateTitles: truncate }))
+        }
+        onChangeGroupBy={(gb) => updateActiveLayout({ groupBy: gb })}
+        onChangeThenBy={(tb) => updateActiveLayout({ thenBy: tb })}
+        onChangeSortBy={(sb) => updateActiveLayout({ sortBy: sb })}
+        onChangeStatusFilter={(st) =>
+          setLocalState((prev) => ({ ...prev, statusFilter: st }))
+        }
+        onChangeTagFilter={(tag) =>
+          setLocalState((prev) => ({ ...prev, tagFilter: tag }))
+        }
+        onToggleVisibility={toggleItemVisibility}
+        onChangeUrlDisplay={setItemUrlDisplay}
+        onResetVisibility={resetItemVisibility}
+        onResetLayout={handleResetLayout}
+        onResetOrganize={handleResetOrganize}
+        onResetFilters={() =>
+          setLocalState((prev) => ({
+            ...prev,
+            statusFilter: "all",
+            tagFilter: "all",
+          }))
+        }
+        onResetAll={handleResetDisplayAll}
+      />
+    </ResponsivePopoverSheet>
+  );
+
   return (
     <div
       className="h-full flex-1 min-h-0 lg:h-dvh flex overflow-hidden overscroll-none"
@@ -6564,7 +7029,7 @@ export const ListsView: React.FC<ListsViewProps> = ({
                     className="lg:hidden"
                   />
 
-                  {/* Desktop Display Trigger (popover rendered in Row 2 slot) */}
+                  {/* Desktop Display Trigger */}
                   <div className="hidden lg:block relative">
                     <DisplayDotButton
                       label="Display"
@@ -6577,6 +7042,7 @@ export const ListsView: React.FC<ListsViewProps> = ({
                         setTagDropdownOpen(false);
                       }}
                     />
+                    {renderDisplayPopover()}
                   </div>
 
                   {/* Unified Filter Popover (Items|Notes|Events + Sublist Scope + Status + Tags) */}
@@ -6592,6 +7058,7 @@ export const ListsView: React.FC<ListsViewProps> = ({
                         setTagDropdownQuery("");
                       }}
                     />
+                    {renderFiltersPopover()}
                   </div>
 
                   {renderInspectorHeaderControl()}
@@ -6770,27 +7237,32 @@ export const ListsView: React.FC<ListsViewProps> = ({
                     onClick={() => setMobileFilterOpen(true)}
                     className="lg:hidden"
                   />
-                  <DisplayDotButton
-                    label="Display"
-                    isOpen={displayMenuOpen}
-                    hasChanges={false}
-                    onClick={() => {
-                      setDisplayMenuOpen((o) => !o);
-                      setFilterMenuOpen(false);
-                    }}
-                    className="hidden lg:inline-flex"
-                  />
-                  <DisplayDotButton
-                    label="Filters"
-                    icon={ListFilter}
-                    isOpen={filterMenuOpen}
-                    hasChanges={listsFilterHasChanges}
-                    onClick={() => {
-                      setFilterMenuOpen((o) => !o);
-                      setDisplayMenuOpen(false);
-                      setTagDropdownQuery("");
-                    }}
-                  />
+                  <div className="hidden lg:block relative">
+                    <DisplayDotButton
+                      label="Display"
+                      isOpen={displayMenuOpen}
+                      hasChanges={false}
+                      onClick={() => {
+                        setDisplayMenuOpen((o) => !o);
+                        setFilterMenuOpen(false);
+                      }}
+                    />
+                    {renderDisplayPopover()}
+                  </div>
+                  <div className="relative">
+                    <DisplayDotButton
+                      label="Filters"
+                      icon={ListFilter}
+                      isOpen={filterMenuOpen}
+                      hasChanges={listsFilterHasChanges}
+                      onClick={() => {
+                        setFilterMenuOpen((o) => !o);
+                        setDisplayMenuOpen(false);
+                        setTagDropdownQuery("");
+                      }}
+                    />
+                    {renderFiltersPopover()}
+                  </div>
                   {renderInspectorHeaderControl()}
                   <button
                     type="button"
@@ -6971,477 +7443,6 @@ export const ListsView: React.FC<ListsViewProps> = ({
           )}
 
 
-          {/* Anchored Popovers (Filter + Display) */}
-          {(currentList || isSmartScope) && (
-            <div className="relative h-0">
-              <ResponsivePopoverSheet
-                isOpen={filterMenuOpen}
-                onClose={() => setFilterMenuOpen(false)}
-                isMobile={!isDesktop}
-                title="Filters"
-                ariaLabel="Filter items"
-                desktopBackdrop
-                desktopBackdropClassName="fixed inset-0 z-30"
-                desktopClassName="absolute right-0 sm:right-20 top-0 z-40 w-[300px] rounded-2xl border p-3 space-y-3 max-h-[75dvh] overflow-y-auto"
-                desktopStyle={{
-                  backgroundColor: "var(--bg-elevated)",
-                  borderColor: "var(--border-strong)",
-                  boxShadow: "var(--shadow-popover)",
-                }}
-              >
-                <div className="space-y-3">
-                    <div className="flex items-center justify-between gap-2">
-                      <span
-                        className="text-xs font-semibold"
-                        style={{ color: "var(--text-primary)" }}
-                      >
-                        Filters
-                      </span>
-                      {listsFilterHasChanges && (
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setLocalState((prev) => ({
-                              ...prev,
-                              subTab: "items",
-                              statusFilter: "all",
-                              tagFilter: "all",
-                            }));
-                            if (currentList && effectiveHasSublists) {
-                              setIncludeNestedForScope(true);
-                            }
-                          }}
-                          className="text-[11px] font-medium hover:underline cursor-pointer"
-                          style={{ color: "var(--accent)" }}
-                        >
-                          Reset All
-                        </button>
-                      )}
-                    </div>
-
-                    {/* Items | Notes | Events section switch */}
-                    {currentList && (
-                      <div className="space-y-1.5">
-                        <span
-                          className="text-[11px] font-medium block"
-                          style={{ color: "var(--text-muted)" }}
-                        >
-                          Section
-                        </span>
-                        <div
-                          role="tablist"
-                          aria-label="List canvas sections"
-                          className="grid grid-cols-3 p-0.5 rounded-lg border"
-                          style={{
-                            backgroundColor: "var(--bg-surface)",
-                            borderColor: "var(--border-subtle)",
-                          }}
-                        >
-                          <button
-                            type="button"
-                            role="tab"
-                            aria-selected={localState.subTab === "items"}
-                            onClick={() => handleSelectContextTab("items")}
-                            className="h-7 px-1.5 rounded-md text-[11px] font-medium inline-flex items-center justify-center gap-1 cursor-pointer whitespace-nowrap"
-                            style={{
-                              backgroundColor:
-                                localState.subTab === "items"
-                                  ? "var(--accent-soft)"
-                                  : "transparent",
-                              color:
-                                localState.subTab === "items"
-                                  ? "var(--accent)"
-                                  : "var(--text-secondary)",
-                            }}
-                          >
-                            <span>Items</span>
-                            <span className="font-mono tabular-nums text-[10px] opacity-75">
-                              {scopeItemsAll.length}
-                            </span>
-                          </button>
-                          <button
-                            type="button"
-                            role="tab"
-                            aria-selected={localState.subTab === "notes"}
-                            onClick={() => handleSelectContextTab("notes")}
-                            className="h-7 px-1.5 rounded-md text-[11px] font-medium inline-flex items-center justify-center gap-1 cursor-pointer whitespace-nowrap"
-                            style={{
-                              backgroundColor:
-                                localState.subTab === "notes"
-                                  ? "var(--accent-soft)"
-                                  : "transparent",
-                              color:
-                                localState.subTab === "notes"
-                                  ? "var(--accent)"
-                                  : "var(--text-secondary)",
-                            }}
-                          >
-                            <span>Notes</span>
-                            <span className="font-mono tabular-nums text-[10px] opacity-75">
-                              {linkedNotes.length}
-                            </span>
-                          </button>
-                          <button
-                            type="button"
-                            role="tab"
-                            aria-selected={localState.subTab === "events"}
-                            onClick={() => handleSelectContextTab("events")}
-                            className="h-7 px-1.5 rounded-md text-[11px] font-medium inline-flex items-center justify-center gap-1 cursor-pointer whitespace-nowrap"
-                            style={{
-                              backgroundColor:
-                                localState.subTab === "events"
-                                  ? "var(--accent-soft)"
-                                  : "transparent",
-                              color:
-                                localState.subTab === "events"
-                                  ? "var(--accent)"
-                                  : "var(--text-secondary)",
-                            }}
-                          >
-                            <span>Events</span>
-                            <span className="font-mono tabular-nums text-[10px] opacity-75">
-                              {linkedEvents.length}
-                            </span>
-                          </button>
-                        </div>
-                      </div>
-                    )}
-
-                    {/* Root Only | All Nested */}
-                    {currentList && effectiveHasSublists && (
-                      <div
-                        className="pt-2.5 border-t space-y-1.5"
-                        style={{ borderColor: "var(--border-subtle)" }}
-                      >
-                        <span
-                          className="text-[11px] font-medium block"
-                          style={{ color: "var(--text-muted)" }}
-                        >
-                          Sublist Scope
-                        </span>
-                        <div className="grid grid-cols-2 gap-1">
-                          <button
-                            type="button"
-                            onClick={() => setIncludeNestedForScope(false)}
-                            aria-pressed={!includeNested}
-                            className="h-7 px-2 rounded-lg border text-[11px] font-medium cursor-pointer"
-                            style={{
-                              backgroundColor: !includeNested
-                                ? "var(--accent-soft)"
-                                : "var(--bg-surface)",
-                              borderColor: !includeNested
-                                ? "var(--accent)"
-                                : "var(--border-subtle)",
-                              color: !includeNested
-                                ? "var(--accent)"
-                                : "var(--text-secondary)",
-                            }}
-                          >
-                            Root Only
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => setIncludeNestedForScope(true)}
-                            aria-pressed={includeNested}
-                            className="h-7 px-2 rounded-lg border text-[11px] font-medium cursor-pointer"
-                            style={{
-                              backgroundColor: includeNested
-                                ? "var(--accent-soft)"
-                                : "var(--bg-surface)",
-                              borderColor: includeNested
-                                ? "var(--accent)"
-                                : "var(--border-subtle)",
-                              color: includeNested
-                                ? "var(--accent)"
-                                : "var(--text-secondary)",
-                            }}
-                          >
-                            All Nested
-                          </button>
-                        </div>
-                      </div>
-                    )}
-
-                    {/* Status Filter */}
-                    {currentList && !isResourcesScope && (
-                      <div
-                        className="pt-2.5 border-t space-y-1"
-                        style={{ borderColor: "var(--border-subtle)" }}
-                      >
-                        <span
-                          className="text-[11px] font-medium block"
-                          style={{ color: "var(--text-muted)" }}
-                        >
-                          Status
-                        </span>
-                        <div className="space-y-0.5">
-                          <button
-                            type="button"
-                            onClick={() =>
-                              setLocalState((prev) => ({
-                                ...prev,
-                                statusFilter: "all",
-                              }))
-                            }
-                            className="w-full flex items-center justify-between gap-2 px-2 py-1.5 rounded-lg text-xs font-medium hover:bg-[var(--bg-surface-subtle)] cursor-pointer"
-                            style={{
-                              backgroundColor:
-                                localState.statusFilter === "all"
-                                  ? "var(--accent-soft)"
-                                  : "transparent",
-                              color:
-                                localState.statusFilter === "all"
-                                  ? "var(--accent)"
-                                  : "var(--text-primary)",
-                            }}
-                          >
-                            <span>All Statuses</span>
-                            <span className="font-mono tabular-nums text-[11px] opacity-70">
-                              {scopeItemsAll.length}
-                            </span>
-                          </button>
-                          {STATUS_ORDER.map((st) => {
-                            const sm = STATUS_META[st];
-                            const Icon = sm.icon;
-                            const active = localState.statusFilter === st;
-                            return (
-                              <button
-                                key={st}
-                                type="button"
-                                onClick={() =>
-                                  setLocalState((prev) => ({
-                                    ...prev,
-                                    statusFilter:
-                                      prev.statusFilter === st ? "all" : st,
-                                  }))
-                                }
-                                className="w-full flex items-center justify-between gap-2 px-2 py-1.5 rounded-lg text-xs font-medium hover:bg-[var(--bg-surface-subtle)] cursor-pointer"
-                                style={{
-                                  backgroundColor: active
-                                    ? "var(--accent-soft)"
-                                    : "transparent",
-                                  color: active
-                                    ? "var(--accent)"
-                                    : "var(--text-primary)",
-                                }}
-                              >
-                                <span className="inline-flex items-center gap-2 min-w-0">
-                                  <Icon
-                                    className="w-3.5 h-3.5 shrink-0"
-                                    style={{ color: sm.color }}
-                                  />
-                                  <span className="truncate">{sm.label}</span>
-                                </span>
-                                <span className="font-mono tabular-nums text-[11px] opacity-70">
-                                  {scopeStatusCounts[st]}
-                                </span>
-                              </button>
-                            );
-                          })}
-                        </div>
-                      </div>
-                    )}
-
-                    {/* Tags Filter */}
-                    {scopeUniqueTags.length > 0 && (
-                      <div
-                        className="pt-2.5 border-t space-y-1.5"
-                        style={{ borderColor: "var(--border-subtle)" }}
-                      >
-                        <div className="flex items-center justify-between gap-2">
-                          <span
-                            className="text-[11px] font-medium"
-                            style={{ color: "var(--text-muted)" }}
-                          >
-                            Tags
-                          </span>
-                          {localState.tagFilter !== "all" && (
-                            <button
-                              type="button"
-                              onClick={() =>
-                                setLocalState((prev) => ({
-                                  ...prev,
-                                  tagFilter: "all",
-                                }))
-                              }
-                              className="text-[11px] font-medium hover:underline cursor-pointer"
-                              style={{ color: "var(--accent)" }}
-                            >
-                              Clear Tag
-                            </button>
-                          )}
-                        </div>
-                        <div
-                          className="flex items-center gap-1.5 h-7 px-2 rounded-lg border"
-                          style={{
-                            backgroundColor: "var(--bg-surface)",
-                            borderColor: "var(--border-subtle)",
-                          }}
-                        >
-                          <Search
-                            className="w-3 h-3 shrink-0"
-                            style={{ color: "var(--text-muted)" }}
-                          />
-                          <input
-                            type="text"
-                            value={tagDropdownQuery}
-                            onChange={(e) =>
-                              setTagDropdownQuery(e.target.value)
-                            }
-                            placeholder="Search Tags..."
-                            className="flex-1 min-w-0 bg-transparent text-xs outline-none"
-                            style={{ color: "var(--text-primary)" }}
-                          />
-                        </div>
-                        <div className="max-h-40 overflow-y-auto flex flex-wrap gap-1">
-                          {filteredDropdownTags.length === 0 ? (
-                            <div
-                              className="px-2 py-1 text-[11px]"
-                              style={{ color: "var(--text-muted)" }}
-                            >
-                              No matching tags
-                            </div>
-                          ) : (
-                            filteredDropdownTags.map((t) => {
-                              const active = localState.tagFilter === t;
-                              return (
-                                <button
-                                  key={t}
-                                  type="button"
-                                  onClick={() =>
-                                    setLocalState((prev) => ({
-                                      ...prev,
-                                      tagFilter:
-                                        prev.tagFilter === t ? "all" : t,
-                                    }))
-                                  }
-                                  className="h-6 px-2 rounded-md border text-[11px] font-mono inline-flex items-center gap-1 cursor-pointer"
-                                  style={{
-                                    backgroundColor: active
-                                      ? "var(--accent-soft)"
-                                      : "var(--bg-surface)",
-                                    borderColor: active
-                                      ? "var(--accent)"
-                                      : "var(--border-subtle)",
-                                    color: active
-                                      ? "var(--accent)"
-                                      : "var(--text-secondary)",
-                                  }}
-                                >
-                                  <span>#{t}</span>
-                                  {active && <Check className="w-2.5 h-2.5" />}
-                                </button>
-                              );
-                            })
-                          )}
-                        </div>
-                      </div>
-                    )}
-                </div>
-              </ResponsivePopoverSheet>
-
-              {/* Display Popover (Desktop) / BottomSheet (Mobile) */}
-              <div className="relative">
-                <ResponsivePopoverSheet
-                  isOpen={displayMenuOpen}
-                  onClose={() => setDisplayMenuOpen(false)}
-                  isMobile={!isDesktop}
-                  title="Display"
-                  ariaLabel="Display options"
-                  desktopBackdrop
-                  desktopBackdropClassName="fixed inset-0 z-30"
-                  desktopClassName="absolute right-0 top-0 z-40 w-[300px] rounded-2xl border p-3 space-y-3 max-h-[75dvh] overflow-y-auto"
-                  desktopStyle={{
-                    backgroundColor: "var(--bg-elevated)",
-                    borderColor: "var(--border-strong)",
-                    boxShadow: "var(--shadow-popover)",
-                  }}
-                >
-                  <ListsDisplayTabsPanel
-                    isDesktop={isDesktop}
-                    isSmartScope={isSmartScope}
-                    hideStatusControls={isResourcesScope}
-                    isBookTrackingList={isBookTrackingScope}
-                    hasSublists={effectiveHasSublists}
-                    includeNested={includeNested}
-                    onChangeIncludeNested={setIncludeNestedForScope}
-                    viewMode={effectiveDisplayMode}
-                    boardBy={effectiveBoardBy}
-                    onChangeBoardBy={(mode) =>
-                      setLocalState((prev) => ({
-                        ...prev,
-                        boardByByScope: {
-                          ...prev.boardByByScope,
-                          [scopeKey]: mode,
-                        },
-                      }))
-                    }
-                    cardStyle={activeCardStyle}
-                    gridColumns={activeLayout.gridColumns}
-                    colorCardsByStatus={Boolean(activeLayout.colorCardsByStatus)}
-                    truncateTitles={prefs.truncateTitles}
-                    groupBy={effectiveGroupBy}
-                    thenBy={effectiveThenBy}
-                    sortBy={activeLayout.sortBy}
-                    statusFilter={localState.statusFilter}
-                    tagFilter={localState.tagFilter}
-                    uniqueTags={scopeUniqueTags}
-                    statusOptions={STATUS_ORDER.map((st) => ({
-                      id: st,
-                      label: STATUS_META[st].label,
-                      count: scopeStatusCounts[st],
-                    }))}
-                    visibility={activeItemVisibility}
-                    canOrganizeGroups={
-                      Boolean(activeOrganizeKind) && organizeEntries.length > 0
-                    }
-                    onOpenOrganizeGroups={() => {
-                      setDisplayMenuOpen(false);
-                      setOrganizeGroupsOpen(true);
-                    }}
-                    collapsibleGroupCount={collapsibleGroupKeys.length}
-                    areAllGroupsCollapsed={areAllGroupsCollapsed}
-                    onToggleCollapseAllGroups={handleToggleCollapseAllGroups}
-                    onChangeViewMode={(vm) => updateActiveLayout({ viewMode: vm })}
-                    onChangeCardStyle={(cs) => updateActiveLayout({ cardStyle: cs })}
-                    onChangeGridColumns={(cols) =>
-                      updateActiveLayout({ gridColumns: cols })
-                    }
-                    onToggleColorCardsByStatus={() =>
-                      updateActiveLayout({
-                        colorCardsByStatus: !activeLayout.colorCardsByStatus,
-                      })
-                    }
-                    onChangeTruncateTitles={(truncate) =>
-                      setPrefs((prev) => ({ ...prev, truncateTitles: truncate }))
-                    }
-                    onChangeGroupBy={(gb) => updateActiveLayout({ groupBy: gb })}
-                    onChangeThenBy={(tb) => updateActiveLayout({ thenBy: tb })}
-                    onChangeSortBy={(sb) => updateActiveLayout({ sortBy: sb })}
-                    onChangeStatusFilter={(st) =>
-                      setLocalState((prev) => ({ ...prev, statusFilter: st }))
-                    }
-                    onChangeTagFilter={(tag) =>
-                      setLocalState((prev) => ({ ...prev, tagFilter: tag }))
-                    }
-                    onToggleVisibility={toggleItemVisibility}
-                    onChangeUrlDisplay={setItemUrlDisplay}
-                    onResetVisibility={resetItemVisibility}
-                    onResetLayout={handleResetLayout}
-                    onResetOrganize={handleResetOrganize}
-                    onResetFilters={() =>
-                      setLocalState((prev) => ({
-                        ...prev,
-                        statusFilter: "all",
-                        tagFilter: "all",
-                      }))
-                    }
-                    onResetAll={handleResetDisplayAll}
-                  />
-                </ResponsivePopoverSheet>
-              </div>
-            </div>
-          )}
         </UnifiedViewHeaderBlock>
       )}
 

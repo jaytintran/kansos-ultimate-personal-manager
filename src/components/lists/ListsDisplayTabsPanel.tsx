@@ -181,7 +181,7 @@ export const ListsDisplayTabsPanel: React.FC<ListsDisplayTabsPanelProps> = ({
   ];
 
   return (
-    <div className="space-y-3">
+    <div className="space-y-2.5">
       {/* Sub-Tabs (No badges or indicator dots) */}
       <div
         className="grid grid-cols-4 gap-0.5 p-0.5 rounded-xl border"
@@ -202,7 +202,11 @@ export const ListsDisplayTabsPanel: React.FC<ListsDisplayTabsPanelProps> = ({
               role="tab"
               aria-selected={active}
               onClick={() => setActiveTab(t.id)}
-              className={`h-8 px-1 rounded-lg text-[11px] font-semibold inline-flex items-center justify-center gap-1 transition-colors cursor-pointer whitespace-nowrap`}
+              className={`rounded-lg font-semibold inline-flex items-center justify-center transition-colors cursor-pointer whitespace-nowrap ${
+                isDesktop && !compact
+                  ? "h-7.5 px-1.5 text-[11px] gap-1"
+                  : "h-7.5 px-1 text-[11px] gap-1"
+              }`}
               style={{
                 backgroundColor: active ? "var(--bg-surface)" : "transparent",
                 color: active ? "var(--accent)" : "var(--text-secondary)",
@@ -210,14 +214,16 @@ export const ListsDisplayTabsPanel: React.FC<ListsDisplayTabsPanelProps> = ({
               }}
             >
               <Icon className="w-3 h-3 shrink-0" />
-              <span className="truncate">{t.label}</span>
+              <span className={isDesktop && !compact ? "" : "truncate"}>
+                {t.label}
+              </span>
             </button>
           );
         })}
       </div>
 
       {/* Tab Body */}
-      <div className={compact ? "space-y-3" : "space-y-3.5"}>
+      <div className="space-y-2">
         {activeTab === "layout" && (
           <>
             <div className="space-y-1.5">
@@ -239,7 +245,7 @@ export const ListsDisplayTabsPanel: React.FC<ListsDisplayTabsPanelProps> = ({
                       type="button"
                       onClick={() => onChangeViewMode(vm.id)}
                       aria-pressed={active}
-                      className="h-11 px-1 rounded-lg border flex flex-col items-center justify-center gap-1 transition-colors hover:bg-[var(--bg-surface-subtle)] cursor-pointer"
+                      className="h-10 px-1 rounded-lg border flex flex-col items-center justify-center gap-0.5 transition-colors hover:bg-[var(--bg-surface-subtle)] cursor-pointer"
                       style={{
                         backgroundColor: active
                           ? "var(--accent-soft)"
@@ -264,7 +270,7 @@ export const ListsDisplayTabsPanel: React.FC<ListsDisplayTabsPanelProps> = ({
 
             {viewMode === "grid" && !isBookTrackingList && (
               <div
-                className="pt-2.5 border-t space-y-1.5"
+                className="pt-2 border-t space-y-1"
                 style={{ borderColor: "var(--border-subtle)" }}
               >
                 <span
@@ -283,7 +289,7 @@ export const ListsDisplayTabsPanel: React.FC<ListsDisplayTabsPanelProps> = ({
 
             {(viewMode === "grid" || viewMode === "split") && (
               <div
-                className="pt-2.5 border-t space-y-1.5"
+                className="pt-2 border-t space-y-1"
                 style={{ borderColor: "var(--border-subtle)" }}
               >
                 <div className="flex items-center justify-between gap-2">
@@ -331,7 +337,7 @@ export const ListsDisplayTabsPanel: React.FC<ListsDisplayTabsPanelProps> = ({
             )}
 
             <div
-              className="pt-2.5 border-t space-y-2"
+              className="pt-2 border-t space-y-1.5"
               style={{ borderColor: "var(--border-subtle)" }}
             >
               {!hideStatusControls &&
@@ -410,7 +416,7 @@ export const ListsDisplayTabsPanel: React.FC<ListsDisplayTabsPanelProps> = ({
         )}
 
         {activeTab === "organize" && (
-          <div className="space-y-2.5">
+          <div className="space-y-2">
             {viewMode === "board" &&
             !isSmartScope &&
             hasSublists &&
@@ -587,7 +593,7 @@ export const ListsDisplayTabsPanel: React.FC<ListsDisplayTabsPanelProps> = ({
             {/* Organize Groups & Collapse All Actions */}
             {(canOrganizeGroups || collapsibleGroupCount > 0) && (
               <div
-                className="pt-2.5 border-t space-y-1.5"
+                className="pt-2 border-t space-y-1.5"
                 style={{ borderColor: "var(--border-subtle)" }}
               >
                 {canOrganizeGroups && onOpenOrganizeGroups && (
@@ -635,7 +641,7 @@ export const ListsDisplayTabsPanel: React.FC<ListsDisplayTabsPanelProps> = ({
         )}
 
         {activeTab === "filter" && (
-          <div className="space-y-3">
+          <div className="space-y-2">
             {!isSmartScope && !hideStatusControls && (
               <div className="space-y-1.5">
                 <div
@@ -767,7 +773,7 @@ export const ListsDisplayTabsPanel: React.FC<ListsDisplayTabsPanelProps> = ({
         )}
 
         {activeTab === "fields" && (
-          <div className="space-y-2.5">
+          <div className="space-y-2">
             {LISTS_VISIBILITY_GROUPS.map((group) => {
               const items = group.items.filter(
                 (opt) => !(hideStatusControls && opt.hideWhenStatusHidden),
@@ -880,7 +886,7 @@ export const ListsDisplayTabsPanel: React.FC<ListsDisplayTabsPanelProps> = ({
 
       {/* Footer: Reset current tab + Reset all */}
       <div
-        className="flex items-center justify-between gap-2 pt-2.5 border-t"
+        className="flex items-center justify-between gap-2 pt-2 border-t"
         style={{ borderColor: "var(--border-subtle)" }}
       >
         <button
