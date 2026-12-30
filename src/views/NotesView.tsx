@@ -7627,13 +7627,18 @@ export const NotesView: React.FC<NotesViewProps> = ({
                     setFocusedNoteId(id);
                   }}
                   onOpenNote={handleOpenNoteById}
-                  onSwitchNotebookScope={(nbId) =>
+                  onSwitchNotebookScope={(nbId) => {
+                    const targetKey = nbId ? `nb:${nbId}` : "sv:all";
+                    setViewModeByScope((prev) => ({
+                      ...prev,
+                      [targetKey]: "split",
+                    }));
                     handleSelectScope(
                       nbId
                         ? { kind: "notebook", notebookId: nbId }
                         : { kind: "all" },
-                    )
-                  }
+                    );
+                  }}
                   onOpenNotebookInTab={(notebookId) =>
                     handleSelectScope(
                       { kind: "notebook", notebookId },

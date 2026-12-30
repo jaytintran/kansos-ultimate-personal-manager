@@ -319,6 +319,7 @@ export const NotebookSplitWorkspace: React.FC<NotebookSplitWorkspaceProps> = ({
   activeDragNoteIdRef,
   onSelectNote,
   onOpenNote,
+  onSwitchNotebookScope,
   onOpenNotebookInTab,
   onCreateNote,
   onCreateSubNotebook,
@@ -1227,12 +1228,18 @@ export const NotebookSplitWorkspace: React.FC<NotebookSplitWorkspaceProps> = ({
     return full;
   }, [previewNotebookId, drillNotebookId, notebookMap, sidebarRootNotebookId]);
 
+  const parentAncestors = useMemo<NoteNotebook[]>(() => {
+    if (!sidebarRootNotebookId) return [];
+    return getNotebookAncestorChain(sidebarRootNotebookId, notebookMap);
+  }, [sidebarRootNotebookId, notebookMap]);
+
   const isDrilledDeeper =
     drillNotebookId !== null ||
     selectedSpaceId !== null ||
     previewNotebookId !== null ||
     selectedFacetKey !== null;
-  const showBreadcrumbBar = isDrilledDeeper || Boolean(activeEditorNote);
+  const showBreadcrumbBar =
+    isDrilledDeeper || parentAncestors.length > 0 || Boolean(activeEditorNote);
 
   const handleCloseEditor = () => {
     setInlineEditorNoteId(null);
@@ -1272,17 +1279,32 @@ export const NotebookSplitWorkspace: React.FC<NotebookSplitWorkspaceProps> = ({
     if (selectedSpaceId) {
       setSelectedSpaceId(null);
       setFocusedRowKey(null);
+      return;
+    }
+    if (sidebarRootNotebookId) {
+      const currRoot = notebookMap.get(sidebarRootNotebookId);
+      const parentId = currRoot?.parentId ?? null;
+      if (parentId && notebookMap.has(parentId)) {
+        onSwitchNotebookScope(parentId);
+      } else {
+        onSwitchNotebookScope(null);
+      }
     }
   };
 
   const handleDrillIntoNotebook = (nbId: string) => {
-    setDrillNotebookId(nbId === sidebarRootNotebookId ? null : nbId);
     setPreviewNotebookId(null);
     setSelectedFacetKey(null);
     setInlineEditorNoteId(null);
     setFocusedRowKey(null);
     setInlineQuery("");
     setMobilePane("overview");
+    if (nbId === sidebarRootNotebookId) {
+      setDrillNotebookId(null);
+      return;
+    }
+    setDrillNotebookId(null);
+    onSwitchNotebookScope(nbId);
   };
 
   const handleDrillIntoSpace = (spaceId: string) => {
@@ -1358,7 +1380,7 @@ export const NotebookSplitWorkspace: React.FC<NotebookSplitWorkspaceProps> = ({
           return;
         }
       }
-      if (isDrilledDeeper && !activeEditorNote) {
+      if ((isDrilledDeeper || parentAncestors.length > 0) && !activeEditorNote) {
         e.preventDefault();
         handleStepBack();
         return;
@@ -2120,6 +2142,19 @@ export const NotebookSplitWorkspace: React.FC<NotebookSplitWorkspaceProps> = ({
               className="flex items-center gap-1 min-w-0 overflow-hidden text-[11px]"
               style={{ color: "var(--text-muted)" }}
             >
+              {parentAncestors.map((anc) => (
+                <React.Fragment key={`parent:${anc.id}`}>
+                  <button
+                    type="button"
+                    onClick={() => onSwitchNotebookScope(anc.id)}
+                    title={`Go to ${anc.name}`}
+                    className="hover:underline cursor-pointer truncate max-w-[120px] shrink min-w-0 whitespace-nowrap"
+                  >
+                    {anc.name}
+                  </button>
+                  <ChevronRight className="w-3 h-3 shrink-0 opacity-50" />
+                </React.Fragment>
+              ))}
               <button
                 type="button"
                 onClick={() => {
@@ -2130,12 +2165,29 @@ export const NotebookSplitWorkspace: React.FC<NotebookSplitWorkspaceProps> = ({
                   setInlineEditorNoteId(null);
                 }}
                 title={scopeTitle}
-                className="hover:underline cursor-pointer truncate max-w-[120px] shrink min-w-0 whitespace-nowrap"
+                className={`hover:underline cursor-pointer truncate whitespace-nowrap min-w-0 ${
+                  localDrillTrail.length === 0 &&
+                  !activeSpaceObj &&
+                  !activeFacet &&
+                  !activeEditorNote
+                    ? "shrink-0 max-w-[200px]"
+                    : "shrink max-w-[120px]"
+                }`}
                 style={{
                   color:
-                    !isDrilledDeeper && !activeEditorNote
+                    localDrillTrail.length === 0 &&
+                    !activeSpaceObj &&
+                    !activeFacet &&
+                    !activeEditorNote
                       ? "var(--text-primary)"
                       : "var(--text-muted)",
+                  fontWeight:
+                    localDrillTrail.length === 0 &&
+                    !activeSpaceObj &&
+                    !activeFacet &&
+                    !activeEditorNote
+                      ? 600
+                      : 400,
                 }}
               >
                 {scopeTitle}

@@ -1295,10 +1295,24 @@ export const ListsSplitWorkspace: React.FC<ListsSplitWorkspaceProps> = ({
     );
   }, [inlineEditorItemId, rightPaneItems, items]);
 
+  const parentAncestors = useMemo<ListCollection[]>(() => {
+    if (!currentList?.parentId) return [];
+    const chain: ListCollection[] = [];
+    let curr: ListCollection | undefined = listTreeById.get(currentList.parentId);
+    const guard = new Set<string>([currentList.id]);
+    while (curr && !guard.has(curr.id)) {
+      guard.add(curr.id);
+      chain.unshift(curr);
+      curr = curr.parentId ? listTreeById.get(curr.parentId) : undefined;
+    }
+    return chain;
+  }, [currentList, listTreeById]);
+
   const isDrilledDeeper = Boolean(
     drillSublistId || activePreviewSublist || activePreviewBucket,
   );
-  const showBreadcrumbBar = isDrilledDeeper || Boolean(activeEditorItem);
+  const showBreadcrumbBar =
+    isDrilledDeeper || parentAncestors.length > 0 || Boolean(activeEditorItem);
 
   const handleCloseEditor = () => {
     setInlineEditorItemId(null);
@@ -1306,12 +1320,17 @@ export const ListsSplitWorkspace: React.FC<ListsSplitWorkspaceProps> = ({
   };
 
   const handleDrillIntoSublist = (listId: string) => {
-    setDrillSublistId(listId === currentList?.id ? null : listId);
     setPreviewBucketKey(null);
     setInlineEditorItemId(null);
     setFocusedRowKey(null);
     setInlineQuery("");
     setMobilePane("overview");
+    if (listId === currentList?.id) {
+      setDrillSublistId(null);
+      return;
+    }
+    setDrillSublistId(null);
+    onNavigateToSublist(listId);
   };
 
   const handleStepBack = () => {
@@ -1333,6 +1352,10 @@ export const ListsSplitWorkspace: React.FC<ListsSplitWorkspaceProps> = ({
         setDrillSublistId(parentId);
       }
       setFocusedRowKey(null);
+      return;
+    }
+    if (currentList?.parentId && listTreeById.has(currentList.parentId)) {
+      onNavigateToSublist(currentList.parentId);
     }
   };
 
@@ -1388,7 +1411,10 @@ export const ListsSplitWorkspace: React.FC<ListsSplitWorkspaceProps> = ({
           return;
         }
       }
-      if ((previewBucketKey || drillSublistId) && !activeEditorItem) {
+      if (
+        (previewBucketKey || drillSublistId || parentAncestors.length > 0) &&
+        !activeEditorItem
+      ) {
         e.preventDefault();
         handleStepBack();
         return;
@@ -2345,6 +2371,19 @@ export const ListsSplitWorkspace: React.FC<ListsSplitWorkspaceProps> = ({
               className="flex items-center gap-1 min-w-0 overflow-hidden text-[11px]"
               style={{ color: "var(--text-muted)" }}
             >
+              {parentAncestors.map((anc) => (
+                <React.Fragment key={`parent:${anc.id}`}>
+                  <button
+                    type="button"
+                    onClick={() => onNavigateToSublist(anc.id)}
+                    title={`Go to ${anc.title}`}
+                    className="hover:underline cursor-pointer truncate max-w-[120px] shrink min-w-0 whitespace-nowrap"
+                  >
+                    {anc.title}
+                  </button>
+                  <ChevronRight className="w-3 h-3 shrink-0 opacity-50" />
+                </React.Fragment>
+              ))}
               <button
                 type="button"
                 onClick={() => {
@@ -2353,7 +2392,27 @@ export const ListsSplitWorkspace: React.FC<ListsSplitWorkspaceProps> = ({
                   setInlineEditorItemId(null);
                 }}
                 title={scopeLabel}
-                className="hover:underline cursor-pointer truncate max-w-[120px] shrink min-w-0 whitespace-nowrap"
+                className={`hover:underline cursor-pointer truncate whitespace-nowrap min-w-0 ${
+                  sublistTrail.length === 0 &&
+                  !activePreviewBucket &&
+                  !activeEditorItem
+                    ? "shrink-0 max-w-[200px]"
+                    : "shrink max-w-[120px]"
+                }`}
+                style={{
+                  color:
+                    sublistTrail.length === 0 &&
+                    !activePreviewBucket &&
+                    !activeEditorItem
+                      ? "var(--text-primary)"
+                      : "var(--text-muted)",
+                  fontWeight:
+                    sublistTrail.length === 0 &&
+                    !activePreviewBucket &&
+                    !activeEditorItem
+                      ? 600
+                      : 400,
+                }}
               >
                 {scopeLabel}
               </button>

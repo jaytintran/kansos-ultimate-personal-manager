@@ -5807,9 +5807,20 @@ export const AiVaultView: React.FC<AiVaultViewProps> = ({
                     icon: "Folder",
                   })
                 }
-                onNavigateFolder={(folderId) =>
-                  handleSelectScope({ kind: "folder", folderId })
-                }
+                onNavigateFolder={(folderId) => {
+                  const targetKey = serializeAiVaultScope({
+                    kind: "folder",
+                    folderId,
+                  });
+                  updatePrefs((prev) => ({
+                    ...prev,
+                    displayModeByScope: {
+                      ...prev.displayModeByScope,
+                      [targetKey]: "split",
+                    },
+                  }));
+                  handleSelectScope({ kind: "folder", folderId });
+                }}
                 onOpenFolderInTab={(folderId) =>
                   handleSelectScope(
                     { kind: "folder", folderId },

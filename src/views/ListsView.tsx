@@ -8372,9 +8372,26 @@ export const ListsView: React.FC<ListsViewProps> = ({
                   updateActiveLayout({ thenBy: nextThen })
                 }
                 onToggleIncludeNested={setIncludeNestedForScope}
-                onNavigateToSublist={(listId) =>
-                  handleSelectScope({ kind: "list", listId })
-                }
+                onNavigateToSublist={(listId) => {
+                  const targetScopeKey = `list:${listId}`;
+                  setLocalState((prev) => {
+                    const existing = prev.perListLayout[targetScopeKey];
+                    const nextLayout: LayoutConfig = existing
+                      ? { ...existing, viewMode: "split" }
+                      : {
+                          ...activeLayout,
+                          viewMode: "split",
+                        };
+                    return {
+                      ...prev,
+                      perListLayout: {
+                        ...prev.perListLayout,
+                        [targetScopeKey]: nextLayout,
+                      },
+                    };
+                  });
+                  handleSelectScope({ kind: "list", listId });
+                }}
                 onOpenSublistInTab={(listId) =>
                   handleSelectScope(
                     { kind: "list", listId },

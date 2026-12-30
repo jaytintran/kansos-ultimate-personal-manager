@@ -1259,19 +1259,27 @@ export const GridListCard: React.FC<CommonItemHandlersProps> = ({
     urlMode !== "off" && Boolean(validUrl && !ytCourseInfo);
   const showBookLink =
     urlMode !== "off" && Boolean(bookLink && linkedBookTitle && onJumpToBook);
-  const hasFooterMeta =
-    !visibility.hideGridFooter &&
-    (showDueDate ||
-      showCreatedDate ||
-      showTags ||
-      showTopics ||
-      showBookLink ||
-      showLinkedNotes ||
-      (visibility.subtitle && Boolean(getListItemProvider(item))));
-
   const snippetBody = visibility.content && snippet?.trim() ? snippet.trim() : "";
   const providerBody = visibility.subtitle ? getListItemProvider(item) : "";
   const secondaryBody = snippetBody || providerBody;
+  const showProviderInFooter = Boolean(providerBody && snippetBody);
+  const allCleanTags = (item.tags || [])
+    .map((t) => t.replace(/^#/, "").trim())
+    .filter(Boolean);
+  const allCleanTopics = (item.topics || []).map((t) => t.trim()).filter(Boolean);
+  const hasVisibleTags = visibility.tags && allCleanTags.length > 0;
+  const hasVisibleTopics = visibility.topics && allCleanTopics.length > 0;
+  const hasBadgeRow = hasVisibleTags || hasVisibleTopics;
+  const hasMetaRow = Boolean(
+    showProviderInFooter ||
+      showDueDate ||
+      showCreatedDate ||
+      showLinkedNotes ||
+      showBookLink,
+  );
+
+  const hasFooterMeta =
+    !visibility.hideGridFooter && (hasBadgeRow || hasMetaRow);
 
   const statusTint = colorCardsByStatus
     ? getStatusCardTint(item.status, isResourceItem)
@@ -1415,83 +1423,143 @@ export const GridListCard: React.FC<CommonItemHandlersProps> = ({
     );
   };
 
-  const renderCleanMetadataFooter = (withBorder = true) => {
+  const renderCleanMetadataFooter = (_withBorder = false) => {
     if (!hasFooterMeta) return null;
+    const visibleTags = allCleanTags.slice(0, 3);
+    const overflowTagsCount = Math.max(0, allCleanTags.length - visibleTags.length);
+    const visibleTopics = allCleanTopics.slice(0, 2);
+    const overflowTopicsCount = Math.max(
+      0,
+      allCleanTopics.length - visibleTopics.length,
+    );
+
     return (
       <div
-        className={`${
-          withBorder ? "pt-2.5 border-t" : "pt-1"
-        } flex flex-wrap items-center justify-between gap-x-2 gap-y-1 text-[11.5px] tabular-nums`}
-        style={{
-          borderColor: "var(--border-subtle)",
-          color: "var(--text-muted)",
-        }}
+        className="pt-1 flex flex-col gap-1.5 min-w-0"
+        style={{ color: "var(--text-muted)" }}
       >
-        <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 min-w-0">
-          {providerBody && snippetBody && (
-            <span className="truncate max-w-[140px]" style={{ color: "var(--text-secondary)" }}>
-              {providerBody}
-            </span>
-          )}
-          {showTopics &&
-            (item.topics || []).slice(0, 2).map((topic) => (
-              <span
-                key={topic}
-                className="truncate max-w-[120px]"
-                style={{ color: "var(--text-secondary)" }}
-              >
-                {topic}
-              </span>
-            ))}
-          {showTags &&
-            (item.tags || []).slice(0, 2).map((tag) => (
-              <span
-                key={tag}
-                className="font-mono"
+        {hasBadgeRow && (
+          <div className="flex flex-wrap items-center gap-1 min-w-0">
+            {hasVisibleTags && (
+              <>
+                {visibleTags.map((tag) => (
+                  <span
+                    key={`tag:${tag}`}
+                    title={tag}
+                    className="inline-flex items-center max-w-[120px] truncate rounded-md px-1.5 py-0.5 text-[10.5px] font-medium leading-tight border"
+                    style={{
+                      backgroundColor: "var(--bg-surface-subtle)",
+                      borderColor: "var(--border-subtle)",
+                      color: "var(--text-secondary)",
+                    }}
+                  >
+                    {tag}
+                  </span>
+                ))}
+                {overflowTagsCount > 0 && (
+                  <span
+                    title={allCleanTags.slice(3).join(", ")}
+                    className="inline-flex items-center rounded-md px-1.5 py-0.5 text-[10.5px] font-mono tabular-nums leading-tight border shrink-0"
+                    style={{
+                      backgroundColor: "var(--bg-surface-subtle)",
+                      borderColor: "var(--border-subtle)",
+                      color: "var(--text-muted)",
+                    }}
+                  >
+                    +{overflowTagsCount}
+                  </span>
+                )}
+              </>
+            )}
+
+            {hasVisibleTopics && (
+              <>
+                {visibleTopics.map((topic) => (
+                  <span
+                    key={`topic:${topic}`}
+                    title={topic}
+                    className="inline-flex items-center max-w-[120px] truncate rounded-md px-1.5 py-0.5 text-[10.5px] font-medium leading-tight border"
+                    style={{
+                      backgroundColor: "var(--accent-soft)",
+                      borderColor:
+                        "color-mix(in srgb, var(--accent) 26%, transparent)",
+                      color: "var(--accent)",
+                    }}
+                  >
+                    {topic}
+                  </span>
+                ))}
+                {overflowTopicsCount > 0 && (
+                  <span
+                    title={allCleanTopics.slice(2).join(", ")}
+                    className="inline-flex items-center rounded-md px-1.5 py-0.5 text-[10.5px] font-mono tabular-nums leading-tight border shrink-0"
+                    style={{
+                      backgroundColor: "var(--accent-soft)",
+                      borderColor:
+                        "color-mix(in srgb, var(--accent) 26%, transparent)",
+                      color: "var(--accent)",
+                    }}
+                  >
+                    +{overflowTopicsCount}
+                  </span>
+                )}
+              </>
+            )}
+          </div>
+        )}
+
+        {hasMetaRow && (
+          <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1 text-[11px] tabular-nums min-w-0">
+            <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 min-w-0">
+              {showProviderInFooter && (
+                <span
+                  className="truncate max-w-[140px]"
+                  style={{ color: "var(--text-secondary)" }}
+                >
+                  {providerBody}
+                </span>
+              )}
+              {showDueDate && dueLabel && (
+                <span
+                  className="inline-flex items-center gap-1 font-mono"
+                  style={{
+                    color: isOverdue
+                      ? "var(--danger)"
+                      : "var(--text-secondary)",
+                  }}
+                >
+                  <Calendar className="w-3 h-3 shrink-0 opacity-70" />
+                  <span>{dueLabel}</span>
+                </span>
+              )}
+              {showCreatedDate && createdLabel && (
+                <span className="font-mono opacity-80">{createdLabel}</span>
+              )}
+              {showLinkedNotes && (
+                <span className="inline-flex items-center gap-1">
+                  <FileText className="w-3 h-3 shrink-0 opacity-70" />
+                  <span>{linkedNotesCount}</span>
+                </span>
+              )}
+            </div>
+
+            {showBookLink && bookLink && linkedBookTitle && onJumpToBook && (
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  onJumpToBook(bookLink);
+                }}
+                title={`Open "${linkedBookTitle}" in Library`}
+                className="inline-flex items-center gap-1 hover:underline cursor-pointer max-w-[130px] shrink-0"
                 style={{ color: "var(--accent)" }}
               >
-                #{tag.replace(/^#/, "")}
-              </span>
-            ))}
-          {showDueDate && dueLabel && (
-            <span
-              className="inline-flex items-center gap-1 font-mono"
-              style={{
-                color: isOverdue ? "var(--danger)" : "var(--text-secondary)",
-              }}
-            >
-              <Calendar className="w-3 h-3 shrink-0 opacity-70" />
-              <span>{dueLabel}</span>
-            </span>
-          )}
-          {showCreatedDate && createdLabel && (
-            <span className="font-mono opacity-80">{createdLabel}</span>
-          )}
-          {showLinkedNotes && (
-            <span className="inline-flex items-center gap-1">
-              <FileText className="w-3 h-3 shrink-0 opacity-70" />
-              <span>{linkedNotesCount}</span>
-            </span>
-          )}
-        </div>
-
-        <div className="flex items-center gap-2 shrink-0 min-w-0">
-          {showBookLink && bookLink && linkedBookTitle && onJumpToBook && (
-            <button
-              type="button"
-              onClick={(e) => {
-                e.stopPropagation();
-                onJumpToBook(bookLink);
-              }}
-              title={`Open "${linkedBookTitle}" in Library`}
-              className="inline-flex items-center gap-1 hover:underline cursor-pointer max-w-[130px]"
-              style={{ color: "var(--accent)" }}
-            >
-              <BookOpen className="w-3 h-3 shrink-0" />
-              <span className="truncate">{linkedBookTitle}</span>
-            </button>
-          )}
-        </div>
+                <BookOpen className="w-3 h-3 shrink-0" />
+                <span className="truncate">{linkedBookTitle}</span>
+              </button>
+            )}
+          </div>
+        )}
       </div>
     );
   };

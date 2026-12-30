@@ -830,10 +830,24 @@ export const AiVaultSplitWorkspace: React.FC<AiVaultSplitWorkspaceProps> = ({
     return chain;
   }, [activePreviewFolder, drillFolderId, currentFolder, folderById]);
 
+  const parentAncestors = useMemo<AiChatFolder[]>(() => {
+    if (!currentFolder?.parentId) return [];
+    const chain: AiChatFolder[] = [];
+    let curr: AiChatFolder | undefined = folderById.get(currentFolder.parentId);
+    const guard = new Set<string>([currentFolder.id]);
+    while (curr && !guard.has(curr.id)) {
+      guard.add(curr.id);
+      chain.unshift(curr);
+      curr = curr.parentId ? folderById.get(curr.parentId) : undefined;
+    }
+    return chain;
+  }, [currentFolder, folderById]);
+
   const isDrilledDeeper = Boolean(
     drillFolderId || activePreviewFolder || activePreviewBucket,
   );
-  const showBreadcrumbBar = isDrilledDeeper || Boolean(activeEditorChat);
+  const showBreadcrumbBar =
+    isDrilledDeeper || parentAncestors.length > 0 || Boolean(activeEditorChat);
 
   const handleCloseEditor = () => {
     setInlineEditorChatId(null);
@@ -841,12 +855,21 @@ export const AiVaultSplitWorkspace: React.FC<AiVaultSplitWorkspaceProps> = ({
   };
 
   const handleDrillIntoFolder = (folderId: string) => {
-    setDrillFolderId(folderId === currentFolder?.id ? null : folderId);
     setPreviewBucketKey(null);
     setInlineEditorChatId(null);
     setFocusedRowKey(null);
     setRailFilter("");
     setMobilePane("overview");
+    if (folderId === currentFolder?.id) {
+      setDrillFolderId(null);
+      return;
+    }
+    if (onNavigateFolder) {
+      setDrillFolderId(null);
+      onNavigateFolder(folderId);
+      return;
+    }
+    setDrillFolderId(folderId);
   };
 
   const handleStepBack = () => {
@@ -868,6 +891,14 @@ export const AiVaultSplitWorkspace: React.FC<AiVaultSplitWorkspaceProps> = ({
         setDrillFolderId(parentId);
       }
       setFocusedRowKey(null);
+      return;
+    }
+    if (
+      onNavigateFolder &&
+      currentFolder?.parentId &&
+      folderById.has(currentFolder.parentId)
+    ) {
+      onNavigateFolder(currentFolder.parentId);
     }
   };
 
@@ -922,7 +953,10 @@ export const AiVaultSplitWorkspace: React.FC<AiVaultSplitWorkspaceProps> = ({
           return;
         }
       }
-      if ((previewBucketKey || drillFolderId) && !activeEditorChat) {
+      if (
+        (previewBucketKey || drillFolderId || parentAncestors.length > 0) &&
+        !activeEditorChat
+      ) {
         e.preventDefault();
         handleStepBack();
         return;
@@ -1528,6 +1562,19 @@ export const AiVaultSplitWorkspace: React.FC<AiVaultSplitWorkspaceProps> = ({
               className="flex items-center gap-1 min-w-0 overflow-hidden text-[11px]"
               style={{ color: "var(--text-muted)" }}
             >
+              {parentAncestors.map((anc) => (
+                <React.Fragment key={`parent:${anc.id}`}>
+                  <button
+                    type="button"
+                    onClick={() => onNavigateFolder?.(anc.id)}
+                    title={`Go to ${anc.name}`}
+                    className="hover:underline cursor-pointer truncate max-w-[120px] shrink min-w-0 whitespace-nowrap"
+                  >
+                    {anc.name}
+                  </button>
+                  <ChevronRight className="w-3 h-3 shrink-0 opacity-50" />
+                </React.Fragment>
+              ))}
               <button
                 type="button"
                 onClick={() => {
@@ -1536,7 +1583,27 @@ export const AiVaultSplitWorkspace: React.FC<AiVaultSplitWorkspaceProps> = ({
                   setInlineEditorChatId(null);
                 }}
                 title={scopeLabel}
-                className="hover:underline cursor-pointer truncate max-w-[120px] shrink min-w-0 whitespace-nowrap"
+                className={`hover:underline cursor-pointer truncate whitespace-nowrap min-w-0 ${
+                  folderTrail.length === 0 &&
+                  !activePreviewBucket &&
+                  !activeEditorChat
+                    ? "shrink-0 max-w-[200px]"
+                    : "shrink max-w-[120px]"
+                }`}
+                style={{
+                  color:
+                    folderTrail.length === 0 &&
+                    !activePreviewBucket &&
+                    !activeEditorChat
+                      ? "var(--text-primary)"
+                      : "var(--text-muted)",
+                  fontWeight:
+                    folderTrail.length === 0 &&
+                    !activePreviewBucket &&
+                    !activeEditorChat
+                      ? 600
+                      : 400,
+                }}
               >
                 {scopeLabel}
               </button>
