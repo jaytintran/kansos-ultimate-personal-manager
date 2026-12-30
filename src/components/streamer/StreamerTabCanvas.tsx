@@ -402,6 +402,11 @@ export const StreamerTabCanvas: React.FC<StreamerTabCanvasProps> = ({
     {},
   );
   const [loopDoneMap, setLoopDoneMap] = useState<Record<string, boolean>>({});
+  const [stopNonces, setStopNonces] = useState<Record<string, number>>({});
+  const [simultaneousStopSignal, setSimultaneousStopSignal] = useState<{
+    slotId: string | "all";
+    nonce: number;
+  } | null>(null);
   const [cardContextMenu, setCardContextMenu] = useState<{
     slotId: string;
     x: number;
@@ -416,6 +421,8 @@ export const StreamerTabCanvas: React.FC<StreamerTabCanvasProps> = ({
   const pendingQueueAutoplayRef = useRef<Record<string, boolean>>({});
   const queueSkipAttemptsRef = useRef<Record<string, number>>({});
   const queueSkipTimerRef = useRef<Record<string, number>>({});
+  const queueTrackTimesRef = useRef<Record<string, number>>({});
+  const ignoreZeroResumeUntilRef = useRef<Record<string, number>>({});
 
   const iframeRefs = useRef<Record<string, HTMLIFrameElement | null>>({});
   const iframeWindowToSlotRef = useRef<WeakMap<Window, string>>(new WeakMap());
@@ -585,6 +592,66 @@ export const StreamerTabCanvas: React.FC<StreamerTabCanvasProps> = ({
     [],
   );
 
+  const clearSlotTimers = useCallback((slotId: string) => {
+    const handshakeTimers = handshakeTimersRef.current[slotId];
+    if (handshakeTimers) {
+      for (const timer of handshakeTimers) {
+        window.clearTimeout(timer);
+      }
+      delete handshakeTimersRef.current[slotId];
+    }
+    if (backgroundRecoveryTimersRef.current[slotId]) {
+      window.clearTimeout(backgroundRecoveryTimersRef.current[slotId]);
+      delete backgroundRecoveryTimersRef.current[slotId];
+    }
+    if (queueSkipTimerRef.current[slotId]) {
+      window.clearTimeout(queueSkipTimerRef.current[slotId]);
+      delete queueSkipTimerRef.current[slotId];
+    }
+  }, []);
+
+  const flushSlotProgress = useCallback((slotId: string) => {
+    const latest = latestProgressRef.current[slotId];
+    if (!latest) return;
+    delete pendingProgressRef.current[slotId];
+    lastProgressCommitAtRef.current[slotId] = Date.now();
+    setPlaybackProgress((prev) => {
+      const cur = prev[slotId];
+      if (
+        cur &&
+        cur.currentTime === latest.currentTime &&
+        cur.duration === latest.duration
+      ) {
+        return prev;
+      }
+      return {
+        ...prev,
+        [slotId]: { ...latest },
+      };
+    });
+  }, []);
+
+  const clearSlotResumeSeconds = useCallback(
+    (slotId: string, streamId: string, durationHint = 0) => {
+      delete ignoreZeroResumeUntilRef.current[slotId];
+      const streamObj = streamByIdRef.current.get(streamId);
+      const hadSaved = Boolean(
+        streamObj &&
+          typeof streamObj.resumeSeconds === "number" &&
+          streamObj.resumeSeconds > 0,
+      );
+      lastSavedResumeRef.current[slotId] = { atMs: Date.now(), sec: 0 };
+      if (hadSaved || durationHint > 2700) {
+        const patch: Partial<StreamItem> = { resumeSeconds: 0 };
+        if (durationHint > 0) {
+          patch.durationSeconds = Math.floor(durationHint);
+        }
+        onUpdateStreamRef.current?.(streamId, patch);
+      }
+    },
+    [],
+  );
+
   const persistResumeIfLongVideo = useCallback(
     (slot: StackSlot, currentTime: number, duration: number, force = false) => {
       if (duration <= 2700) return;
@@ -599,7 +666,22 @@ export const StreamerTabCanvas: React.FC<StreamerTabCanvasProps> = ({
             durationSeconds: Math.floor(duration),
           });
         }
-      } else if (currentTime > 15) {
+      } else if (currentTime <= 15) {
+        const ignoreUntil = ignoreZeroResumeUntilRef.current[slot.slotId] || 0;
+        if (!force && nowMs < ignoreUntil) return;
+        const streamObj = streamByIdRef.current.get(slot.streamId);
+        const hadSaved = Boolean(
+          (lastSaved && lastSaved.sec > 0) ||
+            (streamObj?.resumeSeconds && streamObj.resumeSeconds > 0),
+        );
+        if (force || hadSaved) {
+          lastSavedResumeRef.current[slot.slotId] = { atMs: nowMs, sec: 0 };
+          onUpdateStreamRef.current?.(slot.streamId, {
+            resumeSeconds: 0,
+            durationSeconds: Math.floor(duration),
+          });
+        }
+      } else {
         const targetSec = Math.floor(currentTime);
         const elapsedMs = lastSaved ? nowMs - lastSaved.atMs : Infinity;
         const deltaSec = lastSaved ? Math.abs(targetSec - lastSaved.sec) : Infinity;
@@ -1297,6 +1379,7 @@ export const StreamerTabCanvas: React.FC<StreamerTabCanvasProps> = ({
           }
         } else if (nextState === 2) {
           playingIntentsRef.current.delete(matchedSlotId);
+          flushSlotProgress(matchedSlotId);
           if (slot) {
             const prog = latestProgressRef.current[matchedSlotId];
             if (prog) {
@@ -1345,6 +1428,7 @@ export const StreamerTabCanvas: React.FC<StreamerTabCanvasProps> = ({
             advanceQueueSlotRef.current(slot, nextIndex, {
               autoplay: true,
               isAutoSkip: false,
+              completedPrevious: true,
             });
             return;
           }
@@ -1401,8 +1485,14 @@ export const StreamerTabCanvas: React.FC<StreamerTabCanvasProps> = ({
             currentTime: 0,
             duration: 0,
           };
+        const ignoreZeroUntil = ignoreZeroResumeUntilRef.current[matchedSlotId] || 0;
+        const isTransientZero =
+          parsed.currentTime !== undefined &&
+          parsed.currentTime < 2 &&
+          prevBuffered.currentTime > 15 &&
+          Date.now() < ignoreZeroUntil;
         const nextBufferedTime =
-          parsed.currentTime !== undefined
+          parsed.currentTime !== undefined && !isTransientZero
             ? parsed.currentTime
             : prevBuffered.currentTime;
         const nextBufferedDur =
@@ -1655,6 +1745,7 @@ export const StreamerTabCanvas: React.FC<StreamerTabCanvasProps> = ({
         advanceQueueSlotRef.current(slot, nextIndex, {
           autoplay: true,
           isAutoSkip: false,
+          completedPrevious: true,
         });
         return;
       }
@@ -1941,6 +2032,7 @@ export const StreamerTabCanvas: React.FC<StreamerTabCanvasProps> = ({
       }
       for (const sl of currentSlots) {
         controlSlotPause(sl.slotId);
+        flushSlotProgress(sl.slotId);
       }
       allPausedRef.current = true;
       setAllPaused(true);
@@ -1955,7 +2047,7 @@ export const StreamerTabCanvas: React.FC<StreamerTabCanvasProps> = ({
       });
       if (!silentToast) onNotify("Paused streams in tab");
     },
-    [controlSlotPause, markIntentionalPause, onNotify],
+    [controlSlotPause, flushSlotProgress, markIntentionalPause, onNotify],
   );
 
   const resumeAllStreams = useCallback(
@@ -1972,6 +2064,7 @@ export const StreamerTabCanvas: React.FC<StreamerTabCanvasProps> = ({
           ? savedTargets
           : currentSlots.map((sl) => sl.slotId);
 
+      intentionalPauseUntilRef.current = 0;
       allPausedRef.current = false;
       const resetSlotIds: string[] = [];
       const nextStatesPatch: Record<string, number> = {};
@@ -2048,6 +2141,7 @@ export const StreamerTabCanvas: React.FC<StreamerTabCanvasProps> = ({
 
   const handleSyncAll = useCallback(() => {
     if (activeSlots.length === 0) return;
+    intentionalPauseUntilRef.current = 0;
     const nextStatesPatch: Record<string, number> = {};
     for (const slot of activeSlots) {
       playingIntentsRef.current.add(slot.slotId);
@@ -2083,16 +2177,38 @@ export const StreamerTabCanvas: React.FC<StreamerTabCanvasProps> = ({
       completedLoopsRef.current = {};
       setCompletedLoops({});
       setLoopDoneMap({});
+      queueTrackTimesRef.current = {};
+
+      setSimultaneousStopSignal((prev) => ({
+        slotId: "all",
+        nonce: (prev?.nonce ?? 0) + 1,
+      }));
+
+      setStopNonces((prev) => {
+        const next = { ...prev };
+        for (const sl of currentSlots) {
+          next[sl.slotId] = (next[sl.slotId] || 0) + 1;
+        }
+        return next;
+      });
 
       for (const sl of currentSlots) {
+        clearSlotTimers(sl.slotId);
         controlSlotPause(sl.slotId);
         controlSlotSeek(sl.slotId, 0);
+        const prevProg = latestProgressRef.current[sl.slotId];
+        clearSlotResumeSeconds(sl.slotId, sl.streamId, prevProg?.duration ?? 0);
+        latestProgressRef.current[sl.slotId] = {
+          currentTime: 0,
+          duration: prevProg?.duration ?? 0,
+        };
+        delete pendingProgressRef.current[sl.slotId];
       }
 
       setPlayerStates((prev) => {
         const next = { ...prev };
         for (const sl of currentSlots) {
-          next[sl.slotId] = 2;
+          next[sl.slotId] = 0;
         }
         return next;
       });
@@ -2109,7 +2225,14 @@ export const StreamerTabCanvas: React.FC<StreamerTabCanvasProps> = ({
         onNotify("Stopped and reset streams");
       }
     },
-    [controlSlotPause, controlSlotSeek, markIntentionalPause, onNotify],
+    [
+      clearSlotResumeSeconds,
+      clearSlotTimers,
+      controlSlotPause,
+      controlSlotSeek,
+      markIntentionalPause,
+      onNotify,
+    ],
   );
 
   // Queue advancement & auto-skip logic (mixed YouTube + local Audio)
@@ -2117,7 +2240,11 @@ export const StreamerTabCanvas: React.FC<StreamerTabCanvasProps> = ({
     (
       slot: StackSlot,
       nextIndex: number,
-      options?: { autoplay?: boolean; isAutoSkip?: boolean },
+      options?: {
+        autoplay?: boolean;
+        isAutoSkip?: boolean;
+        completedPrevious?: boolean;
+      },
     ) => void
   >(() => {});
   const skipBrokenQueueTrackRef = useRef<
@@ -2128,7 +2255,11 @@ export const StreamerTabCanvas: React.FC<StreamerTabCanvasProps> = ({
     (
       slot: StackSlot,
       nextIndex: number,
-      options?: { autoplay?: boolean; isAutoSkip?: boolean },
+      options?: {
+        autoplay?: boolean;
+        isAutoSkip?: boolean;
+        completedPrevious?: boolean;
+      },
     ) => {
       const ids = getSlotQueueStreamIds(slot);
       if (ids.length === 0) return;
@@ -2137,9 +2268,26 @@ export const StreamerTabCanvas: React.FC<StreamerTabCanvasProps> = ({
       const nextStream = streamByIdRef.current.get(nextStreamId);
       const prevStream = streamByIdRef.current.get(slot.streamId);
       const shouldAutoplay = options?.autoplay ?? true;
+      const completedPrevious = Boolean(options?.completedPrevious);
 
       if (!options?.isAutoSkip) {
         queueSkipAttemptsRef.current[slot.slotId] = 0;
+      }
+
+      // Preserve or reset the previous track's position depending on manual jump vs natural finish
+      const prevTrackKey = `${slot.slotId}::${slot.streamId}`;
+      const prevProg = latestProgressRef.current[slot.slotId];
+      if (completedPrevious) {
+        queueTrackTimesRef.current[prevTrackKey] = 0;
+        clearSlotResumeSeconds(slot.slotId, slot.streamId, prevProg?.duration ?? 0);
+      } else if (prevProg && prevStream) {
+        const nearEnd =
+          prevProg.duration > 0 && prevProg.duration - prevProg.currentTime <= 15;
+        const savedPos = nearEnd ? 0 : Math.max(0, Math.floor(prevProg.currentTime));
+        queueTrackTimesRef.current[prevTrackKey] = savedPos;
+        if (prevProg.duration > 2700) {
+          persistResumeIfLongVideo(slot, savedPos, prevProg.duration, true);
+        }
       }
 
       if (!nextStream) {
@@ -2163,12 +2311,39 @@ export const StreamerTabCanvas: React.FC<StreamerTabCanvasProps> = ({
         }
       }
 
-      // Reset progress readout for the newly selected track
-      delete latestProgressRef.current[slot.slotId];
+      const nextTrackKey = `${slot.slotId}::${nextStreamId}`;
+      const cachedNextTime = queueTrackTimesRef.current[nextTrackKey];
+      const startSec =
+        typeof cachedNextTime === "number" && cachedNextTime >= 0
+          ? Math.floor(cachedNextTime)
+          : typeof nextStream.resumeSeconds === "number" &&
+              nextStream.resumeSeconds > 0
+            ? Math.floor(nextStream.resumeSeconds)
+            : typeof nextStream.startSeconds === "number" &&
+                nextStream.startSeconds > 0
+              ? Math.floor(nextStream.startSeconds)
+              : 0;
+
+      if (startSec > 15) {
+        ignoreZeroResumeUntilRef.current[slot.slotId] = Date.now() + 4500;
+      } else {
+        delete ignoreZeroResumeUntilRef.current[slot.slotId];
+      }
+
+      // Reset progress readout to the newly selected track's starting position
+      const nextDuration =
+        typeof nextStream.durationSeconds === "number" &&
+        nextStream.durationSeconds > 0
+          ? nextStream.durationSeconds
+          : 0;
+      latestProgressRef.current[slot.slotId] = {
+        currentTime: startSec,
+        duration: nextDuration,
+      };
       delete pendingProgressRef.current[slot.slotId];
       setPlaybackProgress((prev) => ({
         ...prev,
-        [slot.slotId]: { currentTime: 0, duration: 0 },
+        [slot.slotId]: { currentTime: startSec, duration: nextDuration },
       }));
 
       const nextSlot: StackSlot = {
@@ -2182,6 +2357,7 @@ export const StreamerTabCanvas: React.FC<StreamerTabCanvasProps> = ({
       });
 
       if (shouldAutoplay) {
+        intentionalPauseUntilRef.current = 0;
         allPausedRef.current = false;
         setAllPaused(false);
         setLoopDoneMap((prev) =>
@@ -2195,18 +2371,10 @@ export const StreamerTabCanvas: React.FC<StreamerTabCanvasProps> = ({
       }
 
       const prevIsAudio = prevStream ? isAudioStreamItem(prevStream) : false;
-      // Seamless iframe reuse for YouTube -> YouTube queue switches
+      // Seamless iframe reuse for YouTube -> YouTube queue switches (keeps 1 iframe alive)
       if (!prevIsAudio && !nextIsAudio && nextStream.videoId) {
         const iframe = iframeRefs.current[slot.slotId] || null;
         if (iframe) {
-          const startSec =
-            typeof nextStream.resumeSeconds === "number" &&
-            nextStream.resumeSeconds > 0
-              ? Math.floor(nextStream.resumeSeconds)
-              : typeof nextStream.startSeconds === "number" &&
-                  nextStream.startSeconds > 0
-                ? Math.floor(nextStream.startSeconds)
-                : 0;
           if (shouldAutoplay) {
             sendYouTubeCommand(
               iframe,
@@ -2248,7 +2416,7 @@ export const StreamerTabCanvas: React.FC<StreamerTabCanvasProps> = ({
         }
       }
     },
-    [applySlotAudio],
+    [applySlotAudio, clearSlotResumeSeconds, persistResumeIfLongVideo],
   );
   advanceQueueSlotRef.current = advanceQueueSlot;
 
@@ -2401,6 +2569,7 @@ export const StreamerTabCanvas: React.FC<StreamerTabCanvasProps> = ({
   const handleResetSlotLoop = useCallback(
     (slot: StackSlot) => {
       onCanvasInteractRef.current?.();
+      intentionalPauseUntilRef.current = 0;
       allPausedRef.current = false;
       setAllPaused(false);
 
@@ -2410,6 +2579,12 @@ export const StreamerTabCanvas: React.FC<StreamerTabCanvasProps> = ({
       };
       setCompletedLoops((prev) => ({ ...prev, [slot.slotId]: 0 }));
       setLoopDoneMap((prev) => ({ ...prev, [slot.slotId]: false }));
+      const prevProg = latestProgressRef.current[slot.slotId];
+      clearSlotResumeSeconds(slot.slotId, slot.streamId, prevProg?.duration ?? 0);
+      latestProgressRef.current[slot.slotId] = {
+        currentTime: 0,
+        duration: prevProg?.duration ?? 0,
+      };
       setPlaybackProgress((prev) => {
         const cur = prev[slot.slotId] ?? { currentTime: 0, duration: 0 };
         return {
@@ -2423,18 +2598,25 @@ export const StreamerTabCanvas: React.FC<StreamerTabCanvasProps> = ({
       controlSlotPlay(slot);
       setPlayerStates((prev) => ({ ...prev, [slot.slotId]: 1 }));
     },
-    [controlSlotPlay, controlSlotSeek],
+    [clearSlotResumeSeconds, controlSlotPlay, controlSlotSeek],
   );
 
   // Restart single slot from 0:00 without resetting finite loop counter
   const handleRestartSlotFromStart = useCallback(
     (slot: StackSlot) => {
       onCanvasInteractRef.current?.();
+      intentionalPauseUntilRef.current = 0;
       allPausedRef.current = false;
       setAllPaused(false);
       setLoopDoneMap((prev) =>
         prev[slot.slotId] ? { ...prev, [slot.slotId]: false } : prev,
       );
+      const prevProg = latestProgressRef.current[slot.slotId];
+      clearSlotResumeSeconds(slot.slotId, slot.streamId, prevProg?.duration ?? 0);
+      latestProgressRef.current[slot.slotId] = {
+        currentTime: 0,
+        duration: prevProg?.duration ?? 0,
+      };
       setPlaybackProgress((prev) => {
         const cur = prev[slot.slotId] ?? { currentTime: 0, duration: 0 };
         return {
@@ -2447,7 +2629,7 @@ export const StreamerTabCanvas: React.FC<StreamerTabCanvasProps> = ({
       controlSlotPlay(slot);
       setPlayerStates((prev) => ({ ...prev, [slot.slotId]: 1 }));
     },
-    [controlSlotPlay, controlSlotSeek],
+    [clearSlotResumeSeconds, controlSlotPlay, controlSlotSeek],
   );
 
   // Per-card Play/Pause toggle (controls ALL layers when Queue Folder is in Simultaneous mode)
@@ -2472,8 +2654,10 @@ export const StreamerTabCanvas: React.FC<StreamerTabCanvasProps> = ({
         playingIntentsRef.current.delete(slot.slotId);
         preBackgroundPlayingRef.current.delete(slot.slotId);
         controlSlotPause(slot.slotId);
+        flushSlotProgress(slot.slotId);
         setPlayerStates((prev) => ({ ...prev, [slot.slotId]: 2 }));
       } else {
+        intentionalPauseUntilRef.current = 0;
         const finishedFinite =
           Boolean(loopDoneMap[slot.slotId]) ||
           (slot.loopMode === "count" &&
@@ -2487,6 +2671,10 @@ export const StreamerTabCanvas: React.FC<StreamerTabCanvasProps> = ({
         setLoopDoneMap((prev) =>
           prev[slot.slotId] ? { ...prev, [slot.slotId]: false } : prev,
         );
+        const prog = latestProgressRef.current[slot.slotId];
+        if (prog && prog.currentTime > 15) {
+          ignoreZeroResumeUntilRef.current[slot.slotId] = Date.now() + 4500;
+        }
         playingIntentsRef.current.add(slot.slotId);
         controlSlotPlay(slot);
         setPlayerStates((prev) => ({
@@ -2498,6 +2686,7 @@ export const StreamerTabCanvas: React.FC<StreamerTabCanvasProps> = ({
     [
       controlSlotPause,
       controlSlotPlay,
+      flushSlotProgress,
       handleResetSlotLoop,
       loopDoneMap,
       slotPlayModes,
@@ -2505,7 +2694,7 @@ export const StreamerTabCanvas: React.FC<StreamerTabCanvasProps> = ({
     ],
   );
 
-  // Stop queue playback (pauses all layers in Simultaneous mode; pauses, resets to 0, and sets state stopped otherwise)
+  // Stop & reset slot playback (unmounts Low-Power iframes, clears time, resumeSeconds, and loop counter)
   const handleStopQueue = useCallback(
     (slot: StackSlot) => {
       onCanvasInteractRef.current?.();
@@ -2515,18 +2704,43 @@ export const StreamerTabCanvas: React.FC<StreamerTabCanvasProps> = ({
           ...cur,
           playing: false,
         }));
+        setSimultaneousStopSignal((prev) => ({
+          slotId: slot.slotId,
+          nonce: (prev?.nonce ?? 0) + 1,
+        }));
+        completedLoopsRef.current = {
+          ...completedLoopsRef.current,
+          [slot.slotId]: 0,
+        };
+        setCompletedLoops((prev) => ({ ...prev, [slot.slotId]: 0 }));
+        setLoopDoneMap((prev) => ({ ...prev, [slot.slotId]: false }));
         return;
       }
       intentionalPauseUntilRef.current = Date.now() + 1200;
       playingIntentsRef.current.delete(slot.slotId);
       preBackgroundPlayingRef.current.delete(slot.slotId);
+      clearSlotTimers(slot.slotId);
       controlSlotPause(slot.slotId);
       controlSlotSeek(slot.slotId, 0);
       const prevProg = latestProgressRef.current[slot.slotId];
+      clearSlotResumeSeconds(slot.slotId, slot.streamId, prevProg?.duration ?? 0);
+      const prefix = `${slot.slotId}::`;
+      for (const k of Object.keys(queueTrackTimesRef.current)) {
+        if (k.startsWith(prefix)) {
+          delete queueTrackTimesRef.current[k];
+        }
+      }
+      completedLoopsRef.current = {
+        ...completedLoopsRef.current,
+        [slot.slotId]: 0,
+      };
+      setCompletedLoops((prev) => ({ ...prev, [slot.slotId]: 0 }));
+      setLoopDoneMap((prev) => ({ ...prev, [slot.slotId]: false }));
       latestProgressRef.current[slot.slotId] = {
         currentTime: 0,
         duration: prevProg?.duration ?? 0,
       };
+      delete pendingProgressRef.current[slot.slotId];
       setPlaybackProgress((prev) => {
         const cur = prev[slot.slotId] ?? { currentTime: 0, duration: 0 };
         return {
@@ -2534,9 +2748,19 @@ export const StreamerTabCanvas: React.FC<StreamerTabCanvasProps> = ({
           [slot.slotId]: { ...cur, currentTime: 0 },
         };
       });
+      setStopNonces((prev) => ({
+        ...prev,
+        [slot.slotId]: (prev[slot.slotId] || 0) + 1,
+      }));
       setPlayerStates((prev) => ({ ...prev, [slot.slotId]: 0 }));
     },
-    [controlSlotPause, controlSlotSeek, slotPlayModes],
+    [
+      clearSlotResumeSeconds,
+      clearSlotTimers,
+      controlSlotPause,
+      controlSlotSeek,
+      slotPlayModes,
+    ],
   );
 
   // Pause single-slot active media whenever a Queue Folder switches into Simultaneous mode
@@ -2572,6 +2796,20 @@ export const StreamerTabCanvas: React.FC<StreamerTabCanvasProps> = ({
         currentTime: clampedLatest,
         duration: prevProg?.duration ?? 0,
       };
+      delete pendingProgressRef.current[slot.slotId];
+      if (isQueueSlot(slot)) {
+        queueTrackTimesRef.current[`${slot.slotId}::${slot.streamId}`] =
+          clampedLatest;
+      }
+      if (clampedLatest <= 15) {
+        clearSlotResumeSeconds(
+          slot.slotId,
+          slot.streamId,
+          prevProg?.duration ?? 0,
+        );
+      } else if (prevProg && prevProg.duration > 2700) {
+        persistResumeIfLongVideo(slot, clampedLatest, prevProg.duration, true);
+      }
       setPlaybackProgress((prev) => {
         const cur = prev[slot.slotId] ?? { currentTime: 0, duration: 0 };
         const clamped =
@@ -2583,7 +2821,7 @@ export const StreamerTabCanvas: React.FC<StreamerTabCanvasProps> = ({
       });
       controlSlotSeek(slot.slotId, safeSeconds);
     },
-    [controlSlotSeek],
+    [clearSlotResumeSeconds, controlSlotSeek, persistResumeIfLongVideo],
   );
   seekSlotRef.current = (slotId: string, seconds: number) => {
     const slot = activeSlotByIdMapRef.current.get(slotId);
@@ -3742,6 +3980,8 @@ export const StreamerTabCanvas: React.FC<StreamerTabCanvasProps> = ({
                 onQueuePrev={() => handleQueuePrev(slot)}
                 onQueueNext={() => handleQueueNext(slot)}
                 onStopQueue={isQueue ? () => handleStopQueue(slot) : undefined}
+                onStopSlot={() => handleStopQueue(slot)}
+                stopNonce={stopNonces[slot.slotId] || 0}
                 onOpenQueueDrawer={
                   onOpenQueueDrawer ? () => onOpenQueueDrawer(slot.slotId) : undefined
                 }
@@ -4234,6 +4474,7 @@ export const StreamerTabCanvas: React.FC<StreamerTabCanvasProps> = ({
         masterVolume={masterVolume}
         sleepFadeMultiplier={sleepFadeMultiplier}
         lowPowerMode={lowPowerMode}
+        stopSignal={simultaneousStopSignal}
       />
     </div>
   );

@@ -24,6 +24,7 @@ import {
   RotateCcw,
   SkipBack,
   SkipForward,
+  SlidersHorizontal,
   Square,
   Volume2,
   VolumeX,
@@ -76,6 +77,8 @@ interface StreamSlotCardProps {
   onQueuePrev?: () => void;
   onQueueNext?: () => void;
   onStopQueue?: () => void;
+  onStopSlot?: () => void;
+  stopNonce?: number;
   onOpenQueueDrawer?: () => void;
   cardRef?: (el: HTMLElement | null) => void;
   iframeRef: (el: HTMLIFrameElement | null) => void;
@@ -166,6 +169,8 @@ export const StreamSlotCard: React.FC<StreamSlotCardProps> = ({
   onQueuePrev,
   onQueueNext,
   onStopQueue,
+  onStopSlot,
+  stopNonce = 0,
   onOpenQueueDrawer,
   cardRef,
   iframeRef,
@@ -298,10 +303,46 @@ export const StreamSlotCard: React.FC<StreamSlotCardProps> = ({
   const showActiveQueueCenterCover = Boolean(
     showQueueMosaicOverlay && !isCompactQueueThumb && displayPlaying && queueCount > 1,
   );
+  const [hasActivatedIframe, setHasActivatedIframe] = useState(false);
+  const lastStopNonceRef = useRef(stopNonce);
+
+  useEffect(() => {
+    if (displayPlaying && !isAudioStream && !isSimultaneous) {
+      setHasActivatedIframe(true);
+    }
+  }, [displayPlaying, isAudioStream, isSimultaneous]);
+
+  useEffect(() => {
+    if (stopNonce !== lastStopNonceRef.current) {
+      lastStopNonceRef.current = stopNonce;
+      setHasActivatedIframe(false);
+      wasIframeMountedRef.current = false;
+      mountStartRef.current = { key: '', seconds: undefined };
+      mountEmbedRef.current = { baseKey: '', videoKey: '', url: '' };
+    }
+  }, [stopNonce]);
+
+  const stopHandler = onStopSlot ?? onStopQueue;
+  const savedStartSecondsForStop =
+    typeof stream.resumeSeconds === 'number' && stream.resumeSeconds > 0
+      ? Math.floor(stream.resumeSeconds)
+      : typeof stream.startSeconds === 'number' && stream.startSeconds > 0
+        ? Math.floor(stream.startSeconds)
+        : 0;
+  const canStop =
+    Boolean(stopHandler) &&
+    (displayPlaying ||
+      (lowPowerMode && hasActivatedIframe) ||
+      currentTime > 0 ||
+      savedStartSecondsForStop > 0 ||
+      completedLoops > 0 ||
+      (isQueue && isSimultaneous && simultaneousPlayingCount > 0));
+
   const handleStopQueueClick = (e: React.MouseEvent) => {
     e.stopPropagation();
     setPeekQueueMosaic(false);
-    onStopQueue?.();
+    setHasActivatedIframe(false);
+    stopHandler?.();
   };
 
   const watchUrl = getYouTubeWatchUrl(stream);
@@ -329,8 +370,11 @@ export const StreamSlotCard: React.FC<StreamSlotCardProps> = ({
     }
   }, [isOnline]);
 
+  // Low-Power mode: mount iframe on first Play, keep mounted across Pause/Resume, unmount only on Stop
   const shouldMountIframe =
-    !isAudioStream && !isSimultaneous && (!lowPowerMode || displayPlaying);
+    !isAudioStream &&
+    !isSimultaneous &&
+    (!lowPowerMode || hasActivatedIframe || displayPlaying);
 
   // Track previous committed iframe mount state & videoId (StrictMode-safe via useEffect)
   const wasIframeMountedRef = useRef<boolean>(false);
@@ -420,15 +464,6 @@ export const StreamSlotCard: React.FC<StreamSlotCardProps> = ({
   const loopTriggerRef = useRef<HTMLButtonElement | null>(null);
   const loopMenuRef = useRef<HTMLDivElement | null>(null);
 
-  const [speedMenuOpen, setSpeedMenuOpen] = useState(false);
-  const [speedMenuPos, setSpeedMenuPos] = useState<{
-    left: number;
-    top?: number;
-    bottom?: number;
-  } | null>(null);
-  const speedTriggerRef = useRef<HTMLButtonElement | null>(null);
-  const speedMenuRef = useRef<HTMLDivElement | null>(null);
-
   useEffect(() => {
     if (!isEditingLoop) {
       setLoopDraft(String(slot.loopCount));
@@ -450,21 +485,27 @@ export const StreamSlotCard: React.FC<StreamSlotCardProps> = ({
     }
   };
 
-  const openOrToggleLoopMenu = () => {
+  const openOrToggleLoopMenu = (e?: React.MouseEvent<HTMLButtonElement>) => {
+    e?.stopPropagation();
     if (loopMenuOpen) {
       setLoopMenuOpen(false);
+      return;
+    }
+    if (!isDesktopGridViewport) {
+      setLoopMenuPos(null);
+      setLoopMenuOpen(true);
       return;
     }
     const triggerEl = loopTriggerRef.current;
     if (!triggerEl) return;
     const rect = triggerEl.getBoundingClientRect();
-    const menuWidth = 196;
+    const menuWidth = 264;
     const left = Math.min(
       Math.max(8, window.innerWidth - menuWidth - 8),
       Math.max(8, rect.right - menuWidth),
     );
     const spaceBelow = window.innerHeight - rect.bottom;
-    if (spaceBelow >= 230 || spaceBelow >= rect.top) {
+    if (spaceBelow >= 300 || spaceBelow >= rect.top) {
       setLoopMenuPos({ left, top: rect.bottom + 6 });
     } else {
       setLoopMenuPos({ left, bottom: window.innerHeight - rect.top + 6 });
@@ -495,6 +536,7 @@ export const StreamSlotCard: React.FC<StreamSlotCardProps> = ({
     };
 
     const handleScrollOrResize = (e: Event) => {
+      if (!isDesktopGridViewport) return;
       if (
         e.type === 'scroll' &&
         e.target instanceof Node &&
@@ -515,75 +557,7 @@ export const StreamSlotCard: React.FC<StreamSlotCardProps> = ({
       window.removeEventListener('scroll', handleScrollOrResize, true);
       window.removeEventListener('resize', handleScrollOrResize);
     };
-  }, [loopMenuOpen]);
-
-  const openOrToggleSpeedMenu = () => {
-    if (speedMenuOpen) {
-      setSpeedMenuOpen(false);
-      return;
-    }
-    const triggerEl = speedTriggerRef.current;
-    if (!triggerEl) return;
-    const rect = triggerEl.getBoundingClientRect();
-    const menuWidth = 128;
-    const left = Math.min(
-      Math.max(8, window.innerWidth - menuWidth - 8),
-      Math.max(8, rect.right - menuWidth),
-    );
-    const spaceBelow = window.innerHeight - rect.bottom;
-    if (spaceBelow >= 210 || spaceBelow >= rect.top) {
-      setSpeedMenuPos({ left, top: rect.bottom + 6 });
-    } else {
-      setSpeedMenuPos({ left, bottom: window.innerHeight - rect.top + 6 });
-    }
-    setLoopMenuOpen(false);
-    setSpeedMenuOpen(true);
-  };
-
-  useEffect(() => {
-    if (!speedMenuOpen) return;
-
-    const handlePointerDown = (e: PointerEvent) => {
-      const target = e.target as Node | null;
-      if (!target) return;
-      if (
-        speedTriggerRef.current?.contains(target) ||
-        speedMenuRef.current?.contains(target)
-      ) {
-        return;
-      }
-      setSpeedMenuOpen(false);
-    };
-
-    const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
-        setSpeedMenuOpen(false);
-        speedTriggerRef.current?.focus();
-      }
-    };
-
-    const handleScrollOrResize = (e: Event) => {
-      if (
-        e.type === 'scroll' &&
-        e.target instanceof Node &&
-        speedMenuRef.current?.contains(e.target)
-      ) {
-        return;
-      }
-      setSpeedMenuOpen(false);
-    };
-
-    document.addEventListener('pointerdown', handlePointerDown);
-    document.addEventListener('keydown', handleKeyDown);
-    window.addEventListener('scroll', handleScrollOrResize, true);
-    window.addEventListener('resize', handleScrollOrResize);
-    return () => {
-      document.removeEventListener('pointerdown', handlePointerDown);
-      document.removeEventListener('keydown', handleKeyDown);
-      window.removeEventListener('scroll', handleScrollOrResize, true);
-      window.removeEventListener('resize', handleScrollOrResize);
-    };
-  }, [speedMenuOpen]);
+  }, [loopMenuOpen, isDesktopGridViewport]);
 
   // Header-only drag guard (desktop HTML5 drag + mobile touch-hold)
   const dragAllowedFromHeaderRef = useRef(false);
@@ -849,9 +823,13 @@ export const StreamSlotCard: React.FC<StreamSlotCardProps> = ({
       setNeedsOfflineReload(false);
       setIframeReloadNonce((n) => n + 1);
       if (!isPlaying) {
+        if (!isSimultaneous) setHasActivatedIframe(true);
         onTogglePlayPause();
       }
       return;
+    }
+    if (!isPlaying && !isAudioStream && !isSimultaneous) {
+      setHasActivatedIframe(true);
     }
     onTogglePlayPause();
   };
@@ -907,10 +885,16 @@ export const StreamSlotCard: React.FC<StreamSlotCardProps> = ({
   };
 
   const resolveScrubSpeedFromDeltaY = (absDy: number): number => {
-    if (absDy >= 120) return 0.1;
-    if (absDy >= 70) return 0.25;
-    if (absDy >= 30) return 0.5;
+    if (absDy >= 160) return 0.1;
+    if (absDy >= 110) return 0.25;
+    if (absDy >= 60) return 0.5;
     return 1;
+  };
+
+  const snapEdgeFraction = (frac: number): number => {
+    if (frac <= 0.04) return 0;
+    if (frac >= 0.985) return 1;
+    return frac;
   };
 
   const detachScrubTouchLock = () => {
@@ -957,7 +941,9 @@ export const StreamSlotCard: React.FC<StreamSlotCardProps> = ({
   };
 
   const endSeekScrub = (commit: boolean) => {
-    const finalFrac = scrubSessionRef.current?.frac ?? scrubFraction;
+    const rawFinalFrac = scrubSessionRef.current?.frac ?? scrubFraction;
+    const finalFrac =
+      rawFinalFrac !== null ? snapEdgeFraction(rawFinalFrac) : null;
     activeScrubPointerIdRef.current = null;
     pendingSeekTouchRef.current = null;
     scrubSessionRef.current = null;
@@ -980,7 +966,7 @@ export const StreamSlotCard: React.FC<StreamSlotCardProps> = ({
       if (activeScrubPointerIdRef.current === e.pointerId && scrubSessionRef.current) {
         const session = scrubSessionRef.current;
         if (session.pointerType === 'mouse') {
-          const frac = computeFraction(e.clientX);
+          const frac = snapEdgeFraction(computeFraction(e.clientX));
           session.frac = frac;
           session.lastX = e.clientX;
           setScrubFraction(frac);
@@ -991,7 +977,9 @@ export const StreamSlotCard: React.FC<StreamSlotCardProps> = ({
         const width = el?.getBoundingClientRect().width || 1;
         const speed = resolveScrubSpeedFromDeltaY(Math.abs(e.clientY - session.startY));
         const dx = e.clientX - session.lastX;
-        const nextFrac = Math.max(0, Math.min(1, session.frac + (dx / width) * speed));
+        const nextFrac = snapEdgeFraction(
+          Math.max(0, Math.min(1, session.frac + (dx / width) * speed)),
+        );
         session.lastX = e.clientX;
         session.frac = nextFrac;
         if (speed !== session.speed) {
@@ -1236,7 +1224,7 @@ export const StreamSlotCard: React.FC<StreamSlotCardProps> = ({
       aria-valuemax={Math.round(duration || 0)}
       aria-valuenow={Math.round(currentTime || 0)}
       {...seekHandlers}
-      className={`absolute inset-x-0 bottom-0 z-20 h-8 flex items-end touch-pan-y select-none group/scrub ${
+      className={`absolute inset-x-3 md:inset-x-0 bottom-0 z-20 h-8 flex items-end touch-pan-y select-none group/scrub ${
         canSeek ? 'cursor-pointer' : 'cursor-default opacity-60'
       }`}
     >
@@ -1245,7 +1233,7 @@ export const StreamSlotCard: React.FC<StreamSlotCardProps> = ({
 
       {/* Visual track flush at bottom edge of video; expands prominently while scrubbing */}
       <div
-        className={`relative w-full transition-[height] ${
+        className={`relative w-full rounded-full md:rounded-none transition-[height] ${
           isActivelyScrubbing ? 'h-2' : 'h-[3px] group-hover/scrub:h-1.5'
         }`}
         style={{ backgroundColor: 'rgba(255, 255, 255, 0.28)' }}
@@ -1515,305 +1503,377 @@ export const StreamSlotCard: React.FC<StreamSlotCardProps> = ({
     );
   };
 
-  const renderLoopControls = (compact: boolean, mobilePill = false) => (
-    <div className="shrink-0">
-      <button
-        ref={loopTriggerRef}
-        type="button"
-        onClick={openOrToggleLoopMenu}
-        aria-haspopup="menu"
-        aria-expanded={loopMenuOpen}
-        aria-label={`Loop settings for ${displayTitle}: ${isInfinite ? 'Infinite' : `${completedLoops} of ${slot.loopCount}`}`}
-        title={
-          isInfinite
-            ? 'Infinite loop (click to change)'
-            : loopTargetReached
-              ? `${completedLoops}/${slot.loopCount} done (click to reset or change)`
-              : `${completedLoops}/${slot.loopCount} loops (click to change)`
-        }
-        className={`${
-          mobilePill
-            ? 'h-8 px-3 rounded-full text-[11px] gap-1.5 md:h-6.5 md:px-1.5 md:rounded-lg md:text-[10px] md:gap-1'
-            : compact
-              ? 'h-6.5 px-1.5 rounded-lg text-[10px] gap-1'
-              : 'h-7 px-2 rounded-lg text-[11px] gap-1.5'
-        } border font-medium inline-flex items-center shrink-0 transition-colors cursor-pointer hover:bg-[var(--bg-surface-hover)]`}
-        style={{
-          backgroundColor: loopTargetReached
-            ? 'var(--accent-soft)'
-            : 'var(--bg-surface-subtle)',
-          borderColor: loopTargetReached || loopMenuOpen
-            ? 'var(--accent)'
-            : 'var(--border-subtle)',
-          color: loopTargetReached
-            ? 'var(--accent)'
-            : isInfinite
-              ? 'var(--text-secondary)'
-              : 'var(--text-primary)',
-          fontWeight: loopTargetReached ? 600 : 500,
-        }}
-      >
-        {isInfinite ? (
-          <>
-            <InfinityIcon className="w-3.5 h-3.5 shrink-0" />
-            <span>Infinite</span>
-          </>
-        ) : (
-          <>
-            <Repeat className={`${compact && !mobilePill ? 'w-3 h-3' : 'w-3.5 h-3.5'} shrink-0`} />
-            <span className="font-mono tabular-nums">
-              {completedLoops}/{slot.loopCount}
-            </span>
-          </>
-        )}
-        <ChevronDown
-          className={`${compact && !mobilePill ? 'w-2.5 h-2.5' : 'w-3 h-3'} opacity-70 shrink-0 transition-transform ${
-            loopMenuOpen ? 'rotate-180' : ''
-          }`}
-        />
-      </button>
+  const renderLoopControls = (compact: boolean, mobilePill = false) => {
+    const isCustomRate = playbackRate !== 1;
+    const hasCustomControls = !isInfinite || loopTargetReached || isCustomRate;
+    const rates = [0.5, 0.75, 1, 1.25, 1.5, 2] as const;
+    const summaryLabel = `${isInfinite ? '∞' : `${completedLoops}/${slot.loopCount}`}${
+      onChangePlaybackRate ? ` · ${playbackRate}×` : ''
+    }`;
+    const mobileSheet = !isDesktopGridViewport;
 
-      {loopMenuOpen &&
-        loopMenuPos &&
-        typeof document !== 'undefined' &&
-        createPortal(
+    const panelBody = (
+      <div className={mobileSheet ? 'space-y-4' : 'space-y-3'}>
+        {/* Loop Mode Section */}
+        <div className="space-y-2">
+          <div className="flex items-center justify-between gap-2">
+            <span
+              className="text-[11px] font-semibold uppercase tracking-wider"
+              style={{ color: 'var(--text-muted)' }}
+            >
+              Loop Mode
+            </span>
+            <span
+              className="text-[11px] font-mono tabular-nums"
+              style={{
+                color: loopTargetReached ? 'var(--accent)' : 'var(--text-secondary)',
+              }}
+            >
+              {isInfinite ? 'Infinite' : `${completedLoops}/${slot.loopCount} done`}
+            </span>
+          </div>
+
           <div
-            ref={loopMenuRef}
-            data-slot-loop-menu="true"
-            role="menu"
-            aria-label={`Loop controls for ${displayTitle}`}
-            className="fixed z-[70] w-[196px] rounded-xl border p-1.5 space-y-1.5"
+            className="grid grid-cols-2 p-0.5 rounded-lg border"
             style={{
-              left: loopMenuPos.left,
-              top: loopMenuPos.top,
-              bottom: loopMenuPos.bottom,
-              backgroundColor: 'var(--bg-elevated)',
-              borderColor: 'var(--border-strong)',
-              boxShadow: 'var(--shadow-popover)',
+              backgroundColor: 'var(--bg-canvas)',
+              borderColor: 'var(--border-subtle)',
             }}
           >
-            {/* Option 1: Infinite Loop */}
             <button
               type="button"
               role="menuitemradio"
               aria-checked={isInfinite}
-              onClick={() => {
-                onSetLoopMode('infinite');
-                setLoopMenuOpen(false);
-              }}
-              className="w-full h-8 px-2.5 rounded-lg text-xs font-medium flex items-center gap-2 transition-colors cursor-pointer hover:bg-[var(--bg-surface-hover)]"
+              onClick={() => onSetLoopMode('infinite')}
+              className={`${
+                mobileSheet ? 'h-9 text-xs' : 'h-7 text-[11px]'
+              } rounded-md font-medium inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer`}
               style={{
-                backgroundColor: isInfinite ? 'var(--accent-soft)' : 'transparent',
-                color: isInfinite ? 'var(--accent)' : 'var(--text-primary)',
+                backgroundColor: isInfinite ? 'var(--bg-surface)' : 'transparent',
+                color: isInfinite ? 'var(--accent)' : 'var(--text-secondary)',
+                boxShadow: isInfinite ? '0 1px 2px rgba(0,0,0,0.08)' : undefined,
               }}
             >
               <InfinityIcon className="w-3.5 h-3.5 shrink-0" />
-              <span className="flex-1 text-left">Infinite</span>
-              {isInfinite && <Check className="w-3.5 h-3.5 shrink-0" />}
+              <span>Infinite</span>
             </button>
+            <button
+              type="button"
+              role="menuitemradio"
+              aria-checked={!isInfinite}
+              onClick={() => {
+                if (isInfinite) {
+                  onChangeLoopCount(Math.max(1, slot.loopCount || 3));
+                }
+              }}
+              className={`${
+                mobileSheet ? 'h-9 text-xs' : 'h-7 text-[11px]'
+              } rounded-md font-medium inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer`}
+              style={{
+                backgroundColor: !isInfinite ? 'var(--bg-surface)' : 'transparent',
+                color: !isInfinite ? 'var(--accent)' : 'var(--text-secondary)',
+                boxShadow: !isInfinite ? '0 1px 2px rgba(0,0,0,0.08)' : undefined,
+              }}
+            >
+              <Repeat className="w-3.5 h-3.5 shrink-0" />
+              <span>Count</span>
+            </button>
+          </div>
 
+          {/* Repeat Presets + Custom Input */}
+          <div className="grid grid-cols-3 gap-1.5">
+            {[3, 5, 10].map((preset) => {
+              const activePreset = !isInfinite && slot.loopCount === preset;
+              return (
+                <button
+                  key={preset}
+                  type="button"
+                  onClick={() => {
+                    onChangeLoopCount(preset);
+                    setLoopDraft(String(preset));
+                  }}
+                  className={`${
+                    mobileSheet ? 'h-9 text-xs' : 'h-7 text-[11px]'
+                  } rounded-lg border font-mono tabular-nums font-semibold transition-colors cursor-pointer hover:bg-[var(--bg-surface-hover)]`}
+                  style={{
+                    backgroundColor: activePreset
+                      ? 'var(--accent-soft)'
+                      : 'var(--bg-surface-subtle)',
+                    borderColor: activePreset
+                      ? 'var(--accent)'
+                      : 'var(--border-subtle)',
+                    color: activePreset ? 'var(--accent)' : 'var(--text-primary)',
+                  }}
+                >
+                  {preset}×
+                </button>
+              );
+            })}
+          </div>
+
+          <div className="flex items-center gap-1.5">
+            <input
+              type="text"
+              inputMode="numeric"
+              pattern="[0-9]*"
+              maxLength={3}
+              value={loopDraft}
+              placeholder="Custom"
+              onFocus={(e) => {
+                setIsEditingLoop(true);
+                e.currentTarget.select();
+              }}
+              onChange={(e) => {
+                const digitsOnly = e.target.value.replace(/\D+/g, '').slice(0, 3);
+                setLoopDraft(digitsOnly);
+              }}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') {
+                  e.preventDefault();
+                  commitLoopDraft(false);
+                }
+              }}
+              onBlur={() => commitLoopDraft(false)}
+              className={`flex-1 min-w-0 ${
+                mobileSheet ? 'h-9 text-sm px-3' : 'h-7 text-xs px-2'
+              } rounded-lg border bg-[var(--bg-surface-subtle)] font-mono tabular-nums outline-none focus:border-[var(--accent)]`}
+              style={{
+                borderColor: 'var(--border-subtle)',
+                color: 'var(--text-primary)',
+              }}
+              aria-label={`Custom loop count for ${displayTitle}`}
+            />
+            <button
+              type="button"
+              onClick={() => commitLoopDraft(false)}
+              className={`${
+                mobileSheet ? 'h-9 px-3.5 text-xs' : 'h-7 px-2.5 text-[11px]'
+              } rounded-lg border font-medium transition-colors cursor-pointer shrink-0 hover:bg-[var(--bg-surface-hover)]`}
+              style={{
+                backgroundColor: 'var(--bg-surface)',
+                borderColor: 'var(--border-subtle)',
+                color: 'var(--text-primary)',
+              }}
+            >
+              Set
+            </button>
+          </div>
+        </div>
+
+        {/* Playback Speed Section */}
+        {onChangePlaybackRate && (
+          <>
             <div className="border-t" style={{ borderColor: 'var(--border-subtle)' }} />
-
-            {/* Option 2: Inline Custom Presets (3, 5, 10) + Custom Count Input */}
-            <div className="px-1 py-0.5 space-y-1.5">
-              <div className="flex items-center justify-between text-[10px] font-medium px-0.5">
-                <span style={{ color: 'var(--text-muted)' }}>Repeat count</span>
-                {!isInfinite && (
-                  <span
-                    className="font-mono tabular-nums"
-                    style={{
-                      color: loopTargetReached ? 'var(--accent)' : 'var(--text-secondary)',
-                    }}
-                  >
-                    {completedLoops}/{slot.loopCount}
-                  </span>
-                )}
+            <div className="space-y-2">
+              <div className="flex items-center justify-between gap-2">
+                <span
+                  className="text-[11px] font-semibold uppercase tracking-wider"
+                  style={{ color: 'var(--text-muted)' }}
+                >
+                  Playback Speed
+                </span>
+                <span
+                  className="text-[11px] font-mono tabular-nums font-medium"
+                  style={{
+                    color: isCustomRate ? 'var(--accent)' : 'var(--text-secondary)',
+                  }}
+                >
+                  {playbackRate}×
+                </span>
               </div>
-
-              <div className="grid grid-cols-3 gap-1">
-                {[3, 5, 10].map((preset) => {
-                  const activePreset = !isInfinite && slot.loopCount === preset;
+              <div className="grid grid-cols-3 gap-1.5">
+                {rates.map((rate) => {
+                  const active = playbackRate === rate;
                   return (
                     <button
-                      key={preset}
+                      key={rate}
                       type="button"
-                      onClick={() => {
-                        onChangeLoopCount(preset);
-                        setLoopDraft(String(preset));
-                        setLoopMenuOpen(false);
-                      }}
-                      className="h-7 rounded-lg border text-[11px] font-mono tabular-nums font-semibold transition-colors cursor-pointer hover:bg-[var(--bg-surface-hover)]"
+                      role="menuitemradio"
+                      aria-checked={active}
+                      onClick={() => onChangePlaybackRate(rate)}
+                      className={`${
+                        mobileSheet ? 'h-9 text-xs' : 'h-7 text-[11px]'
+                      } rounded-lg border font-mono tabular-nums font-semibold transition-colors cursor-pointer hover:bg-[var(--bg-surface-hover)] flex items-center justify-center gap-1`}
                       style={{
-                        backgroundColor: activePreset
+                        backgroundColor: active
                           ? 'var(--accent-soft)'
                           : 'var(--bg-surface-subtle)',
-                        borderColor: activePreset
+                        borderColor: active
                           ? 'var(--accent)'
                           : 'var(--border-subtle)',
-                        color: activePreset ? 'var(--accent)' : 'var(--text-primary)',
+                        color: active ? 'var(--accent)' : 'var(--text-primary)',
                       }}
                     >
-                      {preset}×
+                      <span>{rate}×</span>
+                      {active && <Check className="w-3 h-3 shrink-0" />}
                     </button>
                   );
                 })}
               </div>
-
-              <div className="flex items-center gap-1">
-                <input
-                  type="text"
-                  inputMode="numeric"
-                  pattern="[0-9]*"
-                  maxLength={3}
-                  value={loopDraft}
-                  placeholder="Custom"
-                  onFocus={(e) => {
-                    setIsEditingLoop(true);
-                    e.currentTarget.select();
-                  }}
-                  onChange={(e) => {
-                    const digitsOnly = e.target.value.replace(/\D+/g, '').slice(0, 3);
-                    setLoopDraft(digitsOnly);
-                  }}
-                  onKeyDown={(e) => {
-                    if (e.key === 'Enter') {
-                      e.preventDefault();
-                      commitLoopDraft(true);
-                    }
-                  }}
-                  onBlur={() => commitLoopDraft(false)}
-                  className="flex-1 min-w-0 h-7 px-2 rounded-lg border bg-[var(--bg-surface-subtle)] text-xs font-mono tabular-nums outline-none focus:border-[var(--accent)]"
-                  style={{
-                    borderColor: 'var(--border-subtle)',
-                    color: 'var(--text-primary)',
-                  }}
-                  aria-label={`Custom loop count for ${displayTitle}`}
-                />
-                <button
-                  type="button"
-                  onClick={() => commitLoopDraft(true)}
-                  className="h-7 px-2.5 rounded-lg border text-[11px] font-medium transition-colors cursor-pointer shrink-0 hover:bg-[var(--bg-surface-hover)]"
-                  style={{
-                    backgroundColor: 'var(--bg-surface)',
-                    borderColor: 'var(--border-subtle)',
-                    color: 'var(--text-primary)',
-                  }}
-                >
-                  Set
-                </button>
-              </div>
             </div>
-
-            <div className="border-t" style={{ borderColor: 'var(--border-subtle)' }} />
-
-            {/* Option 3: Reset Loops & Replay */}
-            <button
-              type="button"
-              role="menuitem"
-              onClick={() => {
-                onResetLoop();
-                setLoopMenuOpen(false);
-              }}
-              className="w-full h-8 px-2.5 rounded-lg text-xs font-medium flex items-center gap-2 transition-colors cursor-pointer hover:bg-[var(--bg-surface-hover)]"
-              style={{
-                backgroundColor: loopTargetReached
-                  ? 'var(--accent-soft)'
-                  : 'transparent',
-                color: loopTargetReached ? 'var(--accent)' : 'var(--text-primary)',
-              }}
-            >
-              <RotateCcw className="w-3.5 h-3.5 shrink-0" />
-              <span>{loopTargetReached ? 'Reset & Replay' : 'Reset Loops'}</span>
-            </button>
-          </div>,
-          document.body,
+          </>
         )}
-    </div>
-  );
 
-  const renderSpeedControls = (compact: boolean, hideUntilHoverWhenDefault = false) => {
-    if (!onChangePlaybackRate) return null;
-    const isCustomRate = playbackRate !== 1;
-    const rates = [0.5, 0.75, 1, 1.25, 1.5, 2] as const;
-    return (
-      <div
-        className={`shrink-0 ${
-          hideUntilHoverWhenDefault && !isCustomRate && !speedMenuOpen
-            ? 'opacity-100 [@media(hover:hover)]:opacity-0 [@media(hover:hover)]:group-hover:opacity-100 [@media(hover:hover)]:focus-within:opacity-100 transition-opacity'
-            : ''
-        }`}
-      >
+        <div className="border-t" style={{ borderColor: 'var(--border-subtle)' }} />
+
+        {/* Reset Loop Action */}
         <button
-          ref={speedTriggerRef}
           type="button"
-          onClick={openOrToggleSpeedMenu}
-          aria-haspopup="menu"
-          aria-expanded={speedMenuOpen}
-          aria-label={`Playback speed for ${displayTitle}: ${playbackRate}x`}
-          title={`Playback speed (${playbackRate}×)`}
-          className={`${
-            compact
-              ? 'h-6.5 px-1.5 rounded-lg text-[10px]'
-              : 'h-7 px-2 rounded-lg text-[11px]'
-          } border font-mono tabular-nums font-medium inline-flex items-center shrink-0 transition-colors cursor-pointer hover:bg-[var(--bg-surface-hover)]`}
+          role="menuitem"
+          onClick={() => {
+            onResetLoop();
+            setLoopMenuOpen(false);
+          }}
+          className={`w-full ${
+            mobileSheet ? 'h-10 text-sm' : 'h-8 text-xs'
+          } px-3 rounded-lg font-medium flex items-center justify-center gap-2 transition-colors cursor-pointer hover:bg-[var(--bg-surface-hover)]`}
           style={{
-            backgroundColor: isCustomRate || speedMenuOpen
+            backgroundColor: loopTargetReached
               ? 'var(--accent-soft)'
               : 'var(--bg-surface-subtle)',
-            borderColor: isCustomRate || speedMenuOpen
-              ? 'var(--accent)'
-              : 'var(--border-subtle)',
-            color: isCustomRate || speedMenuOpen
-              ? 'var(--accent)'
-              : 'var(--text-secondary)',
+            color: loopTargetReached ? 'var(--accent)' : 'var(--text-primary)',
           }}
         >
-          <span>{playbackRate}×</span>
+          <RotateCcw className="w-3.5 h-3.5 shrink-0" />
+          <span>{loopTargetReached ? 'Reset Loops & Replay' : 'Reset Loops'}</span>
+        </button>
+      </div>
+    );
+
+    return (
+      <div className="shrink-0">
+        <button
+          ref={loopTriggerRef}
+          type="button"
+          onClick={openOrToggleLoopMenu}
+          aria-haspopup={mobileSheet ? 'dialog' : 'menu'}
+          aria-expanded={loopMenuOpen}
+          aria-label={`Controls for ${displayTitle}: ${summaryLabel}`}
+          title={`Controls (${summaryLabel})`}
+          className={`${
+            mobilePill
+              ? 'h-8 px-3 rounded-full text-[11px] gap-1.5 md:h-6.5 md:px-2 md:rounded-lg md:text-[10.5px] md:gap-1'
+              : compact
+                ? 'h-6.5 px-2 rounded-lg text-[10.5px] gap-1'
+                : 'h-7 px-2.5 rounded-lg text-[11px] gap-1.5'
+          } relative border font-medium inline-flex items-center shrink-0 transition-colors cursor-pointer hover:bg-[var(--bg-surface-hover)]`}
+          style={{
+            backgroundColor:
+              loopMenuOpen || hasCustomControls
+                ? 'var(--accent-soft)'
+                : 'var(--bg-surface-subtle)',
+            borderColor:
+              loopMenuOpen || hasCustomControls
+                ? 'var(--accent)'
+                : 'var(--border-subtle)',
+            color:
+              loopMenuOpen || hasCustomControls
+                ? 'var(--accent)'
+                : 'var(--text-secondary)',
+          }}
+        >
+          <SlidersHorizontal
+            className={`${compact && !mobilePill ? 'w-3 h-3' : 'w-3.5 h-3.5'} shrink-0`}
+          />
+          <span>Controls</span>
         </button>
 
-        {speedMenuOpen &&
-          speedMenuPos &&
+        {loopMenuOpen &&
           typeof document !== 'undefined' &&
           createPortal(
-            <div
-              ref={speedMenuRef}
-              data-slot-loop-menu="true"
-              role="menu"
-              aria-label={`Playback speed for ${displayTitle}`}
-              className="fixed z-[70] w-[128px] rounded-xl border p-1.5 space-y-0.5"
-              style={{
-                left: speedMenuPos.left,
-                top: speedMenuPos.top,
-                bottom: speedMenuPos.bottom,
-                backgroundColor: 'var(--bg-elevated)',
-                borderColor: 'var(--border-strong)',
-                boxShadow: 'var(--shadow-popover)',
-              }}
-            >
-              {rates.map((rate) => {
-                const active = playbackRate === rate;
-                return (
-                  <button
-                    key={rate}
-                    type="button"
-                    role="menuitemradio"
-                    aria-checked={active}
-                    onClick={() => {
-                      onChangePlaybackRate(rate);
-                      setSpeedMenuOpen(false);
-                    }}
-                    className="w-full h-7 px-2 rounded-lg text-xs font-mono tabular-nums font-medium flex items-center justify-between transition-colors cursor-pointer hover:bg-[var(--bg-surface-hover)]"
-                    style={{
-                      backgroundColor: active ? 'var(--accent-soft)' : 'transparent',
-                      color: active ? 'var(--accent)' : 'var(--text-primary)',
-                    }}
+            mobileSheet ? (
+              <div className="fixed inset-0 z-[90] flex flex-col justify-end">
+                <div
+                  aria-hidden="true"
+                  className="fixed inset-0 bg-black/50 backdrop-blur-[1px]"
+                  onClick={() => setLoopMenuOpen(false)}
+                />
+                <div
+                  ref={loopMenuRef}
+                  data-slot-loop-menu="true"
+                  role="dialog"
+                  aria-modal="true"
+                  aria-label={`Playback controls for ${displayTitle}`}
+                  onClick={(e) => e.stopPropagation()}
+                  className="relative z-[95] w-full max-h-[82vh] overflow-y-auto rounded-t-2xl border-t px-4 pt-2 pb-[calc(1.25rem+env(safe-area-inset-bottom,0px))] space-y-3"
+                  style={{
+                    backgroundColor: 'var(--bg-elevated)',
+                    borderColor: 'var(--border-strong)',
+                    boxShadow: '0 -12px 32px rgba(0,0,0,0.3)',
+                  }}
+                >
+                  <div className="flex justify-center pt-0.5 pb-1">
+                    <span
+                      className="w-9 h-1 rounded-full"
+                      style={{ backgroundColor: 'var(--border-strong)' }}
+                    />
+                  </div>
+                  <div className="flex items-start justify-between gap-3">
+                    <div className="min-w-0">
+                      <div
+                        className="text-sm font-semibold"
+                        style={{ color: 'var(--text-primary)' }}
+                      >
+                        Controls
+                      </div>
+                      <div
+                        className="text-xs truncate"
+                        style={{ color: 'var(--text-muted)' }}
+                      >
+                        {displayTitle}
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setLoopMenuOpen(false)}
+                      aria-label="Close controls"
+                      className="h-8 w-8 rounded-full flex items-center justify-center shrink-0 cursor-pointer hover:bg-[var(--bg-surface-hover)]"
+                      style={{
+                        backgroundColor: 'var(--bg-surface-subtle)',
+                        color: 'var(--text-secondary)',
+                      }}
+                    >
+                      <X className="w-4 h-4" />
+                    </button>
+                  </div>
+                  {panelBody}
+                </div>
+              </div>
+            ) : loopMenuPos ? (
+              <div
+                ref={loopMenuRef}
+                data-slot-loop-menu="true"
+                role="menu"
+                aria-label={`Playback controls for ${displayTitle}`}
+                onClick={(e) => e.stopPropagation()}
+                className="fixed z-[70] w-[264px] rounded-xl border p-3 space-y-3"
+                style={{
+                  left: loopMenuPos.left,
+                  top: loopMenuPos.top,
+                  bottom: loopMenuPos.bottom,
+                  backgroundColor: 'var(--bg-elevated)',
+                  borderColor: 'var(--border-strong)',
+                  boxShadow: 'var(--shadow-popover)',
+                }}
+              >
+                <div className="flex items-center justify-between gap-2 pb-2 border-b" style={{ borderColor: 'var(--border-subtle)' }}>
+                  <span
+                    className="inline-flex items-center gap-1.5 text-xs font-semibold"
+                    style={{ color: 'var(--text-primary)' }}
                   >
-                    <span>{rate}×</span>
-                    {active && <Check className="w-3 h-3 shrink-0" />}
-                  </button>
-                );
-              })}
-            </div>,
+                    <SlidersHorizontal className="w-3.5 h-3.5" style={{ color: 'var(--accent)' }} />
+                    <span>Controls</span>
+                  </span>
+                  <span
+                    className="text-[11px] font-mono tabular-nums"
+                    style={{ color: 'var(--text-muted)' }}
+                  >
+                    {summaryLabel}
+                  </span>
+                </div>
+                {panelBody}
+              </div>
+            ) : null,
             document.body,
           )}
       </div>
@@ -2812,17 +2872,17 @@ export const StreamSlotCard: React.FC<StreamSlotCardProps> = ({
                     <Play className="w-3.5 h-3.5 fill-current ml-0.5" />
                   )}
                 </button>
-                {isQueue && onStopQueue && (
+                {stopHandler && (
                   <button
                     type="button"
-                    disabled={!displayPlaying}
+                    disabled={!canStop}
                     onClick={handleStopQueueClick}
                     className="h-6 w-6 rounded-md flex items-center justify-center shrink-0 transition-colors cursor-pointer hover:bg-[var(--bg-surface-hover)] disabled:opacity-35 disabled:cursor-not-allowed"
                     style={{
-                      color: displayPlaying ? 'var(--text-secondary)' : 'var(--text-muted)',
+                      color: canStop ? 'var(--text-secondary)' : 'var(--text-muted)',
                     }}
-                    title={displayPlaying ? 'Stop queue' : 'Queue stopped'}
-                    aria-label={`Stop ${effectiveQueueLabel}`}
+                    title={canStop ? (isQueue ? 'Stop & reset queue' : 'Stop & reset stream') : 'Stopped'}
+                    aria-label={`Stop ${isQueue ? effectiveQueueLabel : displayTitle}`}
                   >
                     <Square className="w-2.5 h-2.5 fill-current" />
                   </button>
@@ -2908,17 +2968,17 @@ export const StreamSlotCard: React.FC<StreamSlotCardProps> = ({
                   <ExternalLink className="w-3.5 h-3.5" />
                 </a>
               ) : null}
-              {isQueue && onStopQueue && (
+              {stopHandler && (
                 <button
                   type="button"
-                  disabled={!displayPlaying}
+                  disabled={!canStop}
                   onClick={handleStopQueueClick}
                   className="md:hidden h-7 w-7 flex items-center justify-center rounded-lg transition-colors hover:bg-[var(--bg-surface-hover)] shrink-0 cursor-pointer disabled:opacity-35 disabled:cursor-not-allowed"
                   style={{
-                    color: displayPlaying ? 'var(--text-secondary)' : 'var(--text-muted)',
+                    color: canStop ? 'var(--text-secondary)' : 'var(--text-muted)',
                   }}
-                  title={displayPlaying ? 'Stop queue' : 'Queue stopped'}
-                  aria-label={`Stop ${effectiveQueueLabel}`}
+                  title={canStop ? (isQueue ? 'Stop & reset queue' : 'Stop & reset stream') : 'Stopped'}
+                  aria-label={`Stop ${isQueue ? effectiveQueueLabel : displayTitle}`}
                 >
                   <Square className="w-2.5 h-2.5 fill-current" />
                 </button>
@@ -3135,19 +3195,19 @@ export const StreamSlotCard: React.FC<StreamSlotCardProps> = ({
                 )}
               </button>
 
-              {isQueue && onStopQueue && (
+              {stopHandler && (
                 <button
                   type="button"
-                  disabled={!displayPlaying}
+                  disabled={!canStop}
                   onClick={handleStopQueueClick}
                   className="h-8 w-8 md:h-7 md:w-7 rounded-lg border flex items-center justify-center shrink-0 transition-colors cursor-pointer hover:bg-[var(--bg-surface-hover)] disabled:opacity-35 disabled:cursor-not-allowed"
                   style={{
                     backgroundColor: 'var(--bg-surface-subtle)',
                     borderColor: 'var(--border-subtle)',
-                    color: displayPlaying ? 'var(--text-secondary)' : 'var(--text-muted)',
+                    color: canStop ? 'var(--text-secondary)' : 'var(--text-muted)',
                   }}
-                  title={displayPlaying ? 'Stop queue' : 'Queue stopped'}
-                  aria-label={`Stop ${effectiveQueueLabel}`}
+                  title={canStop ? (isQueue ? 'Stop & reset queue' : 'Stop & reset stream') : 'Stopped'}
+                  aria-label={`Stop ${isQueue ? effectiveQueueLabel : displayTitle}`}
                 >
                   <Square className="w-2.5 h-2.5 fill-current" />
                 </button>
@@ -3195,8 +3255,6 @@ export const StreamSlotCard: React.FC<StreamSlotCardProps> = ({
               <div className="flex-1 min-w-[56px] md:w-24 lg:w-28 md:flex-none flex items-center">
                 {renderVolumeSlider({ mobileTall: !isDesktopGridViewport })}
               </div>
-
-              {renderSpeedControls(!isDesktopGridViewport)}
 
               {renderLoopControls(!isDesktopGridViewport)}
 
@@ -3451,17 +3509,17 @@ export const StreamSlotCard: React.FC<StreamSlotCardProps> = ({
                   </button>
                 )}
 
-                {isQueue && onStopQueue && (
+                {stopHandler && (
                   <button
                     type="button"
-                    disabled={!displayPlaying}
+                    disabled={!canStop}
                     onClick={handleStopQueueClick}
                     className="h-6.5 w-6.5 rounded-md flex items-center justify-center shrink-0 transition-colors cursor-pointer hover:bg-[var(--bg-surface-hover)] disabled:opacity-35 disabled:cursor-not-allowed"
                     style={{
-                      color: displayPlaying ? 'var(--text-secondary)' : 'var(--text-muted)',
+                      color: canStop ? 'var(--text-secondary)' : 'var(--text-muted)',
                     }}
-                    title={displayPlaying ? 'Stop queue' : 'Queue stopped'}
-                    aria-label={`Stop ${effectiveQueueLabel}`}
+                    title={canStop ? (isQueue ? 'Stop & reset queue' : 'Stop & reset stream') : 'Stopped'}
+                    aria-label={`Stop ${isQueue ? effectiveQueueLabel : displayTitle}`}
                   >
                     <Square className="w-2.5 h-2.5 fill-current" />
                   </button>
@@ -3485,8 +3543,6 @@ export const StreamSlotCard: React.FC<StreamSlotCardProps> = ({
                 </button>
 
                 {renderVolumeSlider()}
-
-                {renderSpeedControls(true, compactDense)}
 
                 {renderLoopControls(true)}
               </div>
@@ -3525,19 +3581,19 @@ export const StreamSlotCard: React.FC<StreamSlotCardProps> = ({
                     )}
                   </button>
 
-                  {isQueue && onStopQueue && (
+                  {stopHandler && (
                     <button
                       type="button"
-                      disabled={!displayPlaying}
+                      disabled={!canStop}
                       onClick={handleStopQueueClick}
                       className="h-8 w-8 rounded-lg border flex items-center justify-center shrink-0 transition-colors cursor-pointer disabled:opacity-35 disabled:cursor-not-allowed"
                       style={{
                         backgroundColor: 'var(--bg-surface-subtle)',
                         borderColor: 'var(--border-subtle)',
-                        color: displayPlaying ? 'var(--text-secondary)' : 'var(--text-muted)',
+                        color: canStop ? 'var(--text-secondary)' : 'var(--text-muted)',
                       }}
-                      title={displayPlaying ? 'Stop queue' : 'Queue stopped'}
-                      aria-label={`Stop ${effectiveQueueLabel}`}
+                      title={canStop ? (isQueue ? 'Stop & reset queue' : 'Stop & reset stream') : 'Stopped'}
+                      aria-label={`Stop ${isQueue ? effectiveQueueLabel : displayTitle}`}
                     >
                       <Square className="w-2.5 h-2.5 fill-current" />
                     </button>
@@ -3640,7 +3696,6 @@ export const StreamSlotCard: React.FC<StreamSlotCardProps> = ({
                   </div>
 
                   <div className="ml-auto flex items-center gap-1 shrink-0">
-                    {renderSpeedControls(false)}
                     {renderLoopControls(false)}
                   </div>
                 </div>
@@ -3692,17 +3747,17 @@ export const StreamSlotCard: React.FC<StreamSlotCardProps> = ({
                   </button>
                 )}
 
-                {isQueue && onStopQueue && (
+                {stopHandler && (
                   <button
                     type="button"
-                    disabled={!displayPlaying}
+                    disabled={!canStop}
                     onClick={handleStopQueueClick}
                     className={`${compactDense ? 'h-6 w-6' : 'h-7 w-7'} rounded-md flex items-center justify-center shrink-0 transition-colors cursor-pointer hover:bg-[var(--bg-surface-hover)] disabled:opacity-35 disabled:cursor-not-allowed`}
                     style={{
-                      color: displayPlaying ? 'var(--text-secondary)' : 'var(--text-muted)',
+                      color: canStop ? 'var(--text-secondary)' : 'var(--text-muted)',
                     }}
-                    title={displayPlaying ? 'Stop queue' : 'Queue stopped'}
-                    aria-label={`Stop ${effectiveQueueLabel}`}
+                    title={canStop ? (isQueue ? 'Stop & reset queue' : 'Stop & reset stream') : 'Stopped'}
+                    aria-label={`Stop ${isQueue ? effectiveQueueLabel : displayTitle}`}
                   >
                     <Square className={`${compactDense ? 'w-2.5 h-2.5' : 'w-3 h-3'} fill-current`} />
                   </button>
@@ -3741,8 +3796,6 @@ export const StreamSlotCard: React.FC<StreamSlotCardProps> = ({
                 </button>
 
                 {renderVolumeSlider()}
-
-                {renderSpeedControls(compactDense, compactDense)}
 
                 {renderLoopControls(compactDense)}
               </div>

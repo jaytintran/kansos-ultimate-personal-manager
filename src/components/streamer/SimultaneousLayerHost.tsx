@@ -28,6 +28,7 @@ interface SimultaneousLayerHostProps {
   masterVolume: number;
   sleepFadeMultiplier: number;
   lowPowerMode?: boolean;
+  stopSignal?: { slotId: string | "all"; nonce: number } | null;
 }
 
 interface LayerEntry {
@@ -82,10 +83,12 @@ export const SimultaneousLayerHost: React.FC<SimultaneousLayerHostProps> = ({
   masterVolume,
   sleepFadeMultiplier,
   lowPowerMode = false,
+  stopSignal = null,
 }) => {
   const iframeRefs = useRef<Record<string, HTMLIFrameElement | null>>({});
   const audioRefs = useRef<Record<string, HTMLAudioElement | null>>({});
   const iframeReadyRef = useRef<Set<string>>(new Set());
+  const activatedKeysRef = useRef<Set<string>>(new Set());
   const windowToKeyRef = useRef<WeakMap<Window, string>>(new WeakMap());
   const mountEmbedUrlRef = useRef<Record<string, string>>({});
   const layerTimesRef = useRef<Record<string, number>>({});
@@ -147,23 +150,62 @@ export const SimultaneousLayerHost: React.FC<SimultaneousLayerHostProps> = ({
 
   useEffect(() => {
     const map = new Map<string, LayerEntry>();
-    for (const entry of entries) map.set(entry.key, entry);
+    for (const entry of entries) {
+      map.set(entry.key, entry);
+      if (entry.state.playing) {
+        activatedKeysRef.current.add(entry.key);
+      }
+    }
     latestEntriesRef.current = map;
 
-    // Clean up frozen embed URLs & ready flags for removed layers
+    // Clean up frozen embed URLs & ready flags for removed layers only (Pause keeps iframe mounted)
     for (const key of Object.keys(mountEmbedUrlRef.current)) {
       const entry = map.get(key);
-      if (!entry || (lowPowerMode && !entry.isAudio && !entry.state.playing)) {
+      if (!entry) {
         delete mountEmbedUrlRef.current[key];
         iframeReadyRef.current.delete(key);
+        activatedKeysRef.current.delete(key);
         delete iframeRefs.current[key];
-      }
-      if (!entry) {
         delete audioRefs.current[key];
         delete layerTimesRef.current[key];
       }
     }
   }, [entries, lowPowerMode]);
+
+  // Explicit Stop signal: unmount matching layer iframes and reset timestamps to 0:00
+  useEffect(() => {
+    if (!stopSignal) return;
+    const prefix = `${stopSignal.slotId}::`;
+    const shouldStopKey = (key: string) =>
+      stopSignal.slotId === "all" || key.startsWith(prefix);
+
+    for (const key of Object.keys(mountEmbedUrlRef.current)) {
+      if (!shouldStopKey(key)) continue;
+      delete mountEmbedUrlRef.current[key];
+      iframeReadyRef.current.delete(key);
+      delete iframeRefs.current[key];
+      activatedKeysRef.current.delete(key);
+      layerTimesRef.current[key] = 0;
+    }
+    for (const key of Array.from(activatedKeysRef.current)) {
+      if (!shouldStopKey(key)) continue;
+      activatedKeysRef.current.delete(key);
+      layerTimesRef.current[key] = 0;
+    }
+    for (const key of Object.keys(audioRefs.current)) {
+      if (!shouldStopKey(key)) continue;
+      const el = audioRefs.current[key];
+      if (el) {
+        el.pause();
+        try {
+          el.currentTime = 0;
+        } catch {
+          // ignore
+        }
+      }
+      layerTimesRef.current[key] = 0;
+    }
+  }, [stopSignal]);
 
   // Resolve local audio blob URLs for active simultaneous audio layers
   useEffect(() => {
@@ -420,8 +462,11 @@ export const SimultaneousLayerHost: React.FC<SimultaneousLayerHostProps> = ({
         }
 
         if (!entry.stream.videoId) return null;
-        // In Low-Power Mode, unmount paused YouTube layer iframes immediately and resume from saved timestamp on Play
-        if (lowPowerMode && !entry.state.playing) {
+        if (entry.state.playing) {
+          activatedKeysRef.current.add(entry.key);
+        }
+        // In Low-Power Mode, defer initial mount until first Play, keep mounted on Pause, unmount only on Stop
+        if (lowPowerMode && !activatedKeysRef.current.has(entry.key)) {
           delete mountEmbedUrlRef.current[entry.key];
           iframeReadyRef.current.delete(entry.key);
           delete iframeRefs.current[entry.key];
