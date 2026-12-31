@@ -391,6 +391,9 @@ export interface ListItem {
   proofImageUrl?: string;
   proofUrl?: string;
   identityLabels?: string[];
+  favorite?: boolean;
+  priority?: "low" | "medium" | "high" | "urgent" | null;
+  rating?: number | null;
   createdAt: string;
   updatedAt: string;
 }

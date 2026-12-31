@@ -222,7 +222,10 @@ export const BookListCard: React.FC<BookListCardProps> = ({
       {/* 3:4 Portrait Book Cover */}
       <div
         onClick={handleCardPrimaryClick}
-        onDoubleClick={() => onOpenTab(true)}
+        onDoubleClick={() => {
+          if (selectionActive) return;
+          onOpenTab(true);
+        }}
         className={`relative cursor-pointer rounded-[5px] transition-transform duration-150 ease-out group-hover:-translate-y-0.5 ${
           isChecked
             ? "ring-2 ring-[var(--accent)] ring-offset-2 ring-offset-[var(--bg-canvas)]"
@@ -419,7 +422,10 @@ export const BookListCard: React.FC<BookListCardProps> = ({
         <button
           type="button"
           onClick={handleCardPrimaryClick}
-          onDoubleClick={() => onOpenTab(true)}
+          onDoubleClick={() => {
+            if (selectionActive) return;
+            onOpenTab(true);
+          }}
           className={`text-left w-full font-sans text-sm font-medium leading-snug text-[var(--text-primary)] hover:text-[var(--accent)] transition-colors cursor-pointer ${
             truncateTitles ? "line-clamp-2" : "break-words"
           } ${isDone ? "opacity-65 line-through" : ""}`}

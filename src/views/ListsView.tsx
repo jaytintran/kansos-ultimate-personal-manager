@@ -135,6 +135,7 @@ import {
 } from "../components/workspace/singleTabTypes";
 import { TargetListPickerModal } from "../components/lists/TargetListPickerModal";
 import { DeleteListItemsConfirmModal } from "../components/lists/DeleteListItemsConfirmModal";
+import { ListItemQuickEditModal } from "../components/lists/ListItemQuickEditModal";
 import {
   buildKanbanColumnsForList,
   buildKanbanColumnsForSmartTab,
@@ -472,6 +473,7 @@ type ListsTableColumnKey = "title" | "status" | "dueDate";
 function loadGlobalPrefs(): LayoutConfig & {
   splitOpen: boolean;
   inspectorEnabled: boolean;
+  itemOpenMode: "modal" | "inspector";
   truncateTitles: boolean;
   itemVisibility: ListsItemVisibility;
   perListVisibility: Record<string, ListsItemVisibility>;
@@ -503,6 +505,8 @@ function loadGlobalPrefs(): LayoutConfig & {
         ...parsed,
         viewMode: normalizeListsViewMode(parsed?.viewMode),
         cardStyle: normalizeListsCardStyle(parsed?.cardStyle),
+        itemOpenMode:
+          parsed?.itemOpenMode === "inspector" ? "inspector" : "modal",
         gridColumns: normalizeListsGridColumns(parsed?.gridColumns),
         colorCardsByStatus: Boolean(parsed?.colorCardsByStatus),
         truncateTitles:
@@ -526,6 +530,7 @@ function loadGlobalPrefs(): LayoutConfig & {
     sortBy: "custom",
     splitOpen: true,
     inspectorEnabled: true,
+    itemOpenMode: "modal",
     itemVisibility: { ...DEFAULT_LISTS_ITEM_VISIBILITY },
     perListVisibility: {},
   };
@@ -932,6 +937,7 @@ export const ListsView: React.FC<ListsViewProps> = ({
     LayoutConfig & {
       splitOpen: boolean;
       inspectorEnabled: boolean;
+      itemOpenMode: "modal" | "inspector";
       truncateTitles: boolean;
       itemVisibility: ListsItemVisibility;
       perListVisibility: Record<string, ListsItemVisibility>;
@@ -1051,6 +1057,7 @@ export const ListsView: React.FC<ListsViewProps> = ({
   const [attachModalKind, setAttachModalKind] = useState<
     "notes" | "events" | null
   >(null);
+  const [quickEditItemId, setQuickEditItemId] = useState<string | null>(null);
 
   useEffect(() => {
     return subscribeListItemComposerPrefs(setItemComposerPrefs);
@@ -1840,9 +1847,13 @@ export const ListsView: React.FC<ListsViewProps> = ({
     };
   }, [clearAllDragStates]);
 
+  const itemOpenMode: "modal" | "inspector" =
+    prefs.itemOpenMode === "inspector" ? "inspector" : "modal";
   const inspectorEnabled = prefs.inspectorEnabled ?? true;
+  const inspectorModeActive =
+    isDesktop && itemOpenMode === "inspector" && inspectorEnabled;
 
-  // Dedicated right pane mode: Item Inspector on home canvas; Linked Notes & Events when viewing an open item tab
+  // Dedicated right pane mode: Item Inspector on home canvas (opt-in); Linked Notes & Events when viewing an open item tab
   const effectiveRightPaneMode: RightPaneMode = activeTabItem
     ? "linked"
     : "inspector";
@@ -1860,8 +1871,8 @@ export const ListsView: React.FC<ListsViewProps> = ({
     effectiveRightPaneMode === "linked"
       ? isDesktop && prefs.splitOpen
       : isItemsSplitView
-        ? isDesktop && inspectorEnabled && splitModeInspectorOpen
-        : isDesktop && inspectorEnabled && prefs.splitOpen;
+        ? inspectorModeActive && splitModeInspectorOpen
+        : inspectorModeActive && prefs.splitOpen;
 
   const listItemCountsByCollection = listCounts.totalCounts;
   const directListItemCountsByCollection = listCounts.directCounts;
@@ -3651,7 +3662,11 @@ export const ListsView: React.FC<ListsViewProps> = ({
     },
   );
 
-  // Item click handler (Desktop: Inspector when enabled, else full tab; Mobile: open as tab)
+  useBackHandler(Boolean(quickEditItemId), BACK_PRIORITY.MODAL, () => {
+    setQuickEditItemId(null);
+  });
+
+  // Item click handler: Centered Quick-Edit Modal by default across all views; Right Inspector when opted in on desktop
   const handleOpenItem = useCallback(
     (item: ListItem) => {
       if (draggingItemId) return;
@@ -3668,7 +3683,7 @@ export const ListsView: React.FC<ListsViewProps> = ({
         return;
       }
 
-      if (isDesktop && inspectorEnabled) {
+      if (inspectorModeActive) {
         setLocalState((prev) => ({
           ...prev,
           selectedItemId: item.id,
@@ -3676,7 +3691,7 @@ export const ListsView: React.FC<ListsViewProps> = ({
         }));
         setPrefs((p) => (p.splitOpen ? p : { ...p, splitOpen: true }));
       } else {
-        handleOpenItemTab(item.id);
+        setQuickEditItemId(item.id);
       }
     },
     [
@@ -3685,10 +3700,40 @@ export const ListsView: React.FC<ListsViewProps> = ({
       clearSearchHighlight,
       selectionMode,
       selectedIds.size,
-      isDesktop,
-      inspectorEnabled,
-      handleOpenItemTab,
+      inspectorModeActive,
     ],
+  );
+
+  const quickEditItem = useMemo(
+    () => (quickEditItemId ? listItemById.get(quickEditItemId) ?? null : null),
+    [quickEditItemId, listItemById],
+  );
+
+  const handleDuplicateQuickEditItem = useCallback(
+    (source: ListItem) => {
+      const created = addListItem(
+        source.listId,
+        `${source.title || "Untitled Item"} (Copy)`,
+        source.status,
+      );
+      if (!created) return;
+      updateListItem(created.id, {
+        provider: source.provider,
+        resourceType: source.resourceType,
+        topics: source.topics,
+        tags: source.tags,
+        content: source.content,
+        url: source.url,
+        coverUrl: source.coverUrl,
+        scheduledAt: source.scheduledAt,
+        favorite: source.favorite,
+        priority: source.priority,
+        rating: source.rating,
+      });
+      setQuickEditItemId(created.id);
+      pushToast("Item duplicated", "success");
+    },
+    [addListItem, updateListItem, pushToast],
   );
 
   const toggleItemSelection = useCallback((itemId: string) => {
@@ -4509,47 +4554,36 @@ export const ListsView: React.FC<ListsViewProps> = ({
   );
 
   const handleToggleInspectorEnabled = useCallback(() => {
-    const nextEnabled = !inspectorEnabled;
+    const nextInspectorMode = itemOpenMode !== "inspector";
     setPrefs((p) => ({
       ...p,
-      inspectorEnabled: nextEnabled,
-      splitOpen: nextEnabled ? true : p.splitOpen,
+      itemOpenMode: nextInspectorMode ? "inspector" : "modal",
+      inspectorEnabled: nextInspectorMode,
+      splitOpen: nextInspectorMode ? true : p.splitOpen,
     }));
+    if (nextInspectorMode) {
+      setQuickEditItemId(null);
+    }
     pushToast(
-      nextEnabled
-        ? "Item Inspector enabled across Lists View"
-        : "Item Inspector disabled — clicking items opens tabs",
+      nextInspectorMode
+        ? "Right Inspector enabled — click items to inspect on the right"
+        : "Quick-Edit Modal enabled — click items to edit in a centered modal",
       "neutral",
     );
-  }, [inspectorEnabled, pushToast]);
+  }, [itemOpenMode, pushToast]);
 
   const renderInspectorHeaderControl = () => {
     const isActive =
-      inspectorEnabled &&
+      inspectorModeActive &&
       (isItemsSplitView ? splitModeInspectorOpen : prefs.splitOpen);
     return (
       <button
         type="button"
         onClick={() => {
-          if (isItemsSplitView) {
-            if (!inspectorEnabled) {
-              handleToggleInspectorEnabled();
-              setSplitModeInspectorOpen(true);
-              return;
-            }
-            setSplitModeInspectorOpen((v) => !v);
-            return;
-          }
-          if (!inspectorEnabled) {
-            handleToggleInspectorEnabled();
-            setPrefs((p) => ({ ...p, splitOpen: true }));
-            return;
-          }
-          setPrefs((p) => ({ ...p, splitOpen: !p.splitOpen }));
-        }}
-        onContextMenu={(e) => {
-          e.preventDefault();
           handleToggleInspectorEnabled();
+          if (isItemsSplitView && itemOpenMode !== "inspector") {
+            setSplitModeInspectorOpen(true);
+          }
         }}
         className="hidden lg:inline-flex h-8 px-2.5 rounded-lg border text-xs font-medium items-center gap-1.5 transition-colors hover:bg-[var(--bg-surface-hover)] cursor-pointer whitespace-nowrap shrink-0"
         style={{
@@ -4560,13 +4594,11 @@ export const ListsView: React.FC<ListsViewProps> = ({
           color: isActive ? "var(--accent)" : "var(--text-secondary)",
         }}
         title={
-          !inspectorEnabled
-            ? "Enable & open item inspector (right-click to toggle)"
-            : prefs.splitOpen
-              ? "Hide item inspector (right-click to disable)"
-              : "Show item inspector (right-click to disable)"
+          isActive
+            ? "Switch back to Quick-Edit Modal (default)"
+            : "Use optional Right Inspector pane instead of Quick-Edit Modal"
         }
-        aria-label="Toggle Inspector"
+        aria-label="Toggle Right Inspector"
         aria-pressed={isActive}
       >
         <PanelRight className="w-3.5 h-3.5 shrink-0" />
@@ -4858,10 +4890,10 @@ export const ListsView: React.FC<ListsViewProps> = ({
     const isBeingDragged = draggingItemId === item.id;
     const isDropTarget = itemDropTarget?.itemId === item.id;
     const isSelectedForEdit =
-      isDesktop &&
-      inspectorEnabled &&
-      prefs.splitOpen &&
-      localState.selectedItemId === item.id;
+      (inspectorModeActive &&
+        prefs.splitOpen &&
+        localState.selectedItemId === item.id) ||
+      quickEditItemId === item.id;
     const isChecked = selectedIds.has(item.id);
     const itemList = listById.get(item.listId);
     const ytCourseInfo = item.url ? parseYouTubeCourseUrl(item.url) : null;
@@ -4908,9 +4940,13 @@ export const ListsView: React.FC<ListsViewProps> = ({
           dragHandle={makeDragHandle(item)}
           dragBindings={makeCommonDragHandlers(item)}
           onOpenInspector={() => handleOpenItem(item)}
-          onOpenTab={(activate = true) =>
-            handleOpenItemTab(item.id, { activate })
-          }
+          onOpenTab={(activate = true) => {
+            if (selectionMode || selectedIds.size > 0) {
+              toggleItemSelection(item.id);
+              return;
+            }
+            handleOpenItemTab(item.id, { activate });
+          }}
           onToggleSelection={() => toggleItemSelection(item.id)}
           onOpenContextMenu={(e) =>
             onOpenContextMenu({ kind: "list_item", item }, e)
@@ -4954,9 +4990,13 @@ export const ListsView: React.FC<ListsViewProps> = ({
         dragHandle={makeDragHandle(item)}
         dragBindings={makeCommonDragHandlers(item)}
         onOpenInspector={() => handleOpenItem(item)}
-        onOpenTab={(activate = true) =>
-          handleOpenItemTab(item.id, { activate })
-        }
+        onOpenTab={(activate = true) => {
+          if (selectionMode || selectedIds.size > 0) {
+            toggleItemSelection(item.id);
+            return;
+          }
+          handleOpenItemTab(item.id, { activate });
+        }}
         onToggleSelection={() => toggleItemSelection(item.id)}
         onOpenContextMenu={(e) =>
           onOpenContextMenu({ kind: "list_item", item }, e)
@@ -4981,10 +5021,10 @@ export const ListsView: React.FC<ListsViewProps> = ({
     const isBeingDragged = draggingItemId === item.id;
     const isDropTarget = itemDropTarget?.itemId === item.id;
     const isSelectedForEdit =
-      isDesktop &&
-      inspectorEnabled &&
-      prefs.splitOpen &&
-      localState.selectedItemId === item.id;
+      (inspectorModeActive &&
+        prefs.splitOpen &&
+        localState.selectedItemId === item.id) ||
+      quickEditItemId === item.id;
     const isChecked = selectedIds.has(item.id);
     const itemList = listById.get(item.listId);
     const ytCourseInfo = item.url ? parseYouTubeCourseUrl(item.url) : null;
@@ -5028,9 +5068,13 @@ export const ListsView: React.FC<ListsViewProps> = ({
           setFocusedRowIndex(rowIdx);
           handleOpenItem(item);
         }}
-        onOpenTab={(activate = true) =>
-          handleOpenItemTab(item.id, { activate })
-        }
+        onOpenTab={(activate = true) => {
+          if (selectionMode || selectedIds.size > 0) {
+            toggleItemSelection(item.id);
+            return;
+          }
+          handleOpenItemTab(item.id, { activate });
+        }}
         onToggleSelection={() => toggleItemSelection(item.id)}
         onOpenContextMenu={(e) =>
           onOpenContextMenu({ kind: "list_item", item }, e)
@@ -5476,6 +5520,7 @@ export const ListsView: React.FC<ListsViewProps> = ({
         itemComposerRequest ||
         pendingBulkDeleteIds ||
         attachModalKind ||
+        quickEditItemId ||
         targetListPickerOpen ||
         moveTargetItem ||
         activeTabItem ||
@@ -5543,6 +5588,7 @@ export const ListsView: React.FC<ListsViewProps> = ({
     itemComposerRequest,
     pendingBulkDeleteIds,
     attachModalKind,
+    quickEditItemId,
     targetListPickerOpen,
     moveTargetItem,
     activeTabItem,
@@ -8341,6 +8387,10 @@ export const ListsView: React.FC<ListsViewProps> = ({
                   onOpenItem={(itemId, opts) => {
                     const target = listItemById.get(itemId);
                     if (!target) return;
+                    if (selectionMode || selectedIds.size > 0) {
+                      toggleItemSelection(itemId);
+                      return;
+                    }
                     if (opts?.newTab) {
                       handleOpenItemTab(itemId, {
                         newTab: true,
@@ -11450,6 +11500,47 @@ export const ListsView: React.FC<ListsViewProps> = ({
           navigateListsTab(dest, { newTab: true, activate: true })
         }
       />
+
+      {quickEditItem && (
+        <ListItemQuickEditModal
+          key={quickEditItem.id}
+          item={quickEditItem}
+          lists={activeLists}
+          sameListTags={scopeUniqueTags}
+          courseProgress={courseProgressMap[quickEditItem.id]}
+          onClose={() => setQuickEditItemId(null)}
+          onOpenAsTab={(itemId) => {
+            setQuickEditItemId(null);
+            handleOpenItemTab(itemId, { activate: true });
+          }}
+          onDuplicateItem={handleDuplicateQuickEditItem}
+          onOpenAttachEvents={() => setAttachModalKind("events")}
+          onJumpToBookLocation={
+            onJumpToBookLocation
+              ? (bookLink) => {
+                  setQuickEditItemId(null);
+                  onJumpToBookLocation(bookLink);
+                }
+              : undefined
+          }
+          onJumpToNote={
+            onJumpToNote
+              ? (noteId) => {
+                  setQuickEditItemId(null);
+                  onJumpToNote(noteId);
+                }
+              : undefined
+          }
+          onJumpToEvent={(ev) => {
+            setQuickEditItemId(null);
+            onOpenDetail({ mode: "event", id: ev.id });
+          }}
+          onPlayYouTubeItem={(itemId) => {
+            setQuickEditItemId(null);
+            handlePlayYouTubeItem(itemId);
+          }}
+        />
+      )}
       </div>
     </div>
   );

@@ -699,6 +699,7 @@ export const TableListRow: React.FC<CommonItemHandlersProps> = ({
   isKeyboardFocused = false,
   isSearchHighlighted = false,
   isChecked,
+  selectionActive,
   visibility = DEFAULT_LISTS_ITEM_VISIBILITY,
   truncateTitles = true,
   snippet,
@@ -798,6 +799,12 @@ export const TableListRow: React.FC<CommonItemHandlersProps> = ({
       }}
       onClick={(e) => {
         if (longPress.consumeLongPress()) return;
+        if (selectionActive) {
+          e.preventDefault();
+          e.stopPropagation();
+          onToggleSelection();
+          return;
+        }
         if (e.ctrlKey || e.metaKey) {
           e.preventDefault();
           e.stopPropagation();
@@ -807,6 +814,7 @@ export const TableListRow: React.FC<CommonItemHandlersProps> = ({
         onOpenInspector();
       }}
       onDoubleClick={(e) => {
+        if (selectionActive) return;
         e.stopPropagation();
         onOpenTab(true);
       }}
@@ -1718,6 +1726,12 @@ export const GridListCard: React.FC<CommonItemHandlersProps> = ({
     },
     onClick: (e: React.MouseEvent<HTMLDivElement>) => {
       if (gridLongPress.consumeLongPress()) return;
+      if (selectionActive) {
+        e.preventDefault();
+        e.stopPropagation();
+        onToggleSelection();
+        return;
+      }
       if (e.ctrlKey || e.metaKey) {
         e.preventDefault();
         e.stopPropagation();
