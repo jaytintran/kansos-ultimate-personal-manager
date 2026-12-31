@@ -8,7 +8,9 @@ import {
   ChevronsUpDown,
   Download,
   Folder,
+  FolderInput,
   FolderOpen,
+  FolderPlus,
   GitMerge,
   GripVertical,
   Headphones,
@@ -22,6 +24,7 @@ import {
   Play,
   Plus,
   Search,
+  SlidersHorizontal,
   Square,
   Star,
   Tag,
@@ -909,6 +912,74 @@ const ChannelDetailStreamRow = React.memo<ChannelDetailRowProps>(({
 });
 
 const SPLIT_DETAIL_MODE_KEY = 'kanso_channels_split_detail_mode_v1';
+const SPLIT_WIDTH_STORAGE_KEY = 'kanso_channels_split_pane_width_v1';
+const SPLIT_DENSITY_STORAGE_KEY = 'kanso_channels_split_pane_density_v1';
+const SPLIT_SECTIONS_STORAGE_KEY = 'kanso_channels_split_sections_v1';
+
+const DEFAULT_SPLIT_WIDTH = 288;
+const MIN_SPLIT_WIDTH = 220;
+const MAX_SPLIT_WIDTH = 480;
+
+interface ChannelSplitSection {
+  id: string;
+  title: string;
+  collapsed?: boolean;
+}
+
+interface ChannelSplitSectionsState {
+  sections: ChannelSplitSection[];
+  channelSectionByName: Record<string, string>;
+}
+
+function loadSplitPaneWidth(): number {
+  if (typeof localStorage === 'undefined') return DEFAULT_SPLIT_WIDTH;
+  try {
+    const raw = localStorage.getItem(SPLIT_WIDTH_STORAGE_KEY);
+    const num = raw ? Number(raw) : NaN;
+    if (!Number.isFinite(num)) return DEFAULT_SPLIT_WIDTH;
+    return Math.max(MIN_SPLIT_WIDTH, Math.min(MAX_SPLIT_WIDTH, Math.round(num)));
+  } catch {
+    return DEFAULT_SPLIT_WIDTH;
+  }
+}
+
+function loadSplitPaneDensity(): 'default' | 'compact' {
+  if (typeof localStorage === 'undefined') return 'default';
+  try {
+    return localStorage.getItem(SPLIT_DENSITY_STORAGE_KEY) === 'compact' ? 'compact' : 'default';
+  } catch {
+    return 'default';
+  }
+}
+
+function loadSplitSectionsState(): ChannelSplitSectionsState {
+  if (typeof localStorage === 'undefined') {
+    return { sections: [], channelSectionByName: {} };
+  }
+  try {
+    const raw = localStorage.getItem(SPLIT_SECTIONS_STORAGE_KEY);
+    if (!raw) return { sections: [], channelSectionByName: {} };
+    const parsed = JSON.parse(raw) as Partial<ChannelSplitSectionsState>;
+    const sections = Array.isArray(parsed.sections)
+      ? parsed.sections.filter(
+          (s): s is ChannelSplitSection =>
+            Boolean(s && typeof s.id === 'string' && typeof s.title === 'string' && s.title.trim()),
+        )
+      : [];
+    const validIds = new Set(sections.map((s) => s.id));
+    const channelSectionByName: Record<string, string> = {};
+    if (parsed.channelSectionByName && typeof parsed.channelSectionByName === 'object') {
+      for (const [chName, secId] of Object.entries(parsed.channelSectionByName)) {
+        if (typeof secId === 'string' && validIds.has(secId)) {
+          channelSectionByName[chName] = secId;
+        }
+      }
+    }
+    return { sections, channelSectionByName };
+  } catch {
+    return { sections: [], channelSectionByName: {} };
+  }
+}
 
 const ChannelSplitMiniCard = React.memo<ChannelDetailRowProps>(({
   item,
@@ -1384,6 +1455,18 @@ export const StreamChannelsOverview: React.FC<StreamChannelsOverviewProps> = ({
   const [splitPickerQuery, setSplitPickerQuery] = useState('');
   const [splitSearchQuery, setSplitSearchQuery] = useState('');
   const [splitPinnedOnly, setSplitPinnedOnly] = useState(false);
+  const [splitPaneWidth, setSplitPaneWidth] = useState<number>(loadSplitPaneWidth);
+  const [splitIsResizing, setSplitIsResizing] = useState(false);
+  const [splitDensity, setSplitDensity] = useState<'default' | 'compact'>(loadSplitPaneDensity);
+  const [splitOptionsOpen, setSplitOptionsOpen] = useState(false);
+  const [sectionsState, setSectionsState] = useState<ChannelSplitSectionsState>(loadSplitSectionsState);
+  const [creatingSection, setCreatingSection] = useState(false);
+  const [newSectionTitle, setNewSectionTitle] = useState('');
+  const [renamingSectionId, setRenamingSectionId] = useState<string | null>(null);
+  const [renameSectionDraft, setRenameSectionDraft] = useState('');
+  const [unassignedCollapsed, setUnassignedCollapsed] = useState(false);
+  const [assigningChannelName, setAssigningChannelName] = useState<string | null>(null);
+  const [managingSectionId, setManagingSectionId] = useState<string | null>(null);
   const [splitDetailDisplayMode, setSplitDetailDisplayMode] = useState<'list' | 'cards'>(() => {
     try {
       const saved = localStorage.getItem(SPLIT_DETAIL_MODE_KEY);
@@ -1406,6 +1489,7 @@ export const StreamChannelsOverview: React.FC<StreamChannelsOverviewProps> = ({
   const splitStreamLoadMoreRef = useRef<HTMLDivElement | null>(null);
   const splitListLoadMoreRef = useRef<HTMLDivElement | null>(null);
   const fallbackSplitDetailScrollRef = useRef<HTMLDivElement | null>(null);
+  const splitOptionsRef = useRef<HTMLDivElement | null>(null);
   const resolvedSplitDetailScrollRef = splitDetailScrollRef ?? fallbackSplitDetailScrollRef;
 
   useEffect(() => {
@@ -1415,6 +1499,137 @@ export const StreamChannelsOverview: React.FC<StreamChannelsOverviewProps> = ({
       // Ignore storage errors
     }
   }, [splitDetailDisplayMode]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(SPLIT_WIDTH_STORAGE_KEY, String(splitPaneWidth));
+    } catch {
+      // Ignore storage errors
+    }
+  }, [splitPaneWidth]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(SPLIT_DENSITY_STORAGE_KEY, splitDensity);
+    } catch {
+      // Ignore storage errors
+    }
+  }, [splitDensity]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(SPLIT_SECTIONS_STORAGE_KEY, JSON.stringify(sectionsState));
+    } catch {
+      // Ignore storage errors
+    }
+  }, [sectionsState]);
+
+  useEffect(() => {
+    if (!splitOptionsOpen) return;
+    const onPointerDown = (e: MouseEvent) => {
+      if (splitOptionsRef.current && !splitOptionsRef.current.contains(e.target as Node)) {
+        setSplitOptionsOpen(false);
+      }
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setSplitOptionsOpen(false);
+    };
+    document.addEventListener('mousedown', onPointerDown);
+    document.addEventListener('keydown', onKeyDown);
+    return () => {
+      document.removeEventListener('mousedown', onPointerDown);
+      document.removeEventListener('keydown', onKeyDown);
+    };
+  }, [splitOptionsOpen]);
+
+  const handleStartSplitResize = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (e.button !== 0 && e.pointerType === 'mouse') return;
+    e.preventDefault();
+    e.stopPropagation();
+    const startX = e.clientX;
+    const startWidth = splitPaneWidth;
+    setSplitIsResizing(true);
+
+    const handleMove = (ev: PointerEvent) => {
+      const next = Math.max(
+        MIN_SPLIT_WIDTH,
+        Math.min(MAX_SPLIT_WIDTH, Math.round(startWidth + (ev.clientX - startX))),
+      );
+      setSplitPaneWidth(next);
+    };
+
+    const handleUp = () => {
+      setSplitIsResizing(false);
+      window.removeEventListener('pointermove', handleMove);
+      window.removeEventListener('pointerup', handleUp);
+      window.removeEventListener('pointercancel', handleUp);
+    };
+
+    window.addEventListener('pointermove', handleMove);
+    window.addEventListener('pointerup', handleUp);
+    window.addEventListener('pointercancel', handleUp);
+  };
+
+  const handleCreateSection = (title: string) => {
+    const clean = title.trim();
+    if (!clean) return;
+    const id = `chsec_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`;
+    setSectionsState((prev) => ({
+      ...prev,
+      sections: [...prev.sections, { id, title: clean, collapsed: false }],
+    }));
+  };
+
+  const handleRenameSection = (sectionId: string, title: string) => {
+    const clean = title.trim();
+    if (!clean) return;
+    setSectionsState((prev) => ({
+      ...prev,
+      sections: prev.sections.map((s) => (s.id === sectionId ? { ...s, title: clean } : s)),
+    }));
+  };
+
+  const handleDeleteSection = (sectionId: string) => {
+    setSectionsState((prev) => {
+      const nextMap: Record<string, string> = {};
+      for (const [chName, sid] of Object.entries(prev.channelSectionByName)) {
+        if (sid !== sectionId) nextMap[chName] = sid;
+      }
+      return {
+        sections: prev.sections.filter((s) => s.id !== sectionId),
+        channelSectionByName: nextMap,
+      };
+    });
+  };
+
+  const handleToggleSectionCollapsed = (sectionId: string) => {
+    setSectionsState((prev) => ({
+      ...prev,
+      sections: prev.sections.map((s) =>
+        s.id === sectionId ? { ...s, collapsed: !s.collapsed } : s,
+      ),
+    }));
+  };
+
+  const handleSetAllSectionsCollapsed = (collapsed: boolean) => {
+    setSectionsState((prev) => ({
+      ...prev,
+      sections: prev.sections.map((s) => ({ ...s, collapsed })),
+    }));
+    setUnassignedCollapsed(collapsed);
+  };
+
+  const handleAssignChannelSection = (channelName: string, sectionId: string | null) => {
+    setSectionsState((prev) => {
+      const nextMap = { ...prev.channelSectionByName };
+      if (!sectionId) {
+        delete nextMap[channelName];
+      } else {
+        nextMap[channelName] = sectionId;
+      }
+      return { ...prev, channelSectionByName: nextMap };
+    });
+  };
 
   useEffect(() => {
     setChannelBatchLimit(CHANNEL_BATCH_SIZE);
@@ -1558,6 +1773,13 @@ export const StreamChannelsOverview: React.FC<StreamChannelsOverviewProps> = ({
     const resolvedTarget = trimmed || 'Unknown Channel';
     setRenamingChannel(null);
     if (resolvedTarget === fromName) return;
+    setSectionsState((prev) => {
+      if (!(fromName in prev.channelSectionByName)) return prev;
+      const nextMap = { ...prev.channelSectionByName };
+      nextMap[resolvedTarget] = nextMap[fromName];
+      delete nextMap[fromName];
+      return { ...prev, channelSectionByName: nextMap };
+    });
     onRequestRenameChannel(fromName, resolvedTarget);
   };
 
@@ -2409,7 +2631,7 @@ export const StreamChannelsOverview: React.FC<StreamChannelsOverviewProps> = ({
   };
 
   /* --------------------------------------------------------------------------
-     VIEW MODE 3: SPLIT MASTER-DETAIL LIST
+     VIEW MODE 3: SPLIT MASTER-DETAIL LIST (Lists/Notes-inspired full-bleed 2-pane split)
      -------------------------------------------------------------------------- */
   const renderSplitView = () => {
     const activeChannel =
@@ -2417,6 +2639,8 @@ export const StreamChannelsOverview: React.FC<StreamChannelsOverviewProps> = ({
     if (!activeChannel) return null;
 
     const isRenamingActive = renamingChannel === activeChannel.name;
+    const isCompactSplit = splitDensity === 'compact';
+    const hasCustomSections = sectionsState.sections.length > 0;
 
     const renderSplitChannelRow = (ch: ChannelSummaryEntry) => {
       const isSelectedDetail = activeChannel.name === ch.name;
@@ -2449,11 +2673,17 @@ export const StreamChannelsOverview: React.FC<StreamChannelsOverviewProps> = ({
             if (shouldSuppressChannelClick()) return;
             setSelectedSplitChannel(ch.name);
           }}
-          className={`relative group flex items-center gap-2 min-h-[28px] px-2 py-1 rounded-lg cursor-pointer transition-colors hover:bg-[var(--bg-surface-hover)] ${
-            isDraggingThis ? 'opacity-45' : ''
-          } ${isStreamDropHover ? 'ring-1 ring-[var(--accent)]' : ''}`}
+          className={`relative group flex items-center gap-1.5 rounded-lg cursor-pointer transition-colors hover:bg-[var(--bg-surface-hover)] ${
+            isCompactSplit ? 'min-h-[26px] px-1.5 py-0.5' : 'min-h-[30px] px-2 py-1'
+          } ${isDraggingThis ? 'opacity-45' : ''} ${
+            isStreamDropHover ? 'ring-1 ring-[var(--accent)]' : ''
+          }`}
           style={{
-            backgroundColor: isStreamDropHover ? 'var(--accent-soft)' : undefined,
+            backgroundColor: isStreamDropHover
+              ? 'var(--accent-soft)'
+              : isSelectedDetail
+                ? 'var(--bg-surface-hover)'
+                : undefined,
             boxShadow: dropTarget
               ? dropTarget.position === 'before'
                 ? 'inset 0 2px 0 var(--accent)'
@@ -2485,43 +2715,46 @@ export const StreamChannelsOverview: React.FC<StreamChannelsOverviewProps> = ({
             </button>
           )}
 
-          <div
-            className="w-9 h-6 rounded overflow-hidden border flex items-center justify-center shrink-0"
-            style={{
-              backgroundColor: 'var(--bg-surface-subtle)',
-              borderColor: 'var(--border-subtle)',
-            }}
-          >
-            {firstThumb ? (
-              <img
-                src={firstThumb.url}
-                alt={ch.name}
-                loading="lazy"
-                decoding="async"
-                draggable={false}
-                referrerPolicy="no-referrer"
-                onError={() => onBrokenThumb(firstThumb.id)}
-                className="w-full h-full object-cover pointer-events-none select-none"
-              />
-            ) : (
-              renderChannelIcon(
-                ch,
-                'w-3.5 h-3.5',
-                isSelectedDetail ? 'var(--accent)' : 'var(--text-muted)',
-              )
-            )}
-          </div>
+          {!isCompactSplit && (
+            <div
+              className="w-7 h-5 rounded overflow-hidden border flex items-center justify-center shrink-0"
+              style={{
+                backgroundColor: 'var(--bg-surface-subtle)',
+                borderColor: 'var(--border-subtle)',
+              }}
+            >
+              {firstThumb ? (
+                <img
+                  src={firstThumb.url}
+                  alt={ch.name}
+                  loading="lazy"
+                  decoding="async"
+                  draggable={false}
+                  referrerPolicy="no-referrer"
+                  onError={() => onBrokenThumb(firstThumb.id)}
+                  className="w-full h-full object-cover pointer-events-none select-none"
+                />
+              ) : (
+                renderChannelIcon(
+                  ch,
+                  'w-3 h-3',
+                  isSelectedDetail ? 'var(--accent)' : 'var(--text-muted)',
+                )
+              )}
+            </div>
+          )}
 
           <div className="flex-1 min-w-0">
             <div className="flex items-center gap-1.5 min-w-0">
-              {renderChannelIcon(
-                ch,
-                'w-3 h-3',
-                isSelectedDetail ? 'var(--accent)' : 'var(--text-muted)',
-              )}
+              {isCompactSplit &&
+                renderChannelIcon(
+                  ch,
+                  'w-3 h-3',
+                  isSelectedDetail ? 'var(--accent)' : 'var(--text-muted)',
+                )}
               <span
-                className={`text-[12.5px] truncate ${
-                  isSelectedDetail ? 'font-normal' : 'font-medium'
+                className={`truncate ${isCompactSplit ? 'text-[12px]' : 'text-[12.5px]'} ${
+                  isSelectedDetail ? 'font-semibold' : 'font-medium'
                 }`}
                 style={{
                   color: isSelectedDetail
@@ -2534,33 +2767,55 @@ export const StreamChannelsOverview: React.FC<StreamChannelsOverviewProps> = ({
             </div>
           </div>
 
-          <button
-            type="button"
+          <div
+            className="flex items-center gap-0.5 shrink-0"
             data-no-channel-drag="true"
-            onClick={(e) => {
-              e.stopPropagation();
-              onTogglePinChannel(ch.name);
-            }}
-            className={`w-5 h-5 rounded flex items-center justify-center shrink-0 cursor-pointer ${
-              isPinned
-                ? 'opacity-100'
-                : 'opacity-0 group-hover:opacity-100 focus:opacity-100'
-            }`}
-            style={{ color: isPinned ? 'var(--accent)' : 'var(--text-muted)' }}
-            title={isPinned ? 'Unpin channel' : 'Pin channel'}
-            aria-label={isPinned ? `Unpin ${ch.name}` : `Pin ${ch.name}`}
           >
-            <Pin className={`w-3 h-3 ${isPinned ? 'fill-current' : ''}`} />
-          </button>
+            {hasCustomSections && (
+              <button
+                type="button"
+                data-no-channel-drag="true"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  setAssigningChannelName(ch.name);
+                }}
+                className="w-5 h-5 rounded flex items-center justify-center shrink-0 opacity-0 group-hover:opacity-100 focus:opacity-100 hover:bg-[var(--bg-surface)] cursor-pointer"
+                style={{ color: 'var(--text-muted)' }}
+                title={`Move ${ch.name} to section`}
+                aria-label={`Move ${ch.name} to section`}
+              >
+                <FolderInput className="w-3 h-3" />
+              </button>
+            )}
 
-          <span
-            className="text-[11px] font-mono tabular-nums shrink-0 min-w-[20px] text-right"
-            style={{
-              color: isSelectedDetail ? 'var(--accent)' : 'var(--text-muted)',
-            }}
-          >
-            {ch.streams.length}
-          </span>
+            <button
+              type="button"
+              data-no-channel-drag="true"
+              onClick={(e) => {
+                e.stopPropagation();
+                onTogglePinChannel(ch.name);
+              }}
+              className={`w-5 h-5 rounded flex items-center justify-center shrink-0 cursor-pointer hover:bg-[var(--bg-surface)] ${
+                isPinned
+                  ? 'opacity-100'
+                  : 'opacity-0 group-hover:opacity-100 focus:opacity-100'
+              }`}
+              style={{ color: isPinned ? 'var(--accent)' : 'var(--text-muted)' }}
+              title={isPinned ? 'Unpin channel' : 'Pin channel'}
+              aria-label={isPinned ? `Unpin ${ch.name}` : `Pin ${ch.name}`}
+            >
+              <Pin className={`w-3 h-3 ${isPinned ? 'fill-current' : ''}`} />
+            </button>
+
+            <span
+              className="text-[10.5px] font-mono tabular-nums shrink-0 min-w-[18px] text-right"
+              style={{
+                color: isSelectedDetail ? 'var(--accent)' : 'var(--text-muted)',
+              }}
+            >
+              {ch.streams.length}
+            </span>
+          </div>
         </div>
       );
     };
@@ -2583,18 +2838,175 @@ export const StreamChannelsOverview: React.FC<StreamChannelsOverviewProps> = ({
       splitPinnedChannels.length > 0 && splitUnpinnedChannels.length > 0;
     const showSplitUnpinnedRows =
       Boolean(normalizedSplitQuery) || !hasSplitPinnedSection || !collapseUnpinned;
-    const hasDesktopFilter = Boolean(normalizedSplitQuery) || splitPinnedOnly;
+
+    // Group filtered channels into custom sections when sections exist
+    const validSectionIdSet = new Set(sectionsState.sections.map((s) => s.id));
+    const customSectionBuckets = sectionsState.sections.map((sec) => ({
+      section: sec,
+      channels: splitDesktopFiltered.filter(
+        (ch) => sectionsState.channelSectionByName[ch.name] === sec.id,
+      ),
+    }));
+    const unassignedChannels = splitDesktopFiltered.filter((ch) => {
+      const assignedId = sectionsState.channelSectionByName[ch.name];
+      return !assignedId || !validSectionIdSet.has(assignedId);
+    });
 
     const normalizedPickerQuery = splitPickerQuery.trim().toLowerCase();
     const pickerMatches = normalizedPickerQuery
       ? channels.filter((ch) => matchesSplitChannel(ch, normalizedPickerQuery))
       : channels;
 
+    const assigningChannelCurrentSection = assigningChannelName
+      ? sectionsState.channelSectionByName[assigningChannelName] ?? null
+      : null;
+    const managingSection = managingSectionId
+      ? sectionsState.sections.find((s) => s.id === managingSectionId) ?? null
+      : null;
+
+    const submitCreateSection = (e: React.FormEvent) => {
+      e.preventDefault();
+      if (newSectionTitle.trim()) {
+        handleCreateSection(newSectionTitle);
+      }
+      setNewSectionTitle('');
+      setCreatingSection(false);
+    };
+
+    const submitRenameSection = (e: React.FormEvent) => {
+      e.preventDefault();
+      if (renamingSectionId && renameSectionDraft.trim()) {
+        handleRenameSection(renamingSectionId, renameSectionDraft);
+      }
+      setRenamingSectionId(null);
+      setRenameSectionDraft('');
+    };
+
+    const renderSectionHeader = (sec: ChannelSplitSection, count: number) => {
+      const isCollapsed = Boolean(sec.collapsed) && !normalizedSplitQuery;
+      const isRenamingThis = renamingSectionId === sec.id;
+      if (isRenamingThis) {
+        return (
+          <form
+            onSubmit={submitRenameSection}
+            className="flex items-center gap-1 px-1.5 py-1"
+            data-no-channel-drag="true"
+          >
+            <input
+              type="text"
+              value={renameSectionDraft}
+              onChange={(e) => setRenameSectionDraft(e.target.value)}
+              autoFocus
+              onKeyDown={(e) => {
+                if (e.key === 'Escape') {
+                  setRenamingSectionId(null);
+                  setRenameSectionDraft('');
+                }
+              }}
+              className="flex-1 min-w-0 h-6 px-2 rounded border text-[11px] font-medium outline-none"
+              style={{
+                backgroundColor: 'var(--bg-surface)',
+                borderColor: 'var(--accent)',
+                color: 'var(--text-primary)',
+              }}
+              placeholder="Section title..."
+            />
+            <button
+              type="submit"
+              className="h-6 w-6 rounded flex items-center justify-center shrink-0 cursor-pointer"
+              style={{ backgroundColor: 'var(--accent)', color: 'var(--accent-fg)' }}
+              aria-label="Save section title"
+            >
+              <Check className="w-3 h-3" />
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setRenamingSectionId(null);
+                setRenameSectionDraft('');
+              }}
+              className="h-6 w-6 rounded flex items-center justify-center shrink-0 cursor-pointer"
+              style={{ color: 'var(--text-muted)' }}
+              aria-label="Cancel rename section"
+            >
+              <X className="w-3 h-3" />
+            </button>
+          </form>
+        );
+      }
+
+      return (
+        <div
+          className="group/sec flex items-center gap-1 px-1.5 pt-2 pb-0.5 first:pt-0.5"
+          data-no-channel-drag="true"
+        >
+          <button
+            type="button"
+            onClick={() => handleToggleSectionCollapsed(sec.id)}
+            className="flex-1 min-w-0 flex items-center gap-1 text-left cursor-pointer"
+            style={{ color: 'var(--text-muted)' }}
+          >
+            {isCollapsed ? (
+              <ChevronRight className="w-3 h-3 shrink-0 opacity-75" />
+            ) : (
+              <ChevronDown className="w-3 h-3 shrink-0 opacity-75" />
+            )}
+            <span className="text-[10.5px] font-semibold uppercase tracking-wider truncate">
+              {sec.title}
+            </span>
+            <span className="text-[10px] font-mono tabular-nums shrink-0 opacity-70 ml-0.5">
+              {count}
+            </span>
+          </button>
+
+          <div className="flex items-center gap-0.5 opacity-0 group-hover/sec:opacity-100 focus-within:opacity-100 transition-opacity shrink-0">
+            <button
+              type="button"
+              onClick={() => setManagingSectionId(sec.id)}
+              title={`Add or remove channels in ${sec.title}`}
+              aria-label={`Manage channels in ${sec.title}`}
+              className="h-5 w-5 rounded flex items-center justify-center hover:bg-[var(--bg-surface-hover)] cursor-pointer"
+              style={{ color: 'var(--text-muted)' }}
+            >
+              <Plus className="w-3 h-3" />
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setRenamingSectionId(sec.id);
+                setRenameSectionDraft(sec.title);
+              }}
+              title={`Rename ${sec.title}`}
+              aria-label={`Rename ${sec.title}`}
+              className="h-5 w-5 rounded flex items-center justify-center hover:bg-[var(--bg-surface-hover)] cursor-pointer"
+              style={{ color: 'var(--text-muted)' }}
+            >
+              <Pencil className="w-2.5 h-2.5" />
+            </button>
+            <button
+              type="button"
+              onClick={() => handleDeleteSection(sec.id)}
+              title={`Delete section ${sec.title} (keeps channels)`}
+              aria-label={`Delete section ${sec.title}`}
+              className="h-5 w-5 rounded flex items-center justify-center hover:bg-[var(--bg-surface-hover)] cursor-pointer"
+              style={{ color: 'var(--text-muted)' }}
+            >
+              <Trash2 className="w-2.5 h-2.5" />
+            </button>
+          </div>
+        </div>
+      );
+    };
+
     return (
-      <>
+      <div className="flex-1 min-h-0 flex flex-col lg:flex-row overflow-hidden">
         {/* Mobile / Tablet (< lg): Left Quick-Jump Picker + Horizontal Channel Strip */}
         <div
-          className="lg:hidden mb-2.5 shrink-0 flex items-center gap-2"
+          className="lg:hidden px-3 py-2 border-b shrink-0 flex items-center gap-2"
+          style={{
+            backgroundColor: 'var(--bg-sidebar)',
+            borderColor: 'var(--border-subtle)',
+          }}
           data-no-channel-drag="true"
         >
           <button
@@ -2603,7 +3015,7 @@ export const StreamChannelsOverview: React.FC<StreamChannelsOverviewProps> = ({
               setSplitPickerQuery('');
               setSplitPickerOpen(true);
             }}
-            className="h-9 px-2.5 rounded-xl border flex items-center gap-1.5 shrink-0 text-xs font-medium transition-colors hover:bg-[var(--bg-surface-hover)] cursor-pointer"
+            className="h-8 px-2.5 rounded-lg border flex items-center gap-1.5 shrink-0 text-xs font-medium transition-colors hover:bg-[var(--bg-surface-hover)] cursor-pointer"
             style={{
               backgroundColor: 'var(--bg-surface)',
               borderColor: 'var(--border-subtle)',
@@ -2642,7 +3054,7 @@ export const StreamChannelsOverview: React.FC<StreamChannelsOverviewProps> = ({
                   role="tab"
                   aria-selected={isSelected}
                   onClick={() => setSelectedSplitChannel(ch.name)}
-                  className="snap-start shrink-0 h-9 px-2.5 rounded-xl border flex items-center gap-1.5 transition-colors cursor-pointer"
+                  className="snap-start shrink-0 h-8 px-2.5 rounded-lg border flex items-center gap-1.5 transition-colors cursor-pointer"
                   style={{
                     backgroundColor: isSelected
                       ? 'var(--accent-soft)'
@@ -2673,11 +3085,8 @@ export const StreamChannelsOverview: React.FC<StreamChannelsOverviewProps> = ({
                     />
                   )}
                   <span
-                    className="text-[11px] font-mono tabular-nums shrink-0 px-1.5 py-0.5 rounded-md"
+                    className="text-[11px] font-mono tabular-nums shrink-0 px-1 py-0.25 rounded"
                     style={{
-                      backgroundColor: isSelected
-                        ? 'var(--bg-surface)'
-                        : 'var(--bg-surface-subtle)',
                       color: isSelected ? 'var(--accent)' : 'var(--text-muted)',
                     }}
                   >
@@ -2687,249 +3096,516 @@ export const StreamChannelsOverview: React.FC<StreamChannelsOverviewProps> = ({
               );
             })}
           </div>
-        </div>
 
-        <div className="flex-1 min-h-0 flex flex-col lg:grid lg:grid-cols-[310px_minmax(0,1fr)] gap-3 lg:gap-4 max-w-[1800px] w-full">
-          {/* Desktop Left Master Channel List (capped to pane height, independently scrollable) */}
-          <div
-            className="hidden lg:flex h-full min-h-0 rounded-xl border flex-col overflow-hidden"
+          <button
+            type="button"
+            onClick={() => {
+              setSplitPickerQuery('');
+              setSplitPickerOpen(true);
+              setCreatingSection(true);
+              setNewSectionTitle('');
+            }}
+            className="h-8 w-8 rounded-lg border flex items-center justify-center shrink-0 hover:bg-[var(--bg-surface-hover)] cursor-pointer"
             style={{
               backgroundColor: 'var(--bg-surface)',
               borderColor: 'var(--border-subtle)',
+              color: 'var(--text-secondary)',
             }}
+            title="New channel section"
+            aria-label="New channel section"
           >
-            <div
-              className="px-3 py-2 border-b flex items-center justify-between text-[11px] font-semibold"
-              style={{
-                borderColor: 'var(--border-subtle)',
-                color: 'var(--text-muted)',
-              }}
-            >
-              <span>
-                Channels (
-                {hasDesktopFilter
-                  ? `${splitDesktopFiltered.length}/${channels.length}`
-                  : channels.length}
-                )
-              </span>
-              {channels.length > 1 && (
-                <span className="font-normal">Drag rows to reorder</span>
+            <FolderPlus className="w-3.5 h-3.5" />
+          </button>
+        </div>
+
+        {/* ================= DESKTOP LEFT PANE (Lists/Notes Unified Single Row + Resizable Rail) ================= */}
+        <div
+          className="hidden lg:flex relative flex-col min-h-0 h-full border-r shrink-0 w-[var(--channels-split-w)]"
+          style={
+            {
+              '--channels-split-w': `${splitPaneWidth}px`,
+              borderColor: splitIsResizing ? 'var(--accent)' : 'var(--border-subtle)',
+              backgroundColor: 'var(--bg-sidebar)',
+            } as React.CSSProperties
+          }
+        >
+          {/* Unified Single Top Toolbar Row: Options | Search | + Section */}
+          <div
+            className="shrink-0 h-10 px-2 border-b flex items-center gap-1.5"
+            style={{
+              backgroundColor: 'var(--bg-sidebar)',
+              borderColor: 'var(--border-subtle)',
+            }}
+            data-no-channel-drag="true"
+          >
+            {/* Options Popover Trigger */}
+            <div ref={splitOptionsRef} className="relative shrink-0">
+              <button
+                type="button"
+                onClick={() => setSplitOptionsOpen((v) => !v)}
+                aria-haspopup="dialog"
+                aria-expanded={splitOptionsOpen}
+                title="Channel rail options"
+                aria-label="Channel rail options"
+                className="h-7 w-7 rounded-md border inline-flex items-center justify-center cursor-pointer transition-colors hover:bg-[var(--bg-surface-hover)]"
+                style={{
+                  backgroundColor:
+                    splitOptionsOpen || splitPinnedOnly || isCompactSplit
+                      ? 'var(--accent-soft)'
+                      : 'var(--bg-surface)',
+                  borderColor:
+                    splitOptionsOpen || splitPinnedOnly || isCompactSplit
+                      ? 'var(--accent)'
+                      : 'var(--border-subtle)',
+                  color:
+                    splitOptionsOpen || splitPinnedOnly || isCompactSplit
+                      ? 'var(--accent)'
+                      : 'var(--text-secondary)',
+                }}
+              >
+                <SlidersHorizontal className="w-3.5 h-3.5" />
+              </button>
+
+              {splitOptionsOpen && (
+                <div
+                  role="dialog"
+                  aria-label="Channel split rail options"
+                  className="absolute left-0 top-[calc(100%+6px)] z-50 w-[224px] rounded-xl border p-2.5 space-y-2.5"
+                  style={{
+                    backgroundColor: 'var(--bg-elevated)',
+                    borderColor: 'var(--border-strong)',
+                    boxShadow: 'var(--shadow-popover)',
+                  }}
+                >
+                  <button
+                    type="button"
+                    onClick={() => setSplitPinnedOnly((prev) => !prev)}
+                    aria-pressed={splitPinnedOnly}
+                    className="w-full px-2 py-1.5 rounded-lg flex items-center justify-between gap-2 text-xs font-medium cursor-pointer hover:bg-[var(--bg-surface-subtle)]"
+                    style={{
+                      backgroundColor: splitPinnedOnly ? 'var(--accent-soft)' : 'transparent',
+                      color: splitPinnedOnly ? 'var(--accent)' : 'var(--text-primary)',
+                    }}
+                  >
+                    <span className="inline-flex items-center gap-2">
+                      <Pin className={`w-3.5 h-3.5 ${splitPinnedOnly ? 'fill-current' : ''}`} />
+                      <span>Pinned only</span>
+                    </span>
+                    {splitPinnedOnly && <Check className="w-3.5 h-3.5" />}
+                  </button>
+
+                  <div className="h-px" style={{ backgroundColor: 'var(--border-subtle)' }} />
+
+                  <div className="space-y-1">
+                    <div
+                      className="px-1.5 text-[10px] font-mono uppercase tracking-wider"
+                      style={{ color: 'var(--text-muted)' }}
+                    >
+                      Row Density
+                    </div>
+                    <div
+                      className="grid grid-cols-2 p-0.5 rounded-lg border"
+                      style={{
+                        backgroundColor: 'var(--bg-canvas)',
+                        borderColor: 'var(--border-subtle)',
+                      }}
+                    >
+                      {(['default', 'compact'] as const).map((d) => {
+                        const active = splitDensity === d;
+                        return (
+                          <button
+                            key={d}
+                            type="button"
+                            onClick={() => setSplitDensity(d)}
+                            aria-pressed={active}
+                            className="h-6 rounded-md text-[11px] font-medium capitalize cursor-pointer transition-colors"
+                            style={{
+                              backgroundColor: active ? 'var(--bg-surface)' : 'transparent',
+                              color: active ? 'var(--text-primary)' : 'var(--text-muted)',
+                            }}
+                          >
+                            {d}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+
+                  {hasCustomSections && (
+                    <>
+                      <div className="h-px" style={{ backgroundColor: 'var(--border-subtle)' }} />
+                      <div className="flex items-center gap-1">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            handleSetAllSectionsCollapsed(false);
+                            setSplitOptionsOpen(false);
+                          }}
+                          className="flex-1 h-7 rounded-md border text-[11px] font-medium hover:bg-[var(--bg-surface-hover)] cursor-pointer"
+                          style={{
+                            borderColor: 'var(--border-subtle)',
+                            color: 'var(--text-secondary)',
+                          }}
+                        >
+                          Expand all
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            handleSetAllSectionsCollapsed(true);
+                            setSplitOptionsOpen(false);
+                          }}
+                          className="flex-1 h-7 rounded-md border text-[11px] font-medium hover:bg-[var(--bg-surface-hover)] cursor-pointer"
+                          style={{
+                            borderColor: 'var(--border-subtle)',
+                            color: 'var(--text-secondary)',
+                          }}
+                        >
+                          Collapse all
+                        </button>
+                      </div>
+                    </>
+                  )}
+                </div>
               )}
             </div>
 
-            {/* Desktop Column Search Bar & Quick Pinned-Only Toggle */}
+            {/* Flex Search Input */}
             <div
-              className="p-2 border-b flex items-center gap-1.5"
-              style={{ borderColor: 'var(--border-subtle)' }}
-              data-no-channel-drag="true"
+              className="flex-1 min-w-0 h-7 px-2 rounded-md border flex items-center gap-1.5"
+              style={{
+                backgroundColor: 'var(--bg-surface)',
+                borderColor: 'var(--border-subtle)',
+              }}
             >
-              <div className="relative flex-1 min-w-0">
-                <Search
-                  className="w-3.5 h-3.5 absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none"
+              <Search
+                className="w-3 h-3 shrink-0"
+                style={{ color: 'var(--text-muted)' }}
+              />
+              <input
+                type="text"
+                value={splitSearchQuery}
+                onChange={(e) => setSplitSearchQuery(e.target.value)}
+                placeholder="Search channels..."
+                aria-label="Filter channels by name or default topic"
+                className="flex-1 min-w-0 bg-transparent text-xs outline-none placeholder:opacity-65"
+                style={{ color: 'var(--text-primary)' }}
+              />
+              {splitSearchQuery && (
+                <button
+                  type="button"
+                  onClick={() => setSplitSearchQuery('')}
+                  className="opacity-70 hover:opacity-100 cursor-pointer shrink-0"
                   style={{ color: 'var(--text-muted)' }}
-                />
+                  aria-label="Clear channel search"
+                >
+                  <X className="w-3 h-3" />
+                </button>
+              )}
+            </div>
+
+            {/* Create Custom Section Button */}
+            <button
+              type="button"
+              onClick={() => {
+                setCreatingSection(true);
+                setNewSectionTitle('');
+              }}
+              title="New section to group channels"
+              aria-label="Create new channel section"
+              className="h-7 w-7 rounded-md border inline-flex items-center justify-center shrink-0 cursor-pointer hover:bg-[var(--bg-surface-hover)] transition-colors"
+              style={{
+                backgroundColor: creatingSection ? 'var(--accent-soft)' : 'var(--bg-surface)',
+                borderColor: creatingSection ? 'var(--accent)' : 'var(--border-subtle)',
+                color: creatingSection ? 'var(--accent)' : 'var(--text-secondary)',
+              }}
+            >
+              <FolderPlus className="w-3.5 h-3.5" />
+            </button>
+          </div>
+
+          {/* Independently Scrollable Left Channel Rail */}
+          <div
+            ref={splitListScrollRef}
+            onScroll={(e) => {
+              if (hasCustomSections) return;
+              const el = e.currentTarget;
+              if (el.scrollHeight - el.scrollTop - el.clientHeight < 280) {
+                setSplitChannelListLimit((prev) =>
+                  prev >= splitDesktopFiltered.length ? prev : prev + CHANNEL_BATCH_SIZE,
+                );
+              }
+            }}
+            className="flex-1 min-h-0 overflow-y-auto px-2 py-2 space-y-1"
+          >
+            {/* Inline New Section Form */}
+            {creatingSection && (
+              <form
+                onSubmit={submitCreateSection}
+                className="flex items-center gap-1 px-1 pb-1.5 mb-1 border-b"
+                style={{ borderColor: 'var(--border-subtle)' }}
+                data-no-channel-drag="true"
+              >
                 <input
                   type="text"
-                  value={splitSearchQuery}
-                  onChange={(e) => setSplitSearchQuery(e.target.value)}
-                  placeholder="Filter channels or topics..."
-                  aria-label="Filter channels by name or default topic"
-                  className="w-full h-8 pl-8 pr-7 rounded-lg border text-xs outline-none focus:border-[var(--accent)]"
+                  value={newSectionTitle}
+                  onChange={(e) => setNewSectionTitle(e.target.value)}
+                  placeholder="Section title..."
+                  autoFocus
+                  onKeyDown={(e) => {
+                    if (e.key === 'Escape') {
+                      setCreatingSection(false);
+                      setNewSectionTitle('');
+                    }
+                  }}
+                  className="flex-1 min-w-0 h-7 px-2 rounded-md border text-xs outline-none"
                   style={{
-                    backgroundColor: 'var(--bg-canvas)',
-                    borderColor: 'var(--border-subtle)',
+                    backgroundColor: 'var(--bg-surface)',
+                    borderColor: 'var(--accent)',
                     color: 'var(--text-primary)',
                   }}
                 />
-                {splitSearchQuery && (
-                  <button
-                    type="button"
-                    onClick={() => setSplitSearchQuery('')}
-                    className="h-6 w-6 rounded flex items-center justify-center absolute right-1 top-1/2 -translate-y-1/2 cursor-pointer"
-                    style={{ color: 'var(--text-muted)' }}
-                    aria-label="Clear channel search"
-                  >
-                    <X className="w-3 h-3" />
-                  </button>
-                )}
+                <button
+                  type="submit"
+                  className="h-7 w-7 rounded-md flex items-center justify-center shrink-0 cursor-pointer"
+                  style={{ backgroundColor: 'var(--accent)', color: 'var(--accent-fg)' }}
+                  aria-label="Create section"
+                >
+                  <Check className="w-3.5 h-3.5" />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setCreatingSection(false);
+                    setNewSectionTitle('');
+                  }}
+                  className="h-7 w-7 rounded-md flex items-center justify-center shrink-0 cursor-pointer"
+                  style={{ color: 'var(--text-muted)' }}
+                  aria-label="Cancel new section"
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              </form>
+            )}
+
+            {splitDesktopFiltered.length === 0 && !hasCustomSections ? (
+              <div className="px-3 py-8 text-center space-y-2">
+                <p className="text-xs" style={{ color: 'var(--text-muted)' }}>
+                  No channels match the current filter.
+                </p>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSplitSearchQuery('');
+                    setSplitPinnedOnly(false);
+                  }}
+                  className="h-7 px-2.5 rounded-lg border text-xs font-medium cursor-pointer hover:bg-[var(--bg-surface-hover)]"
+                  style={{
+                    borderColor: 'var(--border-subtle)',
+                    color: 'var(--text-primary)',
+                  }}
+                >
+                  Reset filter
+                </button>
               </div>
-
-              <button
-                type="button"
-                onClick={() => setSplitPinnedOnly((prev) => !prev)}
-                aria-pressed={splitPinnedOnly}
-                title={splitPinnedOnly ? 'Show all channels' : 'Show pinned channels only'}
-                className="h-8 px-2 rounded-lg border flex items-center gap-1 text-[11px] font-medium shrink-0 transition-colors cursor-pointer"
-                style={{
-                  backgroundColor: splitPinnedOnly
-                    ? 'var(--accent-soft)'
-                    : 'var(--bg-canvas)',
-                  borderColor: splitPinnedOnly
-                    ? 'var(--accent)'
-                    : 'var(--border-subtle)',
-                  color: splitPinnedOnly ? 'var(--accent)' : 'var(--text-secondary)',
-                }}
-              >
-                <Pin className={`w-3 h-3 ${splitPinnedOnly ? 'fill-current' : ''}`} />
-                <span>Pinned</span>
-              </button>
-            </div>
-
-            <div
-              ref={splitListScrollRef}
-              onScroll={(e) => {
-                const el = e.currentTarget;
-                if (el.scrollHeight - el.scrollTop - el.clientHeight < 280) {
-                  setSplitChannelListLimit((prev) =>
-                    prev >= splitDesktopFiltered.length ? prev : prev + CHANNEL_BATCH_SIZE,
-                  );
-                }
-              }}
-              className="p-1.5 space-y-0.5 overflow-y-auto flex-1"
-            >
-              {splitDesktopFiltered.length === 0 ? (
-                <div className="px-3 py-8 text-center space-y-2">
-                  <p className="text-xs" style={{ color: 'var(--text-muted)' }}>
-                    No channels match the current filter.
-                  </p>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setSplitSearchQuery('');
-                      setSplitPinnedOnly(false);
-                    }}
-                    className="h-7 px-2.5 rounded-lg border text-xs font-medium cursor-pointer hover:bg-[var(--bg-surface-hover)]"
-                    style={{
-                      borderColor: 'var(--border-subtle)',
-                      color: 'var(--text-primary)',
-                    }}
-                  >
-                    Reset filter
-                  </button>
-                </div>
-              ) : (
-                <>
-                  {(() => {
-                    const visibleSplitPinned = splitPinnedChannels.slice(0, splitChannelListLimit);
-                    const remainingForUnpinned = Math.max(
-                      0,
-                      splitChannelListLimit - visibleSplitPinned.length,
-                    );
-                    const visibleSplitUnpinned = splitUnpinnedChannels.slice(0, remainingForUnpinned);
-                    const hasMoreSplitChannels =
-                      splitPinnedChannels.length +
-                        (showSplitUnpinnedRows ? splitUnpinnedChannels.length : 0) >
-                      splitChannelListLimit;
-
-                    return (
-                      <>
-                        {visibleSplitPinned.length > 0 && (
-                          <>
-                            {hasSplitPinnedSection && (
-                              <div
-                                className="px-2 pt-1 pb-0.5 text-[10px] font-semibold tracking-wide"
-                                style={{ color: 'var(--text-muted)' }}
-                              >
-                                Pinned
-                              </div>
-                            )}
-                            {visibleSplitPinned.map(renderSplitChannelRow)}
-                          </>
-                        )}
-                        {splitUnpinnedChannels.length > 0 && (
-                          <>
-                            {hasSplitPinnedSection && (
-                              <button
-                                type="button"
-                                onClick={() => onToggleCollapseUnpinned?.()}
-                                className="w-full px-2 pt-2 pb-0.5 text-[10px] font-semibold tracking-wide border-t mt-1 flex items-center justify-between hover:opacity-80 cursor-pointer"
-                                style={{
-                                  color: 'var(--text-muted)',
-                                  borderColor: 'var(--border-subtle)',
-                                }}
-                              >
-                                <span>Channels ({splitUnpinnedChannels.length})</span>
-                                {collapseUnpinned && !normalizedSplitQuery ? (
-                                  <ChevronRight className="w-3 h-3" />
-                                ) : (
-                                  <ChevronDown className="w-3 h-3" />
-                                )}
-                              </button>
-                            )}
-                            {showSplitUnpinnedRows &&
-                              visibleSplitUnpinned.map(renderSplitChannelRow)}
-                          </>
-                        )}
-                        {hasMoreSplitChannels && (
-                          <div ref={splitListLoadMoreRef} className="py-2 flex justify-center">
+            ) : hasCustomSections ? (
+              <div className="space-y-1.5">
+                {customSectionBuckets.map(({ section, channels: secChannels }) => {
+                  const isCollapsed = Boolean(section.collapsed) && !normalizedSplitQuery;
+                  return (
+                    <div key={section.id} className="space-y-0.5">
+                      {renderSectionHeader(section, secChannels.length)}
+                      {!isCollapsed && (
+                        <>
+                          {secChannels.length === 0 ? (
                             <button
                               type="button"
-                              onClick={() =>
-                                setSplitChannelListLimit((prev) => prev + CHANNEL_BATCH_SIZE)
-                              }
-                              className="h-7 px-2.5 rounded-lg border text-[11px] font-medium hover:bg-[var(--bg-surface-hover)] cursor-pointer"
+                              onClick={() => setManagingSectionId(section.id)}
+                              className="w-full px-2.5 py-1.5 rounded-lg text-[11px] text-left flex items-center gap-1.5 hover:bg-[var(--bg-surface-hover)] cursor-pointer"
+                              style={{ color: 'var(--text-muted)' }}
+                              data-no-channel-drag="true"
+                            >
+                              <Plus className="w-3 h-3 shrink-0" />
+                              <span>Add channels…</span>
+                            </button>
+                          ) : (
+                            secChannels.map(renderSplitChannelRow)
+                          )}
+                        </>
+                      )}
+                    </div>
+                  );
+                })}
+
+                {unassignedChannels.length > 0 && (
+                  <div
+                    className="space-y-0.5 pt-1.5 mt-1 border-t"
+                    style={{ borderColor: 'var(--border-subtle)' }}
+                  >
+                    <button
+                      type="button"
+                      onClick={() => setUnassignedCollapsed((v) => !v)}
+                      className="w-full px-1.5 py-0.5 flex items-center gap-1 text-left cursor-pointer"
+                      style={{ color: 'var(--text-muted)' }}
+                      data-no-channel-drag="true"
+                    >
+                      {unassignedCollapsed && !normalizedSplitQuery ? (
+                        <ChevronRight className="w-3 h-3 shrink-0 opacity-75" />
+                      ) : (
+                        <ChevronDown className="w-3 h-3 shrink-0 opacity-75" />
+                      )}
+                      <span className="text-[10.5px] font-semibold uppercase tracking-wider truncate">
+                        Unassigned
+                      </span>
+                      <span className="text-[10px] font-mono tabular-nums shrink-0 opacity-70 ml-0.5">
+                        {unassignedChannels.length}
+                      </span>
+                    </button>
+                    {(!unassignedCollapsed || Boolean(normalizedSplitQuery)) &&
+                      unassignedChannels.map(renderSplitChannelRow)}
+                  </div>
+                )}
+              </div>
+            ) : (
+              <div className="space-y-0.5">
+                {(() => {
+                  const visibleSplitPinned = splitPinnedChannels.slice(0, splitChannelListLimit);
+                  const remainingForUnpinned = Math.max(
+                    0,
+                    splitChannelListLimit - visibleSplitPinned.length,
+                  );
+                  const visibleSplitUnpinned = splitUnpinnedChannels.slice(0, remainingForUnpinned);
+                  const hasMoreSplitChannels =
+                    splitPinnedChannels.length +
+                      (showSplitUnpinnedRows ? splitUnpinnedChannels.length : 0) >
+                    splitChannelListLimit;
+
+                  return (
+                    <>
+                      {visibleSplitPinned.length > 0 && (
+                        <>
+                          {hasSplitPinnedSection && (
+                            <div
+                              className="px-2 pt-0.5 pb-0.5 text-[10px] font-semibold uppercase tracking-wider"
+                              style={{ color: 'var(--text-muted)' }}
+                            >
+                              Pinned
+                            </div>
+                          )}
+                          {visibleSplitPinned.map(renderSplitChannelRow)}
+                        </>
+                      )}
+                      {splitUnpinnedChannels.length > 0 && (
+                        <>
+                          {hasSplitPinnedSection && (
+                            <button
+                              type="button"
+                              onClick={() => onToggleCollapseUnpinned?.()}
+                              className="w-full px-2 pt-2 pb-0.5 text-[10px] font-semibold uppercase tracking-wider border-t mt-1 flex items-center justify-between hover:opacity-80 cursor-pointer"
                               style={{
+                                color: 'var(--text-muted)',
                                 borderColor: 'var(--border-subtle)',
-                                color: 'var(--text-secondary)',
                               }}
                             >
-                              Load more channels
+                              <span>Channels ({splitUnpinnedChannels.length})</span>
+                              {collapseUnpinned && !normalizedSplitQuery ? (
+                                <ChevronRight className="w-3 h-3" />
+                              ) : (
+                                <ChevronDown className="w-3 h-3" />
+                              )}
                             </button>
-                          </div>
-                        )}
-                        {/* Inline + New Channel drop target */}
-                        <div
-                          data-vault-drop-kind="split-new-channel"
-                          data-vault-drop-label="New Channel"
-                          className={`mt-1.5 px-2.5 py-2 rounded-lg border border-dashed flex items-center gap-2 text-xs font-medium transition-colors ${
-                            activeStreamDropTarget?.kind === 'split-new-channel'
-                              ? 'ring-1 ring-[var(--accent)]'
-                              : isDraggingStreams
-                                ? 'opacity-100'
-                                : 'opacity-65 hover:opacity-100'
-                          }`}
-                          style={{
-                            borderColor:
-                              activeStreamDropTarget?.kind === 'split-new-channel'
-                                ? 'var(--accent)'
-                                : isDraggingStreams
-                                  ? 'var(--accent)'
-                                  : 'var(--border-subtle)',
-                            backgroundColor:
-                              activeStreamDropTarget?.kind === 'split-new-channel'
-                                ? 'var(--accent-soft)'
-                                : 'transparent',
-                            color:
-                              activeStreamDropTarget?.kind === 'split-new-channel' ||
-                              isDraggingStreams
-                                ? 'var(--accent)'
-                                : 'var(--text-muted)',
-                          }}
-                        >
-                          <Plus className="w-3.5 h-3.5 shrink-0" />
-                          <span className="truncate">
-                            {isDraggingStreams
-                              ? 'Drop to create new channel'
-                              : 'Drag stream here for new channel'}
-                          </span>
+                          )}
+                          {showSplitUnpinnedRows &&
+                            visibleSplitUnpinned.map(renderSplitChannelRow)}
+                        </>
+                      )}
+                      {hasMoreSplitChannels && (
+                        <div ref={splitListLoadMoreRef} className="py-2 flex justify-center">
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setSplitChannelListLimit((prev) => prev + CHANNEL_BATCH_SIZE)
+                            }
+                            className="h-7 px-2.5 rounded-lg border text-[11px] font-medium hover:bg-[var(--bg-surface-hover)] cursor-pointer"
+                            style={{
+                              borderColor: 'var(--border-subtle)',
+                              color: 'var(--text-secondary)',
+                            }}
+                          >
+                            Load more channels
+                          </button>
                         </div>
-                      </>
-                    );
-                  })()}
-                </>
-              )}
+                      )}
+                    </>
+                  );
+                })()}
+              </div>
+            )}
+
+            {/* Inline + New Channel drop target */}
+            <div
+              data-vault-drop-kind="split-new-channel"
+              data-vault-drop-label="New Channel"
+              className={`mt-2 px-2 py-1.5 rounded-lg border border-dashed flex items-center gap-1.5 text-[11px] font-medium transition-colors ${
+                activeStreamDropTarget?.kind === 'split-new-channel'
+                  ? 'ring-1 ring-[var(--accent)]'
+                  : isDraggingStreams
+                    ? 'opacity-100'
+                    : 'opacity-55 hover:opacity-100'
+              }`}
+              style={{
+                borderColor:
+                  activeStreamDropTarget?.kind === 'split-new-channel' || isDraggingStreams
+                    ? 'var(--accent)'
+                    : 'var(--border-subtle)',
+                backgroundColor:
+                  activeStreamDropTarget?.kind === 'split-new-channel'
+                    ? 'var(--accent-soft)'
+                    : 'transparent',
+                color:
+                  activeStreamDropTarget?.kind === 'split-new-channel' || isDraggingStreams
+                    ? 'var(--accent)'
+                    : 'var(--text-muted)',
+              }}
+            >
+              <Plus className="w-3 h-3 shrink-0" />
+              <span className="truncate">
+                {isDraggingStreams
+                  ? 'Drop for new channel'
+                  : 'Drop stream for new channel'}
+              </span>
             </div>
           </div>
 
-          {/* Mobile Split Channel Picker BottomSheet */}
-          <BottomSheet
-            isOpen={splitPickerOpen}
-            onClose={() => setSplitPickerOpen(false)}
-            title={`Switch Channel (${channels.length})`}
-            ariaLabel="Switch channel"
+          {/* Resizable Divider Handle (matching Lists & Notes 2-Pane Split) */}
+          <div
+            role="separator"
+            aria-orientation="vertical"
+            aria-label="Resize channels rail"
+            onPointerDown={handleStartSplitResize}
+            data-no-channel-drag="true"
+            className="hidden lg:flex absolute top-0 bottom-0 -right-1.5 w-3 z-30 cursor-col-resize items-center justify-center group/resize touch-none"
           >
-            <div className="p-4 space-y-2.5">
-              <div className="relative">
+            <span
+              className={`w-[3px] h-10 rounded-full transition-colors ${
+                splitIsResizing
+                  ? 'bg-[var(--accent)]'
+                  : 'bg-transparent group-hover/resize:bg-[var(--accent)]/65'
+              }`}
+            />
+          </div>
+        </div>
+
+        {/* Mobile Split Channel Picker BottomSheet */}
+        <BottomSheet
+          isOpen={splitPickerOpen}
+          onClose={() => setSplitPickerOpen(false)}
+          title={`Switch Channel (${channels.length})`}
+          ariaLabel="Switch channel"
+        >
+          <div className="p-4 space-y-2.5">
+            <div className="flex items-center gap-1.5">
+              <div className="relative flex-1 min-w-0">
                 <Search
                   className="w-3.5 h-3.5 absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none"
                   style={{ color: 'var(--text-muted)' }}
@@ -2958,9 +3634,160 @@ export const StreamChannelsOverview: React.FC<StreamChannelsOverviewProps> = ({
                   </button>
                 )}
               </div>
+              <button
+                type="button"
+                onClick={() => {
+                  setCreatingSection(true);
+                  setNewSectionTitle('');
+                }}
+                className="h-8 px-2.5 rounded-lg border text-xs font-medium inline-flex items-center gap-1 shrink-0 cursor-pointer"
+                style={{
+                  backgroundColor: 'var(--bg-surface)',
+                  borderColor: 'var(--border-subtle)',
+                  color: 'var(--text-secondary)',
+                }}
+              >
+                <FolderPlus className="w-3.5 h-3.5" />
+                <span>Section</span>
+              </button>
+            </div>
 
-              <div className="space-y-1 max-h-[55dvh] overflow-y-auto">
-                {pickerMatches.map((ch) => {
+            {creatingSection && (
+              <form onSubmit={submitCreateSection} className="flex items-center gap-1.5">
+                <input
+                  type="text"
+                  value={newSectionTitle}
+                  onChange={(e) => setNewSectionTitle(e.target.value)}
+                  placeholder="New section title..."
+                  autoFocus
+                  className="flex-1 min-w-0 h-8 px-2.5 rounded-lg border text-xs outline-none"
+                  style={{
+                    backgroundColor: 'var(--bg-surface)',
+                    borderColor: 'var(--accent)',
+                    color: 'var(--text-primary)',
+                  }}
+                />
+                <button
+                  type="submit"
+                  className="h-8 px-3 rounded-lg text-xs font-semibold shrink-0 cursor-pointer"
+                  style={{ backgroundColor: 'var(--accent)', color: 'var(--accent-fg)' }}
+                >
+                  Add
+                </button>
+              </form>
+            )}
+
+            <div className="space-y-2 max-h-[55dvh] overflow-y-auto">
+              {hasCustomSections ? (
+                <>
+                  {sectionsState.sections.map((sec) => {
+                    const secItems = pickerMatches.filter(
+                      (c) => sectionsState.channelSectionByName[c.name] === sec.id,
+                    );
+                    if (secItems.length === 0 && normalizedPickerQuery) return null;
+                    return (
+                      <div key={sec.id} className="space-y-1">
+                        <div className="flex items-center justify-between px-1">
+                          <span
+                            className="text-[10px] font-semibold uppercase tracking-wider"
+                            style={{ color: 'var(--text-muted)' }}
+                          >
+                            {sec.title} ({secItems.length})
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => setManagingSectionId(sec.id)}
+                            className="text-[11px] font-medium cursor-pointer"
+                            style={{ color: 'var(--accent)' }}
+                          >
+                            Edit
+                          </button>
+                        </div>
+                        {secItems.map((ch) => {
+                          const selected = ch.name === activeChannel.name;
+                          return (
+                            <button
+                              key={ch.name}
+                              type="button"
+                              onClick={() => {
+                                setSelectedSplitChannel(ch.name);
+                                setSplitPickerOpen(false);
+                              }}
+                              className="w-full px-3 py-2 rounded-xl border flex items-center justify-between gap-2 text-left transition-colors cursor-pointer"
+                              style={{
+                                backgroundColor: selected ? 'var(--accent-soft)' : 'var(--bg-surface)',
+                                borderColor: selected ? 'var(--accent)' : 'var(--border-subtle)',
+                              }}
+                            >
+                              <div className="flex items-center gap-2 min-w-0">
+                                {renderChannelIcon(ch, 'w-4 h-4')}
+                                <span
+                                  className="text-xs font-semibold truncate"
+                                  style={{ color: selected ? 'var(--accent)' : 'var(--text-primary)' }}
+                                >
+                                  {ch.name}
+                                </span>
+                              </div>
+                              <span className="text-[11px] font-mono tabular-nums" style={{ color: 'var(--text-muted)' }}>
+                                {ch.streams.length}
+                              </span>
+                            </button>
+                          );
+                        })}
+                      </div>
+                    );
+                  })}
+                  {(() => {
+                    const rest = pickerMatches.filter((c) => {
+                      const sid = sectionsState.channelSectionByName[c.name];
+                      return !sid || !validSectionIdSet.has(sid);
+                    });
+                    if (rest.length === 0) return null;
+                    return (
+                      <div className="space-y-1">
+                        <span
+                          className="block px-1 text-[10px] font-semibold uppercase tracking-wider"
+                          style={{ color: 'var(--text-muted)' }}
+                        >
+                          Unassigned ({rest.length})
+                        </span>
+                        {rest.map((ch) => {
+                          const selected = ch.name === activeChannel.name;
+                          return (
+                            <button
+                              key={ch.name}
+                              type="button"
+                              onClick={() => {
+                                setSelectedSplitChannel(ch.name);
+                                setSplitPickerOpen(false);
+                              }}
+                              className="w-full px-3 py-2 rounded-xl border flex items-center justify-between gap-2 text-left transition-colors cursor-pointer"
+                              style={{
+                                backgroundColor: selected ? 'var(--accent-soft)' : 'var(--bg-surface)',
+                                borderColor: selected ? 'var(--accent)' : 'var(--border-subtle)',
+                              }}
+                            >
+                              <div className="flex items-center gap-2 min-w-0">
+                                {renderChannelIcon(ch, 'w-4 h-4')}
+                                <span
+                                  className="text-xs font-semibold truncate"
+                                  style={{ color: selected ? 'var(--accent)' : 'var(--text-primary)' }}
+                                >
+                                  {ch.name}
+                                </span>
+                              </div>
+                              <span className="text-[11px] font-mono tabular-nums" style={{ color: 'var(--text-muted)' }}>
+                                {ch.streams.length}
+                              </span>
+                            </button>
+                          );
+                        })}
+                      </div>
+                    );
+                  })()}
+                </>
+              ) : (
+                pickerMatches.map((ch) => {
                   const selected = ch.name === activeChannel.name;
                   return (
                     <button
@@ -2972,12 +3799,8 @@ export const StreamChannelsOverview: React.FC<StreamChannelsOverviewProps> = ({
                       }}
                       className="w-full px-3 py-2 rounded-xl border flex items-center justify-between gap-2 text-left transition-colors cursor-pointer"
                       style={{
-                        backgroundColor: selected
-                          ? 'var(--accent-soft)'
-                          : 'var(--bg-surface)',
-                        borderColor: selected
-                          ? 'var(--accent)'
-                          : 'var(--border-subtle)',
+                        backgroundColor: selected ? 'var(--accent-soft)' : 'var(--bg-surface)',
+                        borderColor: selected ? 'var(--accent)' : 'var(--border-subtle)',
                       }}
                     >
                       <div className="flex items-center gap-2 min-w-0">
@@ -2985,11 +3808,7 @@ export const StreamChannelsOverview: React.FC<StreamChannelsOverviewProps> = ({
                         <div className="min-w-0 flex items-center gap-1.5">
                           <span
                             className="text-xs font-semibold truncate"
-                            style={{
-                              color: selected
-                                ? 'var(--accent)'
-                                : 'var(--text-primary)',
-                            }}
+                            style={{ color: selected ? 'var(--accent)' : 'var(--text-primary)' }}
                           >
                             {ch.name}
                           </span>
@@ -3010,34 +3829,170 @@ export const StreamChannelsOverview: React.FC<StreamChannelsOverviewProps> = ({
                       </span>
                     </button>
                   );
+                })
+              )}
+              {pickerMatches.length === 0 && (
+                <p className="py-6 text-center text-xs" style={{ color: 'var(--text-muted)' }}>
+                  No matching channels.
+                </p>
+              )}
+            </div>
+          </div>
+        </BottomSheet>
+
+        {/* Move Channel to Section BottomSheet */}
+        <BottomSheet
+          isOpen={Boolean(assigningChannelName)}
+          onClose={() => setAssigningChannelName(null)}
+          title={assigningChannelName ? `Move "${assigningChannelName}"` : 'Move channel'}
+          ariaLabel="Move channel to section"
+        >
+          <div className="p-4 space-y-1.5">
+            <button
+              type="button"
+              onClick={() => {
+                if (assigningChannelName) {
+                  handleAssignChannelSection(assigningChannelName, null);
+                }
+                setAssigningChannelName(null);
+              }}
+              className="w-full px-3 py-2 rounded-xl border flex items-center justify-between gap-2 text-xs font-medium cursor-pointer"
+              style={{
+                backgroundColor:
+                  assigningChannelCurrentSection === null
+                    ? 'var(--accent-soft)'
+                    : 'var(--bg-surface)',
+                borderColor:
+                  assigningChannelCurrentSection === null
+                    ? 'var(--accent)'
+                    : 'var(--border-subtle)',
+                color:
+                  assigningChannelCurrentSection === null
+                    ? 'var(--accent)'
+                    : 'var(--text-primary)',
+              }}
+            >
+              <span>Unassigned (no section)</span>
+              {assigningChannelCurrentSection === null && <Check className="w-3.5 h-3.5" />}
+            </button>
+
+            {sectionsState.sections.map((sec) => {
+              const active = assigningChannelCurrentSection === sec.id;
+              return (
+                <button
+                  key={sec.id}
+                  type="button"
+                  onClick={() => {
+                    if (assigningChannelName) {
+                      handleAssignChannelSection(assigningChannelName, sec.id);
+                    }
+                    setAssigningChannelName(null);
+                  }}
+                  className="w-full px-3 py-2 rounded-xl border flex items-center justify-between gap-2 text-xs font-medium cursor-pointer"
+                  style={{
+                    backgroundColor: active ? 'var(--accent-soft)' : 'var(--bg-surface)',
+                    borderColor: active ? 'var(--accent)' : 'var(--border-subtle)',
+                    color: active ? 'var(--accent)' : 'var(--text-primary)',
+                  }}
+                >
+                  <span className="truncate">{sec.title}</span>
+                  {active && <Check className="w-3.5 h-3.5 shrink-0" />}
+                </button>
+              );
+            })}
+          </div>
+        </BottomSheet>
+
+        {/* Manage Channels in Section BottomSheet */}
+        <BottomSheet
+          isOpen={Boolean(managingSection)}
+          onClose={() => setManagingSectionId(null)}
+          title={managingSection ? `Channels in "${managingSection.title}"` : 'Manage section'}
+          ariaLabel="Manage channels in section"
+        >
+          {managingSection && (
+            <div className="p-4 space-y-2 max-h-[60dvh] overflow-y-auto">
+              <div className="space-y-1">
+                {channels.map((ch) => {
+                  const inThisSection =
+                    sectionsState.channelSectionByName[ch.name] === managingSection.id;
+                  const otherSectionId = sectionsState.channelSectionByName[ch.name];
+                  const otherSection =
+                    !inThisSection && otherSectionId
+                      ? sectionsState.sections.find((s) => s.id === otherSectionId)
+                      : null;
+                  return (
+                    <button
+                      key={ch.name}
+                      type="button"
+                      onClick={() =>
+                        handleAssignChannelSection(
+                          ch.name,
+                          inThisSection ? null : managingSection.id,
+                        )
+                      }
+                      className="w-full px-3 py-2 rounded-xl border flex items-center justify-between gap-2 text-left cursor-pointer"
+                      style={{
+                        backgroundColor: inThisSection
+                          ? 'var(--accent-soft)'
+                          : 'var(--bg-surface)',
+                        borderColor: inThisSection
+                          ? 'var(--accent)'
+                          : 'var(--border-subtle)',
+                      }}
+                    >
+                      <div className="flex items-center gap-2 min-w-0">
+                        <span
+                          className="w-4 h-4 rounded border flex items-center justify-center shrink-0"
+                          style={{
+                            backgroundColor: inThisSection
+                              ? 'var(--accent)'
+                              : 'var(--bg-canvas)',
+                            borderColor: inThisSection
+                              ? 'var(--accent)'
+                              : 'var(--border-strong)',
+                            color: 'var(--accent-fg)',
+                          }}
+                        >
+                          {inThisSection && <Check className="w-3 h-3 stroke-[3]" />}
+                        </span>
+                        {renderChannelIcon(ch, 'w-3.5 h-3.5')}
+                        <span
+                          className="text-xs font-medium truncate"
+                          style={{ color: 'var(--text-primary)' }}
+                        >
+                          {ch.name}
+                        </span>
+                      </div>
+                      <span
+                        className="text-[10.5px] shrink-0"
+                        style={{ color: 'var(--text-muted)' }}
+                      >
+                        {otherSection ? `in ${otherSection.title}` : ch.streams.length}
+                      </span>
+                    </button>
+                  );
                 })}
-                {pickerMatches.length === 0 && (
-                  <p
-                    className="py-6 text-center text-xs"
-                    style={{ color: 'var(--text-muted)' }}
-                  >
-                    No matching channels.
-                  </p>
-                )}
               </div>
             </div>
-          </BottomSheet>
+          )}
+        </BottomSheet>
 
-        {/* Right Detail Stream Panel (matching pane height, independently scrollable) */}
+        {/* ================= RIGHT PANE (Full-bleed Detail Stream Panel) ================= */}
         <div
           data-no-channel-drag="true"
-          className="flex-1 min-h-0 lg:h-full rounded-xl border flex flex-col overflow-hidden"
-          style={{
-            backgroundColor: 'var(--bg-surface)',
-            borderColor: 'var(--border-subtle)',
-          }}
+          className="flex-1 min-w-0 min-h-0 flex flex-col overflow-hidden"
+          style={{ backgroundColor: 'var(--bg-canvas)' }}
         >
-          {/* Pinned Detail Header */}
+          {/* Slim Single-Row Detail Header (matching Lists/Notes rhythm) */}
           <div
-            className="px-4 py-3 border-b flex flex-wrap items-start justify-between gap-3 shrink-0"
-            style={{ borderColor: 'var(--border-subtle)' }}
+            className="px-4 py-2 min-h-[40px] border-b flex flex-wrap items-center justify-between gap-2 shrink-0"
+            style={{
+              backgroundColor: 'var(--bg-surface)',
+              borderColor: 'var(--border-subtle)',
+            }}
           >
-            <div className="min-w-0 flex-1 space-y-1">
+            <div className="min-w-0 flex-1 flex items-center gap-2">
               {isRenamingActive ? (
                 <form
                   onSubmit={(e) => {
@@ -3059,7 +4014,7 @@ export const StreamChannelsOverview: React.FC<StreamChannelsOverviewProps> = ({
                       }
                     }}
                     placeholder="Channel name"
-                    className="flex-1 min-w-0 h-8 px-2.5 rounded-lg border text-sm font-medium outline-none focus:border-[var(--accent)]"
+                    className="flex-1 min-w-0 h-7 px-2 rounded-md border text-xs font-medium outline-none focus:border-[var(--accent)]"
                     style={{
                       backgroundColor: 'var(--bg-canvas)',
                       borderColor: 'var(--accent)',
@@ -3068,7 +4023,7 @@ export const StreamChannelsOverview: React.FC<StreamChannelsOverviewProps> = ({
                   />
                   <button
                     type="submit"
-                    className="h-8 w-8 rounded-lg flex items-center justify-center shrink-0 cursor-pointer"
+                    className="h-7 w-7 rounded-md flex items-center justify-center shrink-0 cursor-pointer"
                     style={{
                       backgroundColor: 'var(--accent)',
                       color: 'var(--accent-fg)',
@@ -3080,7 +4035,7 @@ export const StreamChannelsOverview: React.FC<StreamChannelsOverviewProps> = ({
                   <button
                     type="button"
                     onClick={cancelInlineRename}
-                    className="h-8 w-8 rounded-lg border flex items-center justify-center shrink-0 cursor-pointer"
+                    className="h-7 w-7 rounded-md border flex items-center justify-center shrink-0 cursor-pointer"
                     style={{
                       borderColor: 'var(--border-subtle)',
                       color: 'var(--text-muted)',
@@ -3091,12 +4046,12 @@ export const StreamChannelsOverview: React.FC<StreamChannelsOverviewProps> = ({
                   </button>
                 </form>
               ) : (
-                <div className="flex items-center gap-2 min-w-0">
+                <>
                   {renderChannelIcon(activeChannel, 'w-4 h-4')}
                   <button
                     type="button"
                     onClick={() => onOpenChannel(activeChannel.name)}
-                    className="font-display text-base font-bold truncate hover:underline text-left cursor-pointer"
+                    className="font-display text-sm font-bold truncate hover:underline text-left cursor-pointer"
                     style={{ color: 'var(--text-primary)' }}
                     title={`Open full ${activeChannel.name} view`}
                   >
@@ -3110,26 +4065,20 @@ export const StreamChannelsOverview: React.FC<StreamChannelsOverviewProps> = ({
                     title={`Rename ${activeChannel.name}`}
                     aria-label={`Rename ${activeChannel.name}`}
                   >
-                    <Pencil className="w-3.5 h-3.5" />
+                    <Pencil className="w-3 h-3" />
                   </button>
-                </div>
+                  <span
+                    className="hidden sm:inline text-[11px] font-mono tabular-nums truncate"
+                    style={{ color: 'var(--text-muted)' }}
+                  >
+                    {activeChannel.streams.length}{' '}
+                    {activeChannel.streams.length === 1 ? 'stream' : 'streams'}
+                    {activeChannel.meta.defaultTopic
+                      ? ` · ${activeChannel.meta.defaultTopic}`
+                      : ''}
+                  </span>
+                </>
               )}
-
-              <div
-                className="text-xs font-mono tabular-nums flex flex-wrap items-center gap-2"
-                style={{ color: 'var(--text-muted)' }}
-              >
-                <span>
-                  {activeChannel.streams.length}{' '}
-                  {activeChannel.streams.length === 1 ? 'stream' : 'streams'}
-                </span>
-                {activeChannel.meta.defaultTopic && (
-                  <>
-                    <span aria-hidden="true">·</span>
-                    <span>Default topic: {activeChannel.meta.defaultTopic}</span>
-                  </>
-                )}
-              </div>
             </div>
 
             <div className="flex items-center gap-1.5 flex-wrap shrink-0">
@@ -3177,7 +4126,7 @@ export const StreamChannelsOverview: React.FC<StreamChannelsOverviewProps> = ({
                         ? 'var(--accent)'
                         : 'var(--text-muted)',
                   }}
-                  title="Compact mini stream cards (4 per row)"
+                  title="Compact mini stream cards"
                   aria-pressed={splitDetailDisplayMode === 'cards'}
                 >
                   <LayoutGrid className="w-3 h-3" />
@@ -3209,7 +4158,7 @@ export const StreamChannelsOverview: React.FC<StreamChannelsOverviewProps> = ({
             }`}
           >
             {splitDetailDisplayMode === 'cards' ? (
-              <div className="p-3 grid grid-cols-2 @[380px]:grid-cols-3 @[560px]:grid-cols-4 gap-2.5">
+              <div className="p-3 sm:p-4 grid grid-cols-2 @[380px]:grid-cols-3 @[620px]:grid-cols-4 @[900px]:grid-cols-5 gap-2.5">
                 {activeChannel.streams.slice(0, splitStreamLimit).map((item) => {
                   const reorderTarget =
                     activeStreamDropTarget?.kind === 'stream-reorder' &&
@@ -3333,8 +4282,7 @@ export const StreamChannelsOverview: React.FC<StreamChannelsOverviewProps> = ({
             )}
           </div>
         </div>
-        </div>
-      </>
+      </div>
     );
   };
 

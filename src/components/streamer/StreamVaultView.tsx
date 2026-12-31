@@ -1706,7 +1706,7 @@ export const StreamVaultView: React.FC<StreamVaultViewProps> = ({
   onOpenAudioPicker,
   onNotify,
 }) => {
-  const [scope, setScope] = useState<VaultScope>({ kind: 'channels' });
+  const [scope, setScope] = useState<VaultScope>({ kind: 'all' });
   useEffect(() => {
     if (!jumpFolderRequest) return;
     setScope({ kind: 'folder', folderId: jumpFolderRequest.folderId });
@@ -5826,7 +5826,7 @@ export const StreamVaultView: React.FC<StreamVaultViewProps> = ({
           onScroll={handleMainScroll}
           className={
             isChannelsSplitMode
-              ? 'flex-1 min-h-0 flex flex-col overflow-hidden px-3 sm:px-6 pt-3 pb-3 sm:py-4'
+              ? 'flex-1 min-h-0 flex flex-col overflow-hidden'
               : `flex-1 overflow-y-auto px-3 sm:px-6 py-4 ${
                   isDraggingStreams ? 'pb-40' : ''
                 }`

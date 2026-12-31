@@ -2858,7 +2858,7 @@ export const StreamSlotCard: React.FC<StreamSlotCardProps> = ({
                   disabled={audioMissing}
                   onPointerDown={handlePlayButtonPointerDown}
                   onClick={handlePlayButtonClick}
-                  className="h-7 w-7 rounded-md flex items-center justify-center shrink-0 transition-colors cursor-pointer hover:bg-[var(--bg-surface-hover)] disabled:opacity-35 disabled:cursor-not-allowed"
+                  className="h-7 w-7 flex items-center justify-center shrink-0 transition-opacity cursor-pointer hover:opacity-75 disabled:opacity-35 disabled:cursor-not-allowed"
                   style={{
                     color: displayPlaying ? 'var(--accent)' : 'var(--text-secondary)',
                   }}
@@ -2868,7 +2868,7 @@ export const StreamSlotCard: React.FC<StreamSlotCardProps> = ({
                   {displayPlaying ? (
                     <Pause className="w-3.5 h-3.5 fill-current" />
                   ) : (
-                    <Play className="w-3.5 h-3.5 fill-current ml-0.5" />
+                    <Play className="w-3.5 h-3.5 fill-current" />
                   )}
                 </button>
                 {stopHandler && (
@@ -2876,14 +2876,14 @@ export const StreamSlotCard: React.FC<StreamSlotCardProps> = ({
                     type="button"
                     disabled={!canStop}
                     onClick={handleStopQueueClick}
-                    className="h-6 w-6 rounded-md flex items-center justify-center shrink-0 transition-colors cursor-pointer hover:bg-[var(--bg-surface-hover)] disabled:opacity-35 disabled:cursor-not-allowed"
+                    className="h-7 w-7 flex items-center justify-center shrink-0 transition-opacity cursor-pointer hover:opacity-75 disabled:opacity-35 disabled:cursor-not-allowed"
                     style={{
                       color: canStop ? 'var(--text-secondary)' : 'var(--text-muted)',
                     }}
                     title={canStop ? (isQueue ? 'Stop & reset queue' : 'Stop & reset stream') : 'Stopped'}
                     aria-label={`Stop ${isQueue ? effectiveQueueLabel : displayTitle}`}
                   >
-                    <Square className="w-2.5 h-2.5 fill-current" />
+                    <Square className="w-3.5 h-3.5 fill-current" />
                   </button>
                 )}
                 {isQueue && onQueueNext && queueCount > 1 && (
@@ -2972,14 +2972,14 @@ export const StreamSlotCard: React.FC<StreamSlotCardProps> = ({
                   type="button"
                   disabled={!canStop}
                   onClick={handleStopQueueClick}
-                  className="md:hidden h-7 w-7 flex items-center justify-center rounded-lg transition-colors hover:bg-[var(--bg-surface-hover)] shrink-0 cursor-pointer disabled:opacity-35 disabled:cursor-not-allowed"
+                  className="md:hidden h-7 w-7 flex items-center justify-center transition-opacity shrink-0 cursor-pointer hover:opacity-75 disabled:opacity-35 disabled:cursor-not-allowed"
                   style={{
                     color: canStop ? 'var(--text-secondary)' : 'var(--text-muted)',
                   }}
                   title={canStop ? (isQueue ? 'Stop & reset queue' : 'Stop & reset stream') : 'Stopped'}
                   aria-label={`Stop ${isQueue ? effectiveQueueLabel : displayTitle}`}
                 >
-                  <Square className="w-2.5 h-2.5 fill-current" />
+                  <Square className="w-3.5 h-3.5 fill-current" />
                 </button>
               )}
               <button
@@ -3173,14 +3173,8 @@ export const StreamSlotCard: React.FC<StreamSlotCardProps> = ({
                 disabled={audioMissing}
                 onPointerDown={handlePlayButtonPointerDown}
                 onClick={handlePlayButtonClick}
-                className="h-8 w-8 md:h-7 md:w-7 rounded-lg border flex items-center justify-center shrink-0 transition-colors cursor-pointer hover:bg-[var(--bg-surface-hover)] disabled:opacity-35 disabled:cursor-not-allowed"
+                className="h-8 w-8 md:h-7 md:w-7 flex items-center justify-center shrink-0 transition-opacity cursor-pointer hover:opacity-75 disabled:opacity-35 disabled:cursor-not-allowed"
                 style={{
-                  backgroundColor: displayPlaying
-                    ? 'var(--accent-soft)'
-                    : 'var(--bg-surface-subtle)',
-                  borderColor: displayPlaying
-                    ? 'var(--accent)'
-                    : 'var(--border-subtle)',
                   color: displayPlaying ? 'var(--accent)' : 'var(--text-secondary)',
                 }}
                 title={audioMissing ? 'Missing audio file' : displayPlaying ? 'Pause stream' : 'Play stream'}
@@ -3190,7 +3184,7 @@ export const StreamSlotCard: React.FC<StreamSlotCardProps> = ({
                 {displayPlaying ? (
                   <Pause className="w-3.5 h-3.5 fill-current" />
                 ) : (
-                  <Play className="w-3.5 h-3.5 fill-current ml-0.5" />
+                  <Play className="w-3.5 h-3.5 fill-current" />
                 )}
               </button>
 
@@ -3199,16 +3193,14 @@ export const StreamSlotCard: React.FC<StreamSlotCardProps> = ({
                   type="button"
                   disabled={!canStop}
                   onClick={handleStopQueueClick}
-                  className="h-8 w-8 md:h-7 md:w-7 rounded-lg border flex items-center justify-center shrink-0 transition-colors cursor-pointer hover:bg-[var(--bg-surface-hover)] disabled:opacity-35 disabled:cursor-not-allowed"
+                  className="h-8 w-8 md:h-7 md:w-7 flex items-center justify-center shrink-0 transition-opacity cursor-pointer hover:opacity-75 disabled:opacity-35 disabled:cursor-not-allowed"
                   style={{
-                    backgroundColor: 'var(--bg-surface-subtle)',
-                    borderColor: 'var(--border-subtle)',
                     color: canStop ? 'var(--text-secondary)' : 'var(--text-muted)',
                   }}
                   title={canStop ? (isQueue ? 'Stop & reset queue' : 'Stop & reset stream') : 'Stopped'}
                   aria-label={`Stop ${isQueue ? effectiveQueueLabel : displayTitle}`}
                 >
-                  <Square className="w-2.5 h-2.5 fill-current" />
+                  <Square className="w-3.5 h-3.5 fill-current" />
                 </button>
               )}
 
@@ -3495,7 +3487,7 @@ export const StreamSlotCard: React.FC<StreamSlotCardProps> = ({
                     disabled={audioMissing}
                     onPointerDown={handlePlayButtonPointerDown}
                     onClick={handlePlayButtonClick}
-                    className="h-6.5 w-6.5 -ml-0.5 rounded-md flex items-center justify-center shrink-0 transition-colors cursor-pointer hover:bg-[var(--bg-surface-hover)] disabled:opacity-35 disabled:cursor-not-allowed"
+                    className="h-6.5 w-6.5 -ml-0.5 flex items-center justify-center shrink-0 transition-opacity cursor-pointer hover:opacity-75 disabled:opacity-35 disabled:cursor-not-allowed"
                     style={{
                       color: displayPlaying ? 'var(--accent)' : 'var(--text-secondary)',
                     }}
@@ -3505,7 +3497,7 @@ export const StreamSlotCard: React.FC<StreamSlotCardProps> = ({
                     {displayPlaying ? (
                       <Pause className="w-3.5 h-3.5 fill-current" />
                     ) : (
-                      <Play className="w-3.5 h-3.5 fill-current ml-0.5" />
+                      <Play className="w-3.5 h-3.5 fill-current" />
                     )}
                   </button>
                 )}
@@ -3515,14 +3507,14 @@ export const StreamSlotCard: React.FC<StreamSlotCardProps> = ({
                     type="button"
                     disabled={!canStop}
                     onClick={handleStopQueueClick}
-                    className="h-6.5 w-6.5 rounded-md flex items-center justify-center shrink-0 transition-colors cursor-pointer hover:bg-[var(--bg-surface-hover)] disabled:opacity-35 disabled:cursor-not-allowed"
+                    className="h-6.5 w-6.5 flex items-center justify-center shrink-0 transition-opacity cursor-pointer hover:opacity-75 disabled:opacity-35 disabled:cursor-not-allowed"
                     style={{
                       color: canStop ? 'var(--text-secondary)' : 'var(--text-muted)',
                     }}
                     title={canStop ? (isQueue ? 'Stop & reset queue' : 'Stop & reset stream') : 'Stopped'}
                     aria-label={`Stop ${isQueue ? effectiveQueueLabel : displayTitle}`}
                   >
-                    <Square className="w-2.5 h-2.5 fill-current" />
+                    <Square className="w-3.5 h-3.5 fill-current" />
                   </button>
                 )}
 
@@ -3563,14 +3555,8 @@ export const StreamSlotCard: React.FC<StreamSlotCardProps> = ({
                     type="button"
                     onPointerDown={handlePlayButtonPointerDown}
                     onClick={handlePlayButtonClick}
-                    className="h-8 w-8 rounded-lg border flex items-center justify-center shrink-0 transition-colors cursor-pointer"
+                    className="h-8 w-8 flex items-center justify-center shrink-0 transition-opacity cursor-pointer hover:opacity-75"
                     style={{
-                      backgroundColor: displayPlaying
-                        ? 'var(--accent-soft)'
-                        : 'var(--bg-surface-subtle)',
-                      borderColor: displayPlaying
-                        ? 'var(--accent)'
-                        : 'var(--border-subtle)',
                       color: displayPlaying ? 'var(--accent)' : 'var(--text-secondary)',
                     }}
                     title={displayPlaying ? 'Pause stream' : 'Play stream'}
@@ -3580,7 +3566,7 @@ export const StreamSlotCard: React.FC<StreamSlotCardProps> = ({
                     {displayPlaying ? (
                       <Pause className="w-3.5 h-3.5 fill-current" />
                     ) : (
-                      <Play className="w-3.5 h-3.5 fill-current ml-0.5" />
+                      <Play className="w-3.5 h-3.5 fill-current" />
                     )}
                   </button>
 
@@ -3589,16 +3575,14 @@ export const StreamSlotCard: React.FC<StreamSlotCardProps> = ({
                       type="button"
                       disabled={!canStop}
                       onClick={handleStopQueueClick}
-                      className="h-8 w-8 rounded-lg border flex items-center justify-center shrink-0 transition-colors cursor-pointer disabled:opacity-35 disabled:cursor-not-allowed"
+                      className="h-8 w-8 flex items-center justify-center shrink-0 transition-opacity cursor-pointer hover:opacity-75 disabled:opacity-35 disabled:cursor-not-allowed"
                       style={{
-                        backgroundColor: 'var(--bg-surface-subtle)',
-                        borderColor: 'var(--border-subtle)',
                         color: canStop ? 'var(--text-secondary)' : 'var(--text-muted)',
                       }}
                       title={canStop ? (isQueue ? 'Stop & reset queue' : 'Stop & reset stream') : 'Stopped'}
                       aria-label={`Stop ${isQueue ? effectiveQueueLabel : displayTitle}`}
                     >
-                      <Square className="w-2.5 h-2.5 fill-current" />
+                      <Square className="w-3.5 h-3.5 fill-current" />
                     </button>
                   )}
 
@@ -3735,7 +3719,7 @@ export const StreamSlotCard: React.FC<StreamSlotCardProps> = ({
                     disabled={audioMissing}
                     onPointerDown={handlePlayButtonPointerDown}
                     onClick={handlePlayButtonClick}
-                    className={`${compactDense ? 'h-6.5 w-6.5' : isQueue ? 'h-7 w-7' : 'h-7 w-7 -ml-1'} rounded-md flex items-center justify-center shrink-0 transition-colors cursor-pointer hover:bg-[var(--bg-surface-hover)] disabled:opacity-35 disabled:cursor-not-allowed`}
+                    className={`${compactDense ? 'h-6.5 w-6.5' : isQueue ? 'h-7 w-7' : 'h-7 w-7 -ml-1'} flex items-center justify-center shrink-0 transition-opacity cursor-pointer hover:opacity-75 disabled:opacity-35 disabled:cursor-not-allowed`}
                     style={{
                       color: displayPlaying ? 'var(--accent)' : 'var(--text-secondary)',
                     }}
@@ -3745,7 +3729,7 @@ export const StreamSlotCard: React.FC<StreamSlotCardProps> = ({
                     {displayPlaying ? (
                       <Pause className={`${compactDense ? 'w-3.5 h-3.5' : 'w-4 h-4'} fill-current`} />
                     ) : (
-                      <Play className={`${compactDense ? 'w-3.5 h-3.5' : 'w-4 h-4'} fill-current ml-0.5`} />
+                      <Play className={`${compactDense ? 'w-3.5 h-3.5' : 'w-4 h-4'} fill-current`} />
                     )}
                   </button>
                 )}
@@ -3755,14 +3739,14 @@ export const StreamSlotCard: React.FC<StreamSlotCardProps> = ({
                     type="button"
                     disabled={!canStop}
                     onClick={handleStopQueueClick}
-                    className={`${compactDense ? 'h-6 w-6' : 'h-7 w-7'} rounded-md flex items-center justify-center shrink-0 transition-colors cursor-pointer hover:bg-[var(--bg-surface-hover)] disabled:opacity-35 disabled:cursor-not-allowed`}
+                    className={`${compactDense ? 'h-6.5 w-6.5' : 'h-7 w-7'} flex items-center justify-center shrink-0 transition-opacity cursor-pointer hover:opacity-75 disabled:opacity-35 disabled:cursor-not-allowed`}
                     style={{
                       color: canStop ? 'var(--text-secondary)' : 'var(--text-muted)',
                     }}
                     title={canStop ? (isQueue ? 'Stop & reset queue' : 'Stop & reset stream') : 'Stopped'}
                     aria-label={`Stop ${isQueue ? effectiveQueueLabel : displayTitle}`}
                   >
-                    <Square className={`${compactDense ? 'w-2.5 h-2.5' : 'w-3 h-3'} fill-current`} />
+                    <Square className={`${compactDense ? 'w-3.5 h-3.5' : 'w-4 h-4'} fill-current`} />
                   </button>
                 )}
 

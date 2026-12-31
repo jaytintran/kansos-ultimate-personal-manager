@@ -836,114 +836,66 @@ export const StreamVaultSidebar: React.FC<StreamVaultSidebarProps> = ({
   return (
     <div className="flex flex-col h-full overflow-hidden">
       <div ref={scrollContainerRef} className="flex-1 overflow-y-auto px-3 py-3 space-y-5">
-        {/* Browse Section */}
-        <div className="space-y-1">
-          <div
-            className="px-2 text-[10px] font-semibold uppercase tracking-wider"
-            style={{ color: 'var(--text-muted)' }}
-          >
-            Browse
-          </div>
-          {(() => {
-            const active = scope.kind === 'channels';
+        {/* Top Navigation Group (All Saved, Channels & Smart Filters) */}
+        <div
+          className="space-y-0.5 pb-3 border-b"
+          style={{ borderColor: 'var(--border-subtle)' }}
+        >
+          {(
+            [
+              { id: 'all' as const, label: 'All Saved', icon: Layers, count: counts.all },
+              { id: 'channels' as const, label: 'Channels', icon: Tv, count: totalChannels },
+              { id: 'in-grid' as const, label: 'In Live Grid', icon: Radio, count: counts.inGrid },
+              { id: 'favorites' as const, label: 'Favorites', icon: Heart, count: counts.favorites },
+              { id: 'top-rated' as const, label: 'Top Rated (4+)', icon: Award, count: counts.topRated },
+            ]
+          ).map((item) => {
+            const Icon = item.icon;
+            const active = scope.kind === item.id;
+            const isFavDropOver =
+              item.id === 'favorites' &&
+              activePointerDropTarget?.kind === 'sidebar-favorites';
             return (
               <button
+                key={item.id}
                 type="button"
-                onClick={() => handleSelectAndClose({ kind: 'channels' })}
+                data-vault-drop-kind={item.id === 'favorites' ? 'sidebar-favorites' : undefined}
+                data-vault-drop-label={item.id === 'favorites' ? 'Favorites' : undefined}
+                onClick={() => handleSelectAndClose({ kind: item.id })}
                 className={`w-full rounded-lg flex items-center justify-between gap-2 transition-colors hover:bg-[var(--bg-surface-hover)] cursor-pointer ${
                   isMobileDrawer
                     ? 'min-h-[36px] px-2.5 py-2 text-[13px]'
                     : 'min-h-[28px] px-2 py-1 text-[12.5px]'
-                } ${active ? 'font-normal' : 'font-medium'}`}
+                } ${active ? 'font-normal' : 'font-medium'} ${
+                  isFavDropOver ? 'ring-1 ring-[var(--accent)]' : ''
+                }`}
                 style={{
-                  color: active ? 'var(--accent)' : 'var(--text-secondary)',
+                  backgroundColor: isFavDropOver ? 'var(--accent-soft)' : undefined,
+                  color:
+                    isFavDropOver || active ? 'var(--accent)' : 'var(--text-secondary)',
                 }}
               >
                 <span className="inline-flex items-center gap-2 min-w-0 truncate">
-                  <Tv
-                    className="w-3.5 h-3.5 shrink-0"
+                  <Icon
+                    className={`w-3.5 h-3.5 shrink-0 ${
+                      item.id === 'favorites' && active ? 'fill-current' : ''
+                    }`}
                     style={{
-                      color: active ? 'var(--accent)' : 'var(--text-muted)',
+                      color:
+                        isFavDropOver || active ? 'var(--accent)' : 'var(--text-muted)',
                     }}
                   />
-                  <span className="truncate">Channels</span>
+                  <span className="truncate">{item.label}</span>
                 </span>
                 <span
                   className="text-[11px] font-mono tabular-nums shrink-0"
                   style={{ color: active ? 'var(--accent)' : 'var(--text-muted)' }}
                 >
-                  {totalChannels}
+                  {item.count}
                 </span>
               </button>
             );
-          })()}
-        </div>
-
-        {/* Smart Lists Section */}
-        <div
-          className="space-y-1 pt-3 border-t"
-          style={{ borderColor: 'var(--border-subtle)' }}
-        >
-          <div
-            className="px-2 text-[10px] font-semibold uppercase tracking-wider"
-            style={{ color: 'var(--text-muted)' }}
-          >
-            Smart Lists
-          </div>
-          <div className="space-y-0.5">
-            {[
-              { id: 'all' as const, label: 'All Saved', icon: Layers, count: counts.all },
-              { id: 'in-grid' as const, label: 'In Live Grid', icon: Radio, count: counts.inGrid },
-              { id: 'favorites' as const, label: 'Favorites', icon: Heart, count: counts.favorites },
-              { id: 'top-rated' as const, label: 'Top Rated (4+)', icon: Award, count: counts.topRated },
-            ].map((item) => {
-              const Icon = item.icon;
-              const active = scope.kind === item.id;
-              const isFavDropOver =
-                item.id === 'favorites' &&
-                activePointerDropTarget?.kind === 'sidebar-favorites';
-              return (
-                <button
-                  key={item.id}
-                  type="button"
-                  data-vault-drop-kind={item.id === 'favorites' ? 'sidebar-favorites' : undefined}
-                  data-vault-drop-label={item.id === 'favorites' ? 'Favorites' : undefined}
-                  onClick={() => handleSelectAndClose({ kind: item.id })}
-                  className={`w-full rounded-lg flex items-center justify-between gap-2 transition-colors hover:bg-[var(--bg-surface-hover)] cursor-pointer ${
-                    isMobileDrawer
-                      ? 'min-h-[36px] px-2.5 py-2 text-[13px]'
-                      : 'min-h-[28px] px-2 py-1 text-[12.5px]'
-                  } ${active ? 'font-normal' : 'font-medium'} ${
-                    isFavDropOver ? 'ring-1 ring-[var(--accent)]' : ''
-                  }`}
-                  style={{
-                    backgroundColor: isFavDropOver ? 'var(--accent-soft)' : undefined,
-                    color:
-                      isFavDropOver || active ? 'var(--accent)' : 'var(--text-secondary)',
-                  }}
-                >
-                  <span className="inline-flex items-center gap-2 min-w-0 truncate">
-                    <Icon
-                      className={`w-3.5 h-3.5 shrink-0 ${
-                        item.id === 'favorites' && active ? 'fill-current' : ''
-                      }`}
-                      style={{
-                        color:
-                          isFavDropOver || active ? 'var(--accent)' : 'var(--text-muted)',
-                      }}
-                    />
-                    <span className="truncate">{item.label}</span>
-                  </span>
-                  <span
-                    className="text-[11px] font-mono tabular-nums shrink-0"
-                    style={{ color: active ? 'var(--accent)' : 'var(--text-muted)' }}
-                  >
-                    {item.count}
-                  </span>
-                </button>
-              );
-            })}
-          </div>
+          })}
         </div>
 
         {/* Nested Folders & Listening Stacks */}
