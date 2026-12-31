@@ -83,9 +83,14 @@ import { KansoDatePopover } from "../ui/KansoDatePicker";
 import {
   buildReaderTypographyStyle,
   DEFAULT_LISTS_EDITOR_DISPLAY_PREFS,
+  DEFAULT_LISTS_QUICK_EDIT_LAYOUT_PREFS,
   LISTS_EDITOR_DISPLAY_PREFS_SYNC_EVENT,
+  LISTS_QUICK_EDIT_LAYOUT_PREFS_SYNC_EVENT,
   loadListsEditorDisplayPrefs,
+  loadListsQuickEditLayoutPrefs,
   saveListsEditorDisplayPrefs,
+  saveListsQuickEditLayoutPrefs,
+  type ListsQuickEditLayoutPrefs,
   type ReaderDisplayPrefs,
   type ReaderFontFamily,
 } from "../../utils/readerDisplayPrefs";
@@ -96,13 +101,13 @@ import { ListProviderInput, ListTaxonomyMultiPicker } from "./ListTaxonomyPicker
 
 type ListItemPriority = "low" | "medium" | "high" | "urgent";
 
-const STATUS_OPTIONS: { id: ListItemStatus; label: string }[] = [
-  { id: "inbox", label: "Inbox" },
-  { id: "processing", label: "In Progress" },
-  { id: "done", label: "Completed" },
-  { id: "evergreen", label: "Evergreen" },
-  { id: "maybe-later", label: "Maybe Later" },
-  { id: "dropped", label: "Dropped" },
+const STATUS_OPTIONS: { id: ListItemStatus; label: string; color: string }[] = [
+  { id: "inbox", label: "Inbox", color: "var(--text-secondary)" },
+  { id: "processing", label: "In Progress", color: "var(--accent)" },
+  { id: "done", label: "Completed", color: "var(--success)" },
+  { id: "evergreen", label: "Evergreen", color: "var(--evergreen)" },
+  { id: "maybe-later", label: "Maybe Later", color: "#f59e0b" },
+  { id: "dropped", label: "Dropped", color: "var(--danger)" },
 ];
 
 const PRIORITY_OPTIONS: { id: ListItemPriority | "none"; label: string; color: string }[] = [
@@ -146,6 +151,15 @@ const RESOURCE_TYPE_SUGGESTIONS = [
   "Reference",
 ];
 
+const PaneSectionLabel: React.FC<{ children: React.ReactNode }> = ({ children }) => (
+  <h3
+    className="text-[10.5px] font-semibold uppercase tracking-[0.08em] pb-1.5 select-none"
+    style={{ color: "var(--text-muted)" }}
+  >
+    {children}
+  </h3>
+);
+
 const RailRow: React.FC<{
   icon: React.ReactNode;
   label: string;
@@ -155,15 +169,15 @@ const RailRow: React.FC<{
   <div
     className={`flex ${
       alignTop ? "items-start" : "items-center"
-    } gap-2 py-1 min-h-[30px] text-xs`}
+    } gap-2.5 py-1 min-h-[32px] text-xs`}
   >
     <div
-      className={`w-[86px] shrink-0 flex items-center gap-1.5 select-none ${
-        alignTop ? "pt-1" : ""
+      className={`w-[88px] shrink-0 flex items-center gap-1.5 select-none ${
+        alignTop ? "pt-1.5" : ""
       }`}
       style={{ color: "var(--text-muted)" }}
     >
-      <span className="shrink-0 opacity-80">{icon}</span>
+      <span className="shrink-0 opacity-75">{icon}</span>
       <span className="truncate font-medium">{label}</span>
     </div>
     <div className="flex-1 min-w-0">{children}</div>
@@ -258,6 +272,9 @@ export const ListItemQuickEditModal: React.FC<ListItemQuickEditModalProps> = ({
   const [editorInstance, setEditorInstance] = useState<Editor | null>(null);
   const [editorDisplayPrefs, setEditorDisplayPrefs] =
     useState<ReaderDisplayPrefs>(loadListsEditorDisplayPrefs);
+  const [layoutPrefs, setLayoutPrefs] = useState<ListsQuickEditLayoutPrefs>(
+    loadListsQuickEditLayoutPrefs,
+  );
   const [typoOpen, setTypoOpen] = useState(false);
   const initialCanAutoPlay = Boolean(
     autoPlayVideo && parseYouTubeCourseUrl(item.url ?? ""),
@@ -281,9 +298,15 @@ export const ListItemQuickEditModal: React.FC<ListItemQuickEditModalProps> = ({
       const detail = (e as CustomEvent<ReaderDisplayPrefs>).detail;
       if (detail) setEditorDisplayPrefs(detail);
     };
+    const onLayoutSync = (e: Event) => {
+      const detail = (e as CustomEvent<ListsQuickEditLayoutPrefs>).detail;
+      if (detail) setLayoutPrefs(detail);
+    };
     window.addEventListener(LISTS_EDITOR_DISPLAY_PREFS_SYNC_EVENT, onSync);
+    window.addEventListener(LISTS_QUICK_EDIT_LAYOUT_PREFS_SYNC_EVENT, onLayoutSync);
     return () => {
       window.removeEventListener(LISTS_EDITOR_DISPLAY_PREFS_SYNC_EVENT, onSync);
+      window.removeEventListener(LISTS_QUICK_EDIT_LAYOUT_PREFS_SYNC_EVENT, onLayoutSync);
     };
   }, []);
 
@@ -296,6 +319,15 @@ export const ListItemQuickEditModal: React.FC<ListItemQuickEditModalProps> = ({
     (partial: Partial<ReaderDisplayPrefs>) => {
       setEditorDisplayPrefs((prev) =>
         saveListsEditorDisplayPrefs({ ...prev, ...partial }),
+      );
+    },
+    [],
+  );
+
+  const patchLayoutPrefs = useCallback(
+    (partial: Partial<ListsQuickEditLayoutPrefs>) => {
+      setLayoutPrefs((prev) =>
+        saveListsQuickEditLayoutPrefs({ ...prev, ...partial }),
       );
     },
     [],
@@ -839,7 +871,8 @@ export const ListItemQuickEditModal: React.FC<ListItemQuickEditModalProps> = ({
         }}
         mode="theater"
         autoplay={videoAutoplay}
-        maxHeightClass={isCinemaSlot ? "max-h-[48vh]" : "max-h-[320px]"}
+        maxHeightClass={isCinemaSlot ? "max-h-[52vh]" : "max-h-[380px]"}
+        hideHeader
         hideControlsBar
         onClose={handleCloseInlineVideo}
         onOpenStudyTab={handleExpandToTab}
@@ -847,36 +880,6 @@ export const ListItemQuickEditModal: React.FC<ListItemQuickEditModalProps> = ({
           setStatus("done");
           pushToast("Video marked completed", "success");
         }}
-        headerExtraSlot={
-          <button
-            type="button"
-            onClick={() => setCinemaMode((v) => !v)}
-            title={cinemaMode ? "Exit cinema width" : "Expand video to cinema width"}
-            aria-pressed={cinemaMode}
-            className="hidden md:inline-flex h-7 px-2 rounded-lg border text-[11px] font-medium items-center gap-1 transition-colors hover:bg-[var(--bg-surface-hover)] cursor-pointer whitespace-nowrap"
-            style={{
-              backgroundColor: cinemaMode
-                ? "var(--accent-soft)"
-                : "var(--bg-surface)",
-              borderColor: cinemaMode
-                ? "var(--accent)"
-                : "var(--border-subtle)",
-              color: cinemaMode ? "var(--accent)" : "var(--text-secondary)",
-            }}
-          >
-            {cinemaMode ? (
-              <>
-                <Minimize2 className="w-3 h-3 shrink-0" />
-                <span>Standard</span>
-              </>
-            ) : (
-              <>
-                <RectangleHorizontal className="w-3 h-3 shrink-0" />
-                <span>Cinema</span>
-              </>
-            )}
-          </button>
-        }
       />
     );
   };
@@ -898,18 +901,22 @@ export const ListItemQuickEditModal: React.FC<ListItemQuickEditModalProps> = ({
         aria-hidden="true"
       />
 
-      {/* Modal Frame: Full-screen on mobile, fixed wide two-column on desktop */}
+      {/* Modal Frame: Full-screen on mobile, resizable two-column on desktop */}
       <div
-        className={`relative z-10 w-full h-[100dvh] md:h-[85vh] ${
-          cinemaMode && videoActive && ytCourseInfo
-            ? "md:max-w-[1160px]"
-            : "md:max-w-[920px]"
-        } rounded-none md:rounded-2xl border-0 md:border shadow-2xl flex flex-col overflow-hidden`}
-        style={{
-          backgroundColor: "var(--bg-canvas)",
-          borderColor: "var(--border-subtle)",
-          boxShadow: "var(--shadow-popover)",
-        }}
+        className="relative z-10 w-full h-[100dvh] md:h-[88vh] md:w-[var(--qe-modal-w)] md:max-w-[calc(100vw-3rem)] rounded-none md:rounded-2xl border-0 md:border shadow-2xl flex flex-col overflow-hidden"
+        style={
+          {
+            backgroundColor: "var(--bg-canvas)",
+            borderColor: "var(--border-subtle)",
+            boxShadow: "var(--shadow-popover)",
+            "--qe-modal-w": `${
+              cinemaMode && videoActive && ytCourseInfo
+                ? Math.max(1280, layoutPrefs.leftPaneWidth + layoutPrefs.rightPaneWidth)
+                : layoutPrefs.leftPaneWidth + layoutPrefs.rightPaneWidth
+            }px`,
+            "--qe-right-w": `${layoutPrefs.rightPaneWidth}px`,
+          } as React.CSSProperties
+        }
         onClick={(e) => e.stopPropagation()}
         onCompositionStart={() => {
           isComposingRef.current = true;
@@ -954,8 +961,51 @@ export const ListItemQuickEditModal: React.FC<ListItemQuickEditModalProps> = ({
             </span>
           </div>
 
-          {/* Right: Typography (Aa), Favorite dot, Expand, More, Close */}
+          {/* Right: Cinema/Video (when active), Typography (Aa), Favorite, Full Tab, More, Close */}
           <div className="flex items-center gap-1 shrink-0">
+            {ytCourseInfo && videoActive && (
+              <>
+                <button
+                  type="button"
+                  onClick={() => setCinemaMode((v) => !v)}
+                  title={cinemaMode ? "Exit cinema width" : "Expand video to cinema width"}
+                  aria-pressed={cinemaMode}
+                  className="hidden md:inline-flex h-8 px-2.5 rounded-lg border text-xs font-medium items-center gap-1.5 transition-colors hover:bg-[var(--bg-surface-hover)] cursor-pointer whitespace-nowrap"
+                  style={{
+                    backgroundColor: cinemaMode
+                      ? "var(--accent-soft)"
+                      : "var(--bg-canvas)",
+                    borderColor: cinemaMode
+                      ? "var(--accent)"
+                      : "var(--border-subtle)",
+                    color: cinemaMode ? "var(--accent)" : "var(--text-secondary)",
+                  }}
+                >
+                  {cinemaMode ? (
+                    <>
+                      <Minimize2 className="w-3.5 h-3.5 shrink-0" />
+                      <span>Standard</span>
+                    </>
+                  ) : (
+                    <>
+                      <RectangleHorizontal className="w-3.5 h-3.5 shrink-0" />
+                      <span>Cinema</span>
+                    </>
+                  )}
+                </button>
+                <button
+                  type="button"
+                  onClick={handleCloseInlineVideo}
+                  title="Close video and show thumbnail"
+                  aria-label="Close video and show thumbnail"
+                  className="h-8 w-8 rounded-lg flex items-center justify-center transition-colors hover:bg-[var(--bg-surface-hover)] cursor-pointer"
+                  style={{ color: "var(--text-muted)" }}
+                >
+                  <ImageIcon className="w-3.5 h-3.5" />
+                </button>
+              </>
+            )}
+
             {/* Global Lists Editor Typography Control (Aa) */}
             <div className="relative" ref={typoRef}>
               <button
@@ -978,7 +1028,7 @@ export const ListItemQuickEditModal: React.FC<ListItemQuickEditModalProps> = ({
 
               {typoOpen && (
                 <div
-                  className="absolute right-0 top-full mt-1.5 z-50 w-64 rounded-xl border p-3 shadow-xl space-y-3"
+                  className="absolute right-0 top-full mt-1.5 z-50 w-72 max-h-[80vh] overflow-y-auto rounded-xl border p-3 shadow-xl space-y-3"
                   style={{
                     backgroundColor: "var(--bg-elevated)",
                     borderColor: "var(--border-subtle)",
@@ -990,14 +1040,15 @@ export const ListItemQuickEditModal: React.FC<ListItemQuickEditModalProps> = ({
                       className="text-xs font-semibold"
                       style={{ color: "var(--text-primary)" }}
                     >
-                      Editor Typography
+                      Display & Layout
                     </span>
                     <button
                       type="button"
-                      onClick={() =>
-                        patchEditorTypo({ ...DEFAULT_LISTS_EDITOR_DISPLAY_PREFS })
-                      }
-                      title="Reset to 14px default"
+                      onClick={() => {
+                        patchEditorTypo({ ...DEFAULT_LISTS_EDITOR_DISPLAY_PREFS });
+                        patchLayoutPrefs({ ...DEFAULT_LISTS_QUICK_EDIT_LAYOUT_PREFS });
+                      }}
+                      title="Reset typography and pane widths to defaults"
                       className="h-6 px-1.5 rounded-md text-[11px] font-medium inline-flex items-center gap-1 hover:bg-[var(--bg-surface-hover)] cursor-pointer"
                       style={{ color: "var(--text-muted)" }}
                     >
@@ -1123,11 +1174,124 @@ export const ListItemQuickEditModal: React.FC<ListItemQuickEditModalProps> = ({
                     />
                   </div>
 
+                  {/* Pane Widths (desktop side-by-side layout) */}
+                  <div
+                    className="hidden md:block pt-2.5 border-t space-y-2.5"
+                    style={{ borderColor: "var(--border-subtle)" }}
+                  >
+                    <div
+                      className="text-[11px] font-semibold"
+                      style={{ color: "var(--text-primary)" }}
+                    >
+                      Pane Widths
+                    </div>
+
+                    {/* Left pane width */}
+                    <div className="space-y-1.5">
+                      <div className="flex items-center justify-between text-[11px]">
+                        <span style={{ color: "var(--text-muted)" }}>Left pane</span>
+                        <span
+                          className="font-mono tabular-nums font-medium"
+                          style={{ color: "var(--text-primary)" }}
+                        >
+                          {layoutPrefs.leftPaneWidth}px
+                        </span>
+                      </div>
+                      <input
+                        type="range"
+                        min={520}
+                        max={1100}
+                        step={20}
+                        value={layoutPrefs.leftPaneWidth}
+                        onChange={(e) =>
+                          patchLayoutPrefs({ leftPaneWidth: Number(e.target.value) })
+                        }
+                        className="w-full accent-[var(--accent)] cursor-pointer"
+                      />
+                      <div className="grid grid-cols-3 gap-1">
+                        {[640, 760, 920].map((px) => {
+                          const active = layoutPrefs.leftPaneWidth === px;
+                          return (
+                            <button
+                              key={px}
+                              type="button"
+                              onClick={() => patchLayoutPrefs({ leftPaneWidth: px })}
+                              className="h-6 rounded-md border text-[11px] font-mono tabular-nums cursor-pointer"
+                              style={{
+                                backgroundColor: active
+                                  ? "var(--accent-soft)"
+                                  : "var(--bg-surface-subtle)",
+                                borderColor: active
+                                  ? "var(--accent)"
+                                  : "var(--border-subtle)",
+                                color: active
+                                  ? "var(--accent)"
+                                  : "var(--text-secondary)",
+                              }}
+                            >
+                              {px}px
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+
+                    {/* Right pane width */}
+                    <div className="space-y-1.5">
+                      <div className="flex items-center justify-between text-[11px]">
+                        <span style={{ color: "var(--text-muted)" }}>Right pane</span>
+                        <span
+                          className="font-mono tabular-nums font-medium"
+                          style={{ color: "var(--text-primary)" }}
+                        >
+                          {layoutPrefs.rightPaneWidth}px
+                        </span>
+                      </div>
+                      <input
+                        type="range"
+                        min={280}
+                        max={520}
+                        step={10}
+                        value={layoutPrefs.rightPaneWidth}
+                        onChange={(e) =>
+                          patchLayoutPrefs({ rightPaneWidth: Number(e.target.value) })
+                        }
+                        className="w-full accent-[var(--accent)] cursor-pointer"
+                      />
+                      <div className="grid grid-cols-3 gap-1">
+                        {[300, 360, 440].map((px) => {
+                          const active = layoutPrefs.rightPaneWidth === px;
+                          return (
+                            <button
+                              key={px}
+                              type="button"
+                              onClick={() => patchLayoutPrefs({ rightPaneWidth: px })}
+                              className="h-6 rounded-md border text-[11px] font-mono tabular-nums cursor-pointer"
+                              style={{
+                                backgroundColor: active
+                                  ? "var(--accent-soft)"
+                                  : "var(--bg-surface-subtle)",
+                                borderColor: active
+                                  ? "var(--accent)"
+                                  : "var(--border-subtle)",
+                                color: active
+                                  ? "var(--accent)"
+                                  : "var(--text-secondary)",
+                              }}
+                            >
+                              {px}px
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  </div>
+
                   <p
                     className="text-[10px] leading-snug pt-0.5"
                     style={{ color: "var(--text-muted)" }}
                   >
-                    Saves globally to Lists Editor Display settings.
+                    Typography saves globally for Lists Editor; pane widths save for this modal.
                   </p>
                 </div>
               )}
@@ -1540,139 +1704,11 @@ export const ListItemQuickEditModal: React.FC<ListItemQuickEditModalProps> = ({
               />
             </div>
 
-            {/* Collapsible Linked Notes */}
-            <div
-              className="border-t pt-3 space-y-2"
-              style={{ borderColor: "var(--border-subtle)" }}
-            >
-              <button
-                type="button"
-                onClick={() => setNotesExpanded((v) => !v)}
-                className="w-full flex items-center justify-between gap-2 text-xs font-semibold cursor-pointer py-1"
-                style={{ color: "var(--text-secondary)" }}
-              >
-                <span className="inline-flex items-center gap-1.5">
-                  <ChevronDown
-                    className={`w-3.5 h-3.5 transition-transform ${
-                      notesExpanded ? "" : "-rotate-90"
-                    }`}
-                  />
-                  <span>Linked Notes</span>
-                  {linkedNotesCounts.totalAffectedNotes > 0 && (
-                    <span
-                      className="text-[10px] font-mono tabular-nums px-1.5 py-0.5 rounded"
-                      style={{
-                        backgroundColor: "var(--bg-surface-subtle)",
-                        color: "var(--text-muted)",
-                      }}
-                    >
-                      {linkedNotesCounts.totalAffectedNotes}
-                    </span>
-                  )}
-                </span>
-              </button>
-              {notesExpanded && (
-                <ListItemLinkedNotesSection
-                  item={item}
-                  list={currentListCollection}
-                  onBeforeJump={flushSave}
-                  onJumpToNote={onJumpToNote}
-                />
-              )}
-            </div>
-
-            {/* Collapsible Linked Calendar Events */}
-            {currentListCollection && (
-              <div
-                className="border-t pt-3 space-y-2"
-                style={{ borderColor: "var(--border-subtle)" }}
-              >
-                <div className="flex items-center justify-between gap-2">
-                  <button
-                    type="button"
-                    onClick={() => setEventsExpanded((v) => !v)}
-                    className="flex-1 flex items-center gap-1.5 text-xs font-semibold cursor-pointer py-1 text-left"
-                    style={{ color: "var(--text-secondary)" }}
-                  >
-                    <ChevronDown
-                      className={`w-3.5 h-3.5 transition-transform ${
-                        eventsExpanded ? "" : "-rotate-90"
-                      }`}
-                    />
-                    <Calendar className="w-3.5 h-3.5 opacity-75" />
-                    <span>Linked Events</span>
-                    {linkedEvents.length > 0 && (
-                      <span
-                        className="text-[10px] font-mono tabular-nums px-1.5 py-0.5 rounded"
-                        style={{
-                          backgroundColor: "var(--bg-surface-subtle)",
-                          color: "var(--text-muted)",
-                        }}
-                      >
-                        {linkedEvents.length}
-                      </span>
-                    )}
-                  </button>
-                  {onOpenAttachEvents && (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        flushSave();
-                        onOpenAttachEvents(currentListCollection.id);
-                      }}
-                      className="h-6 px-2 rounded-md text-[11px] font-medium inline-flex items-center gap-1 hover:bg-[var(--bg-surface-hover)] cursor-pointer"
-                      style={{ color: "var(--text-muted)" }}
-                    >
-                      <Plus className="w-3 h-3" />
-                      <span>Attach</span>
-                    </button>
-                  )}
-                </div>
-                {eventsExpanded && (
-                  <div className="space-y-1.5">
-                    {linkedEvents.length === 0 ? (
-                      <p
-                        className="text-xs italic py-1"
-                        style={{ color: "var(--text-muted)" }}
-                      >
-                        No calendar events linked to {currentListCollection.title}.
-                      </p>
-                    ) : (
-                      linkedEvents.map((ev) => (
-                        <button
-                          key={ev.id}
-                          type="button"
-                          onClick={() => {
-                            flushSave();
-                            onJumpToEvent?.(ev);
-                          }}
-                          className="w-full px-2.5 py-2 rounded-lg border flex items-center justify-between gap-2 text-left text-xs hover:bg-[var(--bg-surface-hover)] cursor-pointer"
-                          style={{
-                            backgroundColor: "var(--bg-surface)",
-                            borderColor: "var(--border-subtle)",
-                          }}
-                        >
-                          <span className="truncate font-medium">
-                            {ev.title || "Untitled Event"}
-                          </span>
-                          <span
-                            className="text-[10px] font-mono tabular-nums shrink-0"
-                            style={{ color: "var(--text-muted)" }}
-                          >
-                            {formatCompactDayHeading(getEntryDayKey(ev))}
-                          </span>
-                        </button>
-                      ))
-                    )}
-                  </div>
-                )}
-              </div>
-            )}
           </div>
 
-          {/* RIGHT COLUMN: Metadata Rail */}
+          {/* RIGHT COLUMN: Cohesive Grouped Metadata & Connections Pane */}
           <aside
-            className="w-full md:w-[310px] shrink-0 border-t md:border-t-0 md:border-l md:overflow-y-auto overscroll-none px-4 py-4 space-y-4"
+            className="w-full md:w-[var(--qe-right-w)] shrink-0 border-t md:border-t-0 md:border-l md:overflow-y-auto overscroll-none flex flex-col divide-y"
             style={{
               borderColor: "var(--border-subtle)",
               backgroundColor: "var(--bg-surface)",
@@ -1680,110 +1716,132 @@ export const ListItemQuickEditModal: React.FC<ListItemQuickEditModalProps> = ({
           >
             {/* Linked Book Tracking Card (when linked) */}
             {linkedBook && (
-              <div
-                className="rounded-xl border p-3 flex gap-3"
-                style={{
-                  backgroundColor: "var(--bg-canvas)",
-                  borderColor: "var(--border-subtle)",
-                }}
-              >
-                <div className="w-12 shrink-0">
-                  <BookCover
-                    title={linkedBook.title}
-                    author={linkedBook.author}
-                    format={linkedBook.format}
-                    coverDataUrl={linkedBook.coverDataUrl}
-                    paletteIndex={linkedBook.coverPaletteIndex}
-                    coverStyle={linkedBook.coverStyle}
-                    size="sm"
-                    className="w-full aspect-[3/4] rounded-[4px]"
-                  />
-                </div>
-                <div className="flex-1 min-w-0 space-y-1">
-                  <p className="text-xs font-semibold truncate">{linkedBook.title}</p>
-                  <p className="text-[11px] truncate" style={{ color: "var(--text-muted)" }}>
-                    {linkedBook.author || "Unknown author"}
-                  </p>
-                  <div className="flex items-center gap-2 text-[10px] font-mono tabular-nums" style={{ color: "var(--text-secondary)" }}>
-                    <span>{Math.round(linkedBook.progress ?? 0)}%</span>
-                    {linkedBook.totalUnits > 0 && (
-                      <span>{linkedBook.totalUnits} {linkedBook.format === "pdf" ? "p" : "ch"}</span>
-                    )}
-                    {(linkedBook.rating ?? 0) > 0 && (
-                      <span className="inline-flex items-center gap-0.5 text-amber-400">
-                        <Star className="w-2.5 h-2.5 fill-current" />
-                        {linkedBook.rating}
-                      </span>
-                    )}
-                  </div>
-                  <div className="h-1 rounded-full overflow-hidden" style={{ backgroundColor: "var(--bg-surface-subtle)" }}>
-                    <div
-                      className="h-full rounded-full"
-                      style={{
-                        width: `${Math.min(100, Math.max(0, linkedBook.progress ?? 0))}%`,
-                        backgroundColor: "var(--accent)",
-                      }}
+              <div className="px-5 py-4" style={{ borderColor: "var(--border-subtle)" }}>
+                <div
+                  className="rounded-xl p-3 flex gap-3"
+                  style={{ backgroundColor: "var(--bg-canvas)" }}
+                >
+                  <div className="w-11 shrink-0">
+                    <BookCover
+                      title={linkedBook.title}
+                      author={linkedBook.author}
+                      format={linkedBook.format}
+                      coverDataUrl={linkedBook.coverDataUrl}
+                      paletteIndex={linkedBook.coverPaletteIndex}
+                      coverStyle={linkedBook.coverStyle}
+                      size="sm"
+                      className="w-full aspect-[3/4] rounded-[4px]"
                     />
                   </div>
-                  {bookLink && onJumpToBookLocation && (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        flushSave();
-                        onJumpToBookLocation(bookLink);
-                      }}
-                      className="text-[11px] font-semibold inline-flex items-center gap-1 hover:underline cursor-pointer pt-0.5"
-                      style={{ color: "var(--accent)" }}
-                    >
-                      <span>Jump to Book</span>
-                      <ArrowUpRight className="w-3 h-3" />
-                    </button>
-                  )}
+                  <div className="flex-1 min-w-0 space-y-1">
+                    <p className="text-xs font-semibold truncate">{linkedBook.title}</p>
+                    <p className="text-[11px] truncate" style={{ color: "var(--text-muted)" }}>
+                      {linkedBook.author || "Unknown author"}
+                    </p>
+                    <div className="flex items-center gap-2 text-[10px] font-mono tabular-nums" style={{ color: "var(--text-secondary)" }}>
+                      <span>{Math.round(linkedBook.progress ?? 0)}%</span>
+                      {linkedBook.totalUnits > 0 && (
+                        <span>{linkedBook.totalUnits} {linkedBook.format === "pdf" ? "p" : "ch"}</span>
+                      )}
+                      {(linkedBook.rating ?? 0) > 0 && (
+                        <span className="inline-flex items-center gap-0.5 text-amber-400">
+                          <Star className="w-2.5 h-2.5 fill-current" />
+                          {linkedBook.rating}
+                        </span>
+                      )}
+                    </div>
+                    <div className="h-1 rounded-full overflow-hidden" style={{ backgroundColor: "var(--bg-surface-subtle)" }}>
+                      <div
+                        className="h-full rounded-full"
+                        style={{
+                          width: `${Math.min(100, Math.max(0, linkedBook.progress ?? 0))}%`,
+                          backgroundColor: "var(--accent)",
+                        }}
+                      />
+                    </div>
+                    {bookLink && onJumpToBookLocation && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          flushSave();
+                          onJumpToBookLocation(bookLink);
+                        }}
+                        className="text-[11px] font-semibold inline-flex items-center gap-1 hover:underline cursor-pointer pt-0.5"
+                        style={{ color: "var(--accent)" }}
+                      >
+                        <span>Jump to Book</span>
+                        <ArrowUpRight className="w-3 h-3" />
+                      </button>
+                    )}
+                  </div>
                 </div>
               </div>
             )}
 
-            <div className="space-y-1">
+            {/* GROUP 1: PROPERTIES (Linear-style compact pills) */}
+            <section className="px-5 py-4 space-y-1" style={{ borderColor: "var(--border-subtle)" }}>
+              <PaneSectionLabel>Properties</PaneSectionLabel>
+
               {/* Status (hidden on Reference/Resource lists) */}
               {!isResourcesList && (
                 <RailRow icon={<ListChecks className="w-3.5 h-3.5" />} label="Status">
+                  <div className="relative inline-flex items-center max-w-full">
+                    <span
+                      aria-hidden="true"
+                      className="w-2 h-2 rounded-full pointer-events-none absolute left-2.5 shrink-0"
+                      style={{
+                        backgroundColor:
+                          STATUS_OPTIONS.find((o) => o.id === status)?.color || "var(--text-muted)",
+                      }}
+                    />
+                    <select
+                      value={status}
+                      onChange={(e) => setStatus(e.target.value as ListItemStatus)}
+                      className="h-7 pl-6 pr-6 rounded-full border text-[11.5px] font-medium outline-none cursor-pointer transition-colors hover:bg-[var(--bg-surface-hover)] appearance-none max-w-full truncate"
+                      style={{
+                        backgroundColor: "var(--bg-canvas)",
+                        borderColor: "var(--border-subtle)",
+                        color: "var(--text-primary)",
+                      }}
+                    >
+                      {STATUS_OPTIONS.map((opt) => (
+                        <option key={opt.id} value={opt.id}>
+                          {opt.label}
+                        </option>
+                      ))}
+                    </select>
+                    <ChevronDown
+                      aria-hidden="true"
+                      className="w-3 h-3 pointer-events-none absolute right-2 opacity-50"
+                    />
+                  </div>
+                </RailRow>
+              )}
+
+              {/* List */}
+              <RailRow icon={<FolderKanban className="w-3.5 h-3.5" />} label="List">
+                <div className="relative inline-flex items-center max-w-full">
                   <select
-                    value={status}
-                    onChange={(e) => setStatus(e.target.value as ListItemStatus)}
-                    className="w-full h-7 px-2 rounded-md border text-xs outline-none cursor-pointer"
+                    value={listId}
+                    onChange={(e) => setListId(e.target.value)}
+                    className="h-7 pl-2.5 pr-6 rounded-full border text-[11.5px] font-medium outline-none cursor-pointer transition-colors hover:bg-[var(--bg-surface-hover)] appearance-none max-w-[210px] truncate"
                     style={{
                       backgroundColor: "var(--bg-canvas)",
                       borderColor: "var(--border-subtle)",
                       color: "var(--text-primary)",
                     }}
                   >
-                    {STATUS_OPTIONS.map((opt) => (
-                      <option key={opt.id} value={opt.id}>
-                        {opt.label}
+                    {flattenedLists.map((node) => (
+                      <option key={node.list.id} value={node.list.id}>
+                        {formatIndentedListOptionLabel(node)}
                       </option>
                     ))}
                   </select>
-                </RailRow>
-              )}
-
-              {/* List / Move */}
-              <RailRow icon={<FolderKanban className="w-3.5 h-3.5" />} label="List">
-                <select
-                  value={listId}
-                  onChange={(e) => setListId(e.target.value)}
-                  className="w-full h-7 px-2 rounded-md border text-xs outline-none cursor-pointer"
-                  style={{
-                    backgroundColor: "var(--bg-canvas)",
-                    borderColor: "var(--border-subtle)",
-                    color: "var(--text-primary)",
-                  }}
-                >
-                  {flattenedLists.map((node) => (
-                    <option key={node.list.id} value={node.list.id}>
-                      {formatIndentedListOptionLabel(node)}
-                    </option>
-                  ))}
-                </select>
+                  <ChevronDown
+                    aria-hidden="true"
+                    className="w-3 h-3 pointer-events-none absolute right-2 opacity-50"
+                  />
+                </div>
               </RailRow>
 
               {/* Due Date */}
@@ -1791,39 +1849,52 @@ export const ListItemQuickEditModal: React.FC<ListItemQuickEditModalProps> = ({
                 <KansoDatePopover
                   value={dueDate}
                   onChange={setDueDate}
-                  placeholder="Set date"
+                  placeholder="No date"
                 />
               </RailRow>
 
-              {/* Priority */}
-              <RailRow icon={<Flag className="w-3.5 h-3.5" />} label="Priority" alignTop>
-                <div className="flex flex-wrap gap-1">
-                  {PRIORITY_OPTIONS.map((opt) => {
-                    const active = (priority ?? "none") === opt.id;
-                    return (
-                      <button
-                        key={opt.id}
-                        type="button"
-                        onClick={() =>
-                          setPriority(opt.id === "none" ? null : (opt.id as ListItemPriority))
-                        }
-                        className="h-6 px-2 rounded-md border text-[10px] font-semibold cursor-pointer transition-colors"
-                        style={{
-                          backgroundColor: active ? "var(--accent-soft)" : "var(--bg-canvas)",
-                          borderColor: active ? "var(--accent)" : "var(--border-subtle)",
-                          color: active ? "var(--accent)" : opt.color,
-                        }}
-                      >
+              {/* Priority (Linear-style compact dot pill dropdown) */}
+              <RailRow icon={<Flag className="w-3.5 h-3.5" />} label="Priority">
+                <div className="relative inline-flex items-center max-w-full">
+                  <span
+                    aria-hidden="true"
+                    className="w-2 h-2 rounded-full pointer-events-none absolute left-2.5 shrink-0"
+                    style={{
+                      backgroundColor:
+                        PRIORITY_OPTIONS.find((o) => o.id === (priority ?? "none"))?.color ||
+                        "var(--text-muted)",
+                    }}
+                  />
+                  <select
+                    value={priority ?? "none"}
+                    onChange={(e) =>
+                      setPriority(
+                        e.target.value === "none" ? null : (e.target.value as ListItemPriority),
+                      )
+                    }
+                    className="h-7 pl-6 pr-6 rounded-full border text-[11.5px] font-medium outline-none cursor-pointer transition-colors hover:bg-[var(--bg-surface-hover)] appearance-none"
+                    style={{
+                      backgroundColor: "var(--bg-canvas)",
+                      borderColor: "var(--border-subtle)",
+                      color: "var(--text-primary)",
+                    }}
+                  >
+                    {PRIORITY_OPTIONS.map((opt) => (
+                      <option key={opt.id} value={opt.id}>
                         {opt.label}
-                      </button>
-                    );
-                  })}
+                      </option>
+                    ))}
+                  </select>
+                  <ChevronDown
+                    aria-hidden="true"
+                    className="w-3 h-3 pointer-events-none absolute right-2 opacity-50"
+                  />
                 </div>
               </RailRow>
 
               {/* Rating */}
               <RailRow icon={<Star className="w-3.5 h-3.5" />} label="Rating">
-                <div className="flex items-center gap-0.5">
+                <div className="inline-flex items-center gap-0.5 rounded-full px-1 py-0.5" style={{ backgroundColor: "var(--bg-canvas)" }}>
                   {[1, 2, 3, 4, 5].map((star) => {
                     const filled = (rating ?? 0) >= star;
                     return (
@@ -1833,13 +1904,79 @@ export const ListItemQuickEditModal: React.FC<ListItemQuickEditModalProps> = ({
                         onClick={() => setRating((prev) => (prev === star ? null : star))}
                         title={rating === star ? "Clear rating" : `Rate ${star} of 5`}
                         aria-label={`Rate ${star} of 5`}
-                        className="h-6 w-6 rounded flex items-center justify-center hover:bg-[var(--bg-surface-hover)] cursor-pointer"
+                        className="h-6 w-6 rounded-full flex items-center justify-center hover:bg-[var(--bg-surface-hover)] cursor-pointer transition-colors"
                         style={{ color: filled ? "#fbbf24" : "var(--text-muted)" }}
                       >
                         <Star className={`w-3.5 h-3.5 ${filled ? "fill-current" : ""}`} />
                       </button>
                     );
                   })}
+                </div>
+              </RailRow>
+            </section>
+
+            {/* GROUP 2: SOURCE & LINK */}
+            <section className="px-5 py-4 space-y-1" style={{ borderColor: "var(--border-subtle)" }}>
+              <PaneSectionLabel>Source & Link</PaneSectionLabel>
+
+              {/* URL with compact icon buttons inside the row */}
+              <RailRow icon={<Link2 className="w-3.5 h-3.5" />} label="URL">
+                <div
+                  className="flex items-center h-8 pl-2.5 pr-1 rounded-lg border focus-within:border-[var(--accent)] transition-colors"
+                  style={{
+                    backgroundColor: "var(--bg-canvas)",
+                    borderColor: "var(--border-subtle)",
+                  }}
+                >
+                  <input
+                    type="url"
+                    value={url}
+                    onChange={(e) => setUrl(e.target.value)}
+                    placeholder="https://..."
+                    className="flex-1 min-w-0 bg-transparent text-xs outline-none placeholder:opacity-50"
+                    style={{ color: "var(--text-primary)" }}
+                  />
+                  <div className="flex items-center gap-0.5 shrink-0 pl-1">
+                    {(ytCourseInfo || hasCoverSource) && (
+                      <button
+                        type="button"
+                        disabled={fetchingMeta || coverLoading}
+                        onClick={() => void handleFetchMetadata(true)}
+                        title="Fetch metadata"
+                        aria-label="Fetch metadata"
+                        className="h-6 w-6 rounded-md flex items-center justify-center hover:bg-[var(--bg-surface-hover)] disabled:opacity-45 cursor-pointer"
+                        style={{ color: "var(--text-muted)" }}
+                      >
+                        {fetchingMeta || coverLoading ? (
+                          <Loader2 className="w-3 h-3 animate-spin" />
+                        ) : (
+                          <RefreshCw className="w-3 h-3" />
+                        )}
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      disabled={!url.trim()}
+                      onClick={handleCopyUrl}
+                      title={copiedUrl ? "Copied!" : "Copy URL"}
+                      aria-label="Copy URL"
+                      className="h-6 w-6 rounded-md flex items-center justify-center hover:bg-[var(--bg-surface-hover)] disabled:opacity-35 cursor-pointer"
+                      style={{ color: copiedUrl ? "var(--success)" : "var(--text-muted)" }}
+                    >
+                      {copiedUrl ? <Check className="w-3 h-3" /> : <Copy className="w-3 h-3" />}
+                    </button>
+                    <button
+                      type="button"
+                      disabled={!validOpenUrl}
+                      onClick={() => validOpenUrl && openExternalUrlSafely(url)}
+                      title="Open link"
+                      aria-label="Open link"
+                      className="h-6 w-6 rounded-md flex items-center justify-center hover:bg-[var(--bg-surface-hover)] disabled:opacity-35 cursor-pointer"
+                      style={{ color: validOpenUrl ? "var(--accent)" : "var(--text-muted)" }}
+                    >
+                      <ExternalLink className="w-3 h-3" />
+                    </button>
+                  </div>
                 </div>
               </RailRow>
 
@@ -1864,7 +2001,7 @@ export const ListItemQuickEditModal: React.FC<ListItemQuickEditModalProps> = ({
                   value={resourceType}
                   onChange={(e) => setResourceType(e.target.value)}
                   placeholder="Article, Tool, Video..."
-                  className="w-full h-7 px-2 rounded-md border text-xs outline-none"
+                  className="w-full h-8 px-2.5 rounded-lg border text-xs outline-none focus:border-[var(--accent)] transition-colors"
                   style={{
                     backgroundColor: "var(--bg-canvas)",
                     borderColor: "var(--border-subtle)",
@@ -1878,78 +2015,16 @@ export const ListItemQuickEditModal: React.FC<ListItemQuickEditModalProps> = ({
                 </datalist>
               </RailRow>
 
-              {/* URL with Open, Copy, Fetch Metadata */}
-              <RailRow icon={<Link2 className="w-3.5 h-3.5" />} label="URL" alignTop>
-                <div className="space-y-1.5">
-                  <input
-                    type="url"
-                    value={url}
-                    onChange={(e) => setUrl(e.target.value)}
-                    placeholder="https://..."
-                    className="w-full h-7 px-2 rounded-md border text-xs outline-none"
-                    style={{
-                      backgroundColor: "var(--bg-canvas)",
-                      borderColor: "var(--border-subtle)",
-                      color: "var(--text-primary)",
-                    }}
-                  />
-                  <div className="flex items-center gap-1 flex-wrap">
-                    <button
-                      type="button"
-                      disabled={!validOpenUrl}
-                      onClick={() => validOpenUrl && openExternalUrlSafely(url)}
-                      className="h-6 px-2 rounded-md border text-[10px] font-medium inline-flex items-center gap-1 hover:bg-[var(--bg-surface-hover)] disabled:opacity-40 cursor-pointer"
-                      style={{
-                        backgroundColor: "var(--bg-canvas)",
-                        borderColor: "var(--border-subtle)",
-                        color: "var(--accent)",
-                      }}
-                    >
-                      <ExternalLink className="w-3 h-3" />
-                      <span>Open</span>
-                    </button>
-                    <button
-                      type="button"
-                      disabled={!url.trim()}
-                      onClick={handleCopyUrl}
-                      className="h-6 px-2 rounded-md border text-[10px] font-medium inline-flex items-center gap-1 hover:bg-[var(--bg-surface-hover)] disabled:opacity-40 cursor-pointer"
-                      style={{
-                        backgroundColor: "var(--bg-canvas)",
-                        borderColor: "var(--border-subtle)",
-                        color: "var(--text-secondary)",
-                      }}
-                    >
-                      {copiedUrl ? <Check className="w-3 h-3" /> : <Copy className="w-3 h-3" />}
-                      <span>{copiedUrl ? "Copied" : "Copy"}</span>
-                    </button>
-                    {(ytCourseInfo || hasCoverSource) && (
-                      <button
-                        type="button"
-                        disabled={fetchingMeta || coverLoading}
-                        onClick={() => void handleFetchMetadata(true)}
-                        className="h-6 px-2 rounded-md border text-[10px] font-medium inline-flex items-center gap-1 hover:bg-[var(--bg-surface-hover)] disabled:opacity-50 cursor-pointer"
-                        style={{
-                          backgroundColor: "var(--bg-canvas)",
-                          borderColor: "var(--border-subtle)",
-                          color: "var(--text-secondary)",
-                        }}
-                      >
-                        {fetchingMeta || coverLoading ? (
-                          <Loader2 className="w-3 h-3 animate-spin" />
-                        ) : (
-                          <RefreshCw className="w-3 h-3" />
-                        )}
-                        <span>Fetch Meta</span>
-                      </button>
-                    )}
-                  </div>
-                </div>
-              </RailRow>
-
               {/* Cover URL (only when adding/changing or set) */}
               {(showCoverInput || validCoverUrl) && (
                 <RailRow icon={<ImageIcon className="w-3.5 h-3.5" />} label="Cover">
-                  <div className="flex items-center gap-1">
+                  <div
+                    className="flex items-center h-8 pl-2.5 pr-1 rounded-lg border focus-within:border-[var(--accent)] transition-colors"
+                    style={{
+                      backgroundColor: "var(--bg-canvas)",
+                      borderColor: "var(--border-subtle)",
+                    }}
+                  >
                     <input
                       type="url"
                       value={coverUrl}
@@ -1958,12 +2033,8 @@ export const ListItemQuickEditModal: React.FC<ListItemQuickEditModalProps> = ({
                         setCoverUrl(e.target.value);
                       }}
                       placeholder="https://image-url..."
-                      className="flex-1 min-w-0 h-7 px-2 rounded-md border text-xs outline-none"
-                      style={{
-                        backgroundColor: "var(--bg-canvas)",
-                        borderColor: "var(--border-subtle)",
-                        color: "var(--text-primary)",
-                      }}
+                      className="flex-1 min-w-0 bg-transparent text-xs outline-none placeholder:opacity-50"
+                      style={{ color: "var(--text-primary)" }}
                     />
                     {validCoverUrl && (
                       <button
@@ -1973,7 +2044,8 @@ export const ListItemQuickEditModal: React.FC<ListItemQuickEditModalProps> = ({
                           setCoverImgErrorSrc(null);
                         }}
                         title="Clear cover URL"
-                        className="h-7 w-7 rounded-md flex items-center justify-center hover:bg-[var(--bg-surface-hover)] cursor-pointer shrink-0"
+                        aria-label="Clear cover URL"
+                        className="h-6 w-6 rounded-md flex items-center justify-center hover:bg-[var(--bg-surface-hover)] cursor-pointer shrink-0"
                         style={{ color: "var(--text-muted)" }}
                       >
                         <X className="w-3 h-3" />
@@ -1982,8 +2054,34 @@ export const ListItemQuickEditModal: React.FC<ListItemQuickEditModalProps> = ({
                   </div>
                 </RailRow>
               )}
+            </section>
 
-              {/* Library Book Picker */}
+            {/* GROUP 3: ORGANIZATION */}
+            <section className="px-5 py-4 space-y-1.5" style={{ borderColor: "var(--border-subtle)" }}>
+              <PaneSectionLabel>Organization</PaneSectionLabel>
+
+              <RailRow icon={<Layers className="w-3.5 h-3.5" />} label="Topics" alignTop>
+                <ListTaxonomyMultiPicker
+                  kind="topics"
+                  values={topics}
+                  onChange={setTopics}
+                  suggestions={topicSuggestions}
+                  placeholder="Add topics..."
+                  compact
+                />
+              </RailRow>
+
+              <RailRow icon={<Hash className="w-3.5 h-3.5" />} label="Tags" alignTop>
+                <ListTaxonomyMultiPicker
+                  kind="tags"
+                  values={tags}
+                  onChange={setTags}
+                  suggestions={tagSuggestions}
+                  placeholder="Add tags..."
+                  compact
+                />
+              </RailRow>
+
               {(workspace.books.length > 0 || Boolean(bookLink)) && (
                 <RailRow icon={<BookOpen className="w-3.5 h-3.5" />} label="Library" alignTop>
                   <div className="space-y-1">
@@ -2018,31 +2116,134 @@ export const ListItemQuickEditModal: React.FC<ListItemQuickEditModalProps> = ({
                   </div>
                 </RailRow>
               )}
+            </section>
 
-              {/* Topics */}
-              <RailRow icon={<Layers className="w-3.5 h-3.5" />} label="Topics" alignTop>
-                <ListTaxonomyMultiPicker
-                  kind="topics"
-                  values={topics}
-                  onChange={setTopics}
-                  suggestions={topicSuggestions}
-                  placeholder="Add topics..."
-                  compact
-                />
-              </RailRow>
+            {/* GROUP 4: CONNECTIONS (Linked Notes & Events) */}
+            <section className="px-5 py-4 space-y-3" style={{ borderColor: "var(--border-subtle)" }}>
+              <PaneSectionLabel>Connections</PaneSectionLabel>
 
-              {/* Tags */}
-              <RailRow icon={<Hash className="w-3.5 h-3.5" />} label="Tags" alignTop>
-                <ListTaxonomyMultiPicker
-                  kind="tags"
-                  values={tags}
-                  onChange={setTags}
-                  suggestions={tagSuggestions}
-                  placeholder="Add tags..."
-                  compact
-                />
-              </RailRow>
-            </div>
+              {/* Collapsible Linked Notes */}
+              <div className="space-y-2">
+                <button
+                  type="button"
+                  onClick={() => setNotesExpanded((v) => !v)}
+                  className="w-full flex items-center justify-between gap-2 text-xs font-medium cursor-pointer py-0.5 hover:opacity-90"
+                  style={{ color: "var(--text-secondary)" }}
+                >
+                  <span className="inline-flex items-center gap-1.5">
+                    <ChevronDown
+                      className={`w-3.5 h-3.5 transition-transform ${
+                        notesExpanded ? "" : "-rotate-90"
+                      }`}
+                    />
+                    <span>Linked Notes</span>
+                  </span>
+                  {linkedNotesCounts.totalAffectedNotes > 0 && (
+                    <span
+                      className="text-[10px] font-mono tabular-nums px-1.5 py-0.5 rounded-full"
+                      style={{
+                        backgroundColor: "var(--bg-canvas)",
+                        color: "var(--text-muted)",
+                      }}
+                    >
+                      {linkedNotesCounts.totalAffectedNotes}
+                    </span>
+                  )}
+                </button>
+                {notesExpanded && (
+                  <ListItemLinkedNotesSection
+                    item={item}
+                    list={currentListCollection}
+                    onBeforeJump={flushSave}
+                    onJumpToNote={onJumpToNote}
+                  />
+                )}
+              </div>
+
+              {/* Collapsible Linked Calendar Events */}
+              {currentListCollection && (
+                <div className="space-y-2">
+                  <div className="flex items-center justify-between gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setEventsExpanded((v) => !v)}
+                      className="flex-1 flex items-center justify-between gap-1.5 text-xs font-medium cursor-pointer py-0.5 text-left hover:opacity-90"
+                      style={{ color: "var(--text-secondary)" }}
+                    >
+                      <span className="inline-flex items-center gap-1.5">
+                        <ChevronDown
+                          className={`w-3.5 h-3.5 transition-transform ${
+                            eventsExpanded ? "" : "-rotate-90"
+                          }`}
+                        />
+                        <span>Linked Events</span>
+                      </span>
+                      {linkedEvents.length > 0 && (
+                        <span
+                          className="text-[10px] font-mono tabular-nums px-1.5 py-0.5 rounded-full"
+                          style={{
+                            backgroundColor: "var(--bg-canvas)",
+                            color: "var(--text-muted)",
+                          }}
+                        >
+                          {linkedEvents.length}
+                        </span>
+                      )}
+                    </button>
+                    {onOpenAttachEvents && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          flushSave();
+                          onOpenAttachEvents(currentListCollection.id);
+                        }}
+                        title="Attach calendar event"
+                        aria-label="Attach calendar event"
+                        className="h-6 w-6 rounded-md inline-flex items-center justify-center hover:bg-[var(--bg-surface-hover)] cursor-pointer shrink-0"
+                        style={{ color: "var(--text-muted)" }}
+                      >
+                        <Plus className="w-3.5 h-3.5" />
+                      </button>
+                    )}
+                  </div>
+                  {eventsExpanded && (
+                    <div className="space-y-1.5">
+                      {linkedEvents.length === 0 ? (
+                        <p
+                          className="text-[11px] italic py-0.5"
+                          style={{ color: "var(--text-muted)" }}
+                        >
+                          No events linked to {currentListCollection.title}.
+                        </p>
+                      ) : (
+                        linkedEvents.map((ev) => (
+                          <button
+                            key={ev.id}
+                            type="button"
+                            onClick={() => {
+                              flushSave();
+                              onJumpToEvent?.(ev);
+                            }}
+                            className="w-full px-2.5 py-2 rounded-lg flex items-center justify-between gap-2 text-left text-xs hover:bg-[var(--bg-surface-hover)] cursor-pointer transition-colors"
+                            style={{ backgroundColor: "var(--bg-canvas)" }}
+                          >
+                            <span className="truncate font-medium">
+                              {ev.title || "Untitled Event"}
+                            </span>
+                            <span
+                              className="text-[10px] font-mono tabular-nums shrink-0"
+                              style={{ color: "var(--text-muted)" }}
+                            >
+                              {formatCompactDayHeading(getEntryDayKey(ev))}
+                            </span>
+                          </button>
+                        ))
+                      )}
+                    </div>
+                  )}
+                </div>
+              )}
+            </section>
           </aside>
         </div>
       </div>

@@ -621,11 +621,7 @@ export const SearchView: React.FC<SearchViewProps> = ({
       {/* Full-Bleed Seamless Sticky Header Band */}
       <div
         data-view-header-band="true"
-        className={`sticky top-0 z-20 w-full border-b shrink-0 transition-[padding] duration-150 ${
-          activePeekCard && activeTabKey === "home"
-            ? "lg:pr-[430px] xl:pr-[470px]"
-            : ""
-        }`}
+        className="sticky top-0 z-20 w-full border-b shrink-0"
         style={{
           backgroundColor: "var(--bg-canvas)",
           borderColor: "var(--border-subtle)",
@@ -1362,11 +1358,7 @@ export const SearchView: React.FC<SearchViewProps> = ({
           )}
         </div>
       ) : (
-        <div
-          className={`w-full px-4 lg:px-6 py-6 transition-[padding] duration-150 ${
-            activePeekCard ? "lg:pr-[450px] xl:pr-[490px]" : ""
-          }`}
-        >
+        <div className="w-full px-4 lg:px-6 py-6">
           <div className="max-w-7xl mx-auto">
             {visibleCards.length === 0 ? (
               <div className="py-20 flex flex-col items-center justify-center text-center gap-4">
@@ -1464,45 +1456,29 @@ export const SearchView: React.FC<SearchViewProps> = ({
         </div>
       )}
 
-      {/* Slide-Over Editable Peek Drawer (fixed full-height right panel on desktop so page scrolls naturally) */}
+      {/* Centered Two-Column Quick-Edit Modal */}
       {activeTabKey === "home" && activePeekCard && (
-        <>
-          <div
-            className="lg:hidden fixed inset-0 z-30 bg-black/40"
-            onClick={() => setPeekStack([])}
-            aria-hidden="true"
-          />
-          <aside
-            aria-label="Item details"
-            className="fixed inset-x-0 bottom-0 top-[8vh] lg:inset-x-auto lg:inset-y-0 lg:right-0 lg:top-0 z-40 w-full lg:w-[430px] xl:w-[470px] border-t lg:border-t-0 lg:border-l rounded-t-2xl lg:rounded-none flex flex-col min-h-0 overflow-hidden shadow-xl"
-            style={{
-              backgroundColor: "var(--bg-canvas)",
-              borderColor: "var(--border-subtle)",
-            }}
-          >
-            <SearchPeekEditor
-              card={activePeekCard}
-              allCardsPool={fullPoolData.cards}
-              workspace={workspace}
-              variant="drawer"
-              canGoBack={peekStack.length > 1}
-              onGoBack={() =>
-                setPeekStack((prev) =>
-                  prev.length > 1 ? prev.slice(0, -1) : prev,
-                )
-              }
-              onClose={() => setPeekStack([])}
-              onOpenInTab={handleOpenInTab}
-              onJumpToView={handleJumpToView}
-              onSelectRelated={handleSelectRelatedInDrawer}
-              onUpdateEntry={updateEntry}
-              onToggleEntryCompleted={toggleEntryCompleted}
-              onUpdateListItem={updateListItem}
-              onUpdateHabit={updateHabit}
-              onUpdateContact={updateContact}
-            />
-          </aside>
-        </>
+        <SearchPeekEditor
+          card={activePeekCard}
+          allCardsPool={fullPoolData.cards}
+          workspace={workspace}
+          variant="modal"
+          canGoBack={peekStack.length > 1}
+          onGoBack={() =>
+            setPeekStack((prev) =>
+              prev.length > 1 ? prev.slice(0, -1) : prev,
+            )
+          }
+          onClose={() => setPeekStack([])}
+          onOpenInTab={handleOpenInTab}
+          onJumpToView={handleJumpToView}
+          onSelectRelated={handleSelectRelatedInDrawer}
+          onUpdateEntry={updateEntry}
+          onToggleEntryCompleted={toggleEntryCompleted}
+          onUpdateListItem={updateListItem}
+          onUpdateHabit={updateHabit}
+          onUpdateContact={updateContact}
+        />
       )}
     </div>
   );

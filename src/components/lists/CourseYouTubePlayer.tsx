@@ -122,6 +122,7 @@ interface CourseYouTubePlayerProps {
   maxHeightClass?: string;
   extraControlSlot?: React.ReactNode;
   headerExtraSlot?: React.ReactNode;
+  hideHeader?: boolean;
   hideControlsBar?: boolean;
   onInsertTimestamp?: (seconds: number) => void;
 }
@@ -145,6 +146,7 @@ export const CourseYouTubePlayer = forwardRef<
       maxHeightClass = "max-h-[420px]",
       extraControlSlot,
       headerExtraSlot,
+      hideHeader = false,
       hideControlsBar = false,
       onInsertTimestamp,
     },
@@ -506,6 +508,7 @@ export const CourseYouTubePlayer = forwardRef<
         }}
       >
         {/* Top Header / Sticky Mini-Bar */}
+        {!hideHeader && (
         <div
           className="px-3 py-2 flex items-center justify-between gap-2 border-b"
           style={{
@@ -638,6 +641,7 @@ export const CourseYouTubePlayer = forwardRef<
             )}
           </div>
         </div>
+        )}
 
         {/* Video Frame (kept mounted with h-0 when collapsed so audio/state never reloads) */}
         <div

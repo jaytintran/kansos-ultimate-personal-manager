@@ -617,4 +617,82 @@ export function saveListsEditorDisplayPrefs(
   return sanitized;
 }
 
+// ============================================================================
+// Lists Quick-Edit Modal Pane Widths (Device-local, excluded from R2 sync)
+// ============================================================================
 
+export interface ListsQuickEditLayoutPrefs {
+  leftPaneWidth: number; // px (520..1100)
+  rightPaneWidth: number; // px (280..520)
+}
+
+export const LISTS_QUICK_EDIT_LAYOUT_PREFS_STORAGE_KEY =
+  "kanso_lists_quick_edit_layout_prefs_v1";
+export const LISTS_QUICK_EDIT_LAYOUT_PREFS_SYNC_EVENT =
+  "kanso:lists-quick-edit-layout-prefs-change";
+
+export const DEFAULT_LISTS_QUICK_EDIT_LAYOUT_PREFS: ListsQuickEditLayoutPrefs = {
+  leftPaneWidth: 760,
+  rightPaneWidth: 360,
+};
+
+export function sanitizeListsQuickEditLayoutPrefs(
+  raw: Partial<ListsQuickEditLayoutPrefs> | null | undefined,
+): ListsQuickEditLayoutPrefs {
+  if (!raw || typeof raw !== "object") {
+    return { ...DEFAULT_LISTS_QUICK_EDIT_LAYOUT_PREFS };
+  }
+  return {
+    leftPaneWidth: Math.round(
+      clampNum(
+        raw.leftPaneWidth,
+        520,
+        1100,
+        DEFAULT_LISTS_QUICK_EDIT_LAYOUT_PREFS.leftPaneWidth,
+      ),
+    ),
+    rightPaneWidth: Math.round(
+      clampNum(
+        raw.rightPaneWidth,
+        280,
+        520,
+        DEFAULT_LISTS_QUICK_EDIT_LAYOUT_PREFS.rightPaneWidth,
+      ),
+    ),
+  };
+}
+
+export function loadListsQuickEditLayoutPrefs(): ListsQuickEditLayoutPrefs {
+  try {
+    const raw = localStorage.getItem(LISTS_QUICK_EDIT_LAYOUT_PREFS_STORAGE_KEY);
+    if (!raw) return { ...DEFAULT_LISTS_QUICK_EDIT_LAYOUT_PREFS };
+    return sanitizeListsQuickEditLayoutPrefs(
+      JSON.parse(raw) as Partial<ListsQuickEditLayoutPrefs>,
+    );
+  } catch {
+    return { ...DEFAULT_LISTS_QUICK_EDIT_LAYOUT_PREFS };
+  }
+}
+
+export function saveListsQuickEditLayoutPrefs(
+  prefs: ListsQuickEditLayoutPrefs,
+): ListsQuickEditLayoutPrefs {
+  const sanitized = sanitizeListsQuickEditLayoutPrefs(prefs);
+  try {
+    localStorage.setItem(
+      LISTS_QUICK_EDIT_LAYOUT_PREFS_STORAGE_KEY,
+      JSON.stringify(sanitized),
+    );
+  } catch {
+    // ignore storage errors
+  }
+  if (typeof window !== "undefined") {
+    window.dispatchEvent(
+      new CustomEvent<ListsQuickEditLayoutPrefs>(
+        LISTS_QUICK_EDIT_LAYOUT_PREFS_SYNC_EVENT,
+        { detail: sanitized },
+      ),
+    );
+  }
+  return sanitized;
+}
