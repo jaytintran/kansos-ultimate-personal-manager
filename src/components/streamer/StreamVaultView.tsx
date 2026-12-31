@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import {
+  Activity,
   AlertTriangle,
   ArrowDown,
   ArrowUp,
@@ -17,6 +18,7 @@ import {
   GripVertical,
   Hash,
   Headphones,
+  History,
   Layers,
   LayoutGrid,
   Link2,
@@ -108,7 +110,10 @@ import {
   BulkModalType,
   StreamVaultBulkModal,
 } from './StreamVaultBulkModal';
-import { StreamVaultCleanupModal } from './StreamVaultCleanupModal';
+import { CleanupTab, StreamVaultCleanupModal } from './StreamVaultCleanupModal';
+import { StreamVaultHistoryPanel } from './StreamVaultHistoryPanel';
+import { StreamVaultRulesModal } from './StreamVaultRulesModal';
+import { useVaultLongPress } from '../../hooks/useVaultLongPress';
 import {
   StreamVaultControlsSheet,
   StreamVaultScopeActionsSheet,
@@ -129,10 +134,52 @@ import { VaultCardContextMenu } from './VaultCardContextMenu';
 
 const VAULT_SORT_PREFS_KEY = 'kanso_streamer_vault_sort_v1';
 const VAULT_DENSITY_PREFS_KEY = 'kanso_streamer_vault_density_v1';
+const VAULT_SCOPE_VIEW_PREFS_KEY = 'kanso_streamer_vault_scope_prefs_v1';
 const CHANNELS_PREFS_KEY = 'kanso_streamer_channels_prefs_v1';
 const VAULT_PLAYED_IDS_KEY = 'kanso_vault_played_ids_v1';
 const VAULT_PLAYED_SLOTS_KEY = 'kanso_vault_played_slots_v1';
 const STREAM_BATCH_SIZE = 48;
+
+interface VaultScopeViewPref {
+  viewMode?: VaultViewMode;
+  cardDensity?: VaultCardDensity;
+  sortBy?: VaultSortMode;
+  groupBy?: VaultGroupByMode;
+}
+
+function getVaultScopeKey(scope: VaultScope): string {
+  switch (scope.kind) {
+    case 'folder':
+      return `folder:${scope.folderId}`;
+    case 'topic':
+      return `topic:${scope.topic}`;
+    case 'channel':
+      return `channel:${scope.channel}`;
+    default:
+      return scope.kind;
+  }
+}
+
+function loadVaultScopeViewPrefs(): Record<string, VaultScopeViewPref> {
+  try {
+    const raw = localStorage.getItem(VAULT_SCOPE_VIEW_PREFS_KEY);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw);
+    return parsed && typeof parsed === 'object' ? (parsed as Record<string, VaultScopeViewPref>) : {};
+  } catch {
+    return {};
+  }
+}
+
+function saveVaultScopeViewPref(scopeKey: string, pref: VaultScopeViewPref): void {
+  try {
+    const current = loadVaultScopeViewPrefs();
+    current[scopeKey] = pref;
+    localStorage.setItem(VAULT_SCOPE_VIEW_PREFS_KEY, JSON.stringify(current));
+  } catch {
+    // Ignore storage errors
+  }
+}
 
 function createVaultPlayedSlot(streamId: string): StackSlot {
   return {
@@ -371,9 +418,7 @@ const VaultStreamCard = React.memo<VaultStreamRowProps>(({
   onUpdateStream,
   onOpenInlinePopover,
   onBrokenThumb,
-  onToggleFavorite,
-  onSetRating,
-  onIncrementListen,
+  onToggleInGrid,
   onStackStream,
   matchedAudioTrack = null,
   isAudioFileAvailable = true,
@@ -390,11 +435,28 @@ const VaultStreamCard = React.memo<VaultStreamRowProps>(({
   const isOnline = useOnlineStatus();
   const isVideoOffline = !isAudioStream && !isOnline;
 
+  const longPress = useVaultLongPress(
+    (clientX, clientY) => {
+      if (!onContextMenu) return;
+      onContextMenu(item.id, {
+        clientX,
+        clientY,
+        preventDefault: () => {},
+        stopPropagation: () => {},
+      } as unknown as React.MouseEvent);
+    },
+    !onContextMenu || isDraggingStreams,
+  );
+
   return (
     <article
       data-vault-reorder-id={item.id}
       data-vault-reorder-axis={singleCol ? 'y' : 'x'}
       onPointerDown={(e) => onPointerDown(item.id, e)}
+      onTouchStart={longPress.onTouchStart}
+      onTouchMove={longPress.onTouchMove}
+      onTouchEnd={longPress.onTouchEnd}
+      onTouchCancel={longPress.onTouchCancel}
       onContextMenu={
         onContextMenu
           ? (e) => {
@@ -444,7 +506,7 @@ const VaultStreamCard = React.memo<VaultStreamRowProps>(({
           draggable={false}
           onDragStart={(e) => e.preventDefault()}
           onClick={(e) => {
-            if (shouldSuppressClick()) return;
+            if (longPress.consumeLongPress() || shouldSuppressClick()) return;
             if (bulkMode) {
               onToggleSelect(item.id, e.shiftKey);
               return;
@@ -493,6 +555,7 @@ const VaultStreamCard = React.memo<VaultStreamRowProps>(({
             <div
               role="checkbox"
               data-no-stream-drag="true"
+              data-no-long-press="true"
               aria-checked={isSelected}
               onClick={(e) => {
                 e.stopPropagation();
@@ -509,33 +572,57 @@ const VaultStreamCard = React.memo<VaultStreamRowProps>(({
               {isSelected && <Check className="w-3.5 h-3.5 stroke-[3]" />}
             </div>
           )}
-          {inGrid && !bulkMode && !isSelected && (
-            <span
-              className="absolute top-2 left-2 px-2 py-0.5 rounded-md text-[10px] font-semibold tracking-tight pointer-events-none"
-              style={{
-                backgroundColor: 'var(--accent)',
-                color: 'var(--accent-fg)',
-              }}
-            >
-              Stacked
-            </span>
+          {!bulkMode && !isSelected && (
+            inGrid ? (
+              <span
+                className="absolute top-2 left-2 px-2 py-0.5 rounded-md text-[10px] font-semibold tracking-tight pointer-events-none shadow-sm"
+                style={{
+                  backgroundColor: 'var(--accent)',
+                  color: 'var(--accent-fg)',
+                }}
+              >
+                Stacked
+              </span>
+            ) : (
+              <span
+                className="absolute top-2 left-2 px-1.5 py-0.5 rounded-md bg-black/70 backdrop-blur-sm text-white/95 text-[10px] font-mono tabular-nums inline-flex items-center gap-1 pointer-events-none"
+                title={`${listens} ${listens === 1 ? 'listen' : 'listens'}`}
+              >
+                <Headphones className="w-2.5 h-2.5" />
+                <span>{listens}</span>
+              </span>
+            )
           )}
-          {isVideoOffline && (
-            <span
-              title="Offline — reconnect to stream"
-              aria-label="Offline"
-              className="absolute top-2 right-2 w-6 h-6 rounded-md bg-black/75 border border-white/15 text-amber-300 flex items-center justify-center pointer-events-none shadow-sm z-10"
-            >
-              <WifiOff className="w-3.5 h-3.5" />
-            </span>
-          )}
-          {isAudioStream && !isAudioFileAvailable && (
-            <span
-              className="absolute top-2 right-2 px-2 py-0.5 rounded-md bg-black/80 text-amber-300 text-[10px] font-semibold inline-flex items-center gap-1 pointer-events-none z-10"
-            >
-              <AlertTriangle className="w-3 h-3" />
-              <span>Missing audio</span>
-            </span>
+          {(rating > 0 || isVideoOffline || (isAudioStream && !isAudioFileAvailable)) && (
+            <div className="absolute top-2 right-2 flex items-center gap-1 pointer-events-none z-10">
+              {rating > 0 && (
+                <span
+                  className="px-1.5 py-0.5 rounded-md bg-black/70 backdrop-blur-sm text-[10px] font-mono tabular-nums font-semibold inline-flex items-center gap-0.5 shadow-sm"
+                  style={{ color: '#fbbf24' }}
+                  aria-label={`Rated ${rating} of 5`}
+                >
+                  <span>{rating}</span>
+                  <Star className="w-2.5 h-2.5 fill-current" />
+                </span>
+              )}
+              {isVideoOffline && (
+                <span
+                  title="Offline — reconnect to stream"
+                  aria-label="Offline"
+                  className="w-5 h-5 rounded-md bg-black/75 border border-white/15 text-amber-300 flex items-center justify-center shadow-sm"
+                >
+                  <WifiOff className="w-3 h-3" />
+                </span>
+              )}
+              {isAudioStream && !isAudioFileAvailable && (
+                <span
+                  className="px-1.5 py-0.5 rounded-md bg-black/80 text-amber-300 text-[10px] font-semibold inline-flex items-center gap-1"
+                >
+                  <AlertTriangle className="w-3 h-3" />
+                  <span>Missing</span>
+                </span>
+              )}
+            </div>
           )}
           {(item.resumeSeconds ?? item.startSeconds ?? 0) > 0 && (
             <span
@@ -545,14 +632,47 @@ const VaultStreamCard = React.memo<VaultStreamRowProps>(({
             </span>
           )}
         </button>
+
+        {/* Bottom-right compact horizontal Stack / Unstack overlay box */}
+        <div
+          data-no-stream-drag="true"
+          data-no-long-press="true"
+          className="absolute bottom-2 right-2 z-10 inline-flex items-center rounded-md overflow-hidden backdrop-blur-sm shadow-md border border-white/15"
+          style={{
+            backgroundColor: inGrid ? 'var(--accent)' : 'rgba(15, 17, 21, 0.78)',
+          }}
+        >
+          <button
+            type="button"
+            data-no-stream-drag="true"
+            data-no-long-press="true"
+            onClick={(e) => {
+              e.stopPropagation();
+              if (inGrid) {
+                onToggleInGrid(item.id);
+              } else {
+                onStackStream(item.id);
+              }
+            }}
+            className="h-6 px-2 text-[10px] font-semibold inline-flex items-center gap-1 whitespace-nowrap cursor-pointer transition-opacity hover:opacity-90"
+            style={{
+              color: inGrid ? 'var(--accent-fg)' : '#ffffff',
+            }}
+            title={inGrid ? 'Remove all instances from Streamer grid' : 'Add stream to stack'}
+            aria-label={inGrid ? `Unstack ${item.customLabel || item.title}` : `Stack ${item.customLabel || item.title}`}
+          >
+            {inGrid ? <X className="w-2.5 h-2.5" /> : <Plus className="w-2.5 h-2.5" />}
+            <span>{inGrid ? 'Unstack' : 'Stack'}</span>
+          </button>
+        </div>
         </div>
 
         {/* Body */}
         <div
           className={
             isCompactDensity
-              ? 'p-2.5 flex-1 flex flex-col gap-1.5'
-              : 'p-3.5 flex-1 flex flex-col gap-2'
+              ? 'p-2.5 flex-1 flex flex-col gap-1'
+              : 'p-3 flex-1 flex flex-col gap-1.5'
           }
         >
           <div className="flex items-start justify-between gap-1.5">
@@ -578,18 +698,6 @@ const VaultStreamCard = React.memo<VaultStreamRowProps>(({
                 }
               />
             </div>
-            <button
-              type="button"
-              data-no-stream-drag="true"
-              onClick={() => onToggleFavorite(item.id, !item.favorite)}
-              className="h-6 w-6 -mr-1 -mt-0.5 rounded-md flex items-center justify-center shrink-0"
-              style={{
-                color: item.favorite ? 'var(--warning)' : 'var(--text-muted)',
-              }}
-              aria-label={item.favorite ? 'Unfavorite' : 'Favorite'}
-            >
-              <Star className={`w-3.5 h-3.5 ${item.favorite ? 'fill-current' : ''}`} />
-            </button>
           </div>
 
           <div
@@ -599,6 +707,7 @@ const VaultStreamCard = React.memo<VaultStreamRowProps>(({
             <button
               type="button"
               data-no-stream-drag="true"
+              data-no-long-press="true"
               onClick={(e) => {
                 if (shouldSuppressClick()) return;
                 e.stopPropagation();
@@ -613,6 +722,7 @@ const VaultStreamCard = React.memo<VaultStreamRowProps>(({
             <button
               type="button"
               data-no-stream-drag="true"
+              data-no-long-press="true"
               onClick={(e) => {
                 if (shouldSuppressClick()) return;
                 e.stopPropagation();
@@ -627,6 +737,7 @@ const VaultStreamCard = React.memo<VaultStreamRowProps>(({
             <button
               type="button"
               data-no-stream-drag="true"
+              data-no-long-press="true"
               onClick={(e) => {
                 if (shouldSuppressClick()) return;
                 e.stopPropagation();
@@ -644,24 +755,6 @@ const VaultStreamCard = React.memo<VaultStreamRowProps>(({
             </button>
           </div>
 
-          {!isCompactDensity && (
-            <button
-              type="button"
-              data-no-stream-drag="true"
-              onClick={(e) => {
-                if (shouldSuppressClick()) return;
-                e.stopPropagation();
-                onOpenInlinePopover(item.id, 'folders', e.currentTarget);
-              }}
-              className="text-[11px] flex items-center gap-1 truncate text-left hover:text-[var(--text-primary)] hover:underline cursor-pointer max-w-full"
-              style={{ color: 'var(--text-muted)' }}
-              title={itemFolderNames ? `Folders: ${itemFolderNames}` : 'Add to folders'}
-            >
-              <Folder className="w-3 h-3 shrink-0 opacity-75" />
-              <span className="truncate">{itemFolderNames || 'Add folder…'}</span>
-            </button>
-          )}
-
           {!isCompactDensity && previewText && (
             <p
               className="text-[11px] leading-relaxed line-clamp-2"
@@ -671,47 +764,9 @@ const VaultStreamCard = React.memo<VaultStreamRowProps>(({
             </p>
           )}
 
-          {/* Rating + Listen Count Strip */}
-          <div className="flex items-center justify-between gap-1.5 pt-0.5 mt-auto">
-            <div className="flex items-center gap-0.5" aria-label={`Rating ${rating} of 5`}>
-              {[1, 2, 3, 4, 5].map((star) => (
-                <button
-                  key={star}
-                  type="button"
-                  data-no-stream-drag="true"
-                  onClick={() => onSetRating(item.id, rating === star ? 0 : star)}
-                  className="p-0.5"
-                  style={{
-                    color: star <= rating ? 'var(--warning)' : 'var(--border-strong)',
-                  }}
-                  aria-label={`Set rating to ${star}`}
-                >
-                  <Star
-                    className={`${isCompactDensity ? 'w-2.5 h-2.5' : 'w-3 h-3'} ${
-                      star <= rating ? 'fill-current' : ''
-                    }`}
-                  />
-                </button>
-              ))}
-            </div>
-
-            <button
-              type="button"
-              data-no-stream-drag="true"
-              onClick={() => onIncrementListen(item.id)}
-              className="text-[11px] font-mono tabular-nums inline-flex items-center gap-1 px-1 py-0.5 rounded hover:opacity-80"
-              style={{ color: 'var(--text-muted)' }}
-              title="Log +1 listen"
-            >
-              <Headphones className="w-3 h-3" />
-              <span>{listens}</span>
-              {!isCompactDensity && <span className="opacity-70">+1</span>}
-            </button>
-          </div>
-
           {isAudioStream && !isAudioFileAvailable && (
             <div
-              className="flex flex-wrap items-center gap-1.5 px-2 py-1.5 rounded-lg border text-[11px]"
+              className="flex flex-wrap items-center gap-1.5 px-2 py-1.5 rounded-lg border text-[11px] mt-auto"
               style={{
                 backgroundColor: 'color-mix(in srgb, var(--warning) 8%, var(--bg-surface-subtle))',
                 borderColor: 'var(--warning)',
@@ -724,6 +779,7 @@ const VaultStreamCard = React.memo<VaultStreamRowProps>(({
                 <button
                   type="button"
                   data-no-stream-drag="true"
+                  data-no-long-press="true"
                   onClick={onPullAudio}
                   disabled={isPullingAudio}
                   className="h-6 px-2 rounded text-[10px] font-semibold inline-flex items-center gap-1 cursor-pointer disabled:opacity-55"
@@ -744,6 +800,7 @@ const VaultStreamCard = React.memo<VaultStreamRowProps>(({
                 <button
                   type="button"
                   data-no-stream-drag="true"
+                  data-no-long-press="true"
                   onClick={onRelinkAudio}
                   className="h-6 px-2 rounded border text-[10px] font-medium inline-flex items-center gap-1 hover:bg-[var(--bg-surface-hover)] cursor-pointer"
                   style={{
@@ -758,86 +815,6 @@ const VaultStreamCard = React.memo<VaultStreamRowProps>(({
               )}
             </div>
           )}
-
-          {/* Card Actions */}
-          <div
-            className={`flex items-center gap-1.5 border-t ${
-              isCompactDensity ? 'pt-2' : 'pt-2.5'
-            }`}
-            style={{ borderColor: 'var(--border-subtle)' }}
-          >
-            {onPlayInVault && (
-              <button
-                type="button"
-                data-no-stream-drag="true"
-                onClick={() => {
-                  if (shouldSuppressClick()) return;
-                  onPlayInVault(item.id);
-                }}
-                className={`flex-1 rounded-lg border text-[11px] font-semibold inline-flex items-center justify-center gap-1 whitespace-nowrap cursor-pointer ${
-                  isCompactDensity ? 'h-7 px-2' : 'h-8 px-2.5'
-                } ${inVaultPlayer ? '' : 'hover:bg-[var(--bg-surface-hover)]'}`}
-                style={{
-                  backgroundColor: inVaultPlayer ? 'var(--accent)' : 'var(--bg-surface)',
-                  borderColor: inVaultPlayer ? 'var(--accent)' : 'var(--border-subtle)',
-                  color: inVaultPlayer ? 'var(--accent-fg)' : 'var(--text-primary)',
-                }}
-                title={inVaultPlayer ? 'Stop playing in Vault' : 'Play in Vault'}
-                aria-label={
-                  inVaultPlayer
-                    ? `Stop playing ${item.customLabel || item.title} in Vault`
-                    : `Play ${item.customLabel || item.title} in Vault`
-                }
-              >
-                {inVaultPlayer ? (
-                  <Square className="w-3 h-3 fill-current" />
-                ) : (
-                  <Play className="w-3 h-3 fill-current" style={{ color: 'var(--accent)' }} />
-                )}
-                <span>{inVaultPlayer ? 'Stop' : 'Play'}</span>
-              </button>
-            )}
-
-            <button
-              type="button"
-              data-no-stream-drag="true"
-              onClick={() => onStackStream(item.id)}
-              className={`flex-1 rounded-lg border text-[11px] font-semibold inline-flex items-center justify-center gap-1 whitespace-nowrap cursor-pointer ${
-                isCompactDensity ? 'h-7 px-2' : 'h-8 px-2.5'
-              } ${inGrid ? '' : 'hover:bg-[var(--bg-surface-hover)]'}`}
-              style={{
-                backgroundColor: inGrid ? 'var(--accent-soft)' : 'var(--bg-surface-subtle)',
-                borderColor: inGrid ? 'var(--accent)' : 'var(--border-subtle)',
-                color: inGrid ? 'var(--accent)' : 'var(--text-primary)',
-              }}
-              title={inGrid ? 'Add another independent layer to stack' : 'Add stream to stack'}
-            >
-              <Plus className="w-3.5 h-3.5" />
-              <span>{inGrid ? 'Layer' : 'Stack'}</span>
-            </button>
-
-            {isCompactDensity && (
-              <button
-                type="button"
-                data-no-stream-drag="true"
-                onClick={(e) => {
-                  if (shouldSuppressClick()) return;
-                  e.stopPropagation();
-                  onOpenInlinePopover(item.id, 'folders', e.currentTarget);
-                }}
-                className="h-7 w-7 shrink-0 rounded-lg border inline-flex items-center justify-center hover:bg-[var(--bg-surface-hover)] cursor-pointer"
-                style={{
-                  backgroundColor: itemFolderNames ? 'var(--accent-soft)' : 'var(--bg-surface)',
-                  borderColor: itemFolderNames ? 'var(--accent)' : 'var(--border-subtle)',
-                  color: itemFolderNames ? 'var(--accent)' : 'var(--text-secondary)',
-                }}
-                title={itemFolderNames ? `Folders: ${itemFolderNames}` : 'Edit folders'}
-                aria-label="Edit folders"
-              >
-                <Folder className="w-3 h-3" />
-              </button>
-            )}
-          </div>
         </div>
       </div>
     </article>
@@ -865,6 +842,7 @@ interface VaultMobileRowProps {
     anchorEl: HTMLElement,
   ) => void;
   onBrokenThumb: (streamId: string) => void;
+  onToggleInGrid: (streamId: string) => void;
   onStackStream: (streamId: string) => void;
   inVaultPlayer?: boolean;
   onPlayInVault?: (streamId: string) => void;
@@ -894,6 +872,7 @@ const VaultMobileCompactRow = React.memo<VaultMobileRowProps>(({
   onUpdateStream,
   onOpenInlinePopover,
   onBrokenThumb,
+  onToggleInGrid,
   onStackStream,
   inVaultPlayer = false,
   onPlayInVault,
@@ -911,11 +890,28 @@ const VaultMobileCompactRow = React.memo<VaultMobileRowProps>(({
   const rating = item.rating ?? 0;
   const folderCount = item.folderIds?.length ?? 0;
 
+  const longPress = useVaultLongPress(
+    (clientX, clientY) => {
+      if (!onContextMenu) return;
+      onContextMenu(item.id, {
+        clientX,
+        clientY,
+        preventDefault: () => {},
+        stopPropagation: () => {},
+      } as unknown as React.MouseEvent);
+    },
+    !onContextMenu || isDraggingStreams,
+  );
+
   return (
     <div
       data-vault-reorder-id={item.id}
       data-vault-reorder-axis="y"
       onPointerDown={(e) => onPointerDown(item.id, e)}
+      onTouchStart={longPress.onTouchStart}
+      onTouchMove={longPress.onTouchMove}
+      onTouchEnd={longPress.onTouchEnd}
+      onTouchCancel={longPress.onTouchCancel}
       onContextMenu={
         onContextMenu
           ? (e) => {
@@ -1196,16 +1192,18 @@ const VaultMobileCompactRow = React.memo<VaultMobileRowProps>(({
         <button
           type="button"
           data-no-stream-drag="true"
-          onClick={() => onStackStream(item.id)}
+          data-no-long-press="true"
+          onClick={() => (inGrid ? onToggleInGrid(item.id) : onStackStream(item.id))}
           className="h-7 px-2 rounded-md border text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer"
           style={{
             backgroundColor: inGrid ? 'var(--accent-soft)' : 'var(--bg-surface-subtle)',
             borderColor: inGrid ? 'var(--accent)' : 'var(--border-subtle)',
             color: inGrid ? 'var(--accent)' : 'var(--text-primary)',
           }}
+          title={inGrid ? 'Remove all instances from Streamer grid' : 'Add stream to stack'}
         >
-          <Plus className="w-3 h-3" />
-          <span>{inGrid ? 'Layer' : 'Stack'}</span>
+          {inGrid ? <X className="w-3 h-3" /> : <Plus className="w-3 h-3" />}
+          <span>{inGrid ? 'Unstack' : 'Stack'}</span>
         </button>
       </div>
     </div>
@@ -1237,6 +1235,7 @@ interface VaultDesktopTableRowProps {
   onSelectChannel: (channelName: string) => void;
   onSetRating: (streamId: string, rating: number) => void;
   onIncrementListen: (streamId: string) => void;
+  onToggleInGrid: (streamId: string) => void;
   onStackStream: (streamId: string) => void;
   onDeleteStream: (streamId: string) => void;
   inVaultPlayer?: boolean;
@@ -1271,6 +1270,7 @@ const VaultDesktopTableRow = React.memo<VaultDesktopTableRowProps>(({
   onSelectChannel,
   onSetRating,
   onIncrementListen,
+  onToggleInGrid,
   onStackStream,
   inVaultPlayer = false,
   onPlayInVault,
@@ -1633,17 +1633,17 @@ const VaultDesktopTableRow = React.memo<VaultDesktopTableRowProps>(({
           <button
             type="button"
             data-no-stream-drag="true"
-            onClick={() => onStackStream(item.id)}
+            onClick={() => (inGrid ? onToggleInGrid(item.id) : onStackStream(item.id))}
             className="h-7 px-2.5 rounded-md border text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer"
             style={{
               backgroundColor: inGrid ? 'var(--accent-soft)' : 'var(--bg-surface-subtle)',
               borderColor: inGrid ? 'var(--accent)' : 'var(--border-subtle)',
               color: inGrid ? 'var(--accent)' : 'var(--text-primary)',
             }}
-            title={inGrid ? 'Add another layer to stack' : 'Add stream to stack'}
+            title={inGrid ? 'Remove all instances from Streamer grid' : 'Add stream to stack'}
           >
-            <Plus className="w-3 h-3" />
-            <span>{inGrid ? 'Layer' : 'Stack'}</span>
+            {inGrid ? <X className="w-3 h-3" /> : <Plus className="w-3 h-3" />}
+            <span>{inGrid ? 'Unstack' : 'Stack'}</span>
           </button>
         </div>
       </td>
@@ -1829,8 +1829,10 @@ export const StreamVaultView: React.FC<StreamVaultViewProps> = ({
   const [topicRenameDraft, setTopicRenameDraft] = useState('');
   const [topicIconModalTarget, setTopicIconModalTarget] = useState<string | null>(null);
 
-  // Phase 2: Cleanup helper modal & Split Mode drop-to-new-channel modal
+  // Phase 2: Cleanup helper modal, Link Health, Rules & Split Mode drop-to-new-channel modal
   const [cleanupModalOpen, setCleanupModalOpen] = useState(false);
+  const [cleanupInitialTab, setCleanupInitialTab] = useState<CleanupTab>('duplicates');
+  const [rulesModalOpen, setRulesModalOpen] = useState(false);
   const [pendingNewChannelDropIds, setPendingNewChannelDropIds] = useState<string[] | null>(null);
   const [newChannelDropDraft, setNewChannelDropDraft] = useState('');
   const lastSelectedStreamIdRef = useRef<string | null>(null);
@@ -1975,6 +1977,49 @@ export const StreamVaultView: React.FC<StreamVaultViewProps> = ({
     };
   }, [openToolbarPopover]);
 
+  const hydratingScopePrefsRef = useRef(false);
+  const currentScopeKey = getVaultScopeKey(scope);
+
+  useEffect(() => {
+    hydratingScopePrefsRef.current = true;
+    const saved = loadVaultScopeViewPrefs()[currentScopeKey];
+    if (saved) {
+      if (saved.viewMode === 'grid' || saved.viewMode === 'table') {
+        setViewMode(saved.viewMode);
+      }
+      if (saved.cardDensity === 'standard' || saved.cardDensity === 'compact') {
+        setCardDensity(saved.cardDensity);
+      }
+      if (
+        saved.sortBy === 'custom' ||
+        saved.sortBy === 'recent' ||
+        saved.sortBy === 'listens' ||
+        saved.sortBy === 'rating' ||
+        saved.sortBy === 'title' ||
+        saved.sortBy === 'channel'
+      ) {
+        setSortBy(saved.sortBy);
+      }
+      if (saved.groupBy) {
+        setGroupBy(saved.groupBy);
+      }
+    }
+    const timer = window.setTimeout(() => {
+      hydratingScopePrefsRef.current = false;
+    }, 0);
+    return () => window.clearTimeout(timer);
+  }, [currentScopeKey]);
+
+  useEffect(() => {
+    if (hydratingScopePrefsRef.current) return;
+    saveVaultScopeViewPref(currentScopeKey, {
+      viewMode,
+      cardDensity,
+      sortBy,
+      groupBy,
+    });
+  }, [currentScopeKey, viewMode, cardDensity, sortBy, groupBy]);
+
   useEffect(() => {
     try {
       localStorage.setItem(VAULT_SORT_PREFS_KEY, sortBy);
@@ -2110,6 +2155,13 @@ export const StreamVaultView: React.FC<StreamVaultViewProps> = ({
           title: 'Top Rated (4–5 Stars)',
           description: 'Your highest-rated streams by personal effectiveness.',
           canBatchLoad: true,
+        };
+      case 'history':
+        return {
+          breadcrumb: 'Vault / History',
+          title: 'History',
+          description: 'Recently played streams, listen counts, and channel/topic insights.',
+          canBatchLoad: false,
         };
       case 'folder': {
         const folder = folderById.get(scope.folderId);
@@ -3622,6 +3674,7 @@ export const StreamVaultView: React.FC<StreamVaultViewProps> = ({
         onUpdateStream={onUpdateStream}
         onOpenInlinePopover={handleOpenInlinePopover}
         onBrokenThumb={handleBrokenThumb}
+        onToggleInGrid={onToggleStreamInGrid}
         onStackStream={onStackStream}
         inVaultPlayer={vaultPlayedIdSet.has(item.id)}
         onPlayInVault={handlePlayInVault}
@@ -3672,6 +3725,7 @@ export const StreamVaultView: React.FC<StreamVaultViewProps> = ({
         onSelectChannel={handleSelectChannelScope}
         onSetRating={handleSetRatingStream}
         onIncrementListen={onIncrementListen}
+        onToggleInGrid={onToggleStreamInGrid}
         onStackStream={onStackStream}
         onDeleteStream={onDeleteStream}
         inVaultPlayer={vaultPlayedIdSet.has(item.id)}
@@ -4631,6 +4685,7 @@ export const StreamVaultView: React.FC<StreamVaultViewProps> = ({
                             role="menuitem"
                             onClick={() => {
                               setOpenToolbarPopover(null);
+                              setCleanupInitialTab('duplicates');
                               setCleanupModalOpen(true);
                             }}
                             className="w-full h-8 px-2.5 rounded-lg text-xs font-medium text-left flex items-center gap-2 hover:bg-[var(--bg-surface-hover)] cursor-pointer"
@@ -4638,6 +4693,33 @@ export const StreamVaultView: React.FC<StreamVaultViewProps> = ({
                           >
                             <Sparkles className="w-3.5 h-3.5 shrink-0" style={{ color: 'var(--accent)' }} />
                             <span>Cleanup Duplicates & Orphans</span>
+                          </button>
+                          <button
+                            type="button"
+                            role="menuitem"
+                            onClick={() => {
+                              setOpenToolbarPopover(null);
+                              setCleanupInitialTab('health');
+                              setCleanupModalOpen(true);
+                            }}
+                            className="w-full h-8 px-2.5 rounded-lg text-xs font-medium text-left flex items-center gap-2 hover:bg-[var(--bg-surface-hover)] cursor-pointer"
+                            style={{ color: 'var(--text-primary)' }}
+                          >
+                            <Activity className="w-3.5 h-3.5 shrink-0" style={{ color: 'var(--accent)' }} />
+                            <span>Link Health & Refresh</span>
+                          </button>
+                          <button
+                            type="button"
+                            role="menuitem"
+                            onClick={() => {
+                              setOpenToolbarPopover(null);
+                              setRulesModalOpen(true);
+                            }}
+                            className="w-full h-8 px-2.5 rounded-lg text-xs font-medium text-left flex items-center gap-2 hover:bg-[var(--bg-surface-hover)] cursor-pointer"
+                            style={{ color: 'var(--text-primary)' }}
+                          >
+                            <Tag className="w-3.5 h-3.5 shrink-0" style={{ color: 'var(--accent)' }} />
+                            <span>Auto-Categorization Rules</span>
                           </button>
                         </>
                       )}
@@ -5832,7 +5914,36 @@ export const StreamVaultView: React.FC<StreamVaultViewProps> = ({
                 }`
           }
         >
-          {scope.kind === 'channels' ? (
+          {scope.kind === 'history' ? (
+            <StreamVaultHistoryPanel
+              streams={streams}
+              onPlayStream={(streamId) => handlePlayInVault(streamId)}
+              onEditStream={(stream) => handleOpenEditDrawer(stream.id)}
+              onRemoveFromHistory={(streamId) => {
+                onUpdateStream(streamId, {
+                  listenCount: 0,
+                  lastListenedAt: null,
+                  lastProgressPct: null,
+                });
+              }}
+              onClearAllHistory={() => {
+                streams.forEach((s) => {
+                  if (
+                    (s.listenCount ?? 0) > 0 ||
+                    s.lastListenedAt ||
+                    s.lastProgressPct != null
+                  ) {
+                    onUpdateStream(s.id, {
+                      listenCount: 0,
+                      lastListenedAt: null,
+                      lastProgressPct: null,
+                    });
+                  }
+                });
+              }}
+              onNotify={onNotify}
+            />
+          ) : scope.kind === 'channels' ? (
             <StreamChannelsOverview
               channels={channelsOverviewData}
               folders={folders}
@@ -6275,10 +6386,21 @@ export const StreamVaultView: React.FC<StreamVaultViewProps> = ({
         meta={channelSettingsTarget ? channelConfigs[channelSettingsTarget] : undefined}
         existingTopics={existingTopics}
         onClose={() => setChannelSettingsTarget(null)}
-        onSave={(channelName, patch) => {
+        onSave={(channelName, patch, nextTitle) => {
           if (!onUpdateChannelMeta) return;
-          onUpdateChannelMeta(channelName, patch);
-          onNotify(`Saved channel settings for “${channelName}”`, 'success');
+          if (nextTitle && nextTitle !== channelName) {
+            if (onRenameOrMergeChannels) {
+              onRenameOrMergeChannels([channelName], nextTitle);
+            }
+            onUpdateChannelMeta(nextTitle, patch);
+            if (scope.kind === 'channel' && scope.channel === channelName) {
+              setScope({ kind: 'channel', channel: nextTitle });
+            }
+            onNotify(`Saved channel “${nextTitle}”`, 'success');
+          } else {
+            onUpdateChannelMeta(channelName, patch);
+            onNotify(`Saved channel settings for “${channelName}”`, 'success');
+          }
         }}
       />
 
@@ -6459,19 +6581,48 @@ export const StreamVaultView: React.FC<StreamVaultViewProps> = ({
         }
         onOpenCreateDrawer={() => setDrawerState({ open: true, mode: 'create' })}
         onOpenAudioPicker={onOpenAudioPicker}
-        onOpenCleanup={streams.length > 0 ? () => setCleanupModalOpen(true) : undefined}
+        onOpenCleanup={
+          streams.length > 0
+            ? () => {
+                setCleanupInitialTab('duplicates');
+                setCleanupModalOpen(true);
+              }
+            : undefined
+        }
+        onOpenLinkHealth={
+          streams.length > 0
+            ? () => {
+                setCleanupInitialTab('health');
+                setCleanupModalOpen(true);
+              }
+            : undefined
+        }
+        onOpenRules={() => setRulesModalOpen(true)}
       />
 
-      {/* Duplicate & Orphan Cleanup Helper Modal */}
+      {/* Duplicate, Orphan & Link Health Cleanup Helper Modal */}
       <StreamVaultCleanupModal
         open={cleanupModalOpen}
         onClose={() => setCleanupModalOpen(false)}
+        initialTab={cleanupInitialTab}
         streams={streams}
         folders={folders}
         availableAudioTrackIds={availableAudioTrackIds}
         onUpdateStream={onUpdateStream}
         onDeleteStream={onDeleteStream}
         onToast={(msg) => onNotify(msg, 'success')}
+      />
+
+      {/* Auto-Categorization Rules Modal */}
+      <StreamVaultRulesModal
+        open={rulesModalOpen}
+        onClose={() => setRulesModalOpen(false)}
+        streams={streams}
+        folders={folders}
+        existingTopics={existingTopics}
+        existingTags={existingTags}
+        onUpdateStream={onUpdateStream}
+        onNotify={onNotify}
       />
 
       {/* Split Mode Drop-to-New-Channel Prompt Modal */}
@@ -6634,6 +6785,7 @@ export const StreamVaultView: React.FC<StreamVaultViewProps> = ({
               x={vaultCardContextMenu.x}
               y={vaultCardContextMenu.y}
               stream={targetStream}
+              folders={folders}
               inGrid={activeIdSet.has(targetStream.id)}
               inVaultPlayer={vaultPlayedIdSet.has(targetStream.id)}
               isAudioFileAvailable={targetAudioMeta.isAudioFileAvailable}
@@ -6670,6 +6822,14 @@ export const StreamVaultView: React.FC<StreamVaultViewProps> = ({
               onToggleFavorite={() =>
                 handleToggleFavoriteStream(targetStream.id, !targetStream.favorite)
               }
+              onSetRating={(nextRating) => handleSetRatingStream(targetStream.id, nextRating)}
+              onToggleFolder={(folderId) => {
+                const current = targetStream.folderIds ?? [];
+                const nextFolders = current.includes(folderId)
+                  ? current.filter((id) => id !== folderId)
+                  : [...current, folderId];
+                onUpdateStream(targetStream.id, { folderIds: nextFolders });
+              }}
               onCopyUrl={() => {
                 void handleCopyVaultStreamUrl(targetStream);
               }}

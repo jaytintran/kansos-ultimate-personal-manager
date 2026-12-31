@@ -34,6 +34,7 @@ import {
   X,
 } from 'lucide-react';
 import { useOnlineStatus } from '../../hooks/useOnlineStatus';
+import { useVaultLongPress } from '../../hooks/useVaultLongPress';
 import type { ChannelPointerDropTarget } from '../../hooks/useVaultChannelDrag';
 import type { VaultPointerDropTarget } from '../../hooks/useVaultStreamDrag';
 import type { StreamChannelMeta, StreamFolder, StreamItem } from '../../types';
@@ -181,6 +182,7 @@ interface ChannelStreamCardProps {
   onToggleSelect: (streamId: string, shiftKey?: boolean) => void;
   onEditStream: (streamId: string) => void;
   onBrokenThumb: (streamId: string) => void;
+  onToggleInGrid: (streamId: string) => void;
   onStackStream: (streamId: string) => void;
   onToggleFavorite: (streamId: string, nextFavorite: boolean) => void;
   matchedAudioTrack?: AudioTrackRecord | null;
@@ -209,8 +211,8 @@ const ChannelCarouselStreamCard = React.memo<ChannelStreamCardProps>(({
   onToggleSelect,
   onEditStream,
   onBrokenThumb,
+  onToggleInGrid,
   onStackStream,
-  onToggleFavorite,
   matchedAudioTrack = null,
   isAudioMissing = false,
   isPullingAudio = false,
@@ -221,12 +223,31 @@ const ChannelCarouselStreamCard = React.memo<ChannelStreamCardProps>(({
   const isAudioStream = isAudioStreamItem(item);
   const isOnline = useOnlineStatus();
   const isVideoOffline = !isAudioStream && !isOnline;
+  const rating = item.rating ?? 0;
+  const listens = item.listenCount ?? 0;
+
+  const longPress = useVaultLongPress(
+    (clientX, clientY) => {
+      if (!onContextMenu) return;
+      onContextMenu(item.id, {
+        clientX,
+        clientY,
+        preventDefault: () => {},
+        stopPropagation: () => {},
+      } as unknown as React.MouseEvent);
+    },
+    !onContextMenu || isDraggingAny,
+  );
 
   return (
     <div
       data-vault-reorder-id={item.id}
       data-vault-reorder-axis="x"
       onPointerDown={(e) => onPointerDown(item.id, e)}
+      onTouchStart={longPress.onTouchStart}
+      onTouchMove={longPress.onTouchMove}
+      onTouchEnd={longPress.onTouchEnd}
+      onTouchCancel={longPress.onTouchCancel}
       onContextMenu={
         onContextMenu
           ? (e) => {
@@ -263,7 +284,7 @@ const ChannelCarouselStreamCard = React.memo<ChannelStreamCardProps>(({
           draggable={false}
           onDragStart={(e) => e.preventDefault()}
           onClick={(e) => {
-            if (shouldSuppressClick()) return;
+            if (longPress.consumeLongPress() || shouldSuppressClick()) return;
             if (bulkMode) {
               onToggleSelect(item.id, e.shiftKey);
             } else {
@@ -307,20 +328,11 @@ const ChannelCarouselStreamCard = React.memo<ChannelStreamCardProps>(({
           )}
         </button>
 
-        {isVideoOffline && (
-          <span
-            title="Offline — reconnect to stream"
-            aria-label="Offline"
-            className="absolute top-2 right-2 w-6 h-6 rounded-md bg-black/75 border border-white/15 text-amber-300 flex items-center justify-center pointer-events-none shadow-sm z-10"
-          >
-            <WifiOff className="w-3.5 h-3.5" />
-          </span>
-        )}
-
         {(bulkMode || isSelected) && (
           <button
             type="button"
             data-no-stream-drag="true"
+            data-no-long-press="true"
             onClick={(e) => {
               e.stopPropagation();
               onToggleSelect(item.id, e.shiftKey);
@@ -337,16 +349,50 @@ const ChannelCarouselStreamCard = React.memo<ChannelStreamCardProps>(({
           </button>
         )}
 
-        {inGrid && !bulkMode && !isSelected && (
-          <span
-            className="absolute top-2 left-2 px-1.5 py-0.5 rounded text-[10px] font-semibold tracking-tight pointer-events-none"
-            style={{
-              backgroundColor: 'var(--accent)',
-              color: 'var(--accent-fg)',
-            }}
-          >
-            Stacked
-          </span>
+        {!bulkMode && !isSelected && (
+          inGrid ? (
+            <span
+              className="absolute top-2 left-2 px-1.5 py-0.5 rounded text-[10px] font-semibold tracking-tight pointer-events-none shadow-sm"
+              style={{
+                backgroundColor: 'var(--accent)',
+                color: 'var(--accent-fg)',
+              }}
+            >
+              Stacked
+            </span>
+          ) : (
+            <span
+              className="absolute top-2 left-2 px-1.5 py-0.5 rounded bg-black/70 backdrop-blur-sm text-white/95 text-[10px] font-mono tabular-nums inline-flex items-center gap-1 pointer-events-none"
+              title={`${listens} ${listens === 1 ? 'listen' : 'listens'}`}
+            >
+              <Headphones className="w-2.5 h-2.5" />
+              <span>{listens}</span>
+            </span>
+          )
+        )}
+
+        {(rating > 0 || isVideoOffline) && (
+          <div className="absolute top-2 right-2 flex items-center gap-1 pointer-events-none z-10">
+            {rating > 0 && (
+              <span
+                className="px-1.5 py-0.5 rounded bg-black/70 backdrop-blur-sm text-[10px] font-mono tabular-nums font-semibold inline-flex items-center gap-0.5 shadow-sm"
+                style={{ color: '#fbbf24' }}
+                aria-label={`Rated ${rating} of 5`}
+              >
+                <span>{rating}</span>
+                <Star className="w-2.5 h-2.5 fill-current" />
+              </span>
+            )}
+            {isVideoOffline && (
+              <span
+                title="Offline — reconnect to stream"
+                aria-label="Offline"
+                className="w-5 h-5 rounded-md bg-black/75 border border-white/15 text-amber-300 flex items-center justify-center shadow-sm"
+              >
+                <WifiOff className="w-3 h-3" />
+              </span>
+            )}
+          </div>
         )}
 
         {isAudioMissing && (
@@ -362,9 +408,44 @@ const ChannelCarouselStreamCard = React.memo<ChannelStreamCardProps>(({
             <span>Missing audio</span>
           </div>
         )}
+
+        {/* Bottom-right compact horizontal Stack / Unstack overlay box */}
+        {!isAudioMissing && (
+          <div
+            data-no-stream-drag="true"
+            data-no-long-press="true"
+            className="absolute bottom-2 right-2 z-10 inline-flex items-center rounded-md overflow-hidden backdrop-blur-sm shadow-md border border-white/15"
+            style={{
+              backgroundColor: inGrid ? 'var(--accent)' : 'rgba(15, 17, 21, 0.78)',
+            }}
+          >
+            <button
+              type="button"
+              data-no-stream-drag="true"
+              data-no-long-press="true"
+              onClick={(e) => {
+                e.stopPropagation();
+                if (inGrid) {
+                  onToggleInGrid(item.id);
+                } else {
+                  onStackStream(item.id);
+                }
+              }}
+              className="h-6 px-2 text-[10px] font-semibold inline-flex items-center gap-1 whitespace-nowrap cursor-pointer transition-opacity hover:opacity-90"
+              style={{
+                color: inGrid ? 'var(--accent-fg)' : '#ffffff',
+              }}
+              title={inGrid ? 'Remove all instances from Streamer grid' : 'Add stream to stack'}
+              aria-label={inGrid ? `Unstack ${item.customLabel || item.title}` : `Stack ${item.customLabel || item.title}`}
+            >
+              {inGrid ? <X className="w-2.5 h-2.5" /> : <Plus className="w-2.5 h-2.5" />}
+              <span>{inGrid ? 'Unstack' : 'Stack'}</span>
+            </button>
+          </div>
+        )}
       </div>
 
-      <div className={`${cardDensity === 'compact' ? 'p-2.5' : 'p-3'} flex-1 flex flex-col justify-between gap-2`}>
+      <div className={`${cardDensity === 'compact' ? 'p-2.5' : 'p-3'} flex-1 flex flex-col gap-1.5`}>
         <div className="flex items-start justify-between gap-1.5 min-w-0">
           <div className="flex items-start gap-1.5 min-w-0 flex-1">
             <div
@@ -400,30 +481,15 @@ const ChannelCarouselStreamCard = React.memo<ChannelStreamCardProps>(({
               </p>
             </div>
           </div>
-
-          <button
-            type="button"
-            data-no-stream-drag="true"
-            onClick={() => onToggleFavorite(item.id, !item.favorite)}
-            className="h-6 w-6 -mr-1 -mt-0.5 rounded-md flex items-center justify-center shrink-0 cursor-pointer"
-            style={{
-              color: item.favorite ? 'var(--warning)' : 'var(--text-muted)',
-            }}
-            aria-label={item.favorite ? 'Unfavorite' : 'Favorite'}
-          >
-            <Star className={`w-3 h-3 ${item.favorite ? 'fill-current' : ''}`} />
-          </button>
         </div>
 
-        {isAudioMissing && (canPullCloudAudio && onPullAudio || onRelinkAudio) ? (
-          <div
-            className="flex items-center gap-1.5 pt-1.5 border-t"
-            style={{ borderColor: 'var(--border-subtle)' }}
-          >
+        {isAudioMissing && (canPullCloudAudio && onPullAudio || onRelinkAudio) && (
+          <div className="flex items-center gap-1.5 pt-1">
             {canPullCloudAudio && onPullAudio && (
               <button
                 type="button"
                 data-no-stream-drag="true"
+                data-no-long-press="true"
                 disabled={isPullingAudio}
                 onClick={(e) => {
                   e.stopPropagation();
@@ -445,6 +511,7 @@ const ChannelCarouselStreamCard = React.memo<ChannelStreamCardProps>(({
               <button
                 type="button"
                 data-no-stream-drag="true"
+                data-no-long-press="true"
                 onClick={(e) => {
                   e.stopPropagation();
                   onRelinkAudio();
@@ -461,58 +528,6 @@ const ChannelCarouselStreamCard = React.memo<ChannelStreamCardProps>(({
                 <span>Relink</span>
               </button>
             )}
-          </div>
-        ) : (
-          <div
-            className="flex items-center gap-1.5 pt-1.5 border-t"
-            style={{ borderColor: 'var(--border-subtle)' }}
-          >
-            {onPlayInVault && (
-              <button
-                type="button"
-                data-no-stream-drag="true"
-                onClick={() => {
-                  if (shouldSuppressClick()) return;
-                  onPlayInVault(item.id);
-                }}
-                className={`flex-1 h-7 px-2 rounded-md border text-[11px] font-semibold inline-flex items-center justify-center gap-1 whitespace-nowrap cursor-pointer ${
-                  inVaultPlayer ? '' : 'hover:bg-[var(--bg-surface-hover)]'
-                }`}
-                style={{
-                  backgroundColor: inVaultPlayer ? 'var(--accent)' : 'var(--bg-surface)',
-                  borderColor: inVaultPlayer ? 'var(--accent)' : 'var(--border-subtle)',
-                  color: inVaultPlayer ? 'var(--accent-fg)' : 'var(--text-primary)',
-                }}
-                title={inVaultPlayer ? 'Stop playing in Vault' : 'Play in Vault'}
-                aria-label={
-                  inVaultPlayer
-                    ? `Stop playing ${item.customLabel || item.title} in Vault`
-                    : `Play ${item.customLabel || item.title} in Vault`
-                }
-              >
-                {inVaultPlayer ? (
-                  <Square className="w-2.5 h-2.5 fill-current" />
-                ) : (
-                  <Play className="w-2.5 h-2.5 fill-current" style={{ color: 'var(--accent)' }} />
-                )}
-                <span>{inVaultPlayer ? 'Stop' : 'Play'}</span>
-              </button>
-            )}
-            <button
-              type="button"
-              data-no-stream-drag="true"
-              onClick={() => onStackStream(item.id)}
-              className="flex-1 h-7 px-2 rounded-md border text-[11px] font-semibold inline-flex items-center justify-center gap-1 whitespace-nowrap cursor-pointer"
-              style={{
-                backgroundColor: inGrid ? 'var(--accent-soft)' : 'var(--bg-surface-subtle)',
-                borderColor: inGrid ? 'var(--accent)' : 'var(--border-subtle)',
-                color: inGrid ? 'var(--accent)' : 'var(--text-primary)',
-              }}
-              title={inGrid ? 'Add another layer to stack' : 'Add stream to stack'}
-            >
-              <Plus className="w-3 h-3" />
-              <span>{inGrid ? 'Layer' : 'Stack'}</span>
-            </button>
           </div>
         )}
       </div>
@@ -576,6 +591,7 @@ const ChannelDetailStreamRow = React.memo<ChannelDetailRowProps>(({
   onBrokenThumb,
   onIncrementListen,
   onToggleFavorite,
+  onToggleInGrid,
   onStackStream,
   inVaultPlayer = false,
   onPlayInVault,
@@ -593,11 +609,28 @@ const ChannelDetailStreamRow = React.memo<ChannelDetailRowProps>(({
       : 'inset 0 -2.5px 0 var(--accent)'
     : undefined;
 
+  const longPress = useVaultLongPress(
+    (clientX, clientY) => {
+      if (!onContextMenu) return;
+      onContextMenu(item.id, {
+        clientX,
+        clientY,
+        preventDefault: () => {},
+        stopPropagation: () => {},
+      } as unknown as React.MouseEvent);
+    },
+    !onContextMenu || isDraggingAny,
+  );
+
   return (
     <div
       data-vault-reorder-id={item.id}
       data-vault-reorder-axis="y"
       onPointerDown={(e) => onPointerDown(item.id, e)}
+      onTouchStart={longPress.onTouchStart}
+      onTouchMove={longPress.onTouchMove}
+      onTouchEnd={longPress.onTouchEnd}
+      onTouchCancel={longPress.onTouchCancel}
       onContextMenu={
         onContextMenu
           ? (e) => {
@@ -894,17 +927,18 @@ const ChannelDetailStreamRow = React.memo<ChannelDetailRowProps>(({
         <button
           type="button"
           data-no-stream-drag="true"
-          onClick={() => onStackStream(item.id)}
+          data-no-long-press="true"
+          onClick={() => (inGrid ? onToggleInGrid(item.id) : onStackStream(item.id))}
           className="h-7 px-2.5 rounded-md border text-[11px] font-semibold inline-flex items-center gap-1 hover:bg-[var(--bg-surface-hover)] whitespace-nowrap cursor-pointer"
           style={{
             backgroundColor: inGrid ? 'var(--accent-soft)' : 'var(--bg-surface-subtle)',
             borderColor: inGrid ? 'var(--accent)' : 'var(--border-subtle)',
             color: inGrid ? 'var(--accent)' : 'var(--text-primary)',
           }}
-          title={inGrid ? 'Add another layer to stack' : 'Add stream to stack'}
+          title={inGrid ? 'Remove all instances from Streamer grid' : 'Add stream to stack'}
         >
-          <Plus className="w-3 h-3" />
-          <span>{inGrid ? 'Layer' : 'Stack'}</span>
+          {inGrid ? <X className="w-3 h-3" /> : <Plus className="w-3 h-3" />}
+          <span>{inGrid ? 'Unstack' : 'Stack'}</span>
         </button>
       </div>
     </div>
@@ -998,11 +1032,8 @@ const ChannelSplitMiniCard = React.memo<ChannelDetailRowProps>(({
   onUpdateStream,
   onOpenInlinePopover,
   onBrokenThumb,
-  onIncrementListen,
-  onToggleFavorite,
+  onToggleInGrid,
   onStackStream,
-  inVaultPlayer = false,
-  onPlayInVault,
   onContextMenu,
   matchedAudioTrack = null,
   isAudioMissing = false,
@@ -1015,12 +1046,30 @@ const ChannelSplitMiniCard = React.memo<ChannelDetailRowProps>(({
   const isOnline = useOnlineStatus();
   const isVideoOffline = !isAudioStream && !isOnline;
   const rating = item.rating ?? 0;
+  const listens = item.listenCount ?? 0;
+
+  const longPress = useVaultLongPress(
+    (clientX, clientY) => {
+      if (!onContextMenu) return;
+      onContextMenu(item.id, {
+        clientX,
+        clientY,
+        preventDefault: () => {},
+        stopPropagation: () => {},
+      } as unknown as React.MouseEvent);
+    },
+    !onContextMenu || isDraggingAny,
+  );
 
   return (
     <div
       data-vault-reorder-id={item.id}
       data-vault-reorder-axis="x"
       onPointerDown={(e) => onPointerDown(item.id, e)}
+      onTouchStart={longPress.onTouchStart}
+      onTouchMove={longPress.onTouchMove}
+      onTouchEnd={longPress.onTouchEnd}
+      onTouchCancel={longPress.onTouchCancel}
       onContextMenu={
         onContextMenu
           ? (e) => {
@@ -1061,7 +1110,7 @@ const ChannelSplitMiniCard = React.memo<ChannelDetailRowProps>(({
             draggable={false}
             onDragStart={(e) => e.preventDefault()}
             onClick={(e) => {
-              if (shouldSuppressClick()) return;
+              if (longPress.consumeLongPress() || shouldSuppressClick()) return;
               if (bulkMode) {
                 onToggleSelect(item.id, e.shiftKey);
               } else {
@@ -1105,20 +1154,11 @@ const ChannelSplitMiniCard = React.memo<ChannelDetailRowProps>(({
             )}
           </button>
 
-          {isVideoOffline && (
-            <span
-              title="Offline — reconnect to stream"
-              aria-label="Offline"
-              className="absolute top-1.5 right-1.5 w-5 h-5 rounded bg-black/75 border border-white/15 text-amber-300 flex items-center justify-center pointer-events-none shadow-sm z-10"
-            >
-              <WifiOff className="w-3 h-3" />
-            </span>
-          )}
-
           {(bulkMode || isSelected) && (
             <button
               type="button"
               data-no-stream-drag="true"
+              data-no-long-press="true"
               onClick={(e) => {
                 e.stopPropagation();
                 onToggleSelect(item.id, e.shiftKey);
@@ -1135,16 +1175,50 @@ const ChannelSplitMiniCard = React.memo<ChannelDetailRowProps>(({
             </button>
           )}
 
-          {inGrid && !bulkMode && !isSelected && (
-            <span
-              className="absolute top-1.5 left-1.5 px-1.5 py-0.5 rounded text-[9px] font-semibold tracking-tight pointer-events-none"
-              style={{
-                backgroundColor: 'var(--accent)',
-                color: 'var(--accent-fg)',
-              }}
-            >
-              Stacked
-            </span>
+          {!bulkMode && !isSelected && (
+            inGrid ? (
+              <span
+                className="absolute top-1.5 left-1.5 px-1.5 py-0.5 rounded text-[9px] font-semibold tracking-tight pointer-events-none shadow-sm"
+                style={{
+                  backgroundColor: 'var(--accent)',
+                  color: 'var(--accent-fg)',
+                }}
+              >
+                Stacked
+              </span>
+            ) : (
+              <span
+                className="absolute top-1.5 left-1.5 px-1.5 py-0.5 rounded bg-black/70 backdrop-blur-sm text-white/95 text-[9px] font-mono tabular-nums inline-flex items-center gap-0.5 pointer-events-none"
+                title={`${listens} ${listens === 1 ? 'listen' : 'listens'}`}
+              >
+                <Headphones className="w-2.5 h-2.5" />
+                <span>{listens}</span>
+              </span>
+            )
+          )}
+
+          {(rating > 0 || isVideoOffline) && (
+            <div className="absolute top-1.5 right-1.5 flex items-center gap-1 pointer-events-none z-10">
+              {rating > 0 && (
+                <span
+                  className="px-1 py-0.5 rounded bg-black/70 backdrop-blur-sm text-[9px] font-mono tabular-nums font-semibold inline-flex items-center gap-0.5 shadow-sm"
+                  style={{ color: '#fbbf24' }}
+                  aria-label={`Rated ${rating} of 5`}
+                >
+                  <span>{rating}</span>
+                  <Star className="w-2.5 h-2.5 fill-current" />
+                </span>
+              )}
+              {isVideoOffline && (
+                <span
+                  title="Offline — reconnect to stream"
+                  aria-label="Offline"
+                  className="w-5 h-5 rounded bg-black/75 border border-white/15 text-amber-300 flex items-center justify-center shadow-sm"
+                >
+                  <WifiOff className="w-3 h-3" />
+                </span>
+              )}
+            </div>
           )}
 
           {isAudioMissing && (
@@ -1161,30 +1235,46 @@ const ChannelSplitMiniCard = React.memo<ChannelDetailRowProps>(({
             </div>
           )}
 
-          <button
-            type="button"
-            data-no-stream-drag="true"
-            onClick={(e) => {
-              e.stopPropagation();
-              onToggleFavorite(item.id, !item.favorite);
-            }}
-            className={`absolute top-1.5 right-1.5 h-6 w-6 rounded-md flex items-center justify-center backdrop-blur-sm cursor-pointer transition-opacity ${
-              item.favorite ? 'opacity-100' : 'opacity-75 hover:opacity-100'
-            }`}
-            style={{
-              backgroundColor: 'rgba(15, 17, 21, 0.58)',
-              color: item.favorite ? 'var(--warning)' : '#ffffff',
-            }}
-            aria-label={item.favorite ? 'Unfavorite' : 'Favorite'}
-          >
-            <Star className={`w-3 h-3 ${item.favorite ? 'fill-current' : ''}`} />
-          </button>
+          {/* Bottom-right compact horizontal Stack / Unstack overlay box */}
+          {!isAudioMissing && (
+            <div
+              data-no-stream-drag="true"
+              data-no-long-press="true"
+              className="absolute bottom-1.5 right-1.5 z-10 inline-flex items-center rounded-md overflow-hidden backdrop-blur-sm shadow-md border border-white/15"
+              style={{
+                backgroundColor: inGrid ? 'var(--accent)' : 'rgba(15, 17, 21, 0.78)',
+              }}
+            >
+              <button
+                type="button"
+                data-no-stream-drag="true"
+                data-no-long-press="true"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  if (inGrid) {
+                    onToggleInGrid(item.id);
+                  } else {
+                    onStackStream(item.id);
+                  }
+                }}
+                className="h-5.5 px-1.5 text-[10px] font-semibold inline-flex items-center gap-0.5 whitespace-nowrap cursor-pointer transition-opacity hover:opacity-90"
+                style={{
+                  color: inGrid ? 'var(--accent-fg)' : '#ffffff',
+                }}
+                title={inGrid ? 'Remove all instances from Streamer grid' : 'Add stream to stack'}
+                aria-label={inGrid ? `Unstack ${item.customLabel || item.title}` : `Stack ${item.customLabel || item.title}`}
+              >
+                {inGrid ? <X className="w-2.5 h-2.5" /> : <Plus className="w-2.5 h-2.5" />}
+                <span>{inGrid ? 'Unstack' : 'Stack'}</span>
+              </button>
+            </div>
+          )}
         </div>
 
         {/* Mini Body */}
-        <div className="p-2 flex-1 flex flex-col justify-between gap-1.5">
-          <div className="min-w-0 space-y-0.5">
-            <div className="flex items-start gap-1 min-w-0">
+        <div className="p-2 flex-1 flex flex-col gap-1">
+          <div className="flex items-start justify-between gap-1 min-w-0">
+            <div className="flex items-start gap-1 min-w-0 flex-1">
               <div
                 data-stream-drag-handle="true"
                 aria-label="Drag to reorder stream"
@@ -1204,63 +1294,39 @@ const ChannelSplitMiniCard = React.memo<ChannelDetailRowProps>(({
                 />
               </div>
             </div>
-
-            <div
-              className="text-[10px] flex items-center justify-between gap-1.5 min-w-0"
-              style={{ color: 'var(--text-muted)' }}
-            >
-              {onOpenInlinePopover ? (
-                <button
-                  type="button"
-                  data-no-stream-drag="true"
-                  onClick={(e) => {
-                    if (shouldSuppressClick()) return;
-                    e.stopPropagation();
-                    onOpenInlinePopover(item.id, 'topic', e.currentTarget);
-                  }}
-                  className="truncate hover:text-[var(--text-primary)] hover:underline cursor-pointer text-left min-w-0"
-                  title="Edit topic"
-                >
-                  {item.category || 'General'}
-                </button>
-              ) : (
-                <span className="truncate min-w-0">{item.category || 'General'}</span>
-              )}
-
-              <div className="inline-flex items-center gap-1.5 shrink-0 font-mono tabular-nums">
-                {rating > 0 && (
-                  <span style={{ color: 'var(--warning)' }}>{rating}★</span>
-                )}
-                <button
-                  type="button"
-                  data-no-stream-drag="true"
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    onIncrementListen(item.id);
-                  }}
-                  className="inline-flex items-center gap-0.5 hover:text-[var(--text-primary)] cursor-pointer"
-                  title={
-                    itemFolderNames
-                      ? `Log +1 listen · Folders: ${itemFolderNames}`
-                      : 'Log +1 listen'
-                  }
-                >
-                  <Headphones className="w-2.5 h-2.5" />
-                  <span>{item.listenCount ?? 0}</span>
-                </button>
-              </div>
-            </div>
           </div>
 
-          {isAudioMissing && (canPullCloudAudio && onPullAudio || onRelinkAudio) ? (
-            <div
-              className="flex items-center gap-1 pt-1.5 border-t"
-              style={{ borderColor: 'var(--border-subtle)' }}
-            >
+          <div
+            className="text-[10px] flex items-center justify-between gap-1.5 min-w-0"
+            style={{ color: 'var(--text-muted)' }}
+          >
+            {onOpenInlinePopover ? (
+              <button
+                type="button"
+                data-no-stream-drag="true"
+                data-no-long-press="true"
+                onClick={(e) => {
+                  if (shouldSuppressClick()) return;
+                  e.stopPropagation();
+                  onOpenInlinePopover(item.id, 'topic', e.currentTarget);
+                }}
+                className="truncate hover:text-[var(--text-primary)] hover:underline cursor-pointer text-left min-w-0"
+                title="Edit topic"
+              >
+                {item.category || 'General'}
+              </button>
+            ) : (
+              <span className="truncate min-w-0">{item.category || 'General'}</span>
+            )}
+          </div>
+
+          {isAudioMissing && (canPullCloudAudio && onPullAudio || onRelinkAudio) && (
+            <div className="flex items-center gap-1 pt-1">
               {canPullCloudAudio && onPullAudio && (
                 <button
                   type="button"
                   data-no-stream-drag="true"
+                  data-no-long-press="true"
                   disabled={isPullingAudio}
                   onClick={(e) => {
                     e.stopPropagation();
@@ -1282,6 +1348,7 @@ const ChannelSplitMiniCard = React.memo<ChannelDetailRowProps>(({
                 <button
                   type="button"
                   data-no-stream-drag="true"
+                  data-no-long-press="true"
                   onClick={(e) => {
                     e.stopPropagation();
                     onRelinkAudio();
@@ -1298,58 +1365,6 @@ const ChannelSplitMiniCard = React.memo<ChannelDetailRowProps>(({
                   <span>Relink</span>
                 </button>
               )}
-            </div>
-          ) : (
-            <div
-              className="flex items-center gap-1 pt-1.5 border-t"
-              style={{ borderColor: 'var(--border-subtle)' }}
-            >
-              {onPlayInVault && (
-                <button
-                  type="button"
-                  data-no-stream-drag="true"
-                  onClick={() => {
-                    if (shouldSuppressClick()) return;
-                    onPlayInVault(item.id);
-                  }}
-                  className={`flex-1 h-6 px-1.5 rounded-md border text-[10px] font-semibold inline-flex items-center justify-center gap-1 whitespace-nowrap cursor-pointer ${
-                    inVaultPlayer ? '' : 'hover:bg-[var(--bg-surface-hover)]'
-                  }`}
-                  style={{
-                    backgroundColor: inVaultPlayer ? 'var(--accent)' : 'var(--bg-surface)',
-                    borderColor: inVaultPlayer ? 'var(--accent)' : 'var(--border-subtle)',
-                    color: inVaultPlayer ? 'var(--accent-fg)' : 'var(--text-primary)',
-                  }}
-                  title={inVaultPlayer ? 'Stop playing in Vault' : 'Play in Vault'}
-                  aria-label={
-                    inVaultPlayer
-                      ? `Stop playing ${item.customLabel || item.title} in Vault`
-                      : `Play ${item.customLabel || item.title} in Vault`
-                  }
-                >
-                  {inVaultPlayer ? (
-                    <Square className="w-2.5 h-2.5 fill-current" />
-                  ) : (
-                    <Play className="w-2.5 h-2.5 fill-current" style={{ color: 'var(--accent)' }} />
-                  )}
-                  <span>{inVaultPlayer ? 'Stop' : 'Play'}</span>
-                </button>
-              )}
-              <button
-                type="button"
-                data-no-stream-drag="true"
-                onClick={() => onStackStream(item.id)}
-                className="flex-1 h-6 px-1.5 rounded-md border text-[10px] font-semibold inline-flex items-center justify-center gap-1 hover:bg-[var(--bg-surface-hover)] whitespace-nowrap cursor-pointer"
-                style={{
-                  backgroundColor: inGrid ? 'var(--accent-soft)' : 'var(--bg-surface-subtle)',
-                  borderColor: inGrid ? 'var(--accent)' : 'var(--border-subtle)',
-                  color: inGrid ? 'var(--accent)' : 'var(--text-primary)',
-                }}
-                title={inGrid ? 'Add another layer to stack' : 'Add stream to stack'}
-              >
-                <Plus className="w-2.5 h-2.5" />
-                <span>{inGrid ? 'Layer' : 'Stack'}</span>
-              </button>
             </div>
           )}
         </div>
@@ -1459,6 +1474,7 @@ export const StreamChannelsOverview: React.FC<StreamChannelsOverviewProps> = ({
   const [splitIsResizing, setSplitIsResizing] = useState(false);
   const [splitDensity, setSplitDensity] = useState<'default' | 'compact'>(loadSplitPaneDensity);
   const [splitOptionsOpen, setSplitOptionsOpen] = useState(false);
+  const [splitDetailMoreOpen, setSplitDetailMoreOpen] = useState(false);
   const [sectionsState, setSectionsState] = useState<ChannelSplitSectionsState>(loadSplitSectionsState);
   const [creatingSection, setCreatingSection] = useState(false);
   const [newSectionTitle, setNewSectionTitle] = useState('');
@@ -1490,6 +1506,7 @@ export const StreamChannelsOverview: React.FC<StreamChannelsOverviewProps> = ({
   const splitListLoadMoreRef = useRef<HTMLDivElement | null>(null);
   const fallbackSplitDetailScrollRef = useRef<HTMLDivElement | null>(null);
   const splitOptionsRef = useRef<HTMLDivElement | null>(null);
+  const splitDetailMoreRef = useRef<HTMLDivElement | null>(null);
   const resolvedSplitDetailScrollRef = splitDetailScrollRef ?? fallbackSplitDetailScrollRef;
 
   useEffect(() => {
@@ -1525,14 +1542,28 @@ export const StreamChannelsOverview: React.FC<StreamChannelsOverviewProps> = ({
   }, [sectionsState]);
 
   useEffect(() => {
-    if (!splitOptionsOpen) return;
+    if (!splitOptionsOpen && !splitDetailMoreOpen) return;
     const onPointerDown = (e: MouseEvent) => {
-      if (splitOptionsRef.current && !splitOptionsRef.current.contains(e.target as Node)) {
+      if (
+        splitOptionsOpen &&
+        splitOptionsRef.current &&
+        !splitOptionsRef.current.contains(e.target as Node)
+      ) {
         setSplitOptionsOpen(false);
+      }
+      if (
+        splitDetailMoreOpen &&
+        splitDetailMoreRef.current &&
+        !splitDetailMoreRef.current.contains(e.target as Node)
+      ) {
+        setSplitDetailMoreOpen(false);
       }
     };
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') setSplitOptionsOpen(false);
+      if (e.key === 'Escape') {
+        setSplitOptionsOpen(false);
+        setSplitDetailMoreOpen(false);
+      }
     };
     document.addEventListener('mousedown', onPointerDown);
     document.addEventListener('keydown', onKeyDown);
@@ -1540,7 +1571,7 @@ export const StreamChannelsOverview: React.FC<StreamChannelsOverviewProps> = ({
       document.removeEventListener('mousedown', onPointerDown);
       document.removeEventListener('keydown', onKeyDown);
     };
-  }, [splitOptionsOpen]);
+  }, [splitOptionsOpen, splitDetailMoreOpen]);
 
   const handleStartSplitResize = (e: React.PointerEvent<HTMLDivElement>) => {
     if (e.button !== 0 && e.pointerType === 'mouse') return;
@@ -2231,6 +2262,7 @@ export const StreamChannelsOverview: React.FC<StreamChannelsOverviewProps> = ({
                 onToggleSelect={onToggleSelectStream}
                 onEditStream={onEditStream}
                 onBrokenThumb={onBrokenThumb}
+                onToggleInGrid={onToggleStreamInGrid}
                 onStackStream={onStackStream}
                 onToggleFavorite={handleToggleFavorite}
                 matchedAudioTrack={audioInfo.matchedAudioTrack}
@@ -3984,107 +4016,62 @@ export const StreamChannelsOverview: React.FC<StreamChannelsOverviewProps> = ({
           className="flex-1 min-w-0 min-h-0 flex flex-col overflow-hidden"
           style={{ backgroundColor: 'var(--bg-canvas)' }}
         >
-          {/* Slim Single-Row Detail Header (matching Lists/Notes rhythm) */}
+          {/* Clean Organized Single-Row Detail Header */}
           <div
-            className="px-4 py-2 min-h-[40px] border-b flex flex-wrap items-center justify-between gap-2 shrink-0"
+            className="px-4 h-11 border-b flex items-center justify-between gap-3 shrink-0"
             style={{
               backgroundColor: 'var(--bg-surface)',
               borderColor: 'var(--border-subtle)',
             }}
           >
-            <div className="min-w-0 flex-1 flex items-center gap-2">
-              {isRenamingActive ? (
-                <form
-                  onSubmit={(e) => {
-                    e.preventDefault();
-                    commitInlineRename(activeChannel.name);
-                  }}
-                  className="flex items-center gap-1.5 max-w-sm"
+            {/* Left: Identity */}
+            <div className="min-w-0 flex items-center gap-2.5">
+              <span
+                className="w-7 h-7 rounded-lg flex items-center justify-center shrink-0 border"
+                style={{
+                  backgroundColor: activeChannel.meta.color
+                    ? `${activeChannel.meta.color}18`
+                    : 'var(--bg-canvas)',
+                  borderColor: activeChannel.meta.color
+                    ? `${activeChannel.meta.color}38`
+                    : 'var(--border-subtle)',
+                  color: activeChannel.meta.color || 'var(--accent)',
+                }}
+              >
+                {renderChannelIcon(activeChannel, 'w-3.5 h-3.5')}
+              </span>
+              <div className="min-w-0 flex items-baseline gap-2">
+                <button
+                  type="button"
+                  onClick={() => onOpenChannel(activeChannel.name)}
+                  className="font-display text-sm font-semibold truncate hover:underline text-left cursor-pointer"
+                  style={{ color: 'var(--text-primary)' }}
+                  title={`Open full ${activeChannel.name} view`}
                 >
-                  {renderChannelIcon(activeChannel)}
-                  <input
-                    type="text"
-                    autoFocus
-                    value={renameDraft}
-                    onChange={(e) => setRenameDraft(e.target.value)}
-                    onKeyDown={(e) => {
-                      if (e.key === 'Escape') {
-                        e.stopPropagation();
-                        cancelInlineRename();
-                      }
-                    }}
-                    placeholder="Channel name"
-                    className="flex-1 min-w-0 h-7 px-2 rounded-md border text-xs font-medium outline-none focus:border-[var(--accent)]"
-                    style={{
-                      backgroundColor: 'var(--bg-canvas)',
-                      borderColor: 'var(--accent)',
-                      color: 'var(--text-primary)',
-                    }}
-                  />
-                  <button
-                    type="submit"
-                    className="h-7 w-7 rounded-md flex items-center justify-center shrink-0 cursor-pointer"
-                    style={{
-                      backgroundColor: 'var(--accent)',
-                      color: 'var(--accent-fg)',
-                    }}
-                    aria-label="Save channel rename"
-                  >
-                    <Check className="w-3.5 h-3.5" />
-                  </button>
-                  <button
-                    type="button"
-                    onClick={cancelInlineRename}
-                    className="h-7 w-7 rounded-md border flex items-center justify-center shrink-0 cursor-pointer"
-                    style={{
-                      borderColor: 'var(--border-subtle)',
-                      color: 'var(--text-muted)',
-                    }}
-                    aria-label="Cancel rename"
-                  >
-                    <X className="w-3.5 h-3.5" />
-                  </button>
-                </form>
-              ) : (
-                <>
-                  {renderChannelIcon(activeChannel, 'w-4 h-4')}
-                  <button
-                    type="button"
-                    onClick={() => onOpenChannel(activeChannel.name)}
-                    className="font-display text-sm font-bold truncate hover:underline text-left cursor-pointer"
-                    style={{ color: 'var(--text-primary)' }}
-                    title={`Open full ${activeChannel.name} view`}
-                  >
-                    {activeChannel.name}
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => startInlineRename(activeChannel.name)}
-                    className="h-6 w-6 rounded-md inline-flex items-center justify-center hover:bg-[var(--bg-surface-hover)] shrink-0 cursor-pointer"
-                    style={{ color: 'var(--text-muted)' }}
-                    title={`Rename ${activeChannel.name}`}
-                    aria-label={`Rename ${activeChannel.name}`}
-                  >
-                    <Pencil className="w-3 h-3" />
-                  </button>
+                  {activeChannel.name}
+                </button>
+                <span
+                  className="hidden sm:inline text-[11px] font-mono tabular-nums shrink-0"
+                  style={{ color: 'var(--text-muted)' }}
+                >
+                  {activeChannel.streams.length}
+                </span>
+                {activeChannel.meta.defaultTopic && (
                   <span
-                    className="hidden sm:inline text-[11px] font-mono tabular-nums truncate"
+                    className="hidden xl:inline text-[11px] truncate"
                     style={{ color: 'var(--text-muted)' }}
                   >
-                    {activeChannel.streams.length}{' '}
-                    {activeChannel.streams.length === 1 ? 'stream' : 'streams'}
-                    {activeChannel.meta.defaultTopic
-                      ? ` · ${activeChannel.meta.defaultTopic}`
-                      : ''}
+                    · {activeChannel.meta.defaultTopic}
                   </span>
-                </>
-              )}
+                )}
+              </div>
             </div>
 
-            <div className="flex items-center gap-1.5 flex-wrap shrink-0">
-              {/* Right Pane Display Mode Switch: Rows vs Compact Mini Cards */}
+            {/* Right: Focused Controls + Edit Modal + Overflow Popover */}
+            <div className="flex items-center gap-1.5 shrink-0">
+              {/* Segmented Rows / Cards toggle */}
               <div
-                className="inline-flex items-center h-7 gap-0.5 p-0.5 rounded-lg border shrink-0"
+                className="inline-flex items-center h-7 p-0.5 rounded-lg border shrink-0"
                 style={{
                   backgroundColor: 'var(--bg-canvas)',
                   borderColor: 'var(--border-subtle)',
@@ -4110,7 +4097,7 @@ export const StreamChannelsOverview: React.FC<StreamChannelsOverviewProps> = ({
                   aria-pressed={splitDetailDisplayMode === 'list'}
                 >
                   <List className="w-3 h-3" />
-                  <span className="hidden sm:inline">Rows</span>
+                  <span className="hidden md:inline">Rows</span>
                 </button>
                 <button
                   type="button"
@@ -4130,14 +4117,152 @@ export const StreamChannelsOverview: React.FC<StreamChannelsOverviewProps> = ({
                   aria-pressed={splitDetailDisplayMode === 'cards'}
                 >
                   <LayoutGrid className="w-3 h-3" />
-                  <span className="hidden sm:inline">Cards</span>
+                  <span className="hidden md:inline">Cards</span>
                 </button>
               </div>
 
-              {renderChannelManagementButtons(activeChannel, {
-                showOpenFull: true,
-                showAddUrl: true,
-              })}
+              {/* Edit Channel Modal trigger (title, color, icon, default topic) */}
+              <button
+                type="button"
+                onClick={() => onOpenChannelSettings(activeChannel.name)}
+                className="h-7 w-7 rounded-lg border inline-flex items-center justify-center hover:bg-[var(--bg-surface-hover)] cursor-pointer shrink-0"
+                style={{
+                  backgroundColor: 'var(--bg-canvas)',
+                  borderColor: 'var(--border-subtle)',
+                  color: 'var(--text-secondary)',
+                }}
+                title={`Edit ${activeChannel.name} (title, color, icon)`}
+                aria-label={`Edit ${activeChannel.name}`}
+              >
+                <Pencil className="w-3.5 h-3.5" />
+              </button>
+
+              {/* More actions popover */}
+              <div ref={splitDetailMoreRef} className="relative shrink-0">
+                <button
+                  type="button"
+                  onClick={() => setSplitDetailMoreOpen((prev) => !prev)}
+                  className="h-7 w-7 rounded-lg border inline-flex items-center justify-center hover:bg-[var(--bg-surface-hover)] cursor-pointer"
+                  style={{
+                    backgroundColor: splitDetailMoreOpen ? 'var(--accent-soft)' : 'var(--bg-canvas)',
+                    borderColor: splitDetailMoreOpen ? 'var(--accent)' : 'var(--border-subtle)',
+                    color: splitDetailMoreOpen ? 'var(--accent)' : 'var(--text-secondary)',
+                  }}
+                  title="More channel actions"
+                  aria-label="More channel actions"
+                  aria-expanded={splitDetailMoreOpen}
+                  aria-haspopup="menu"
+                >
+                  <MoreHorizontal className="w-3.5 h-3.5" />
+                </button>
+
+                {splitDetailMoreOpen && (
+                  <div
+                    role="menu"
+                    className="absolute right-0 top-full mt-1.5 z-40 w-52 rounded-xl border p-1.5 shadow-xl space-y-0.5"
+                    style={{
+                      backgroundColor: 'var(--bg-elevated)',
+                      borderColor: 'var(--border-strong)',
+                      boxShadow: 'var(--shadow-popover)',
+                    }}
+                  >
+                    <button
+                      type="button"
+                      role="menuitem"
+                      onClick={() => {
+                        setSplitDetailMoreOpen(false);
+                        onTogglePinChannel(activeChannel.name);
+                      }}
+                      className="w-full h-8 px-2.5 rounded-lg text-xs font-medium flex items-center gap-2 text-left hover:bg-[var(--bg-surface-hover)] cursor-pointer"
+                      style={{ color: 'var(--text-primary)' }}
+                    >
+                      <Pin
+                        className={`w-3.5 h-3.5 shrink-0 ${activeChannel.meta.pinned ? 'fill-current' : ''}`}
+                        style={{ color: activeChannel.meta.pinned ? 'var(--accent)' : 'var(--text-secondary)' }}
+                      />
+                      <span>{activeChannel.meta.pinned ? 'Unpin Channel' : 'Pin Channel'}</span>
+                    </button>
+
+                    <button
+                      type="button"
+                      role="menuitem"
+                      onClick={() => {
+                        setSplitDetailMoreOpen(false);
+                        onLoadStreamsToGrid(
+                          activeChannel.streams.map((s) => s.id),
+                          'replace',
+                          activeChannel.name,
+                        );
+                      }}
+                      className="w-full h-8 px-2.5 rounded-lg text-xs font-medium flex items-center gap-2 text-left hover:bg-[var(--bg-surface-hover)] cursor-pointer"
+                      style={{ color: 'var(--text-primary)' }}
+                    >
+                      <Play className="w-3.5 h-3.5 shrink-0" style={{ color: 'var(--accent)' }} />
+                      <span>Load All to Live Grid</span>
+                    </button>
+
+                    <button
+                      type="button"
+                      role="menuitem"
+                      onClick={() => {
+                        setSplitDetailMoreOpen(false);
+                        onOpenChannelBatchEdit(activeChannel.name);
+                      }}
+                      className="w-full h-8 px-2.5 rounded-lg text-xs font-medium flex items-center gap-2 text-left hover:bg-[var(--bg-surface-hover)] cursor-pointer"
+                      style={{ color: 'var(--text-primary)' }}
+                    >
+                      <Tag className="w-3.5 h-3.5 shrink-0" style={{ color: 'var(--text-secondary)' }} />
+                      <span>Batch Edit Topic & Tags</span>
+                    </button>
+
+                    <button
+                      type="button"
+                      role="menuitem"
+                      onClick={() => {
+                        setSplitDetailMoreOpen(false);
+                        onOpenChannel(activeChannel.name);
+                      }}
+                      className="w-full h-8 px-2.5 rounded-lg text-xs font-medium flex items-center gap-2 text-left hover:bg-[var(--bg-surface-hover)] cursor-pointer"
+                      style={{ color: 'var(--text-primary)' }}
+                    >
+                      <ChevronRight className="w-3.5 h-3.5 shrink-0" style={{ color: 'var(--text-secondary)' }} />
+                      <span>Open Full Channel View</span>
+                    </button>
+
+                    <div className="my-1 border-t" style={{ borderColor: 'var(--border-subtle)' }} />
+
+                    <button
+                      type="button"
+                      role="menuitem"
+                      onClick={() => {
+                        setSplitDetailMoreOpen(false);
+                        onOpenChannelDelete(activeChannel.name);
+                      }}
+                      className="w-full h-8 px-2.5 rounded-lg text-xs font-medium flex items-center gap-2 text-left hover:bg-[var(--bg-surface-hover)] cursor-pointer"
+                      style={{ color: 'var(--danger)' }}
+                    >
+                      <Trash2 className="w-3.5 h-3.5 shrink-0" />
+                      <span>Delete Channel</span>
+                    </button>
+                  </div>
+                )}
+              </div>
+
+              {/* Primary Add URL button */}
+              <button
+                type="button"
+                onClick={() =>
+                  onAddStreamInChannel(activeChannel.name, activeChannel.meta.defaultTopic)
+                }
+                className="h-7 px-2.5 rounded-lg text-xs font-semibold inline-flex items-center gap-1 whitespace-nowrap cursor-pointer shrink-0 transition-opacity hover:opacity-90"
+                style={{
+                  backgroundColor: 'var(--accent)',
+                  color: 'var(--accent-fg)',
+                }}
+              >
+                <Plus className="w-3.5 h-3.5" />
+                <span className="hidden sm:inline">Add</span>
+              </button>
             </div>
           </div>
 

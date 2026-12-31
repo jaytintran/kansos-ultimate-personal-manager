@@ -16,6 +16,7 @@ import {
   DEFAULT_FINANCE_SETTINGS,
   DEFAULT_STREAMER_STATE,
 } from "../data/seedData";
+import { applyStreamAutoRules } from "../utils/streamAutoRules";
 import {
   AiChatBodyRecord,
   AiChatFolder,
@@ -9875,13 +9876,14 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
       addToGrid = true,
     ): StreamItem => {
       const nowIso = new Date().toISOString();
+      const { stream: ruledStream } = applyStreamAutoRules(stream);
       const created: StreamItem = {
-        ...stream,
-        affirmations: stream.affirmations ?? "",
-        folderIds: stream.folderIds ?? [],
-        rating: stream.rating ?? 0,
-        listenCount: stream.listenCount ?? (addToGrid ? 1 : 0),
-        lastListenedAt: stream.lastListenedAt ?? (addToGrid ? nowIso : null),
+        ...ruledStream,
+        affirmations: ruledStream.affirmations ?? "",
+        folderIds: ruledStream.folderIds ?? [],
+        rating: ruledStream.rating ?? 0,
+        listenCount: ruledStream.listenCount ?? (addToGrid ? 1 : 0),
+        lastListenedAt: ruledStream.lastListenedAt ?? (addToGrid ? nowIso : null),
         id: uid("str"),
         addedAt: nowIso,
       };

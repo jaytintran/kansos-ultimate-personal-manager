@@ -10,6 +10,7 @@ import {
   FolderPlus,
   Hash,
   Heart,
+  History,
   Layers,
   MoreVertical,
   Pencil,
@@ -33,6 +34,7 @@ export type VaultScope =
   | { kind: 'in-grid' }
   | { kind: 'favorites' }
   | { kind: 'top-rated' }
+  | { kind: 'history' }
   | { kind: 'channels' }
   | { kind: 'folder'; folderId: string }
   | { kind: 'topic'; topic: string }
@@ -251,12 +253,14 @@ export const StreamVaultSidebar: React.FC<StreamVaultSidebarProps> = ({
     let inGrid = 0;
     let favorites = 0;
     let topRated = 0;
+    let history = 0;
     for (const s of streams) {
       if (activeIdSet.has(s.id)) inGrid++;
       if (s.favorite) favorites++;
       if ((s.rating ?? 0) >= 4) topRated++;
+      if ((s.listenCount ?? 0) > 0 || Boolean(s.lastListenedAt)) history++;
     }
-    return { all: streams.length, inGrid, favorites, topRated };
+    return { all: streams.length, inGrid, favorites, topRated, history };
   }, [streams, activeIdSet]);
 
   const folderById = useMemo(
@@ -848,6 +852,7 @@ export const StreamVaultSidebar: React.FC<StreamVaultSidebarProps> = ({
               { id: 'in-grid' as const, label: 'In Live Grid', icon: Radio, count: counts.inGrid },
               { id: 'favorites' as const, label: 'Favorites', icon: Heart, count: counts.favorites },
               { id: 'top-rated' as const, label: 'Top Rated (4+)', icon: Award, count: counts.topRated },
+              { id: 'history' as const, label: 'History', icon: History, count: counts.history },
             ]
           ).map((item) => {
             const Icon = item.icon;

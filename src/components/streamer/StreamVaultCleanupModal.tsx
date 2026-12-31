@@ -1,21 +1,26 @@
-import React, { useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import {
+  Activity,
   AlertTriangle,
   Check,
   Copy,
+  ExternalLink,
   FolderMinus,
+  Loader2,
   Merge,
+  RefreshCw,
   Sparkles,
   Trash2,
   X,
 } from 'lucide-react';
 import { StreamFolder, StreamItem } from '../../types';
-import { parseYouTubeUrl } from '../../utils/youtube';
+import { fetchYouTubeMetadata, getYouTubeWatchUrl, parseYouTubeUrl } from '../../utils/youtube';
 
 interface StreamVaultCleanupModalProps {
   open: boolean;
   onClose: () => void;
+  initialTab?: CleanupTab;
   streams: StreamItem[];
   folders: StreamFolder[];
   availableAudioTrackIds?: Set<string>;
@@ -24,8 +29,17 @@ interface StreamVaultCleanupModalProps {
   onToast?: (message: string) => void;
 }
 
-type CleanupTab = 'duplicates' | 'orphans';
+export type CleanupTab = 'duplicates' | 'orphans' | 'health';
 type OrphanFilter = 'no-folder' | 'uncategorized' | 'missing-audio';
+
+interface HealthCheckResult {
+  status: 'ok' | 'outdated' | 'broken';
+  reason?: string;
+  fetchedTitle?: string;
+  fetchedThumb?: string;
+  fetchedChannel?: string;
+  checkedAt: number;
+}
 
 function getDuplicateKey(item: StreamItem): string | null {
   if (item.sourceType === 'audio') {
@@ -55,6 +69,7 @@ function getDuplicateKey(item: StreamItem): string | null {
 export const StreamVaultCleanupModal: React.FC<StreamVaultCleanupModalProps> = ({
   open,
   onClose,
+  initialTab,
   streams,
   folders,
   availableAudioTrackIds,
@@ -62,12 +77,159 @@ export const StreamVaultCleanupModal: React.FC<StreamVaultCleanupModalProps> = (
   onDeleteStream,
   onToast,
 }) => {
-  const [tab, setTab] = useState<CleanupTab>('duplicates');
+  const [tab, setTab] = useState<CleanupTab>(initialTab ?? 'duplicates');
   const [orphanFilter, setOrphanFilter] = useState<OrphanFilter>('no-folder');
   const [keepChoice, setKeepChoice] = useState<Record<string, string>>({});
   const [mergeMetadata, setMergeMetadata] = useState(true);
   const [selectedOrphanIds, setSelectedOrphanIds] = useState<Set<string>>(new Set());
   const [confirmDeleteOrphans, setConfirmDeleteOrphans] = useState(false);
+
+  // Link Health state
+  const [healthResults, setHealthResults] = useState<Record<string, HealthCheckResult>>({});
+  const [healthScanning, setHealthScanning] = useState(false);
+  const [healthProgress, setHealthProgress] = useState<{ done: number; total: number }>({ done: 0, total: 0 });
+  const [healthFilter, setHealthFilter] = useState<'issues' | 'outdated' | 'broken' | 'all'>('issues');
+  const scanCancelRef = useRef(false);
+
+  useEffect(() => {
+    if (open && initialTab) {
+      setTab(initialTab);
+    }
+    if (!open) {
+      scanCancelRef.current = true;
+      setHealthScanning(false);
+    }
+  }, [open, initialTab]);
+
+  const remoteStreams = useMemo(
+    () => streams.filter((s) => s.sourceType !== 'audio' && (s.url || s.videoId)),
+    [streams],
+  );
+
+  const checkSingleStreamHealth = useCallback(async (item: StreamItem): Promise<HealthCheckResult> => {
+    const watchUrl = getYouTubeWatchUrl(item) || item.url;
+    if (!watchUrl) {
+      return { status: 'broken', reason: 'Missing URL', checkedAt: Date.now() };
+    }
+    try {
+      const meta = await fetchYouTubeMetadata(watchUrl);
+      if (!meta) {
+        return {
+          status: 'broken',
+          reason: 'Unavailable, private, or removed',
+          checkedAt: Date.now(),
+        };
+      }
+      const nextTitle = (meta.title || '').trim();
+      const nextThumb = (meta.thumbnailUrl || '').trim();
+      const nextChannel = (meta.channel || '').trim();
+      const titleChanged = Boolean(nextTitle && nextTitle !== (item.title || '').trim());
+      const thumbChanged = Boolean(nextThumb && nextThumb !== (item.thumbnailUrl || '').trim());
+      const channelChanged = Boolean(nextChannel && !item.channel?.trim());
+      if (titleChanged || thumbChanged || channelChanged) {
+        return {
+          status: 'outdated',
+          reason: [
+            titleChanged ? 'Title updated' : null,
+            thumbChanged ? 'Thumbnail updated' : null,
+            channelChanged ? 'Channel detected' : null,
+          ]
+            .filter(Boolean)
+            .join(' · '),
+          fetchedTitle: nextTitle || undefined,
+          fetchedThumb: nextThumb || undefined,
+          fetchedChannel: nextChannel || undefined,
+          checkedAt: Date.now(),
+        };
+      }
+      return { status: 'ok', checkedAt: Date.now() };
+    } catch {
+      return {
+        status: 'broken',
+        reason: 'Could not reach source',
+        checkedAt: Date.now(),
+      };
+    }
+  }, []);
+
+  const runHealthScan = useCallback(
+    async (targets: StreamItem[]) => {
+      if (targets.length === 0) return;
+      scanCancelRef.current = false;
+      setHealthScanning(true);
+      setHealthProgress({ done: 0, total: targets.length });
+      let cursor = 0;
+      const concurrency = Math.min(4, targets.length);
+      const worker = async () => {
+        while (!scanCancelRef.current) {
+          const idx = cursor++;
+          if (idx >= targets.length) break;
+          const item = targets[idx];
+          const res = await checkSingleStreamHealth(item);
+          if (scanCancelRef.current) break;
+          setHealthResults((prev) => ({ ...prev, [item.id]: res }));
+          setHealthProgress((prev) => ({ ...prev, done: Math.min(prev.total, prev.done + 1) }));
+        }
+      };
+      await Promise.all(Array.from({ length: concurrency }, () => worker()));
+      setHealthScanning(false);
+    },
+    [checkSingleStreamHealth],
+  );
+
+  const healthSummary = useMemo(() => {
+    let ok = 0;
+    let outdated = 0;
+    let broken = 0;
+    for (const s of remoteStreams) {
+      const r = healthResults[s.id];
+      if (!r) continue;
+      if (r.status === 'ok') ok += 1;
+      else if (r.status === 'outdated') outdated += 1;
+      else if (r.status === 'broken') broken += 1;
+    }
+    return { ok, outdated, broken, checked: ok + outdated + broken };
+  }, [remoteStreams, healthResults]);
+
+  const applyHealthRefresh = useCallback(
+    (item: StreamItem) => {
+      const res = healthResults[item.id];
+      if (!res || res.status !== 'outdated') return;
+      const patch: Partial<StreamItem> = {};
+      if (res.fetchedTitle) patch.title = res.fetchedTitle;
+      if (res.fetchedThumb) patch.thumbnailUrl = res.fetchedThumb;
+      if (res.fetchedChannel && !item.channel?.trim()) patch.channel = res.fetchedChannel;
+      onUpdateStream(item.id, patch);
+      setHealthResults((prev) => ({
+        ...prev,
+        [item.id]: { status: 'ok', checkedAt: Date.now() },
+      }));
+    },
+    [healthResults, onUpdateStream],
+  );
+
+  const applyAllOutdatedRefreshes = useCallback(() => {
+    let count = 0;
+    for (const s of remoteStreams) {
+      if (healthResults[s.id]?.status === 'outdated') {
+        applyHealthRefresh(s);
+        count += 1;
+      }
+    }
+    if (count > 0) {
+      onToast?.(`Refreshed metadata for ${count} ${count === 1 ? 'stream' : 'streams'}`);
+    }
+  }, [remoteStreams, healthResults, applyHealthRefresh, onToast]);
+
+  const visibleHealthStreams = useMemo(() => {
+    return remoteStreams.filter((s) => {
+      const r = healthResults[s.id];
+      if (healthFilter === 'all') return Boolean(r);
+      if (healthFilter === 'outdated') return r?.status === 'outdated';
+      if (healthFilter === 'broken') return r?.status === 'broken';
+      return r?.status === 'broken' || r?.status === 'outdated';
+    });
+  }, [remoteStreams, healthResults, healthFilter]);
 
   const validFolderIds = useMemo(() => new Set(folders.map((f) => f.id)), [folders]);
 
@@ -303,6 +465,23 @@ export const StreamVaultCleanupModal: React.FC<StreamVaultCleanupModalProps> = (
               <FolderMinus className="w-3.5 h-3.5" />
               <span>Orphans ({orphansNoFolder.length + orphansMissingAudio.length})</span>
             </button>
+            <button
+              type="button"
+              onClick={() => setTab('health')}
+              className="h-7 px-3 rounded-lg text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer"
+              style={{
+                backgroundColor: tab === 'health' ? 'var(--accent-soft)' : 'transparent',
+                color: tab === 'health' ? 'var(--accent)' : 'var(--text-secondary)',
+              }}
+            >
+              <Activity className="w-3.5 h-3.5" />
+              <span>
+                Link Health
+                {healthSummary.broken + healthSummary.outdated > 0
+                  ? ` (${healthSummary.broken + healthSummary.outdated})`
+                  : ''}
+              </span>
+            </button>
           </div>
 
           {tab === 'duplicates' && duplicateGroups.length > 0 && (
@@ -323,7 +502,248 @@ export const StreamVaultCleanupModal: React.FC<StreamVaultCleanupModalProps> = (
 
         {/* Content */}
         <div className="flex-1 overflow-y-auto space-y-3 pr-1 min-h-0">
-          {tab === 'duplicates' ? (
+          {tab === 'health' ? (
+            <div className="space-y-3">
+              <div
+                className="rounded-xl border p-3 flex flex-wrap items-center justify-between gap-2.5"
+                style={{
+                  backgroundColor: 'var(--bg-surface)',
+                  borderColor: 'var(--border-subtle)',
+                }}
+              >
+                <div className="space-y-0.5 min-w-0">
+                  <div className="text-xs font-semibold">
+                    {healthScanning
+                      ? `Scanning ${healthProgress.done} / ${healthProgress.total} links…`
+                      : healthSummary.checked > 0
+                        ? `Checked ${healthSummary.checked} of ${remoteStreams.length} remote streams`
+                        : `${remoteStreams.length} remote streams ready to scan`}
+                  </div>
+                  <div className="text-[11px]" style={{ color: 'var(--text-muted)' }}>
+                    {healthSummary.checked > 0
+                      ? `${healthSummary.ok} healthy · ${healthSummary.outdated} outdated · ${healthSummary.broken} broken`
+                      : 'Checks YouTube availability and refreshes changed titles or thumbnails.'}
+                  </div>
+                </div>
+                <div className="flex items-center gap-1.5 shrink-0">
+                  {healthScanning ? (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        scanCancelRef.current = true;
+                        setHealthScanning(false);
+                      }}
+                      className="h-8 px-3 rounded-lg border text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer"
+                      style={{
+                        backgroundColor: 'var(--bg-canvas)',
+                        borderColor: 'var(--border-subtle)',
+                        color: 'var(--text-secondary)',
+                      }}
+                    >
+                      <X className="w-3.5 h-3.5" />
+                      <span>Stop</span>
+                    </button>
+                  ) : (
+                    <button
+                      type="button"
+                      disabled={remoteStreams.length === 0}
+                      onClick={() => void runHealthScan(remoteStreams)}
+                      className="h-8 px-3 rounded-lg text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-45"
+                      style={{
+                        backgroundColor: 'var(--accent)',
+                        color: 'var(--accent-fg)',
+                      }}
+                    >
+                      <RefreshCw className="w-3.5 h-3.5" />
+                      <span>{healthSummary.checked > 0 ? 'Rescan All' : 'Scan Links'}</span>
+                    </button>
+                  )}
+                </div>
+              </div>
+
+              {healthScanning && healthProgress.total > 0 && (
+                <div className="h-1.5 rounded-full overflow-hidden" style={{ backgroundColor: 'var(--bg-surface-subtle)' }}>
+                  <div
+                    className="h-full rounded-full transition-all duration-150"
+                    style={{
+                      width: `${Math.round((healthProgress.done / healthProgress.total) * 100)}%`,
+                      backgroundColor: 'var(--accent)',
+                    }}
+                  />
+                </div>
+              )}
+
+              {healthSummary.checked > 0 && (
+                <div className="flex items-center gap-1.5 flex-wrap">
+                  {(
+                    [
+                      { id: 'issues', label: `Issues (${healthSummary.broken + healthSummary.outdated})` },
+                      { id: 'broken', label: `Broken (${healthSummary.broken})` },
+                      { id: 'outdated', label: `Outdated (${healthSummary.outdated})` },
+                      { id: 'all', label: `All Checked (${healthSummary.checked})` },
+                    ] as const
+                  ).map((f) => {
+                    const active = healthFilter === f.id;
+                    return (
+                      <button
+                        key={f.id}
+                        type="button"
+                        onClick={() => setHealthFilter(f.id)}
+                        className="h-7 px-2.5 rounded-lg border text-[11px] font-medium cursor-pointer"
+                        style={{
+                          backgroundColor: active ? 'var(--accent-soft)' : 'var(--bg-surface)',
+                          borderColor: active ? 'var(--accent)' : 'var(--border-subtle)',
+                          color: active ? 'var(--accent)' : 'var(--text-secondary)',
+                        }}
+                      >
+                        {f.label}
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
+
+              {healthSummary.checked === 0 && !healthScanning ? (
+                <div
+                  className="rounded-xl border border-dashed p-8 text-center space-y-1.5"
+                  style={{ borderColor: 'var(--border-subtle)' }}
+                >
+                  <Activity className="w-6 h-6 mx-auto opacity-60" style={{ color: 'var(--text-muted)' }} />
+                  <p className="text-xs font-semibold">No scan results yet</p>
+                  <p className="text-[11px]" style={{ color: 'var(--text-muted)' }}>
+                    Click &ldquo;Scan Links&rdquo; to detect dead/private videos and outdated titles or thumbnails. Local audio files are skipped.
+                  </p>
+                </div>
+              ) : visibleHealthStreams.length === 0 ? (
+                <div
+                  className="rounded-xl border p-6 text-center space-y-1.5"
+                  style={{
+                    backgroundColor: 'var(--bg-surface-subtle)',
+                    borderColor: 'var(--border-subtle)',
+                  }}
+                >
+                  <Check className="w-6 h-6 mx-auto" style={{ color: 'var(--accent)' }} />
+                  <p className="text-xs font-semibold">
+                    {healthFilter === 'all' ? 'Scanning…' : 'No link issues in this filter'}
+                  </p>
+                </div>
+              ) : (
+                <div className="space-y-1.5">
+                  {visibleHealthStreams.map((item) => {
+                    const res = healthResults[item.id];
+                    if (!res) return null;
+                    const watchUrl = getYouTubeWatchUrl(item) || item.url;
+                    return (
+                      <div
+                        key={item.id}
+                        className="rounded-xl border px-3 py-2 flex items-center justify-between gap-2.5"
+                        style={{
+                          backgroundColor: 'var(--bg-surface)',
+                          borderColor:
+                            res.status === 'broken'
+                              ? 'color-mix(in srgb, var(--danger) 45%, var(--border-subtle))'
+                              : res.status === 'outdated'
+                                ? 'color-mix(in srgb, var(--warning) 45%, var(--border-subtle))'
+                                : 'var(--border-subtle)',
+                        }}
+                      >
+                        <div className="min-w-0 flex-1 space-y-0.5">
+                          <div className="flex items-center gap-1.5 min-w-0">
+                            <span
+                              className="w-2 h-2 rounded-full shrink-0"
+                              style={{
+                                backgroundColor:
+                                  res.status === 'broken'
+                                    ? 'var(--danger)'
+                                    : res.status === 'outdated'
+                                      ? 'var(--warning)'
+                                      : '#10b981',
+                              }}
+                            />
+                            <span className="text-xs font-medium truncate">
+                              {item.customLabel || item.title}
+                            </span>
+                          </div>
+                          <div className="text-[10px] truncate" style={{ color: 'var(--text-muted)' }}>
+                            {res.status === 'ok'
+                              ? 'Healthy · metadata matches'
+                              : res.reason || (res.status === 'outdated' ? 'Metadata changed' : 'Unavailable')}
+                            {res.fetchedTitle && res.fetchedTitle !== item.title
+                              ? ` → “${res.fetchedTitle}”`
+                              : ''}
+                          </div>
+                        </div>
+                        <div className="flex items-center gap-1 shrink-0">
+                          {res.status === 'outdated' && (
+                            <button
+                              type="button"
+                              onClick={() => applyHealthRefresh(item)}
+                              className="h-7 px-2 rounded-md text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer"
+                              style={{ backgroundColor: 'var(--accent)', color: 'var(--accent-fg)' }}
+                            >
+                              <RefreshCw className="w-3 h-3" />
+                              <span>Refresh</span>
+                            </button>
+                          )}
+                          <button
+                            type="button"
+                            onClick={() => void runHealthScan([item])}
+                            title="Recheck link"
+                            aria-label="Recheck link"
+                            className="h-7 w-7 rounded-md border inline-flex items-center justify-center hover:bg-[var(--bg-surface-hover)] cursor-pointer"
+                            style={{
+                              backgroundColor: 'var(--bg-canvas)',
+                              borderColor: 'var(--border-subtle)',
+                              color: 'var(--text-secondary)',
+                            }}
+                          >
+                            <Loader2 className={`w-3 h-3 ${healthScanning ? '' : 'hidden'}`} />
+                            <RefreshCw className={`w-3 h-3 ${healthScanning ? 'hidden' : ''}`} />
+                          </button>
+                          {watchUrl && (
+                            <a
+                              href={watchUrl}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              title="Open source URL"
+                              aria-label="Open source URL"
+                              className="h-7 w-7 rounded-md border inline-flex items-center justify-center hover:bg-[var(--bg-surface-hover)]"
+                              style={{
+                                backgroundColor: 'var(--bg-canvas)',
+                                borderColor: 'var(--border-subtle)',
+                                color: 'var(--text-secondary)',
+                              }}
+                            >
+                              <ExternalLink className="w-3 h-3" />
+                            </a>
+                          )}
+                          {res.status === 'broken' && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                onDeleteStream(item.id);
+                                onToast?.(`Removed “${item.customLabel || item.title}”`);
+                              }}
+                              title="Delete broken stream"
+                              aria-label="Delete broken stream"
+                              className="h-7 w-7 rounded-md border inline-flex items-center justify-center hover:bg-[var(--bg-surface-hover)] cursor-pointer"
+                              style={{
+                                backgroundColor: 'var(--bg-canvas)',
+                                borderColor: 'var(--border-subtle)',
+                                color: 'var(--danger)',
+                              }}
+                            >
+                              <Trash2 className="w-3 h-3" />
+                            </button>
+                          )}
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+          ) : tab === 'duplicates' ? (
             duplicateGroups.length === 0 ? (
               <div
                 className="rounded-xl border p-8 text-center space-y-1.5"
@@ -603,6 +1023,20 @@ export const StreamVaultCleanupModal: React.FC<StreamVaultCleanupModalProps> = (
           </div>
 
           <div className="flex items-center gap-2">
+            {tab === 'health' && healthSummary.outdated > 0 && (
+              <button
+                type="button"
+                onClick={applyAllOutdatedRefreshes}
+                className="h-8 px-3.5 rounded-lg text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer"
+                style={{
+                  backgroundColor: 'var(--accent)',
+                  color: 'var(--accent-fg)',
+                }}
+              >
+                <RefreshCw className="w-3.5 h-3.5" />
+                <span>Refresh All Outdated ({healthSummary.outdated})</span>
+              </button>
+            )}
             {tab === 'duplicates' && duplicateGroups.length > 0 && (
               <button
                 type="button"

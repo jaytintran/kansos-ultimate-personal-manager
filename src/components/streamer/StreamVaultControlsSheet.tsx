@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import {
+  Activity,
   Check,
   ChevronRight,
   Columns2,
@@ -588,10 +589,12 @@ interface StreamVaultScopeActionsSheetProps {
   onBatchEditChannel?: () => void;
   onOpenChannelSettings?: () => void;
   onDeleteChannel?: () => void;
-  // Add URL / Import Audio / Cleanup
+  // Add URL / Import Audio / Cleanup / Rules / Link Health
   onOpenCreateDrawer: () => void;
   onOpenAudioPicker?: () => void;
   onOpenCleanup?: () => void;
+  onOpenLinkHealth?: () => void;
+  onOpenRules?: () => void;
 }
 
 export const StreamVaultScopeActionsSheet: React.FC<StreamVaultScopeActionsSheetProps> = ({
@@ -625,6 +628,8 @@ export const StreamVaultScopeActionsSheet: React.FC<StreamVaultScopeActionsSheet
   onOpenCreateDrawer,
   onOpenAudioPicker,
   onOpenCleanup,
+  onOpenLinkHealth,
+  onOpenRules,
 }) => {
   const [confirmClear, setConfirmClear] = useState(false);
 
@@ -1086,6 +1091,50 @@ export const StreamVaultScopeActionsSheet: React.FC<StreamVaultScopeActionsSheet
             <span className="inline-flex items-center gap-2">
               <Sparkles className="w-4 h-4" style={{ color: 'var(--accent)' }} />
               <span>Cleanup Duplicates & Orphans</span>
+            </span>
+            <ChevronRight className="w-4 h-4 opacity-50" />
+          </button>
+        )}
+
+        {onOpenLinkHealth && (
+          <button
+            type="button"
+            onClick={() => {
+              onClose();
+              onOpenLinkHealth();
+            }}
+            className={rowClass}
+            style={{
+              backgroundColor: 'var(--bg-surface)',
+              borderColor: 'var(--border-subtle)',
+              color: 'var(--text-primary)',
+            }}
+          >
+            <span className="inline-flex items-center gap-2">
+              <Activity className="w-4 h-4" style={{ color: 'var(--accent)' }} />
+              <span>Link Health & Refresh</span>
+            </span>
+            <ChevronRight className="w-4 h-4 opacity-50" />
+          </button>
+        )}
+
+        {onOpenRules && (
+          <button
+            type="button"
+            onClick={() => {
+              onClose();
+              onOpenRules();
+            }}
+            className={rowClass}
+            style={{
+              backgroundColor: 'var(--bg-surface)',
+              borderColor: 'var(--border-subtle)',
+              color: 'var(--text-primary)',
+            }}
+          >
+            <span className="inline-flex items-center gap-2">
+              <Tag className="w-4 h-4" style={{ color: 'var(--accent)' }} />
+              <span>Auto-Categorization Rules</span>
             </span>
             <ChevronRight className="w-4 h-4 opacity-50" />
           </button>

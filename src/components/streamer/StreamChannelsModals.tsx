@@ -25,7 +25,7 @@ interface ChannelSettingsModalProps {
   meta: StreamChannelMeta | undefined;
   existingTopics: string[];
   onClose: () => void;
-  onSave: (channelName: string, patch: Partial<StreamChannelMeta>) => void;
+  onSave: (channelName: string, patch: Partial<StreamChannelMeta>, nextTitle?: string) => void;
 }
 
 export const ChannelSettingsModal: React.FC<ChannelSettingsModalProps> = ({
@@ -35,12 +35,14 @@ export const ChannelSettingsModal: React.FC<ChannelSettingsModalProps> = ({
   onClose,
   onSave,
 }) => {
+  const [titleDraft, setTitleDraft] = useState(channelName ?? '');
   const [icon, setIcon] = useState(meta?.icon ?? '');
   const [color, setColor] = useState(meta?.color ?? '');
   const [defaultTopic, setDefaultTopic] = useState(meta?.defaultTopic ?? '');
 
   useEffect(() => {
     if (!channelName) return;
+    setTitleDraft(channelName === 'Unknown Channel' ? '' : channelName);
     setIcon(meta?.icon ?? '');
     setColor(meta?.color ?? '');
     setDefaultTopic(meta?.defaultTopic ?? '');
@@ -64,33 +66,43 @@ export const ChannelSettingsModal: React.FC<ChannelSettingsModalProps> = ({
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    onSave(channelName, {
-      icon: icon.trim() || undefined,
-      color: color.trim() || undefined,
-      defaultTopic: defaultTopic.trim() || undefined,
-    });
+    const cleanedTitle = titleDraft.trim();
+    const resolvedNext = cleanedTitle || 'Unknown Channel';
+    const didRename = resolvedNext !== channelName;
+    onSave(
+      channelName,
+      {
+        icon: icon.trim() || undefined,
+        color: color.trim() || undefined,
+        defaultTopic: defaultTopic.trim() || undefined,
+      },
+      didRename ? resolvedNext : undefined,
+    );
     onClose();
   };
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/50 backdrop-blur-[2px]"
+      className="fixed inset-0 z-50 flex items-end sm:items-center justify-center sm:p-4 bg-black/50 backdrop-blur-[2px]"
       onClick={onClose}
     >
       <div
         role="dialog"
         aria-modal="true"
-        aria-label={`Customize channel ${channelName}`}
+        aria-label={`Edit channel ${channelName}`}
         onClick={(e) => e.stopPropagation()}
-        className="w-full max-w-md rounded-2xl border overflow-hidden shadow-2xl"
+        className="w-full sm:max-w-md max-h-[90dvh] rounded-t-2xl sm:rounded-2xl border overflow-hidden shadow-2xl flex flex-col pb-[env(safe-area-inset-bottom)]"
         style={{
           backgroundColor: 'var(--bg-elevated)',
           borderColor: 'var(--border-strong)',
           boxShadow: 'var(--shadow-popover)',
         }}
       >
+        <div className="sm:hidden flex justify-center pt-2 pb-0.5 shrink-0">
+          <div className="w-9 h-1 rounded-full" style={{ backgroundColor: 'var(--border-strong)' }} />
+        </div>
         <div
-          className="px-4 py-3 border-b flex items-center justify-between gap-3"
+          className="px-4 py-3 border-b flex items-center justify-between gap-3 shrink-0"
           style={{ borderColor: 'var(--border-subtle)' }}
         >
           <div className="flex items-center gap-2 min-w-0">
@@ -109,7 +121,7 @@ export const ChannelSettingsModal: React.FC<ChannelSettingsModalProps> = ({
             </span>
             <div className="min-w-0">
               <h2 className="font-display text-sm font-semibold truncate">
-                Customize Channel
+                Edit Channel
               </h2>
               <p className="text-[11px] truncate" style={{ color: 'var(--text-muted)' }}>
                 {channelName}
@@ -127,7 +139,31 @@ export const ChannelSettingsModal: React.FC<ChannelSettingsModalProps> = ({
           </button>
         </div>
 
-        <form onSubmit={handleSubmit} className="p-4 space-y-4">
+        <form onSubmit={handleSubmit} className="p-4 space-y-4 overflow-y-auto">
+          {/* Channel Title */}
+          <div className="space-y-1.5">
+            <label
+              htmlFor="channel-title-input"
+              className="block text-xs font-medium"
+              style={{ color: 'var(--text-secondary)' }}
+            >
+              Channel Title
+            </label>
+            <input
+              id="channel-title-input"
+              type="text"
+              value={titleDraft}
+              onChange={(e) => setTitleDraft(e.target.value)}
+              placeholder="Channel name (empty = Unknown Channel)"
+              className="w-full h-9 px-3 rounded-lg border text-xs outline-none focus:border-[var(--accent)]"
+              style={{
+                backgroundColor: 'var(--bg-surface)',
+                borderColor: 'var(--border-subtle)',
+                color: 'var(--text-primary)',
+              }}
+            />
+          </div>
+
           {/* Default Topic for new streams */}
           <div className="space-y-1.5">
             <label
