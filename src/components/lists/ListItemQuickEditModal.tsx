@@ -21,10 +21,13 @@ import {
   ListChecks,
   Loader2,
   Maximize2,
+  Minimize2,
   MoreHorizontal,
   Play,
   Plus,
+  RectangleHorizontal,
   RefreshCw,
+  RotateCcw,
   Star,
   Trash2,
   UserRound,
@@ -77,6 +80,16 @@ import { BookLinkPicker, buildBookNoteLink } from "../library/BookLinkPicker";
 import { ListIcon as CollectionIcon } from "../IconLibrary";
 import { TiptapEditor } from "../TiptapEditor";
 import { KansoDatePopover } from "../ui/KansoDatePicker";
+import {
+  buildReaderTypographyStyle,
+  DEFAULT_LISTS_EDITOR_DISPLAY_PREFS,
+  LISTS_EDITOR_DISPLAY_PREFS_SYNC_EVENT,
+  loadListsEditorDisplayPrefs,
+  saveListsEditorDisplayPrefs,
+  type ReaderDisplayPrefs,
+  type ReaderFontFamily,
+} from "../../utils/readerDisplayPrefs";
+import { CourseYouTubePlayer, type CourseYouTubePlayerHandle } from "./CourseYouTubePlayer";
 import { DeleteListItemsConfirmModal } from "./DeleteListItemsConfirmModal";
 import { ListItemLinkedNotesSection } from "./ListItemLinkedNotesSection";
 import { ListProviderInput, ListTaxonomyMultiPicker } from "./ListTaxonomyPicker";
@@ -180,8 +193,9 @@ export interface ListItemQuickEditModalProps {
   lists: ListCollection[];
   sameListTags: string[];
   courseProgress?: CoursePlaybackProgress;
+  autoPlayVideo?: boolean;
   onClose: () => void;
-  onOpenAsTab: (itemId: string) => void;
+  onOpenAsTab: (itemId: string, options?: { resumeVideo?: boolean }) => void;
   onDuplicateItem?: (item: ListItem) => void;
   onOpenAttachEvents?: (listId: string) => void;
   onJumpToBookLocation?: (bookLink: BookNoteLink) => void;
@@ -195,6 +209,7 @@ export const ListItemQuickEditModal: React.FC<ListItemQuickEditModalProps> = ({
   lists,
   sameListTags,
   courseProgress,
+  autoPlayVideo = false,
   onClose,
   onOpenAsTab,
   onDuplicateItem,
@@ -241,14 +256,50 @@ export const ListItemQuickEditModal: React.FC<ListItemQuickEditModalProps> = ({
   const [notesExpanded, setNotesExpanded] = useState(true);
   const [eventsExpanded, setEventsExpanded] = useState(false);
   const [editorInstance, setEditorInstance] = useState<Editor | null>(null);
+  const [editorDisplayPrefs, setEditorDisplayPrefs] =
+    useState<ReaderDisplayPrefs>(loadListsEditorDisplayPrefs);
+  const [typoOpen, setTypoOpen] = useState(false);
+  const initialCanAutoPlay = Boolean(
+    autoPlayVideo && parseYouTubeCourseUrl(item.url ?? ""),
+  );
+  const [videoActive, setVideoActive] = useState(initialCanAutoPlay);
+  const [videoAutoplay, setVideoAutoplay] = useState(initialCanAutoPlay);
+  const [cinemaMode, setCinemaMode] = useState(false);
 
   const titleRef = useRef<HTMLTextAreaElement | null>(null);
   const editorRef = useRef<Editor | null>(null);
   const moreRef = useRef<HTMLDivElement | null>(null);
+  const typoRef = useRef<HTMLDivElement | null>(null);
+  const playerRef = useRef<CourseYouTubePlayerHandle | null>(null);
   const debounceTimerRef = useRef<number | null>(null);
   const isComposingRef = useRef(false);
   const lastAutoFetchedUrlRef = useRef<string>(item.url ?? "");
   const isDeletingRef = useRef(false);
+
+  useEffect(() => {
+    const onSync = (e: Event) => {
+      const detail = (e as CustomEvent<ReaderDisplayPrefs>).detail;
+      if (detail) setEditorDisplayPrefs(detail);
+    };
+    window.addEventListener(LISTS_EDITOR_DISPLAY_PREFS_SYNC_EVENT, onSync);
+    return () => {
+      window.removeEventListener(LISTS_EDITOR_DISPLAY_PREFS_SYNC_EVENT, onSync);
+    };
+  }, []);
+
+  const editorTypoStyle = useMemo(
+    () => buildReaderTypographyStyle(editorDisplayPrefs, "notes"),
+    [editorDisplayPrefs],
+  );
+
+  const patchEditorTypo = useCallback(
+    (partial: Partial<ReaderDisplayPrefs>) => {
+      setEditorDisplayPrefs((prev) =>
+        saveListsEditorDisplayPrefs({ ...prev, ...partial }),
+      );
+    },
+    [],
+  );
 
   const commitBody = useCallback(
     (id: string, nextContent: string) => {
@@ -523,18 +574,22 @@ export const ListItemQuickEditModal: React.FC<ListItemQuickEditModalProps> = ({
     };
   }, [flushSave]);
 
-  // Outside click for More menu
+  // Outside click for More menu and Typography popover
   useEffect(() => {
-    if (!moreOpen) return;
+    if (!moreOpen && !typoOpen) return;
     const onPointerDown = (e: MouseEvent) => {
-      if (moreRef.current && !moreRef.current.contains(e.target as Node)) {
+      const target = e.target as Node;
+      if (moreOpen && moreRef.current && !moreRef.current.contains(target)) {
         setMoreOpen(false);
         setMoveMenuOpen(false);
+      }
+      if (typoOpen && typoRef.current && !typoRef.current.contains(target)) {
+        setTypoOpen(false);
       }
     };
     document.addEventListener("mousedown", onPointerDown);
     return () => document.removeEventListener("mousedown", onPointerDown);
-  }, [moreOpen]);
+  }, [moreOpen, typoOpen]);
 
   const handleRequestClose = useCallback(() => {
     flushSave();
@@ -543,14 +598,21 @@ export const ListItemQuickEditModal: React.FC<ListItemQuickEditModalProps> = ({
 
   const handleExpandToTab = useCallback(() => {
     flushSave();
-    onOpenAsTab(item.id);
-  }, [flushSave, onOpenAsTab, item.id]);
+    const hasYt = Boolean(parseYouTubeCourseUrl(url));
+    onOpenAsTab(item.id, { resumeVideo: Boolean(videoActive && hasYt) });
+  }, [flushSave, onOpenAsTab, item.id, videoActive, url]);
 
   // Keyboard shortcuts: Esc closes; Ctrl/Cmd+Enter expands to full tab
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if (deleteConfirmOpen) return;
       if (e.key === "Escape") {
+        if (typoOpen) {
+          e.preventDefault();
+          e.stopPropagation();
+          setTypoOpen(false);
+          return;
+        }
         if (moreOpen) {
           e.preventDefault();
           e.stopPropagation();
@@ -571,7 +633,7 @@ export const ListItemQuickEditModal: React.FC<ListItemQuickEditModalProps> = ({
     };
     window.addEventListener("keydown", onKeyDown, true);
     return () => window.removeEventListener("keydown", onKeyDown, true);
-  }, [deleteConfirmOpen, moreOpen, handleRequestClose, handleExpandToTab]);
+  }, [deleteConfirmOpen, typoOpen, moreOpen, handleRequestClose, handleExpandToTab]);
 
   const flattenedLists = useMemo(() => flattenListTree(lists), [lists]);
   const currentListCollection = useMemo(
@@ -617,6 +679,26 @@ export const ListItemQuickEditModal: React.FC<ListItemQuickEditModalProps> = ({
       ytCourseInfo ? formatCourseResumeLabel(courseProgress, status) : null,
     [ytCourseInfo, courseProgress, status],
   );
+
+  // Stop inline video cleanly if the URL is changed away from YouTube
+  useEffect(() => {
+    if (!ytCourseInfo && videoActive) {
+      setVideoActive(false);
+      setVideoAutoplay(false);
+      setCinemaMode(false);
+    }
+  }, [ytCourseInfo, videoActive]);
+
+  const handleStartInlineVideo = useCallback(() => {
+    setVideoAutoplay(true);
+    setVideoActive(true);
+  }, []);
+
+  const handleCloseInlineVideo = useCallback(() => {
+    setVideoActive(false);
+    setVideoAutoplay(false);
+    setCinemaMode(false);
+  }, []);
 
   const coverSourceItem = useMemo(
     () => ({ id: item.id, url, coverUrl }),
@@ -742,6 +824,65 @@ export const ListItemQuickEditModal: React.FC<ListItemQuickEditModalProps> = ({
 
   const showBanner = Boolean(coverSrc && coverImgErrorSrc !== coverSrc);
 
+  const renderInlineVideoPlayer = (isCinemaSlot: boolean) => {
+    if (!ytCourseInfo || !videoActive) return null;
+    return (
+      <CourseYouTubePlayer
+        ref={playerRef}
+        item={{
+          ...item,
+          title: title.trim() || item.title,
+          provider: provider.trim(),
+          subtitle: undefined,
+          status,
+          url: validOpenUrl || url,
+        }}
+        mode="theater"
+        autoplay={videoAutoplay}
+        maxHeightClass={isCinemaSlot ? "max-h-[48vh]" : "max-h-[320px]"}
+        onClose={handleCloseInlineVideo}
+        onOpenStudyTab={handleExpandToTab}
+        onMarkCompleted={() => {
+          setStatus("done");
+          pushToast("Video marked completed", "success");
+        }}
+        extraControlSlot={
+          <button
+            type="button"
+            onClick={() => setCinemaMode((v) => !v)}
+            title={cinemaMode ? "Exit cinema width" : "Expand video to cinema width"}
+            aria-pressed={cinemaMode}
+            className="hidden md:inline-flex h-7 px-2 rounded-lg border text-xs font-medium items-center gap-1 transition-colors hover:bg-[var(--bg-surface-hover)] cursor-pointer whitespace-nowrap"
+            style={{
+              backgroundColor: cinemaMode
+                ? "var(--accent-soft)"
+                : "var(--bg-surface-subtle)",
+              borderColor: cinemaMode
+                ? "var(--accent)"
+                : "var(--border-subtle)",
+              color: cinemaMode ? "var(--accent)" : "var(--text-secondary)",
+            }}
+          >
+            {cinemaMode ? (
+              <>
+                <Minimize2 className="w-3 h-3 shrink-0" />
+                <span>Standard</span>
+              </>
+            ) : (
+              <>
+                <RectangleHorizontal className="w-3 h-3 shrink-0" />
+                <span>Cinema</span>
+              </>
+            )}
+          </button>
+        }
+      />
+    );
+  };
+
+  // Silence unused optional prop warning while keeping backward-compatible API
+  void onPlayYouTubeItem;
+
   const modalNode = (
     <div
       className="fixed inset-0 z-[120] flex items-stretch md:items-center justify-center md:p-6"
@@ -758,7 +899,11 @@ export const ListItemQuickEditModal: React.FC<ListItemQuickEditModalProps> = ({
 
       {/* Modal Frame: Full-screen on mobile, fixed wide two-column on desktop */}
       <div
-        className="relative z-10 w-full h-[100dvh] md:h-[85vh] md:max-w-[920px] rounded-none md:rounded-2xl border-0 md:border shadow-2xl flex flex-col overflow-hidden"
+        className={`relative z-10 w-full h-[100dvh] md:h-[85vh] ${
+          cinemaMode && videoActive && ytCourseInfo
+            ? "md:max-w-[1160px]"
+            : "md:max-w-[920px]"
+        } rounded-none md:rounded-2xl border-0 md:border shadow-2xl flex flex-col overflow-hidden`}
         style={{
           backgroundColor: "var(--bg-canvas)",
           borderColor: "var(--border-subtle)",
@@ -808,8 +953,185 @@ export const ListItemQuickEditModal: React.FC<ListItemQuickEditModalProps> = ({
             </span>
           </div>
 
-          {/* Right: Favorite dot, Expand, More, Close */}
+          {/* Right: Typography (Aa), Favorite dot, Expand, More, Close */}
           <div className="flex items-center gap-1 shrink-0">
+            {/* Global Lists Editor Typography Control (Aa) */}
+            <div className="relative" ref={typoRef}>
+              <button
+                type="button"
+                onClick={() => {
+                  setTypoOpen((v) => !v);
+                  setMoreOpen(false);
+                }}
+                title="Text display settings (saves globally for Lists Editor)"
+                aria-label="Text display settings"
+                aria-expanded={typoOpen}
+                className="h-8 px-2 rounded-lg text-xs font-semibold flex items-center justify-center transition-colors hover:bg-[var(--bg-surface-hover)] cursor-pointer"
+                style={{
+                  color: typoOpen ? "var(--text-primary)" : "var(--text-muted)",
+                  backgroundColor: typoOpen ? "var(--bg-surface-hover)" : undefined,
+                }}
+              >
+                Aa
+              </button>
+
+              {typoOpen && (
+                <div
+                  className="absolute right-0 top-full mt-1.5 z-50 w-64 rounded-xl border p-3 shadow-xl space-y-3"
+                  style={{
+                    backgroundColor: "var(--bg-elevated)",
+                    borderColor: "var(--border-subtle)",
+                    boxShadow: "var(--shadow-popover)",
+                  }}
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <span
+                      className="text-xs font-semibold"
+                      style={{ color: "var(--text-primary)" }}
+                    >
+                      Editor Typography
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        patchEditorTypo({ ...DEFAULT_LISTS_EDITOR_DISPLAY_PREFS })
+                      }
+                      title="Reset to 14px default"
+                      className="h-6 px-1.5 rounded-md text-[11px] font-medium inline-flex items-center gap-1 hover:bg-[var(--bg-surface-hover)] cursor-pointer"
+                      style={{ color: "var(--text-muted)" }}
+                    >
+                      <RotateCcw className="w-3 h-3" />
+                      <span>Reset</span>
+                    </button>
+                  </div>
+
+                  {/* Font family */}
+                  <div className="space-y-1">
+                    <div
+                      className="text-[11px] font-medium"
+                      style={{ color: "var(--text-muted)" }}
+                    >
+                      Font
+                    </div>
+                    <div className="grid grid-cols-4 gap-1">
+                      {(
+                        [
+                          { id: "auto", label: "Auto" },
+                          { id: "sans", label: "Sans" },
+                          { id: "serif", label: "Serif" },
+                          { id: "mono", label: "Mono" },
+                        ] as { id: ReaderFontFamily; label: string }[]
+                      ).map((opt) => {
+                        const active = editorDisplayPrefs.fontFamily === opt.id;
+                        return (
+                          <button
+                            key={opt.id}
+                            type="button"
+                            onClick={() => patchEditorTypo({ fontFamily: opt.id })}
+                            className="h-7 rounded-md border text-[11px] font-medium cursor-pointer transition-colors"
+                            style={{
+                              backgroundColor: active
+                                ? "var(--accent-soft)"
+                                : "var(--bg-surface-subtle)",
+                              borderColor: active
+                                ? "var(--accent)"
+                                : "var(--border-subtle)",
+                              color: active
+                                ? "var(--accent)"
+                                : "var(--text-secondary)",
+                            }}
+                          >
+                            {opt.label}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+
+                  {/* Font size */}
+                  <div className="space-y-1.5">
+                    <div className="flex items-center justify-between text-[11px]">
+                      <span style={{ color: "var(--text-muted)" }}>Size</span>
+                      <span
+                        className="font-mono tabular-nums font-medium"
+                        style={{ color: "var(--text-primary)" }}
+                      >
+                        {editorDisplayPrefs.fontSize}px
+                      </span>
+                    </div>
+                    <input
+                      type="range"
+                      min={13}
+                      max={22}
+                      step={1}
+                      value={editorDisplayPrefs.fontSize}
+                      onChange={(e) =>
+                        patchEditorTypo({ fontSize: Number(e.target.value) })
+                      }
+                      className="w-full accent-[var(--accent)] cursor-pointer"
+                    />
+                    <div className="grid grid-cols-3 gap-1">
+                      {[14, 16, 18].map((px) => {
+                        const active = editorDisplayPrefs.fontSize === px;
+                        return (
+                          <button
+                            key={px}
+                            type="button"
+                            onClick={() => patchEditorTypo({ fontSize: px })}
+                            className="h-6 rounded-md border text-[11px] font-mono tabular-nums cursor-pointer"
+                            style={{
+                              backgroundColor: active
+                                ? "var(--accent-soft)"
+                                : "var(--bg-surface-subtle)",
+                              borderColor: active
+                                ? "var(--accent)"
+                                : "var(--border-subtle)",
+                              color: active
+                                ? "var(--accent)"
+                                : "var(--text-secondary)",
+                            }}
+                          >
+                            {px}px
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+
+                  {/* Line height */}
+                  <div className="space-y-1">
+                    <div className="flex items-center justify-between text-[11px]">
+                      <span style={{ color: "var(--text-muted)" }}>Line height</span>
+                      <span
+                        className="font-mono tabular-nums font-medium"
+                        style={{ color: "var(--text-primary)" }}
+                      >
+                        {editorDisplayPrefs.lineHeight.toFixed(2)}
+                      </span>
+                    </div>
+                    <input
+                      type="range"
+                      min={1.35}
+                      max={2.1}
+                      step={0.05}
+                      value={editorDisplayPrefs.lineHeight}
+                      onChange={(e) =>
+                        patchEditorTypo({ lineHeight: Number(e.target.value) })
+                      }
+                      className="w-full accent-[var(--accent)] cursor-pointer"
+                    />
+                  </div>
+
+                  <p
+                    className="text-[10px] leading-snug pt-0.5"
+                    style={{ color: "var(--text-muted)" }}
+                  >
+                    Saves globally to Lists Editor Display settings.
+                  </p>
+                </div>
+              )}
+            </div>
+
             <button
               type="button"
               onClick={() => setFavorite((f) => !f)}
@@ -1053,12 +1375,27 @@ export const ListItemQuickEditModal: React.FC<ListItemQuickEditModalProps> = ({
           </div>
         </header>
 
+        {/* Cinema Wide Video Slot (full modal width above both columns on desktop) */}
+        {ytCourseInfo && videoActive && cinemaMode && (
+          <div
+            className="shrink-0 px-3 sm:px-5 py-3 border-b"
+            style={{
+              borderColor: "var(--border-subtle)",
+              backgroundColor: "var(--bg-surface)",
+            }}
+          >
+            {renderInlineVideoPlayer(true)}
+          </div>
+        )}
+
         {/* Body: Two columns on desktop (md+), single scrollable stack on mobile */}
         <div className="flex-1 min-h-0 flex flex-col md:flex-row overflow-y-auto md:overflow-hidden">
-          {/* LEFT COLUMN: Cover + Title + Rich Body Editor + Linked Notes/Events */}
+          {/* LEFT COLUMN: Cover / Inline Video + Title + Rich Body Editor + Linked Notes/Events */}
           <div className="flex-1 min-w-0 md:overflow-y-auto overscroll-none px-4 sm:px-6 py-5 space-y-5">
-            {/* Cover Banner (shown only when set) OR YouTube Hero */}
-            {showBanner ? (
+            {/* Inline YouTube Player (in cover slot) OR Cover Banner OR YouTube Bar */}
+            {ytCourseInfo && videoActive && !cinemaMode ? (
+              renderInlineVideoPlayer(false)
+            ) : !videoActive && showBanner ? (
               <div
                 className="group relative aspect-video w-full max-h-[260px] rounded-xl overflow-hidden border"
                 style={{
@@ -1076,14 +1413,11 @@ export const ListItemQuickEditModal: React.FC<ListItemQuickEditModalProps> = ({
                   }`}
                 />
 
-                {/* YouTube Play / Resume overlay */}
-                {ytCourseInfo && onPlayYouTubeItem && (
+                {/* YouTube Play / Resume overlay (plays inline inside cover slot) */}
+                {ytCourseInfo && (
                   <button
                     type="button"
-                    onClick={() => {
-                      flushSave();
-                      onPlayYouTubeItem(item.id);
-                    }}
+                    onClick={handleStartInlineVideo}
                     className="absolute bottom-3 left-3 h-8 px-3 rounded-lg text-xs font-semibold inline-flex items-center gap-1.5 shadow-lg cursor-pointer transition-opacity hover:opacity-95"
                     style={{
                       backgroundColor: "var(--accent)",
@@ -1120,7 +1454,7 @@ export const ListItemQuickEditModal: React.FC<ListItemQuickEditModalProps> = ({
                   )}
                 </div>
               </div>
-            ) : ytCourseInfo && onPlayYouTubeItem ? (
+            ) : !videoActive && ytCourseInfo ? (
               <div
                 className="flex items-center justify-between gap-3 px-3.5 py-2.5 rounded-xl border"
                 style={{
@@ -1136,10 +1470,7 @@ export const ListItemQuickEditModal: React.FC<ListItemQuickEditModalProps> = ({
                 </div>
                 <button
                   type="button"
-                  onClick={() => {
-                    flushSave();
-                    onPlayYouTubeItem(item.id);
-                  }}
+                  onClick={handleStartInlineVideo}
                   className="h-7 px-2.5 rounded-lg text-[11px] font-semibold shrink-0 cursor-pointer"
                   style={{
                     backgroundColor: "var(--accent)",
@@ -1153,7 +1484,7 @@ export const ListItemQuickEditModal: React.FC<ListItemQuickEditModalProps> = ({
 
             {/* Directly Editable Title + subtle Add cover action */}
             <div className="space-y-1.5">
-              {!showBanner && !showCoverInput && (
+              {!showBanner && !videoActive && !showCoverInput && (
                 <button
                   type="button"
                   onClick={() => setShowCoverInput(true)}
@@ -1177,15 +1508,19 @@ export const ListItemQuickEditModal: React.FC<ListItemQuickEditModalProps> = ({
                   }
                 }}
                 placeholder="Untitled Item"
-                className="w-full bg-transparent font-display text-xl sm:text-2xl font-bold tracking-tight leading-snug resize-none outline-none overflow-hidden placeholder:opacity-40"
+                className="w-full bg-transparent font-display text-lg font-bold tracking-tight leading-snug resize-none outline-none overflow-hidden placeholder:opacity-40"
                 style={{ color: "var(--text-primary)" }}
               />
             </div>
 
             {/* Full Rich / Markdown Body Editor */}
             <div
-              className="border-t pt-4"
-              style={{ borderColor: "var(--border-subtle)" }}
+              className="border-t pt-4 kanso-ai-reader-surface"
+              style={{
+                borderColor: "var(--border-subtle)",
+                ...editorTypoStyle,
+              }}
+              data-reader-font={editorDisplayPrefs.fontFamily}
             >
               <TiptapEditor
                 docId={item.id}

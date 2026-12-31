@@ -573,6 +573,9 @@ export const LISTS_EDITOR_DISPLAY_PREFS_SYNC_EVENT =
 
 export const DEFAULT_LISTS_EDITOR_DISPLAY_PREFS: ReaderDisplayPrefs = {
   ...DEFAULT_NOTES_DISPLAY_PREFS,
+  fontSize: 14,
+  lineHeight: 1.55,
+  headingScale: 0.95,
 };
 
 export function loadListsEditorDisplayPrefs(): ReaderDisplayPrefs {

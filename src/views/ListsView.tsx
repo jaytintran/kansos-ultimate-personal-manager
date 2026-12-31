@@ -1058,6 +1058,7 @@ export const ListsView: React.FC<ListsViewProps> = ({
     "notes" | "events" | null
   >(null);
   const [quickEditItemId, setQuickEditItemId] = useState<string | null>(null);
+  const [quickEditAutoPlay, setQuickEditAutoPlay] = useState(false);
 
   useEffect(() => {
     return subscribeListItemComposerPrefs(setItemComposerPrefs);
@@ -3468,14 +3469,10 @@ export const ListsView: React.FC<ListsViewProps> = ({
   const handlePlayYouTubeItem = useCallback(
     (itemId: string) => {
       if (!listItemById.has(itemId)) return;
-      studyPlayNonceRef.current += 1;
-      setStudyPlayLaunchRequest({
-        itemId,
-        nonce: studyPlayNonceRef.current,
-      });
-      handleOpenItemTab(itemId);
+      setQuickEditAutoPlay(true);
+      setQuickEditItemId(itemId);
     },
-    [listItemById, handleOpenItemTab],
+    [listItemById],
   );
 
   const handleCreateItemTabInList = useCallback(
@@ -3664,6 +3661,7 @@ export const ListsView: React.FC<ListsViewProps> = ({
 
   useBackHandler(Boolean(quickEditItemId), BACK_PRIORITY.MODAL, () => {
     setQuickEditItemId(null);
+    setQuickEditAutoPlay(false);
   });
 
   // Item click handler: Centered Quick-Edit Modal by default across all views; Right Inspector when opted in on desktop
@@ -3691,6 +3689,7 @@ export const ListsView: React.FC<ListsViewProps> = ({
         }));
         setPrefs((p) => (p.splitOpen ? p : { ...p, splitOpen: true }));
       } else {
+        setQuickEditAutoPlay(Boolean(item.url && parseYouTubeCourseUrl(item.url)));
         setQuickEditItemId(item.id);
       }
     },
@@ -11508,9 +11507,21 @@ export const ListsView: React.FC<ListsViewProps> = ({
           lists={activeLists}
           sameListTags={scopeUniqueTags}
           courseProgress={courseProgressMap[quickEditItem.id]}
-          onClose={() => setQuickEditItemId(null)}
-          onOpenAsTab={(itemId) => {
+          autoPlayVideo={quickEditAutoPlay}
+          onClose={() => {
             setQuickEditItemId(null);
+            setQuickEditAutoPlay(false);
+          }}
+          onOpenAsTab={(itemId, options) => {
+            setQuickEditItemId(null);
+            setQuickEditAutoPlay(false);
+            if (options?.resumeVideo) {
+              studyPlayNonceRef.current += 1;
+              setStudyPlayLaunchRequest({
+                itemId,
+                nonce: studyPlayNonceRef.current,
+              });
+            }
             handleOpenItemTab(itemId, { activate: true });
           }}
           onDuplicateItem={handleDuplicateQuickEditItem}
@@ -11519,6 +11530,7 @@ export const ListsView: React.FC<ListsViewProps> = ({
             onJumpToBookLocation
               ? (bookLink) => {
                   setQuickEditItemId(null);
+                  setQuickEditAutoPlay(false);
                   onJumpToBookLocation(bookLink);
                 }
               : undefined
@@ -11527,17 +11539,19 @@ export const ListsView: React.FC<ListsViewProps> = ({
             onJumpToNote
               ? (noteId) => {
                   setQuickEditItemId(null);
+                  setQuickEditAutoPlay(false);
                   onJumpToNote(noteId);
                 }
               : undefined
           }
           onJumpToEvent={(ev) => {
             setQuickEditItemId(null);
+            setQuickEditAutoPlay(false);
             onOpenDetail({ mode: "event", id: ev.id });
           }}
           onPlayYouTubeItem={(itemId) => {
-            setQuickEditItemId(null);
-            handlePlayYouTubeItem(itemId);
+            setQuickEditAutoPlay(true);
+            setQuickEditItemId(itemId);
           }}
         />
       )}
