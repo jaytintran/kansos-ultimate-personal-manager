@@ -306,6 +306,7 @@ interface ListsSplitWorkspaceProps {
   ) => void;
   onRightItemOrderChange?: (itemIds: string[]) => void;
   onClearDragStates: () => void;
+  useInlineEditor?: boolean;
   renderCard: (item: ListItem) => React.ReactNode;
   renderTableRow: (item: ListItem) => React.ReactNode;
   renderTableHeader?: (tableKey: string) => React.ReactNode;
@@ -352,6 +353,7 @@ export const ListsSplitWorkspace: React.FC<ListsSplitWorkspaceProps> = ({
   onDropItemsOnProvider,
   onRightItemOrderChange,
   onClearDragStates,
+  useInlineEditor = false,
   renderCard,
   renderTableRow,
   renderTableHeader,
@@ -454,6 +456,7 @@ export const ListsSplitWorkspace: React.FC<ListsSplitWorkspaceProps> = ({
   );
   const [inlineEditorItemId, setInlineEditorItemId] = useState<string | null>(
     () => {
+      if (!useInlineEditor) return null;
       const iid = initSnap?.inlineEditorItemId ?? null;
       if (!iid) return null;
       return items.some((i) => i.id === iid) ? iid : null;
@@ -462,7 +465,7 @@ export const ListsSplitWorkspace: React.FC<ListsSplitWorkspaceProps> = ({
   const [focusedRowKey, setFocusedRowKey] = useState<string | null>(null);
   const [isResizing, setIsResizing] = useState(false);
   const [mobilePane, setMobilePane] = useState<"rail" | "overview" | "editor">(
-    () => (initSnap?.inlineEditorItemId ? "editor" : "rail"),
+    () => (useInlineEditor && initSnap?.inlineEditorItemId ? "editor" : "rail"),
   );
   const [dragHoverTarget, setDragHoverTarget] = useState<string | null>(null);
   const [rightDropHoverKey, setRightDropHoverKey] = useState<string | null>(
@@ -1320,14 +1323,14 @@ export const ListsSplitWorkspace: React.FC<ListsSplitWorkspaceProps> = ({
   ]);
 
   const activeEditorItem = useMemo(() => {
-    if (!inlineEditorItemId) return null;
+    if (!useInlineEditor || !inlineEditorItemId) return null;
     return (
       rightPaneItems.find((i) => i.id === inlineEditorItemId) ??
       subtreeItemsSource.find((i) => i.id === inlineEditorItemId) ??
       items.find((i) => i.id === inlineEditorItemId) ??
       null
     );
-  }, [inlineEditorItemId, rightPaneItems, subtreeItemsSource, items]);
+  }, [useInlineEditor, inlineEditorItemId, rightPaneItems, subtreeItemsSource, items]);
 
   const parentAncestors = useMemo<ListCollection[]>(() => {
     if (!currentList?.parentId) return [];
@@ -2943,6 +2946,7 @@ export const ListsSplitWorkspace: React.FC<ListsSplitWorkspaceProps> = ({
                                 key={item.id}
                                 className="relative group"
                                 onClickCapture={(e) => {
+                                  if (!useInlineEditor) return;
                                   if (
                                     (e.target as HTMLElement)?.closest(
                                       "button, a, input, [role='checkbox']",
@@ -2974,6 +2978,7 @@ export const ListsSplitWorkspace: React.FC<ListsSplitWorkspaceProps> = ({
                                   key={item.id}
                                   className="group hover:bg-[var(--bg-surface-subtle)] transition-colors cursor-pointer"
                                   onClickCapture={(e) => {
+                                    if (!useInlineEditor) return;
                                     if (
                                       (e.target as HTMLElement)?.closest(
                                         "button, a, input, [role='checkbox']",
