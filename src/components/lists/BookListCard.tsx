@@ -186,9 +186,14 @@ export const BookListCard: React.FC<BookListCardProps> = ({
 
   const handleCardPrimaryClick = (e: React.MouseEvent) => {
     if (longPress.consumeLongPress()) return;
-    if (selectionActive || e.metaKey || e.ctrlKey) {
+    if (selectionActive) {
       e.preventDefault();
       onToggleSelection();
+      return;
+    }
+    if (e.metaKey || e.ctrlKey) {
+      e.preventDefault();
+      onOpenTab(true);
       return;
     }
     onOpenInspector();
@@ -222,9 +227,11 @@ export const BookListCard: React.FC<BookListCardProps> = ({
       {/* 3:4 Portrait Book Cover */}
       <div
         onClick={handleCardPrimaryClick}
-        onDoubleClick={() => {
+        onDoubleClick={(e) => {
           if (selectionActive) return;
-          onOpenTab(true);
+          e.preventDefault();
+          e.stopPropagation();
+          onToggleSelection();
         }}
         className={`relative cursor-pointer rounded-[5px] transition-transform duration-150 ease-out group-hover:-translate-y-0.5 ${
           isChecked
@@ -422,9 +429,11 @@ export const BookListCard: React.FC<BookListCardProps> = ({
         <button
           type="button"
           onClick={handleCardPrimaryClick}
-          onDoubleClick={() => {
+          onDoubleClick={(e) => {
             if (selectionActive) return;
-            onOpenTab(true);
+            e.preventDefault();
+            e.stopPropagation();
+            onToggleSelection();
           }}
           className={`text-left w-full font-sans text-sm font-medium leading-snug text-[var(--text-primary)] hover:text-[var(--accent)] transition-colors cursor-pointer ${
             truncateTitles ? "line-clamp-2" : "break-words"

@@ -364,10 +364,11 @@ interface ListsWorkspaceState {
   sublistShelfCollapsedByListId: Record<string, boolean>;
 }
 
-const PREFS_KEY = "kanso_lists_prefs_v1";
+// Bumped to v2/v3 once so messy legacy inspector/split/space prefs reset cleanly to simple defaults
+const PREFS_KEY = "kanso_lists_prefs_v2";
 // Intentionally excluded from viewPreferences.ts & GitHub Gist sync (device-local workspace memory)
-const LOCAL_WORKSPACE_KEY = "kanso_lists_workspace_state_v1";
-const SINGLE_TABS_STORAGE_KEY = "kanso_lists_single_tabs_v2";
+const LOCAL_WORKSPACE_KEY = "kanso_lists_workspace_state_v2";
+const SINGLE_TABS_STORAGE_KEY = "kanso_lists_single_tabs_v3";
 
 const STATUS_META: Record<
   ListItemStatus,
@@ -500,13 +501,12 @@ function loadGlobalPrefs(): LayoutConfig & {
         groupBy: "status",
         thenBy: "none",
         sortBy: "custom",
-        splitOpen: true,
-        inspectorEnabled: true,
         ...parsed,
         viewMode: normalizeListsViewMode(parsed?.viewMode),
         cardStyle: normalizeListsCardStyle(parsed?.cardStyle),
-        itemOpenMode:
-          parsed?.itemOpenMode === "inspector" ? "inspector" : "modal",
+        itemOpenMode: "modal",
+        splitOpen: false,
+        inspectorEnabled: false,
         gridColumns: normalizeListsGridColumns(parsed?.gridColumns),
         colorCardsByStatus: Boolean(parsed?.colorCardsByStatus),
         truncateTitles:
@@ -528,8 +528,8 @@ function loadGlobalPrefs(): LayoutConfig & {
     groupBy: "status",
     thenBy: "none",
     sortBy: "custom",
-    splitOpen: true,
-    inspectorEnabled: true,
+    splitOpen: false,
+    inspectorEnabled: false,
     itemOpenMode: "modal",
     itemVisibility: { ...DEFAULT_LISTS_ITEM_VISIBILITY },
     perListVisibility: {},
@@ -1281,17 +1281,11 @@ export const ListsView: React.FC<ListsViewProps> = ({
     }
   }, [tabs, activeTabId, overviewScope]);
 
-  // Reconcile overviewScope & smartAddTargetListId if lists or spaces change
+  // Reconcile overviewScope if lists change; Spaces are removed so redirect any space scope cleanly
   useEffect(() => {
-    if (overviewScope.kind === "list" && !listById.has(overviewScope.listId)) {
-      setOverviewScope(
-        activeLists[0]
-          ? { kind: "list", listId: activeLists[0].id }
-          : { kind: "smart", status: "inbox" },
-      );
-    } else if (
-      overviewScope.kind === "space" &&
-      !spaceById.has(overviewScope.spaceId)
+    if (
+      overviewScope.kind === "space" ||
+      (overviewScope.kind === "list" && !listById.has(overviewScope.listId))
     ) {
       setOverviewScope(
         activeLists[0]
@@ -1302,7 +1296,7 @@ export const ListsView: React.FC<ListsViewProps> = ({
     if (!activeLists.some((l) => l.id === smartAddTargetListId)) {
       setSmartAddTargetListId(activeLists[0]?.id || "");
     }
-  }, [activeLists, listById, spaceById, overviewScope, smartAddTargetListId]);
+  }, [activeLists, listById, overviewScope, smartAddTargetListId]);
 
   // Reconcile tabs & selectedItemId when items, lists, or spaces are deleted
   useEffect(() => {
@@ -1382,15 +1376,8 @@ export const ListsView: React.FC<ListsViewProps> = ({
     if (changed) setSelectedIds(next);
   }, [listItemById, selectedIds]);
 
-  const splitTabItem = useMemo(
-    () =>
-      splitItemId &&
-      activeTabItem &&
-      splitItemId !== activeTabItem.id
-        ? listItemById.get(splitItemId) ?? null
-        : null,
-    [splitItemId, activeTabItem, listItemById],
-  );
+  // Item-to-item side-by-side split view removed for simplicity
+  const splitTabItem: ListItem | null = null;
 
   const activeTabItemList = useMemo(
     () =>
@@ -1579,14 +1566,11 @@ export const ListsView: React.FC<ListsViewProps> = ({
     }
     return {
       viewMode: normalizeListsViewMode(saved.viewMode),
-      cardStyle: normalizeListsCardStyle(saved.cardStyle ?? prefs.cardStyle),
-      gridColumns: normalizeListsGridColumns(
-        saved.gridColumns ?? prefs.gridColumns,
-      ),
-      colorCardsByStatus:
-        saved.colorCardsByStatus ?? Boolean(prefs.colorCardsByStatus),
+      cardStyle: normalizeListsCardStyle(prefs.cardStyle),
+      gridColumns: normalizeListsGridColumns(prefs.gridColumns),
+      colorCardsByStatus: Boolean(prefs.colorCardsByStatus),
       groupBy: saved.groupBy || defaultGroup,
-      thenBy: saved.thenBy || "none",
+      thenBy: "none",
       sortBy: saved.sortBy || "custom",
     };
   }, [
@@ -1688,11 +1672,16 @@ export const ListsView: React.FC<ListsViewProps> = ({
           thenBy: isSmartScope || isResourcesScope ? "none" : prefs.thenBy,
           sortBy: prefs.sortBy,
         };
+        // Store only viewMode, groupBy, and sortBy per list
         return {
           ...prev,
           perListLayout: {
             ...prev.perListLayout,
-            [scopeKey]: { ...current, ...patch },
+            [scopeKey]: {
+              viewMode: normalizeListsViewMode(patch.viewMode ?? current.viewMode),
+              groupBy: patch.groupBy ?? current.groupBy,
+              sortBy: patch.sortBy ?? current.sortBy,
+            } as LayoutConfig,
           },
         };
       });
@@ -1848,16 +1837,10 @@ export const ListsView: React.FC<ListsViewProps> = ({
     };
   }, [clearAllDragStates]);
 
-  const itemOpenMode: "modal" | "inspector" =
-    prefs.itemOpenMode === "inspector" ? "inspector" : "modal";
-  const inspectorEnabled = prefs.inspectorEnabled ?? true;
-  const inspectorModeActive =
-    isDesktop && itemOpenMode === "inspector" && inspectorEnabled;
+  // Right-hand Item Inspector pane permanently removed — Quick-Edit Modal handles all item editing
+  const inspectorModeActive = false;
 
-  // Dedicated right pane mode: Item Inspector on home canvas (opt-in); Linked Notes & Events when viewing an open item tab
-  const effectiveRightPaneMode: RightPaneMode = activeTabItem
-    ? "linked"
-    : "inspector";
+  const effectiveRightPaneMode: RightPaneMode = "linked";
 
   const isItemsSplitView =
     isDesktop &&
@@ -1868,12 +1851,7 @@ export const ListsView: React.FC<ListsViewProps> = ({
     !isDesktop && activeLayout.viewMode === "split"
       ? "grid"
       : activeLayout.viewMode;
-  const splitVisible =
-    effectiveRightPaneMode === "linked"
-      ? isDesktop && prefs.splitOpen
-      : isItemsSplitView
-        ? inspectorModeActive && splitModeInspectorOpen
-        : inspectorModeActive && prefs.splitOpen;
+  const splitVisible = Boolean(activeTabItem && isDesktop && prefs.splitOpen);
 
   const listItemCountsByCollection = listCounts.totalCounts;
   const directListItemCountsByCollection = listCounts.directCounts;
@@ -3301,30 +3279,25 @@ export const ListsView: React.FC<ListsViewProps> = ({
   );
 
   const handleRevealItemInList = useCallback(
-    (item: ListItem, options?: { newTab?: boolean }) => {
-      if (!listById.has(item.listId)) {
-        handleOpenItemTab(item.id, { newTab: options?.newTab, activate: true });
-        return;
+    (item: ListItem) => {
+      if (listById.has(item.listId)) {
+        clearSearchHighlight();
+        setSearch("");
+        setLocalState((prev) => ({
+          ...prev,
+          statusFilter: "all",
+          tagFilter: "all",
+          subTab: "items",
+        }));
+        navigateListsTab(
+          { kind: "scope", scope: { kind: "list", listId: item.listId } },
+          { activate: true },
+        );
       }
-      clearSearchHighlight();
-      setSearch("");
-      setLocalState((prev) => ({
-        ...prev,
-        statusFilter: "all",
-        tagFilter: "all",
-        subTab: "items",
-      }));
-      navigateListsTab(
-        { kind: "scope", scope: { kind: "list", listId: item.listId } },
-        { newTab: options?.newTab, activate: true },
-      );
-      setHighlightedItemId(item.id);
-      highlightTimerRef.current = window.setTimeout(() => {
-        highlightTimerRef.current = null;
-        setHighlightedItemId(null);
-      }, 5000);
+      setQuickEditAutoPlay(Boolean(item.url && parseYouTubeCourseUrl(item.url)));
+      setQuickEditItemId(item.id);
     },
-    [listById, handleOpenItemTab, clearSearchHighlight, navigateListsTab],
+    [listById, clearSearchHighlight, navigateListsTab],
   );
 
   const lastConsumedItemJumpNonceRef = useRef<number | null>(null);
@@ -3351,9 +3324,7 @@ export const ListsView: React.FC<ListsViewProps> = ({
     }
 
     if (listItemJumpRequest.revealInList) {
-      handleRevealItemInList(item, {
-        newTab: listItemJumpRequest.newTab,
-      });
+      handleRevealItemInList(item);
       return;
     }
 
@@ -3512,21 +3483,10 @@ export const ListsView: React.FC<ListsViewProps> = ({
         : "inbox";
       const created = addListItem(targetListId, "Untitled Item", defaultStatus);
       if (!created) return;
-      if (isDesktop && inspectorEnabled) {
-        setLocalState((prev) => ({
-          ...prev,
-          selectedItemId: created.id,
-          rightPaneMode: "inspector",
-        }));
-        setPrefs((p) => (p.splitOpen ? p : { ...p, splitOpen: true }));
-      } else {
-        navigateListsTab(
-          { kind: "item", itemId: created.id },
-          { activate: true },
-        );
-      }
+      setQuickEditAutoPlay(false);
+      setQuickEditItemId(created.id);
     },
-    [addListItem, listById, isDesktop, inspectorEnabled, navigateListsTab],
+    [addListItem, listById],
   );
 
   useEffect(() => {
@@ -3539,16 +3499,21 @@ export const ListsView: React.FC<ListsViewProps> = ({
     };
   }, [openTabHandlerRef, handleOpenItemTab]);
 
-  const canGoBack = canTabGoBack(activeTab);
+  const canGoBack =
+    canTabGoBack(activeTab) || Boolean(currentList?.parentId);
   const canGoForward = canTabGoForward(activeTab);
 
   const handleGoBack = useCallback(() => {
+    if (currentList?.parentId && listById.has(currentList.parentId)) {
+      handleSelectScope({ kind: "list", listId: currentList.parentId });
+      return;
+    }
     const currTab = activeTab;
     if (!currTab || !canTabGoBack(currTab)) return;
     setTabs((prev) =>
       prev.map((t) => (t.id === currTab.id ? stepTabHistory(t, -1) : t)),
     );
-  }, [activeTab]);
+  }, [activeTab, currentList?.parentId, listById, handleSelectScope]);
 
   const handleGoForward = useCallback(() => {
     const currTab = activeTab;
@@ -3938,18 +3903,8 @@ export const ListsView: React.FC<ListsViewProps> = ({
 
     const created = addListItem(targetListId, "Untitled Item", initialStatus);
     if (!created) return;
-
-    if (isDesktop && inspectorEnabled) {
-      setLocalState((prev) => ({
-        ...prev,
-        subTab: "items",
-        selectedItemId: created.id,
-        rightPaneMode: "inspector",
-      }));
-      setPrefs((p) => (p.splitOpen ? p : { ...p, splitOpen: true }));
-    } else {
-      handleOpenItemTab(created.id, { activate: true });
-    }
+    setQuickEditAutoPlay(false);
+    setQuickEditItemId(created.id);
   }, [
     currentList,
     isSpaceScope,
@@ -3964,8 +3919,6 @@ export const ListsView: React.FC<ListsViewProps> = ({
     itemComposerPrefs.mobileMode,
     addListItem,
     isDesktop,
-    inspectorEnabled,
-    handleOpenItemTab,
   ]);
 
   const handleSubmitComposerItem = useCallback(
@@ -4002,16 +3955,8 @@ export const ListsView: React.FC<ListsViewProps> = ({
         pushToast(`Added “${payload.title}”`, "success");
         return;
       }
-      if (isDesktop && inspectorEnabled) {
-        setLocalState((prev) => ({
-          ...prev,
-          subTab: "items",
-          selectedItemId: created.id,
-          rightPaneMode: "inspector",
-        }));
-      }
     },
-    [addListItem, updateListItem, pushToast, isDesktop, inspectorEnabled],
+    [addListItem, updateListItem, pushToast],
   );
 
   const handleExpandAllLists = useCallback(() => {
@@ -4552,59 +4497,8 @@ export const ListsView: React.FC<ListsViewProps> = ({
     [localState.selectedItemId, workspace.listItems],
   );
 
-  const handleToggleInspectorEnabled = useCallback(() => {
-    const nextInspectorMode = itemOpenMode !== "inspector";
-    setPrefs((p) => ({
-      ...p,
-      itemOpenMode: nextInspectorMode ? "inspector" : "modal",
-      inspectorEnabled: nextInspectorMode,
-      splitOpen: nextInspectorMode ? true : p.splitOpen,
-    }));
-    if (nextInspectorMode) {
-      setQuickEditItemId(null);
-    }
-    pushToast(
-      nextInspectorMode
-        ? "Right Inspector enabled — click items to inspect on the right"
-        : "Quick-Edit Modal enabled — click items to edit in a centered modal",
-      "neutral",
-    );
-  }, [itemOpenMode, pushToast]);
-
-  const renderInspectorHeaderControl = () => {
-    const isActive =
-      inspectorModeActive &&
-      (isItemsSplitView ? splitModeInspectorOpen : prefs.splitOpen);
-    return (
-      <button
-        type="button"
-        onClick={() => {
-          handleToggleInspectorEnabled();
-          if (isItemsSplitView && itemOpenMode !== "inspector") {
-            setSplitModeInspectorOpen(true);
-          }
-        }}
-        className="hidden lg:inline-flex h-8 px-2.5 rounded-lg border text-xs font-medium items-center gap-1.5 transition-colors hover:bg-[var(--bg-surface-hover)] cursor-pointer whitespace-nowrap shrink-0"
-        style={{
-          backgroundColor: isActive
-            ? "var(--accent-soft)"
-            : "var(--bg-surface)",
-          borderColor: isActive ? "var(--accent)" : "var(--border-subtle)",
-          color: isActive ? "var(--accent)" : "var(--text-secondary)",
-        }}
-        title={
-          isActive
-            ? "Switch back to Quick-Edit Modal (default)"
-            : "Use optional Right Inspector pane instead of Quick-Edit Modal"
-        }
-        aria-label="Toggle Right Inspector"
-        aria-pressed={isActive}
-      >
-        <PanelRight className="w-3.5 h-3.5 shrink-0" />
-        <span>Inspector</span>
-      </button>
-    );
-  };
+  // Inspector toggle removed — Quick-Edit Modal is the single item editor
+  const renderInspectorHeaderControl = () => null;
 
   const listsFilterHasChanges =
     (Boolean(currentList) && localState.subTab !== "items") ||
@@ -5082,16 +4976,6 @@ export const ListsView: React.FC<ListsViewProps> = ({
         onPlayYouTube={() => handlePlayYouTubeItem(item.id)}
         onJumpToBook={onJumpToBookLocation}
         onCopyUrl={handleCopyUrl}
-        onInlineUpdateTitle={(nextTitle) =>
-          updateListItem(item.id, { title: nextTitle })
-        }
-        onInlineUpdateDueDate={(nextDateKey) =>
-          updateListItem(item.id, {
-            scheduledAt: nextDateKey
-              ? new Date(`${nextDateKey}T12:00:00`).toISOString()
-              : null,
-          })
-        }
       />
     );
   };
@@ -5700,12 +5584,7 @@ export const ListsView: React.FC<ListsViewProps> = ({
             item?.url ||
             undefined,
           previewBadge: item ? STATUS_META[item.status]?.label : undefined,
-          isSplitPartner: Boolean(
-            splitTabItem &&
-              item &&
-              splitTabItem.id === item.id &&
-              activeTabItem?.id !== item.id,
-          ),
+          isSplitPartner: false,
           strikethrough: Boolean(
             item &&
               !isReferenceList(itemList) &&
@@ -7043,7 +6922,7 @@ export const ListsView: React.FC<ListsViewProps> = ({
       {/* Desktop Resizable/Collapsible Left Sidebar */}
       <ListsLeftSidebar
         lists={activeLists}
-        spaces={activeSpaces}
+        spaces={[]}
         listItemCounts={listItemCountsByCollection}
         directListItemCounts={directListItemCountsByCollection}
         spaceMatchedCountMap={spaceMatchedCountMap}
@@ -7054,7 +6933,10 @@ export const ListsView: React.FC<ListsViewProps> = ({
         scope={scope}
         isScopeActiveOnCanvas={isScopeActiveOnCanvas}
         sidebarWidth={localState.sidebarWidth}
-        isCollapsedDesktop={localState.sidebarCollapsedDesktop}
+        isCollapsedDesktop={
+          localState.sidebarCollapsedDesktop &&
+          tabs.some((t) => getActiveDestination(t)?.kind === "item")
+        }
         sectionsCollapsed={localState.sidebarSectionsCollapsed}
         expandedListIds={localState.expandedListIds}
         onToggleExpandList={(listId) =>
@@ -7125,8 +7007,10 @@ export const ListsView: React.FC<ListsViewProps> = ({
 
       {/* Main Lists Workspace Column */}
       <div className="flex-1 min-w-0 h-full flex flex-col overflow-hidden">
+      {/* Show browser-style tab strip ONLY when at least one item is opened in Full Tab mode */}
+      {tabs.some((t) => getActiveDestination(t)?.kind === "item") && (
       <SingleTabStrip
-        ariaLabel="Open lists tabs"
+        ariaLabel="Open item tabs"
         tabs={singleTabDisplayItems}
         activeTabId={activeTab?.id ?? null}
         desktopSidebarCollapsed={localState.sidebarCollapsedDesktop}
@@ -7145,7 +7029,7 @@ export const ListsView: React.FC<ListsViewProps> = ({
         }
         onOpenMobileTreeDrawer={() => setMobileTreeDrawerOpen(true)}
         onOpenSearch={() => setQuickSwitcherOpen(true)}
-        mobileCanGoBack={!showEmptyPicker && hasOpenTabs}
+        mobileCanGoBack={Boolean(activeTabItem || currentList?.parentId)}
         onMobileGoBack={() => {
           if (canGoBack) {
             handleGoBack();
@@ -7173,9 +7057,9 @@ export const ListsView: React.FC<ListsViewProps> = ({
         onDuplicateTab={handleDuplicateTab}
         onReorderTabs={handleReorderSingleTabs}
         onOpenNewTabHub={() => setNewTabHubOpen(true)}
-        onToggleSplitTab={handleToggleSplitTab}
-        tabSheetTitle="Lists Tabs"
+        tabSheetTitle="Open Item Tabs"
       />
+      )}
 
       {/* ================= UNIFIED ELEVATED HEADER BLOCK ================= */}
       {!showEmptyPicker && !activeTabItem && (
@@ -7308,6 +7192,27 @@ export const ListsView: React.FC<ListsViewProps> = ({
               <>
                 <div className="flex items-center gap-2 min-w-0 flex-1">
                   <MobileNavDrawerTrigger />
+                  {currentList.parentId && listById.has(currentList.parentId) && (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        handleSelectScope({
+                          kind: "list",
+                          listId: currentList.parentId!,
+                        })
+                      }
+                      title="Back to parent list"
+                      aria-label="Back to parent list"
+                      className="h-8 w-8 rounded-lg border inline-flex items-center justify-center transition-colors hover:bg-[var(--bg-surface-hover)] cursor-pointer shrink-0"
+                      style={{
+                        backgroundColor: "var(--bg-surface)",
+                        borderColor: "var(--border-subtle)",
+                        color: "var(--text-secondary)",
+                      }}
+                    >
+                      <ChevronLeft className="w-4 h-4" />
+                    </button>
+                  )}
                   <div className="relative shrink-0">
                     <button
                       type="button"
@@ -7861,30 +7766,6 @@ export const ListsView: React.FC<ListsViewProps> = ({
                 setSplitItemId((p) => (p === deletedId ? null : p))
               }
             />
-
-            {splitTabItem && (
-              <ListItemTabEditor
-                key={`split:${splitTabItem.id}`}
-                item={splitTabItem}
-                lists={activeLists}
-                linkedPaneOpenDesktop={prefs.splitOpen}
-                isSplitView
-                isSecondaryPane
-                onCloseSplitPane={() => setSplitItemId(null)}
-                onToggleDesktopLinkedPane={() =>
-                  setPrefs((p) => ({ ...p, splitOpen: !p.splitOpen }))
-                }
-                onSelectParentListHome={(targetListId) =>
-                  handleSelectScope({ kind: "list", listId: targetListId })
-                }
-                playLaunchRequest={studyPlayLaunchRequest}
-                onJumpToBookLocation={onJumpToBookLocation}
-                onJumpToNote={onJumpToNote}
-                onItemDeleted={(deletedId) =>
-                  setSplitItemId((p) => (p === deletedId ? null : p))
-                }
-              />
-            )}
           </div>
 
           {/* DESKTOP RIGHT SPLIT PANE (Item Tab Active: Inspector hidden, Linked Notes & Events toggleable) */}
@@ -8082,7 +7963,7 @@ export const ListsView: React.FC<ListsViewProps> = ({
           isSearching={Boolean(search.trim())}
           searchResultsContent={
             <div className="space-y-5">
-              {pickerSearchResults.spaces.length > 0 && (
+              {false && pickerSearchResults.spaces.length > 0 && (
                 <section aria-label="Matching spaces" className="space-y-2">
                   <h2
                     className="text-[11px] font-semibold uppercase tracking-wider px-0.5"
@@ -8371,52 +8252,7 @@ export const ListsView: React.FC<ListsViewProps> = ({
               )}
             </>
           )}
-          {currentSpace && currentSpaceResolved ? (
-            <div className="flex-1 min-w-0 min-h-0 flex flex-col overflow-hidden relative">
-              <section className="flex-1 min-w-0 overflow-y-auto overscroll-none px-4 sm:px-6 py-4">
-                <ListSpaceCanvas
-                  space={currentSpace}
-                  lists={activeLists}
-                  allItems={workspace.listItems}
-                  onEditSpace={(sp) =>
-                    setSpaceModal({ mode: "edit", space: sp })
-                  }
-                  onUpdateSpace={updateListSpace}
-                  onUnpinItemFromSpace={handleUnpinItemFromSpace}
-                  onOpenItem={(itemId, opts) => {
-                    const target = listItemById.get(itemId);
-                    if (!target) return;
-                    if (selectionMode || selectedIds.size > 0) {
-                      toggleItemSelection(itemId);
-                      return;
-                    }
-                    if (opts?.newTab) {
-                      handleOpenItemTab(itemId, {
-                        newTab: true,
-                        activate: true,
-                      });
-                    } else {
-                      handleOpenItem(target);
-                    }
-                  }}
-                  onOpenList={(listId) =>
-                    handleSelectScope({ kind: "list", listId })
-                  }
-                  onCreateItem={handleCreateItemInListForSpace}
-                  onToggleItemComplete={(item) => {
-                    if (isReferenceList(listById.get(item.listId))) return;
-                    handleChangeItemStatus(
-                      item.id,
-                      item.status === "done" ? "inbox" : "done",
-                    );
-                  }}
-                  onMoveItemToList={handleMoveItemToList}
-                  onJumpToBookLocation={onJumpToBookLocation}
-                  onJumpToNote={onJumpToNote}
-                />
-              </section>
-            </div>
-          ) : (
+          {false ? null : (
             <div className="flex-1 min-w-0 min-h-0 flex flex-col overflow-hidden relative">
             {localState.subTab === "items" && isItemsSplitView ? (
               <ListsSplitWorkspace
@@ -8458,23 +8294,7 @@ export const ListsView: React.FC<ListsViewProps> = ({
                 }
                 onToggleIncludeNested={setIncludeNestedForScope}
                 onNavigateToSublist={(listId) => {
-                  const targetScopeKey = `list:${listId}`;
-                  setLocalState((prev) => {
-                    const existing = prev.perListLayout[targetScopeKey];
-                    const nextLayout: LayoutConfig = existing
-                      ? { ...existing, viewMode: "split" }
-                      : {
-                          ...activeLayout,
-                          viewMode: "split",
-                        };
-                    return {
-                      ...prev,
-                      perListLayout: {
-                        ...prev.perListLayout,
-                        [targetScopeKey]: nextLayout,
-                      },
-                    };
-                  });
+                  // Never silently overwrite the sublist's own chosen viewMode
                   handleSelectScope({ kind: "list", listId });
                 }}
                 onOpenSublistInTab={(listId) =>
@@ -10516,61 +10336,7 @@ export const ListsView: React.FC<ListsViewProps> = ({
             </div>
           )}
 
-          {/* DEDICATED DESKTOP ITEM INSPECTOR PANE */}
-          {splitVisible && (
-            <aside
-              aria-label="Item inspector"
-              className="hidden lg:flex lg:flex-col w-80 xl:w-[400px] shrink-0 border-l overflow-hidden"
-              style={{
-                borderColor: "var(--border-subtle)",
-                backgroundColor: "var(--bg-canvas)",
-              }}
-            >
-              {selectedInspectorItem ? (
-                <ListItemInspector
-                  key={selectedInspectorItem.id}
-                  item={selectedInspectorItem}
-                  lists={activeLists}
-                  sameListTags={scopeUniqueTags}
-                  onClose={() => {
-                    setLocalState((prev) => ({
-                      ...prev,
-                      selectedItemId: null,
-                    }));
-                    if (isItemsSplitView) {
-                      setSplitModeInspectorOpen(false);
-                    } else {
-                      setPrefs((p) => ({ ...p, splitOpen: false }));
-                    }
-                  }}
-                  onOpenAsTab={handleOpenItemTab}
-                  onJumpToBookLocation={onJumpToBookLocation}
-                  onJumpToNote={onJumpToNote}
-                  onPlayYouTubeItem={handlePlayYouTubeItem}
-                />
-              ) : (
-                <div className="flex-1 flex flex-col items-center justify-center p-6 text-center space-y-2.5">
-                  <ListIcon
-                    className="w-6 h-6 opacity-40"
-                    style={{ color: "var(--text-muted)" }}
-                  />
-                  <p
-                    className="text-xs font-medium"
-                    style={{ color: "var(--text-primary)" }}
-                  >
-                    Select an item to inspect
-                  </p>
-                  <p
-                    className="text-xs max-w-[230px]"
-                    style={{ color: "var(--text-muted)" }}
-                  >
-                    Click any row or card to edit its details, URL, tags, and
-                    rich notes inline.
-                  </p>
-                </div>
-              )}
-            </aside>
-          )}
+          {/* Right-hand Item Inspector pane removed — Quick-Edit Modal handles all editing */}
         </div>
       )}
 
@@ -10756,7 +10522,7 @@ export const ListsView: React.FC<ListsViewProps> = ({
         onClose={() => setQuickSwitcherOpen(false)}
         lists={activeLists}
         items={workspace.listItems}
-        spaces={activeSpaces}
+        spaces={[]}
         statusOrder={STATUS_ORDER}
         statusMeta={STATUS_META}
         globalStatusCounts={globalStatusCounts}
@@ -11373,7 +11139,7 @@ export const ListsView: React.FC<ListsViewProps> = ({
         isOpen={mobileTreeDrawerOpen}
         onClose={() => setMobileTreeDrawerOpen(false)}
         title="Lists Workspace"
-        subtitle={`${activeSpaces.length} spaces · ${activeLists.length} lists · ${workspace.listItems.length} items`}
+        subtitle={`${activeLists.length} lists · ${workspace.listItems.length} items`}
         headerActions={
           <button
             type="button"
@@ -11395,7 +11161,7 @@ export const ListsView: React.FC<ListsViewProps> = ({
         <ListsWorkspaceTree
           variant="tab"
           lists={activeLists}
-          spaces={activeSpaces}
+          spaces={[]}
           listItemCounts={listItemCountsByCollection}
           directListItemCounts={directListItemCountsByCollection}
           spaceMatchedCountMap={spaceMatchedCountMap}

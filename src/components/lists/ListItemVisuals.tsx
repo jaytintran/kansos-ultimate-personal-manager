@@ -808,15 +808,16 @@ export const TableListRow: React.FC<CommonItemHandlersProps> = ({
         if (e.ctrlKey || e.metaKey) {
           e.preventDefault();
           e.stopPropagation();
-          onOpenTab(false);
+          onOpenTab(true);
           return;
         }
         onOpenInspector();
       }}
       onDoubleClick={(e) => {
         if (selectionActive) return;
+        e.preventDefault();
         e.stopPropagation();
-        onOpenTab(true);
+        onToggleSelection();
       }}
       onContextMenu={(e) => {
         e.preventDefault();
@@ -1735,15 +1736,16 @@ export const GridListCard: React.FC<CommonItemHandlersProps> = ({
       if (e.ctrlKey || e.metaKey) {
         e.preventDefault();
         e.stopPropagation();
-        onOpenTab(false);
+        onOpenTab(true);
         return;
       }
       onOpenInspector();
     },
     onDoubleClick: (e: React.MouseEvent<HTMLDivElement>) => {
       if (selectionActive) return;
+      e.preventDefault();
       e.stopPropagation();
-      onOpenTab(true);
+      onToggleSelection();
     },
     onContextMenu: (e: React.MouseEvent<HTMLDivElement>) => {
       e.preventDefault();
