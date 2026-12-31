@@ -5927,22 +5927,6 @@ export const ListsView: React.FC<ListsViewProps> = ({
 
   const newTabHubContainers = useMemo<NewTabHubItem<ListsDestination>[]>(() => {
     const items: NewTabHubItem<ListsDestination>[] = [];
-    for (const sp of activeSpaces) {
-      const count = spaceMatchedCountMap.get(sp.id) || 0;
-      items.push({
-        key: `space-${sp.id}`,
-        title: sp.name,
-        subtitle: `Space · ${count} ${count === 1 ? "item" : "items"}`,
-        icon: (
-          <DynamicIcon
-            name={resolveSpaceOrListIcon(sp.icon, "LayoutGrid")}
-            className="w-4 h-4"
-            style={{ color: "var(--accent)" }}
-          />
-        ),
-        destination: { kind: "scope", scope: { kind: "space", spaceId: sp.id } },
-      });
-    }
     for (const { list, depth } of flattenedLists) {
       const count = listItemCountsByCollection.get(list.id) || 0;
       const parentTitle =
@@ -6044,29 +6028,6 @@ export const ListsView: React.FC<ListsViewProps> = ({
 
   const emptyPickerFolders = useMemo<EmptyPickerFolderCard[]>(() => {
     const cards: EmptyPickerFolderCard[] = [];
-    for (const sp of activeSpaces) {
-      const count = spaceMatchedCountMap.get(sp.id) || 0;
-      cards.push({
-        id: `space:${sp.id}`,
-        title: sp.name,
-        subtitle: "Space",
-        meta: `${count} ${count === 1 ? "item" : "items"}`,
-        accentColor: DEFAULT_LIST_COLOR,
-        icon: (
-          <DynamicIcon
-            name={resolveSpaceOrListIcon(sp.icon, "LayoutGrid")}
-            className="w-4 h-4"
-          />
-        ),
-        onClick: () => {
-          setSearch("");
-          handleSelectScope(
-            { kind: "space", spaceId: sp.id },
-            { newTab: true, activate: true },
-          );
-        },
-      });
-    }
     for (const { list, depth } of flattenedLists) {
       const count = listItemCountsByCollection.get(list.id) || 0;
       const parentTitle =
@@ -6994,11 +6955,6 @@ export const ListsView: React.FC<ListsViewProps> = ({
         }
         onDeleteList={(list) => setDeleteTargetList(list)}
         onReorderList={reorderLists}
-        onCreateSpace={() => setSpaceModal({ mode: "create" })}
-        onEditSpace={(sp) => setSpaceModal({ mode: "edit", space: sp })}
-        onDeleteSpace={handleDeleteSpace}
-        onReorderSpace={reorderListSpaces}
-        onAddItemToSpace={handleAddItemToSpace}
         onMoveItemToList={handleMoveItemToList}
         onChangeItemStatus={handleChangeItemStatus}
         activeDragItemIdRef={activeDragItemIdRef}
@@ -8151,9 +8107,9 @@ export const ListsView: React.FC<ListsViewProps> = ({
             </div>
           }
           quickActions={emptyPickerQuickActions}
-          foldersSectionTitle="Spaces & Lists"
+          foldersSectionTitle="Lists"
           folders={emptyPickerFolders}
-          foldersEmptyMessage="No spaces or lists yet. Create a list to organize items, links, or checklists."
+          foldersEmptyMessage="No lists yet. Create a list to organize items, links, or checklists."
           recentsSectionTitle="Recent Items"
           recents={emptyPickerRecents}
           recentsEmptyMessage="No list items yet."
@@ -11228,20 +11184,6 @@ export const ListsView: React.FC<ListsViewProps> = ({
             setDeleteTargetList(list);
           }}
           onReorderList={reorderLists}
-          onCreateSpace={() => {
-            setMobileTreeDrawerOpen(false);
-            setSpaceModal({ mode: "create" });
-          }}
-          onEditSpace={(sp) => {
-            setMobileTreeDrawerOpen(false);
-            setSpaceModal({ mode: "edit", space: sp });
-          }}
-          onDeleteSpace={(sp) => {
-            setMobileTreeDrawerOpen(false);
-            handleDeleteSpace(sp);
-          }}
-          onReorderSpace={reorderListSpaces}
-          onAddItemToSpace={handleAddItemToSpace}
           onMoveItemToList={handleMoveItemToList}
           onChangeItemStatus={handleChangeItemStatus}
           activeDragItemIdRef={activeDragItemIdRef}
@@ -11254,11 +11196,11 @@ export const ListsView: React.FC<ListsViewProps> = ({
         isOpen={newTabHubOpen}
         onClose={() => setNewTabHubOpen(false)}
         title="Open in New Lists Tab"
-        searchPlaceholder="Search spaces, lists, items, or statuses..."
+        searchPlaceholder="Search lists, items, or statuses..."
         quickActions={newTabHubQuickActions}
         smartViews={newTabHubSmartViews}
         containers={newTabHubContainers}
-        containerSectionLabel="Spaces & Lists"
+        containerSectionLabel="Lists"
         recentItems={newTabHubRecentItems}
         recentSectionLabel="Recent List Items"
         onSelectDestination={(dest) =>

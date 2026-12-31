@@ -379,7 +379,7 @@ export const ListsQuickSwitcherModal: React.FC<ListsQuickSwitcherModalProps> = (
                 setSelectedIndex(0);
               }}
               placeholder="Search lists..."
-              aria-label="Search list items, spaces, and lists"
+              aria-label="Search list items and lists"
               className="flex-1 min-w-0 bg-transparent text-[15px] sm:text-sm outline-none placeholder:text-[var(--text-muted)]"
               style={{ color: "var(--text-primary)" }}
             />
