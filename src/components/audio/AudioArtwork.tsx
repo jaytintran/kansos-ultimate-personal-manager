@@ -16,6 +16,7 @@ interface AudioArtworkProps {
   aspect?: "square" | "video";
   isPlaying?: boolean;
   lowPowerMode?: boolean;
+  disableAmbientBlur?: boolean;
   className?: string;
 }
 
@@ -30,6 +31,7 @@ export const AudioArtwork: React.FC<AudioArtworkProps> = ({
   aspect = "square",
   isPlaying = false,
   lowPowerMode = false,
+  disableAmbientBlur = false,
   className = "",
 }) => {
   const [imgFailed, setImgFailed] = useState(false);
@@ -55,7 +57,7 @@ export const AudioArtwork: React.FC<AudioArtworkProps> = ({
       ? imgDimensions.w / Math.max(1, imgDimensions.h)
       : null;
     const isSquareOrPortrait =
-      isVideoAspect && naturalRatio !== null && naturalRatio < 1.2;
+      !disableAmbientBlur && isVideoAspect && naturalRatio !== null && naturalRatio < 1.2;
 
     return (
       <div
@@ -67,6 +69,8 @@ export const AudioArtwork: React.FC<AudioArtworkProps> = ({
               src={resolvedCover}
               alt=""
               aria-hidden="true"
+              loading="lazy"
+              decoding="async"
               draggable={false}
               referrerPolicy="no-referrer"
               className="absolute inset-0 w-full h-full object-cover blur-xl scale-125 brightness-[0.58] saturate-125 pointer-events-none select-none"
@@ -88,20 +92,26 @@ export const AudioArtwork: React.FC<AudioArtworkProps> = ({
           <img
             src={resolvedCover}
             alt={`Artwork for ${title}`}
+            loading="lazy"
+            decoding="async"
             draggable={false}
             referrerPolicy="no-referrer"
-            onLoad={(e) => {
-              const nw = e.currentTarget.naturalWidth || e.currentTarget.width;
-              const nh =
-                e.currentTarget.naturalHeight || e.currentTarget.height;
-              if (nw > 0 && nh > 0) {
-                setImgDimensions((prev) =>
-                  prev && prev.w === nw && prev.h === nh
-                    ? prev
-                    : { w: nw, h: nh },
-                );
-              }
-            }}
+            onLoad={
+              disableAmbientBlur || lowPowerMode
+                ? undefined
+                : (e) => {
+                    const nw = e.currentTarget.naturalWidth || e.currentTarget.width;
+                    const nh =
+                      e.currentTarget.naturalHeight || e.currentTarget.height;
+                    if (nw > 0 && nh > 0) {
+                      setImgDimensions((prev) =>
+                        prev && prev.w === nw && prev.h === nh
+                          ? prev
+                          : { w: nw, h: nh },
+                      );
+                    }
+                  }
+            }
             onError={() => setImgFailed(true)}
             className={
               isSquareOrPortrait

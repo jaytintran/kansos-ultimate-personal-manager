@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { startTransition, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import {
   Activity,
@@ -138,7 +138,7 @@ const VAULT_SCOPE_VIEW_PREFS_KEY = 'kanso_streamer_vault_scope_prefs_v1';
 const CHANNELS_PREFS_KEY = 'kanso_streamer_channels_prefs_v1';
 const VAULT_PLAYED_IDS_KEY = 'kanso_vault_played_ids_v1';
 const VAULT_PLAYED_SLOTS_KEY = 'kanso_vault_played_slots_v1';
-const STREAM_BATCH_SIZE = 48;
+const STREAM_BATCH_SIZE = 24;
 
 interface VaultScopeViewPref {
   viewMode?: VaultViewMode;
@@ -391,8 +391,9 @@ interface VaultStreamRowProps {
   isAudioFileAvailable?: boolean;
   canPullCloudAudio?: boolean;
   isPullingAudio?: boolean;
-  onPullAudio?: () => void;
-  onRelinkAudio?: () => void;
+  isOnline?: boolean;
+  onPullAudio?: (stream: StreamItem) => void;
+  onRelinkAudio?: (stream: StreamItem) => void;
 }
 
 const VaultStreamCard = React.memo<VaultStreamRowProps>(({
@@ -424,6 +425,7 @@ const VaultStreamCard = React.memo<VaultStreamRowProps>(({
   isAudioFileAvailable = true,
   canPullCloudAudio = false,
   isPullingAudio = false,
+  isOnline = true,
   onPullAudio,
   onRelinkAudio,
 }) => {
@@ -431,8 +433,6 @@ const VaultStreamCard = React.memo<VaultStreamRowProps>(({
   const rating = item.rating ?? 0;
   const listens = item.listenCount ?? 0;
   const isDropTarget = reorderPosition !== null;
-
-  const isOnline = useOnlineStatus();
   const isVideoOffline = !isAudioStream && !isOnline;
 
   const longPress = useVaultLongPress(
@@ -466,7 +466,7 @@ const VaultStreamCard = React.memo<VaultStreamRowProps>(({
             }
           : undefined
       }
-      className={`relative rounded-xl border flex flex-col [content-visibility:auto] ${
+      className={`relative rounded-xl border flex flex-col [content-visibility:auto] [contain:layout_paint_style] ${
         isDraggingStreams ? '' : 'transition-colors duration-150'
       } ${isBeingDragged ? 'opacity-45' : isVideoOffline ? 'opacity-80' : ''} ${
         isSelected ? 'ring-2 ring-[var(--accent)]' : ''
@@ -476,7 +476,7 @@ const VaultStreamCard = React.memo<VaultStreamRowProps>(({
           : ''
       }`}
       style={{
-        containIntrinsicSize: isCompactDensity ? '220px 270px' : '280px 360px',
+        containIntrinsicSize: isCompactDensity ? 'auto 220px auto 195px' : 'auto 280px auto 245px',
         backgroundColor: 'var(--bg-surface)',
         borderColor: isDropTarget || isSelected || inGrid
           ? 'var(--accent)'
@@ -524,6 +524,7 @@ const VaultStreamCard = React.memo<VaultStreamRowProps>(({
               paletteIndex={matchedAudioTrack?.coverPaletteIndex ?? 0}
               aspect="video"
               size={isCompactDensity ? 'sm' : 'md'}
+              disableAmbientBlur
               className="w-full h-full rounded-none border-0 pointer-events-none"
             />
           ) : !isBrokenThumb && item.thumbnailUrl ? (
@@ -585,7 +586,7 @@ const VaultStreamCard = React.memo<VaultStreamRowProps>(({
               </span>
             ) : (
               <span
-                className="absolute top-2 left-2 px-1.5 py-0.5 rounded-md bg-black/70 backdrop-blur-sm text-white/95 text-[10px] font-mono tabular-nums inline-flex items-center gap-1 pointer-events-none"
+                className="absolute top-2 left-2 px-1.5 py-0.5 rounded-md bg-black/80 text-white/95 text-[10px] font-mono tabular-nums inline-flex items-center gap-1 pointer-events-none"
                 title={`${listens} ${listens === 1 ? 'listen' : 'listens'}`}
               >
                 <Headphones className="w-2.5 h-2.5" />
@@ -597,7 +598,7 @@ const VaultStreamCard = React.memo<VaultStreamRowProps>(({
             <div className="absolute top-2 right-2 flex items-center gap-1 pointer-events-none z-10">
               {rating > 0 && (
                 <span
-                  className="px-1.5 py-0.5 rounded-md bg-black/70 backdrop-blur-sm text-[10px] font-mono tabular-nums font-semibold inline-flex items-center gap-0.5 shadow-sm"
+                  className="px-1.5 py-0.5 rounded-md bg-black/80 text-[10px] font-mono tabular-nums font-semibold inline-flex items-center gap-0.5 shadow-sm"
                   style={{ color: '#fbbf24' }}
                   aria-label={`Rated ${rating} of 5`}
                 >
@@ -637,9 +638,9 @@ const VaultStreamCard = React.memo<VaultStreamRowProps>(({
         <div
           data-no-stream-drag="true"
           data-no-long-press="true"
-          className="absolute bottom-2 right-2 z-10 inline-flex items-center rounded-md overflow-hidden backdrop-blur-sm shadow-md border border-white/15"
+          className="absolute bottom-2 right-2 z-10 inline-flex items-center rounded-md overflow-hidden shadow-md border border-white/15"
           style={{
-            backgroundColor: inGrid ? 'var(--accent)' : 'rgba(15, 17, 21, 0.78)',
+            backgroundColor: inGrid ? 'var(--accent)' : 'rgba(15, 17, 21, 0.88)',
           }}
         >
           <button
@@ -780,7 +781,7 @@ const VaultStreamCard = React.memo<VaultStreamRowProps>(({
                   type="button"
                   data-no-stream-drag="true"
                   data-no-long-press="true"
-                  onClick={onPullAudio}
+                  onClick={() => onPullAudio(item)}
                   disabled={isPullingAudio}
                   className="h-6 px-2 rounded text-[10px] font-semibold inline-flex items-center gap-1 cursor-pointer disabled:opacity-55"
                   style={{
@@ -801,7 +802,7 @@ const VaultStreamCard = React.memo<VaultStreamRowProps>(({
                   type="button"
                   data-no-stream-drag="true"
                   data-no-long-press="true"
-                  onClick={onRelinkAudio}
+                  onClick={() => onRelinkAudio(item)}
                   className="h-6 px-2 rounded border text-[10px] font-medium inline-flex items-center gap-1 hover:bg-[var(--bg-surface-hover)] cursor-pointer"
                   style={{
                     backgroundColor: 'var(--bg-surface)',
@@ -851,8 +852,9 @@ interface VaultMobileRowProps {
   isAudioFileAvailable?: boolean;
   canPullCloudAudio?: boolean;
   isPullingAudio?: boolean;
-  onPullAudio?: () => void;
-  onRelinkAudio?: () => void;
+  isOnline?: boolean;
+  onPullAudio?: (stream: StreamItem) => void;
+  onRelinkAudio?: (stream: StreamItem) => void;
 }
 
 const VaultMobileCompactRow = React.memo<VaultMobileRowProps>(({
@@ -881,11 +883,11 @@ const VaultMobileCompactRow = React.memo<VaultMobileRowProps>(({
   isAudioFileAvailable = true,
   canPullCloudAudio = false,
   isPullingAudio = false,
+  isOnline = true,
   onPullAudio,
   onRelinkAudio,
 }) => {
   const isAudioStream = isAudioStreamItem(item);
-  const isOnline = useOnlineStatus();
   const isVideoOffline = !isAudioStream && !isOnline;
   const rating = item.rating ?? 0;
   const folderCount = item.folderIds?.length ?? 0;
@@ -989,6 +991,7 @@ const VaultMobileCompactRow = React.memo<VaultMobileRowProps>(({
             paletteIndex={matchedAudioTrack?.coverPaletteIndex ?? 0}
             aspect="video"
             size="sm"
+            disableAmbientBlur
             className="w-full h-full rounded-none border-0 pointer-events-none"
           />
         ) : !isBrokenThumb && item.thumbnailUrl ? (
@@ -1124,7 +1127,7 @@ const VaultMobileCompactRow = React.memo<VaultMobileRowProps>(({
               <button
                 type="button"
                 data-no-stream-drag="true"
-                onClick={onPullAudio}
+                onClick={() => onPullAudio(item)}
                 disabled={isPullingAudio}
                 className="h-6 px-2 rounded text-[10px] font-semibold inline-flex items-center gap-1 cursor-pointer disabled:opacity-55"
                 style={{
@@ -1144,7 +1147,7 @@ const VaultMobileCompactRow = React.memo<VaultMobileRowProps>(({
               <button
                 type="button"
                 data-no-stream-drag="true"
-                onClick={onRelinkAudio}
+                onClick={() => onRelinkAudio(item)}
                 className="h-6 px-2 rounded border text-[10px] font-medium inline-flex items-center gap-1 cursor-pointer"
                 style={{
                   backgroundColor: 'var(--bg-surface)',
@@ -1245,8 +1248,9 @@ interface VaultDesktopTableRowProps {
   isAudioFileAvailable?: boolean;
   canPullCloudAudio?: boolean;
   isPullingAudio?: boolean;
-  onPullAudio?: () => void;
-  onRelinkAudio?: () => void;
+  isOnline?: boolean;
+  onPullAudio?: (stream: StreamItem) => void;
+  onRelinkAudio?: (stream: StreamItem) => void;
 }
 
 const VaultDesktopTableRow = React.memo<VaultDesktopTableRowProps>(({
@@ -1279,11 +1283,11 @@ const VaultDesktopTableRow = React.memo<VaultDesktopTableRowProps>(({
   isAudioFileAvailable = true,
   canPullCloudAudio = false,
   isPullingAudio = false,
+  isOnline = true,
   onPullAudio,
   onRelinkAudio,
 }) => {
   const isAudioStream = isAudioStreamItem(item);
-  const isOnline = useOnlineStatus();
   const isVideoOffline = !isAudioStream && !isOnline;
   const rating = item.rating ?? 0;
   const listens = item.listenCount ?? 0;
@@ -1371,6 +1375,7 @@ const VaultDesktopTableRow = React.memo<VaultDesktopTableRowProps>(({
                 paletteIndex={matchedAudioTrack?.coverPaletteIndex ?? 0}
                 aspect="video"
                 size="sm"
+                disableAmbientBlur
                 className="w-full h-full rounded-none border-0 pointer-events-none"
               />
             ) : !isBrokenThumb && item.thumbnailUrl ? (
@@ -1428,7 +1433,7 @@ const VaultDesktopTableRow = React.memo<VaultDesktopTableRowProps>(({
                   <button
                     type="button"
                     data-no-stream-drag="true"
-                    onClick={onPullAudio}
+                    onClick={() => onPullAudio(item)}
                     disabled={isPullingAudio}
                     className="h-5 px-1.5 rounded text-[10px] font-semibold inline-flex items-center gap-0.5 cursor-pointer disabled:opacity-55"
                     style={{
@@ -1448,7 +1453,7 @@ const VaultDesktopTableRow = React.memo<VaultDesktopTableRowProps>(({
                   <button
                     type="button"
                     data-no-stream-drag="true"
-                    onClick={onRelinkAudio}
+                    onClick={() => onRelinkAudio(item)}
                     className="h-5 px-1.5 rounded border text-[10px] font-medium inline-flex items-center gap-0.5 cursor-pointer"
                     style={{
                       backgroundColor: 'var(--bg-surface)',
@@ -2764,6 +2769,9 @@ export const StreamVaultView: React.FC<StreamVaultViewProps> = ({
   const hasMoreStreams =
     scope.kind !== 'channels' && visibleStreams.length > visibleLimit;
 
+  const visibleStreamsLengthRef = useRef(visibleStreams.length);
+  visibleStreamsLengthRef.current = visibleStreams.length;
+
   useEffect(() => {
     if (!hasMoreStreams) return;
     const sentinel = loadMoreSentinelRef.current;
@@ -2772,27 +2780,19 @@ export const StreamVaultView: React.FC<StreamVaultViewProps> = ({
     const observer = new IntersectionObserver(
       (entries) => {
         if (entries.some((entry) => entry.isIntersecting)) {
-          setVisibleLimit((prev) =>
-            prev >= visibleStreams.length ? prev : prev + STREAM_BATCH_SIZE,
-          );
+          startTransition(() => {
+            setVisibleLimit((prev) => {
+              const total = visibleStreamsLengthRef.current;
+              return prev >= total ? prev : prev + STREAM_BATCH_SIZE;
+            });
+          });
         }
       },
       { root: rootEl, rootMargin: '420px 0px' },
     );
     observer.observe(sentinel);
     return () => observer.disconnect();
-  }, [hasMoreStreams, visibleStreams.length, visibleLimit]);
-
-  const handleMainScroll = useCallback(() => {
-    if (!hasMoreStreams) return;
-    const el = mainScrollRef.current;
-    if (!el) return;
-    if (el.scrollHeight - el.scrollTop - el.clientHeight < 480) {
-      setVisibleLimit((prev) =>
-        prev >= visibleStreams.length ? prev : prev + STREAM_BATCH_SIZE,
-      );
-    }
-  }, [hasMoreStreams, visibleStreams.length]);
+  }, [hasMoreStreams]);
 
   const activeSecondaryFilterCount =
     selectedTags.length +
@@ -3636,12 +3636,9 @@ export const StreamVaultView: React.FC<StreamVaultViewProps> = ({
         isAudioFileAvailable={audioMeta.isAudioFileAvailable}
         canPullCloudAudio={canPullCloudAudio}
         isPullingAudio={audioMeta.isPullingAudio}
-        onPullAudio={
-          onPullAudioStream ? () => onPullAudioStream(item) : undefined
-        }
-        onRelinkAudio={
-          onRelinkAudioStream ? () => onRelinkAudioStream(item) : undefined
-        }
+        isOnline={isOnline}
+        onPullAudio={onPullAudioStream}
+        onRelinkAudio={onRelinkAudioStream}
       />
     );
   };
@@ -3683,12 +3680,9 @@ export const StreamVaultView: React.FC<StreamVaultViewProps> = ({
         isAudioFileAvailable={audioMeta.isAudioFileAvailable}
         canPullCloudAudio={canPullCloudAudio}
         isPullingAudio={audioMeta.isPullingAudio}
-        onPullAudio={
-          onPullAudioStream ? () => onPullAudioStream(item) : undefined
-        }
-        onRelinkAudio={
-          onRelinkAudioStream ? () => onRelinkAudioStream(item) : undefined
-        }
+        isOnline={isOnline}
+        onPullAudio={onPullAudioStream}
+        onRelinkAudio={onRelinkAudioStream}
       />
     );
   };
@@ -3735,12 +3729,9 @@ export const StreamVaultView: React.FC<StreamVaultViewProps> = ({
         isAudioFileAvailable={audioMeta.isAudioFileAvailable}
         canPullCloudAudio={canPullCloudAudio}
         isPullingAudio={audioMeta.isPullingAudio}
-        onPullAudio={
-          onPullAudioStream ? () => onPullAudioStream(item) : undefined
-        }
-        onRelinkAudio={
-          onRelinkAudioStream ? () => onRelinkAudioStream(item) : undefined
-        }
+        isOnline={isOnline}
+        onPullAudio={onPullAudioStream}
+        onRelinkAudio={onRelinkAudioStream}
       />
     );
   };
@@ -5905,7 +5896,6 @@ export const StreamVaultView: React.FC<StreamVaultViewProps> = ({
         <div className="flex-1 min-h-0 relative flex flex-col overflow-hidden">
         <div
           ref={mainScrollRef}
-          onScroll={handleMainScroll}
           className={
             isChannelsSplitMode
               ? 'flex-1 min-h-0 flex flex-col overflow-hidden'

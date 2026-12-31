@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { startTransition, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
   Check,
@@ -143,7 +143,7 @@ interface StreamChannelsOverviewProps {
   onRelinkAudioStream?: (stream: StreamItem) => void;
 }
 
-const CHANNEL_BATCH_SIZE = 48;
+const CHANNEL_BATCH_SIZE = 24;
 
 function renderChannelGlyph(
   ch: ChannelSummaryEntry,
@@ -189,8 +189,9 @@ interface ChannelStreamCardProps {
   isAudioMissing?: boolean;
   isPullingAudio?: boolean;
   canPullCloudAudio?: boolean;
-  onPullAudio?: () => void;
-  onRelinkAudio?: () => void;
+  isOnline?: boolean;
+  onPullAudio?: (stream: StreamItem) => void;
+  onRelinkAudio?: (stream: StreamItem) => void;
 }
 
 const ChannelCarouselStreamCard = React.memo<ChannelStreamCardProps>(({
@@ -217,11 +218,11 @@ const ChannelCarouselStreamCard = React.memo<ChannelStreamCardProps>(({
   isAudioMissing = false,
   isPullingAudio = false,
   canPullCloudAudio = false,
+  isOnline = true,
   onPullAudio,
   onRelinkAudio,
 }) => {
   const isAudioStream = isAudioStreamItem(item);
-  const isOnline = useOnlineStatus();
   const isVideoOffline = !isAudioStream && !isOnline;
   const rating = item.rating ?? 0;
   const listens = item.listenCount ?? 0;
@@ -257,13 +258,13 @@ const ChannelCarouselStreamCard = React.memo<ChannelStreamCardProps>(({
             }
           : undefined
       }
-      className={`relative ${cardDensity === 'compact' ? 'w-52' : 'w-64'} shrink-0 rounded-xl border flex flex-col [content-visibility:auto] ${
+      className={`relative ${cardDensity === 'compact' ? 'w-52' : 'w-64'} shrink-0 rounded-xl border flex flex-col [content-visibility:auto] [contain:layout_paint_style] ${
         isDraggingAny ? '' : 'transition-colors duration-150'
       } ${isBeingDragged ? 'opacity-45' : isVideoOffline ? 'opacity-80' : ''} ${
         isSelected ? 'ring-2 ring-[var(--accent)]' : ''
       } ${reorderPosition ? 'ring-1 ring-[var(--accent)]/60' : ''}`}
       style={{
-        containIntrinsicSize: cardDensity === 'compact' ? '208px 230px' : '256px 270px',
+        containIntrinsicSize: cardDensity === 'compact' ? 'auto 208px auto 185px' : 'auto 256px auto 225px',
         backgroundColor: 'var(--bg-surface)',
         borderColor: reorderPosition || isSelected || inGrid ? 'var(--accent)' : 'var(--border-subtle)',
       }}
@@ -302,6 +303,7 @@ const ChannelCarouselStreamCard = React.memo<ChannelStreamCardProps>(({
               paletteIndex={matchedAudioTrack?.coverPaletteIndex ?? 0}
               aspect="video"
               size="md"
+              disableAmbientBlur
               className="w-full h-full !rounded-none !border-0 pointer-events-none"
             />
           ) : !isBrokenThumb && item.thumbnailUrl ? (
@@ -362,7 +364,7 @@ const ChannelCarouselStreamCard = React.memo<ChannelStreamCardProps>(({
             </span>
           ) : (
             <span
-              className="absolute top-2 left-2 px-1.5 py-0.5 rounded bg-black/70 backdrop-blur-sm text-white/95 text-[10px] font-mono tabular-nums inline-flex items-center gap-1 pointer-events-none"
+              className="absolute top-2 left-2 px-1.5 py-0.5 rounded bg-black/80 text-white/95 text-[10px] font-mono tabular-nums inline-flex items-center gap-1 pointer-events-none"
               title={`${listens} ${listens === 1 ? 'listen' : 'listens'}`}
             >
               <Headphones className="w-2.5 h-2.5" />
@@ -375,7 +377,7 @@ const ChannelCarouselStreamCard = React.memo<ChannelStreamCardProps>(({
           <div className="absolute top-2 right-2 flex items-center gap-1 pointer-events-none z-10">
             {rating > 0 && (
               <span
-                className="px-1.5 py-0.5 rounded bg-black/70 backdrop-blur-sm text-[10px] font-mono tabular-nums font-semibold inline-flex items-center gap-0.5 shadow-sm"
+                className="px-1.5 py-0.5 rounded bg-black/80 text-[10px] font-mono tabular-nums font-semibold inline-flex items-center gap-0.5 shadow-sm"
                 style={{ color: '#fbbf24' }}
                 aria-label={`Rated ${rating} of 5`}
               >
@@ -414,9 +416,9 @@ const ChannelCarouselStreamCard = React.memo<ChannelStreamCardProps>(({
           <div
             data-no-stream-drag="true"
             data-no-long-press="true"
-            className="absolute bottom-2 right-2 z-10 inline-flex items-center rounded-md overflow-hidden backdrop-blur-sm shadow-md border border-white/15"
+            className="absolute bottom-2 right-2 z-10 inline-flex items-center rounded-md overflow-hidden shadow-md border border-white/15"
             style={{
-              backgroundColor: inGrid ? 'var(--accent)' : 'rgba(15, 17, 21, 0.78)',
+              backgroundColor: inGrid ? 'var(--accent)' : 'rgba(15, 17, 21, 0.88)',
             }}
           >
             <button
@@ -493,7 +495,7 @@ const ChannelCarouselStreamCard = React.memo<ChannelStreamCardProps>(({
                 disabled={isPullingAudio}
                 onClick={(e) => {
                   e.stopPropagation();
-                  onPullAudio();
+                  onPullAudio(item);
                 }}
                 className="flex-1 h-7 px-2 rounded-md border text-[11px] font-semibold inline-flex items-center justify-center gap-1 whitespace-nowrap cursor-pointer disabled:opacity-50"
                 style={{
@@ -514,7 +516,7 @@ const ChannelCarouselStreamCard = React.memo<ChannelStreamCardProps>(({
                 data-no-long-press="true"
                 onClick={(e) => {
                   e.stopPropagation();
-                  onRelinkAudio();
+                  onRelinkAudio(item);
                 }}
                 className="flex-1 h-7 px-2 rounded-md border text-[11px] font-semibold inline-flex items-center justify-center gap-1 whitespace-nowrap cursor-pointer hover:bg-[var(--bg-surface-hover)]"
                 style={{
@@ -568,8 +570,9 @@ interface ChannelDetailRowProps {
   isAudioMissing?: boolean;
   isPullingAudio?: boolean;
   canPullCloudAudio?: boolean;
-  onPullAudio?: () => void;
-  onRelinkAudio?: () => void;
+  isOnline?: boolean;
+  onPullAudio?: (stream: StreamItem) => void;
+  onRelinkAudio?: (stream: StreamItem) => void;
 }
 
 const ChannelDetailStreamRow = React.memo<ChannelDetailRowProps>(({
@@ -703,6 +706,7 @@ const ChannelDetailStreamRow = React.memo<ChannelDetailRowProps>(({
               paletteIndex={matchedAudioTrack?.coverPaletteIndex ?? 0}
               aspect="video"
               size="sm"
+              disableAmbientBlur
               className="w-full h-full !rounded-none !border-0 pointer-events-none"
             />
           ) : !isBrokenThumb && item.thumbnailUrl ? (
@@ -833,7 +837,7 @@ const ChannelDetailStreamRow = React.memo<ChannelDetailRowProps>(({
                 disabled={isPullingAudio}
                 onClick={(e) => {
                   e.stopPropagation();
-                  onPullAudio();
+                  onPullAudio(item);
                 }}
                 className="h-7 px-2 rounded-md border text-[11px] font-semibold inline-flex items-center gap-1 whitespace-nowrap cursor-pointer disabled:opacity-50"
                 style={{
@@ -853,7 +857,7 @@ const ChannelDetailStreamRow = React.memo<ChannelDetailRowProps>(({
                 data-no-stream-drag="true"
                 onClick={(e) => {
                   e.stopPropagation();
-                  onRelinkAudio();
+                  onRelinkAudio(item);
                 }}
                 className="h-7 px-2 rounded-md border text-[11px] font-semibold inline-flex items-center gap-1 whitespace-nowrap cursor-pointer hover:bg-[var(--bg-surface-hover)]"
                 style={{
@@ -1039,11 +1043,11 @@ const ChannelSplitMiniCard = React.memo<ChannelDetailRowProps>(({
   isAudioMissing = false,
   isPullingAudio = false,
   canPullCloudAudio = false,
+  isOnline = true,
   onPullAudio,
   onRelinkAudio,
 }) => {
   const isAudioStream = isAudioStreamItem(item);
-  const isOnline = useOnlineStatus();
   const isVideoOffline = !isAudioStream && !isOnline;
   const rating = item.rating ?? 0;
   const listens = item.listenCount ?? 0;
@@ -1079,13 +1083,13 @@ const ChannelSplitMiniCard = React.memo<ChannelDetailRowProps>(({
             }
           : undefined
       }
-      className={`relative rounded-xl border flex flex-col [content-visibility:auto] ${
+      className={`relative rounded-xl border flex flex-col [content-visibility:auto] [contain:layout_paint_style] ${
         isDraggingAny ? '' : 'transition-colors duration-150'
       } ${isBeingDragged ? 'opacity-45' : isVideoOffline ? 'opacity-80' : ''} ${
         isSelected ? 'ring-2 ring-[var(--accent)]' : ''
       } ${reorderPosition ? 'ring-1 ring-[var(--accent)]/60' : ''}`}
       style={{
-        containIntrinsicSize: '180px 190px',
+        containIntrinsicSize: 'auto 180px auto 175px',
         backgroundColor: isSelected ? 'var(--accent-soft)' : 'var(--bg-canvas)',
         borderColor:
           reorderPosition || isSelected || inGrid
@@ -1128,6 +1132,7 @@ const ChannelSplitMiniCard = React.memo<ChannelDetailRowProps>(({
                 paletteIndex={matchedAudioTrack?.coverPaletteIndex ?? 0}
                 aspect="video"
                 size="sm"
+                disableAmbientBlur
                 className="w-full h-full !rounded-none !border-0 pointer-events-none"
               />
             ) : !isBrokenThumb && item.thumbnailUrl ? (
@@ -1188,7 +1193,7 @@ const ChannelSplitMiniCard = React.memo<ChannelDetailRowProps>(({
               </span>
             ) : (
               <span
-                className="absolute top-1.5 left-1.5 px-1.5 py-0.5 rounded bg-black/70 backdrop-blur-sm text-white/95 text-[9px] font-mono tabular-nums inline-flex items-center gap-0.5 pointer-events-none"
+                className="absolute top-1.5 left-1.5 px-1.5 py-0.5 rounded bg-black/80 text-white/95 text-[9px] font-mono tabular-nums inline-flex items-center gap-0.5 pointer-events-none"
                 title={`${listens} ${listens === 1 ? 'listen' : 'listens'}`}
               >
                 <Headphones className="w-2.5 h-2.5" />
@@ -1201,7 +1206,7 @@ const ChannelSplitMiniCard = React.memo<ChannelDetailRowProps>(({
             <div className="absolute top-1.5 right-1.5 flex items-center gap-1 pointer-events-none z-10">
               {rating > 0 && (
                 <span
-                  className="px-1 py-0.5 rounded bg-black/70 backdrop-blur-sm text-[9px] font-mono tabular-nums font-semibold inline-flex items-center gap-0.5 shadow-sm"
+                  className="px-1 py-0.5 rounded bg-black/80 text-[9px] font-mono tabular-nums font-semibold inline-flex items-center gap-0.5 shadow-sm"
                   style={{ color: '#fbbf24' }}
                   aria-label={`Rated ${rating} of 5`}
                 >
@@ -1240,9 +1245,9 @@ const ChannelSplitMiniCard = React.memo<ChannelDetailRowProps>(({
             <div
               data-no-stream-drag="true"
               data-no-long-press="true"
-              className="absolute bottom-1.5 right-1.5 z-10 inline-flex items-center rounded-md overflow-hidden backdrop-blur-sm shadow-md border border-white/15"
+              className="absolute bottom-1.5 right-1.5 z-10 inline-flex items-center rounded-md overflow-hidden shadow-md border border-white/15"
               style={{
-                backgroundColor: inGrid ? 'var(--accent)' : 'rgba(15, 17, 21, 0.78)',
+                backgroundColor: inGrid ? 'var(--accent)' : 'rgba(15, 17, 21, 0.88)',
               }}
             >
               <button
@@ -1330,7 +1335,7 @@ const ChannelSplitMiniCard = React.memo<ChannelDetailRowProps>(({
                   disabled={isPullingAudio}
                   onClick={(e) => {
                     e.stopPropagation();
-                    onPullAudio();
+                    onPullAudio(item);
                   }}
                   className="flex-1 h-6 px-1.5 rounded-md border text-[10px] font-semibold inline-flex items-center justify-center gap-1 whitespace-nowrap cursor-pointer disabled:opacity-50"
                   style={{
@@ -1351,7 +1356,7 @@ const ChannelSplitMiniCard = React.memo<ChannelDetailRowProps>(({
                   data-no-long-press="true"
                   onClick={(e) => {
                     e.stopPropagation();
-                    onRelinkAudio();
+                    onRelinkAudio(item);
                   }}
                   className="flex-1 h-6 px-1.5 rounded-md border text-[10px] font-semibold inline-flex items-center justify-center gap-1 whitespace-nowrap cursor-pointer hover:bg-[var(--bg-surface-hover)]"
                   style={{
@@ -1437,6 +1442,7 @@ export const StreamChannelsOverview: React.FC<StreamChannelsOverviewProps> = ({
   onPullAudioStream,
   onRelinkAudioStream,
 }) => {
+  const isOnline = useOnlineStatus();
   const isDraggingAny = Boolean(isDraggingStreams || draggingChannelName);
   const resolveItemAudio = (item: StreamItem) => {
     if (!isAudioStreamItem(item)) {
@@ -1753,14 +1759,16 @@ export const StreamChannelsOverview: React.FC<StreamChannelsOverviewProps> = ({
     const observer = new IntersectionObserver(
       (entries) => {
         if (entries.some((entry) => entry.isIntersecting)) {
-          setChannelBatchLimit((prev) => prev + CHANNEL_BATCH_SIZE);
+          startTransition(() => {
+            setChannelBatchLimit((prev) => prev + CHANNEL_BATCH_SIZE);
+          });
         }
       },
       { root: rootEl, rootMargin: '420px 0px' },
     );
     observer.observe(sentinel);
     return () => observer.disconnect();
-  }, [hasMoreChannels, channelBatchLimit, mainScrollRef]);
+  }, [hasMoreChannels, mainScrollRef]);
 
   const activeSplitChannel = useMemo(
     () => channels.find((c) => c.name === selectedSplitChannel) ?? channels[0] ?? null,
@@ -1778,14 +1786,16 @@ export const StreamChannelsOverview: React.FC<StreamChannelsOverviewProps> = ({
     const observer = new IntersectionObserver(
       (entries) => {
         if (entries.some((entry) => entry.isIntersecting)) {
-          setSplitStreamLimit((prev) => prev + CHANNEL_BATCH_SIZE);
+          startTransition(() => {
+            setSplitStreamLimit((prev) => prev + CHANNEL_BATCH_SIZE);
+          });
         }
       },
       { root: rootEl, rootMargin: '420px 0px' },
     );
     observer.observe(sentinel);
     return () => observer.disconnect();
-  }, [hasMoreSplitStreams, splitStreamLimit, mainScrollRef, resolvedSplitDetailScrollRef]);
+  }, [hasMoreSplitStreams, mainScrollRef, resolvedSplitDetailScrollRef]);
 
   const handleToggleFavorite = React.useCallback(
     (streamId: string, nextFavorite: boolean) => {
@@ -2269,8 +2279,9 @@ export const StreamChannelsOverview: React.FC<StreamChannelsOverviewProps> = ({
                 isAudioMissing={audioInfo.isAudioMissing}
                 isPullingAudio={audioInfo.isPullingAudio}
                 canPullCloudAudio={canPullCloudAudio}
-                onPullAudio={onPullAudioStream ? () => onPullAudioStream(item) : undefined}
-                onRelinkAudio={onRelinkAudioStream ? () => onRelinkAudioStream(item) : undefined}
+                isOnline={isOnline}
+                onPullAudio={onPullAudioStream}
+                onRelinkAudio={onRelinkAudioStream}
               />
             );
           })}
@@ -4327,8 +4338,9 @@ export const StreamChannelsOverview: React.FC<StreamChannelsOverviewProps> = ({
                       isAudioMissing={audioInfo.isAudioMissing}
                       isPullingAudio={audioInfo.isPullingAudio}
                       canPullCloudAudio={canPullCloudAudio}
-                      onPullAudio={onPullAudioStream ? () => onPullAudioStream(item) : undefined}
-                      onRelinkAudio={onRelinkAudioStream ? () => onRelinkAudioStream(item) : undefined}
+                      isOnline={isOnline}
+                      onPullAudio={onPullAudioStream}
+                      onRelinkAudio={onRelinkAudioStream}
                     />
                   );
                 })}
@@ -4377,8 +4389,9 @@ export const StreamChannelsOverview: React.FC<StreamChannelsOverviewProps> = ({
                       isAudioMissing={audioInfo.isAudioMissing}
                       isPullingAudio={audioInfo.isPullingAudio}
                       canPullCloudAudio={canPullCloudAudio}
-                      onPullAudio={onPullAudioStream ? () => onPullAudioStream(item) : undefined}
-                      onRelinkAudio={onRelinkAudioStream ? () => onRelinkAudioStream(item) : undefined}
+                      isOnline={isOnline}
+                      onPullAudio={onPullAudioStream}
+                      onRelinkAudio={onRelinkAudioStream}
                     />
                   );
                 })}
