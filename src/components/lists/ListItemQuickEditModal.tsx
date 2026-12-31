@@ -2,7 +2,6 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { createPortal } from "react-dom";
 import type { Editor } from "@tiptap/react";
 import {
-  ArrowLeft,
   ArrowUpRight,
   Bookmark,
   BookOpen,
@@ -266,7 +265,6 @@ export const ListItemQuickEditModal: React.FC<ListItemQuickEditModalProps> = ({
   const [videoActive, setVideoActive] = useState(initialCanAutoPlay);
   const [videoAutoplay, setVideoAutoplay] = useState(initialCanAutoPlay);
   const [cinemaMode, setCinemaMode] = useState(false);
-  const [fullVideoModal, setFullVideoModal] = useState(false);
 
   const titleRef = useRef<HTMLTextAreaElement | null>(null);
   const editorRef = useRef<Editor | null>(null);
@@ -609,12 +607,6 @@ export const ListItemQuickEditModal: React.FC<ListItemQuickEditModalProps> = ({
     const onKeyDown = (e: KeyboardEvent) => {
       if (deleteConfirmOpen) return;
       if (e.key === "Escape") {
-        if (fullVideoModal) {
-          e.preventDefault();
-          e.stopPropagation();
-          setFullVideoModal(false);
-          return;
-        }
         if (typoOpen) {
           e.preventDefault();
           e.stopPropagation();
@@ -641,7 +633,7 @@ export const ListItemQuickEditModal: React.FC<ListItemQuickEditModalProps> = ({
     };
     window.addEventListener("keydown", onKeyDown, true);
     return () => window.removeEventListener("keydown", onKeyDown, true);
-  }, [deleteConfirmOpen, fullVideoModal, typoOpen, moreOpen, handleRequestClose, handleExpandToTab]);
+  }, [deleteConfirmOpen, typoOpen, moreOpen, handleRequestClose, handleExpandToTab]);
 
   const flattenedLists = useMemo(() => flattenListTree(lists), [lists]);
   const currentListCollection = useMemo(
@@ -694,7 +686,6 @@ export const ListItemQuickEditModal: React.FC<ListItemQuickEditModalProps> = ({
       setVideoActive(false);
       setVideoAutoplay(false);
       setCinemaMode(false);
-      setFullVideoModal(false);
     }
   }, [ytCourseInfo, videoActive]);
 
@@ -707,7 +698,6 @@ export const ListItemQuickEditModal: React.FC<ListItemQuickEditModalProps> = ({
     setVideoActive(false);
     setVideoAutoplay(false);
     setCinemaMode(false);
-    setFullVideoModal(false);
   }, []);
 
   const coverSourceItem = useMemo(
@@ -850,73 +840,42 @@ export const ListItemQuickEditModal: React.FC<ListItemQuickEditModalProps> = ({
         mode="theater"
         autoplay={videoAutoplay}
         maxHeightClass={isCinemaSlot ? "max-h-[48vh]" : "max-h-[320px]"}
+        hideControlsBar
         onClose={handleCloseInlineVideo}
         onOpenStudyTab={handleExpandToTab}
         onMarkCompleted={() => {
           setStatus("done");
           pushToast("Video marked completed", "success");
         }}
-        extraControlSlot={
-          <div className="inline-flex items-center gap-1">
-            {!fullVideoModal && (
-              <button
-                type="button"
-                onClick={() => setCinemaMode((v) => !v)}
-                title={cinemaMode ? "Exit cinema width" : "Expand video to cinema width"}
-                aria-pressed={cinemaMode}
-                className="hidden md:inline-flex h-7 px-2 rounded-lg border text-xs font-medium items-center gap-1 transition-colors hover:bg-[var(--bg-surface-hover)] cursor-pointer whitespace-nowrap"
-                style={{
-                  backgroundColor: cinemaMode
-                    ? "var(--accent-soft)"
-                    : "var(--bg-surface-subtle)",
-                  borderColor: cinemaMode
-                    ? "var(--accent)"
-                    : "var(--border-subtle)",
-                  color: cinemaMode ? "var(--accent)" : "var(--text-secondary)",
-                }}
-              >
-                {cinemaMode ? (
-                  <>
-                    <Minimize2 className="w-3 h-3 shrink-0" />
-                    <span>Standard</span>
-                  </>
-                ) : (
-                  <>
-                    <RectangleHorizontal className="w-3 h-3 shrink-0" />
-                    <span>Cinema</span>
-                  </>
-                )}
-              </button>
+        headerExtraSlot={
+          <button
+            type="button"
+            onClick={() => setCinemaMode((v) => !v)}
+            title={cinemaMode ? "Exit cinema width" : "Expand video to cinema width"}
+            aria-pressed={cinemaMode}
+            className="hidden md:inline-flex h-7 px-2 rounded-lg border text-[11px] font-medium items-center gap-1 transition-colors hover:bg-[var(--bg-surface-hover)] cursor-pointer whitespace-nowrap"
+            style={{
+              backgroundColor: cinemaMode
+                ? "var(--accent-soft)"
+                : "var(--bg-surface)",
+              borderColor: cinemaMode
+                ? "var(--accent)"
+                : "var(--border-subtle)",
+              color: cinemaMode ? "var(--accent)" : "var(--text-secondary)",
+            }}
+          >
+            {cinemaMode ? (
+              <>
+                <Minimize2 className="w-3 h-3 shrink-0" />
+                <span>Standard</span>
+              </>
+            ) : (
+              <>
+                <RectangleHorizontal className="w-3 h-3 shrink-0" />
+                <span>Cinema</span>
+              </>
             )}
-            <button
-              type="button"
-              onClick={() => setFullVideoModal((v) => !v)}
-              title={fullVideoModal ? "Back to notes and details" : "Expand video to full modal"}
-              aria-pressed={fullVideoModal}
-              className="inline-flex h-7 px-2 rounded-lg border text-xs font-medium items-center gap-1 transition-colors hover:bg-[var(--bg-surface-hover)] cursor-pointer whitespace-nowrap"
-              style={{
-                backgroundColor: fullVideoModal
-                  ? "var(--accent-soft)"
-                  : "var(--bg-surface-subtle)",
-                borderColor: fullVideoModal
-                  ? "var(--accent)"
-                  : "var(--border-subtle)",
-                color: fullVideoModal ? "var(--accent)" : "var(--text-secondary)",
-              }}
-            >
-              {fullVideoModal ? (
-                <>
-                  <ArrowLeft className="w-3 h-3 shrink-0" />
-                  <span>Back</span>
-                </>
-              ) : (
-                <>
-                  <Maximize2 className="w-3 h-3 shrink-0" />
-                  <span>Full Modal</span>
-                </>
-              )}
-            </button>
-          </div>
+          </button>
         }
       />
     );
@@ -1417,43 +1376,6 @@ export const ListItemQuickEditModal: React.FC<ListItemQuickEditModalProps> = ({
           </div>
         </header>
 
-        {/* Full Modal Video Mode (fills modal body with clean Back button) */}
-        {ytCourseInfo && videoActive && fullVideoModal ? (
-          <div className="flex-1 min-h-0 flex flex-col overflow-hidden">
-            <div
-              className="px-3 sm:px-5 py-2 border-b flex items-center justify-between gap-2 shrink-0"
-              style={{
-                borderColor: "var(--border-subtle)",
-                backgroundColor: "var(--bg-surface-subtle)",
-              }}
-            >
-              <button
-                type="button"
-                onClick={() => setFullVideoModal(false)}
-                className="h-8 px-2.5 rounded-lg border text-xs font-semibold inline-flex items-center gap-1.5 transition-colors hover:bg-[var(--bg-surface-hover)] cursor-pointer shrink-0"
-                style={{
-                  backgroundColor: "var(--bg-surface)",
-                  borderColor: "var(--border-subtle)",
-                  color: "var(--text-primary)",
-                }}
-              >
-                <ArrowLeft className="w-3.5 h-3.5" />
-                <span>Back to Item</span>
-              </button>
-              <span
-                className="text-xs font-medium truncate"
-                style={{ color: "var(--text-secondary)" }}
-              >
-                {title.trim() || item.title || "Video"}
-              </span>
-              <span className="w-[72px] shrink-0 hidden sm:inline" aria-hidden="true" />
-            </div>
-            <div className="flex-1 min-h-0 overflow-y-auto overscroll-none p-3 sm:p-5 flex flex-col justify-center bg-[var(--bg-canvas)]">
-              {renderInlineVideoPlayer(true)}
-            </div>
-          </div>
-        ) : (
-        <>
         {/* Cinema Wide Video Slot (full modal width above both columns on desktop) */}
         {ytCourseInfo && videoActive && cinemaMode && (
           <div
@@ -2123,8 +2045,6 @@ export const ListItemQuickEditModal: React.FC<ListItemQuickEditModalProps> = ({
             </div>
           </aside>
         </div>
-        </>
-        )}
       </div>
 
       <DeleteListItemsConfirmModal

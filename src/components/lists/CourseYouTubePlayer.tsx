@@ -121,6 +121,8 @@ interface CourseYouTubePlayerProps {
   autoplay?: boolean;
   maxHeightClass?: string;
   extraControlSlot?: React.ReactNode;
+  headerExtraSlot?: React.ReactNode;
+  hideControlsBar?: boolean;
   onInsertTimestamp?: (seconds: number) => void;
 }
 
@@ -142,6 +144,8 @@ export const CourseYouTubePlayer = forwardRef<
       autoplay = false,
       maxHeightClass = "max-h-[420px]",
       extraControlSlot,
+      headerExtraSlot,
+      hideControlsBar = false,
       onInsertTimestamp,
     },
     ref,
@@ -574,6 +578,7 @@ export const CourseYouTubePlayer = forwardRef<
           </div>
 
           <div className="flex items-center gap-1 shrink-0">
+            {headerExtraSlot}
             {onOpenStudyTab && (
               <button
                 type="button"
@@ -768,7 +773,7 @@ export const CourseYouTubePlayer = forwardRef<
         )}
 
         {/* Controls Bar: Play/Pause, -10s, +10s, Speed, Time, Extra Slot */}
-        {!collapsed && (
+        {!collapsed && !hideControlsBar && (
           <div
             className="px-3 py-1.5 border-t flex flex-wrap items-center justify-between gap-2"
             style={{
