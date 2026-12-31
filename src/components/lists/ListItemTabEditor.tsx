@@ -815,6 +815,26 @@ export const ListItemTabEditor: React.FC<ListItemTabEditorProps> = ({
           </div>
         ) : (
         <div className="flex items-center gap-2 min-w-0 flex-1">
+          {onCloseEditor && (
+            <button
+              type="button"
+              onClick={() => {
+                flushSave();
+                onCloseEditor();
+              }}
+              title="Back to list"
+              aria-label="Back to list"
+              className="h-7 px-2 rounded-lg border text-xs font-medium inline-flex items-center gap-1 shrink-0 cursor-pointer transition-colors hover:bg-[var(--bg-surface-hover)]"
+              style={{
+                backgroundColor: "var(--bg-surface)",
+                borderColor: "var(--border-subtle)",
+                color: "var(--text-secondary)",
+              }}
+            >
+              <ArrowLeft className="w-3.5 h-3.5 shrink-0" />
+              <span className="hidden sm:inline">Back</span>
+            </button>
+          )}
           <nav
             aria-label="List item breadcrumb"
             className="flex-1 min-w-0 overflow-x-auto no-scrollbar touch-pan-x whitespace-nowrap flex items-center gap-1.5 text-xs"

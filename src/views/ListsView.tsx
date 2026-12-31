@@ -105,34 +105,7 @@ import {
   resolveListSpace,
   resolveSpaceOrListIcon,
 } from "../lib/listSpaceUtils";
-import {
-  SingleTabStrip,
-  type SingleTabDisplayItem,
-} from "../components/workspace/SingleTabStrip";
-import {
-  NewTabHubModal,
-  type NewTabHubItem,
-  type NewTabHubQuickAction,
-} from "../components/workspace/NewTabHubModal";
 import { MobileTreeDrawer } from "../components/workspace/MobileTreeDrawer";
-import {
-  EmptyTabsPickerPage,
-  type EmptyPickerFolderCard,
-  type EmptyPickerQuickAction,
-  type EmptyPickerRecentCard,
-} from "../components/workspace/EmptyTabsPickerPage";
-import type { SplitPickerCandidate } from "../components/workspace/SplitPanePicker";
-import {
-  canTabGoBack,
-  canTabGoForward,
-  createSingleTab,
-  generateSingleTabId,
-  getActiveDestination,
-  pushDestinationToTab,
-  reorderSingleTabs,
-  stepTabHistory,
-  type SingleTabRecord,
-} from "../components/workspace/singleTabTypes";
 import { TargetListPickerModal } from "../components/lists/TargetListPickerModal";
 import { DeleteListItemsConfirmModal } from "../components/lists/DeleteListItemsConfirmModal";
 import { ListItemQuickEditModal } from "../components/lists/ListItemQuickEditModal";
@@ -276,15 +249,6 @@ type ListsScope =
   | { kind: "smart_hub"; hub: ListsSmartHubKind; selected?: string | null }
   | { kind: "space"; spaceId: string };
 
-type ListsDestination =
-  | { kind: "scope"; scope: ListsScope }
-  | { kind: "item"; itemId: string };
-
-interface PersistedListsSingleTabState {
-  tabs: SingleTabRecord<ListsDestination>[];
-  activeTabId: string | null;
-  overviewScope: ListsScope;
-}
 
 interface LayoutConfig {
   viewMode: ListsViewMode;
@@ -368,7 +332,7 @@ interface ListsWorkspaceState {
 const PREFS_KEY = "kanso_lists_prefs_v2";
 // Intentionally excluded from viewPreferences.ts & GitHub Gist sync (device-local workspace memory)
 const LOCAL_WORKSPACE_KEY = "kanso_lists_workspace_state_v2";
-const SINGLE_TABS_STORAGE_KEY = "kanso_lists_single_tabs_v3";
+const LISTS_SCOPE_STORAGE_KEY = "kanso_lists_scope_v1";
 
 const STATUS_META: Record<
   ListItemStatus,
@@ -567,193 +531,32 @@ function isSameListsScope(a: ListsScope, b: ListsScope): boolean {
   return false;
 }
 
-function isValidListsDestination(raw: unknown): raw is ListsDestination {
-  if (!raw || typeof raw !== "object") return false;
-  const cand = raw as { kind?: unknown; scope?: unknown; itemId?: unknown };
-  if (cand.kind === "item") {
-    return typeof cand.itemId === "string" && cand.itemId.length > 0;
-  }
-  if (cand.kind === "scope") {
-    return isValidListsScope(cand.scope);
-  }
-  return false;
-}
-
-function isSameListsDestination(
-  a: ListsDestination,
-  b: ListsDestination,
-): boolean {
-  if (a.kind !== b.kind) return false;
-  if (a.kind === "item" && b.kind === "item") return a.itemId === b.itemId;
-  if (a.kind === "scope" && b.kind === "scope") {
-    return isSameListsScope(a.scope, b.scope);
-  }
-  return false;
-}
-
-function parseLegacyScopeTabKey(key: string): ListsScope | null {
-  if (key.startsWith("list:")) {
-    const listId = key.slice("list:".length);
-    return listId ? { kind: "list", listId } : null;
-  }
-  if (key.startsWith("space:")) {
-    const spaceId = key.slice("space:".length);
-    return spaceId ? { kind: "space", spaceId } : null;
-  }
-  if (key.startsWith("smart_hub:")) {
-    const rest = key.slice("smart_hub:".length);
-    const sep = rest.indexOf(":");
-    const hub = (sep >= 0 ? rest.slice(0, sep) : rest) as ListsSmartHubKind;
-    if (hub === "status" || hub === "topics" || hub === "tags" || hub === "provider") {
-      const rawSel = sep >= 0 ? rest.slice(sep + 1) : "";
-      const selected = rawSel ? decodeURIComponent(rawSel) : null;
-      return { kind: "smart_hub", hub, selected };
-    }
-    return null;
-  }
-  if (key.startsWith("smart:")) {
-    const st = key.slice("smart:".length) as ListItemStatus;
-    return STATUS_ORDER.includes(st) ? { kind: "smart", status: st } : null;
-  }
-  return null;
-}
-
-function loadPersistedListsSingleTabState(
-  fallbackListId: string,
-): PersistedListsSingleTabState {
+function loadPersistedListsScope(fallbackListId: string): ListsScope {
   const defaultScope: ListsScope = fallbackListId
     ? { kind: "list", listId: fallbackListId }
     : { kind: "smart", status: "inbox" };
-  const defaultTab = createSingleTab<ListsDestination>({
-    kind: "scope",
-    scope: defaultScope,
-  });
-  const freshFallback: PersistedListsSingleTabState = {
-    tabs: [defaultTab],
-    activeTabId: defaultTab.id,
-    overviewScope: defaultScope,
-  };
-
-  if (typeof localStorage === "undefined") return freshFallback;
+  if (typeof localStorage === "undefined") return defaultScope;
   try {
-    const rawV2 = localStorage.getItem(SINGLE_TABS_STORAGE_KEY);
-    if (rawV2) {
-      const parsed = JSON.parse(rawV2) as Partial<PersistedListsSingleTabState>;
-      const validTabs: SingleTabRecord<ListsDestination>[] = Array.isArray(
-        parsed?.tabs,
-      )
-        ? parsed.tabs
-            .map((t): SingleTabRecord<ListsDestination> | null => {
-              if (
-                !t ||
-                typeof t !== "object" ||
-                typeof t.id !== "string" ||
-                !t.id
-              ) {
-                return null;
-              }
-              const history = Array.isArray(t.history)
-                ? t.history.filter(isValidListsDestination)
-                : [];
-              if (history.length === 0) return null;
-              const rawIdx =
-                typeof t.historyIndex === "number" &&
-                Number.isFinite(t.historyIndex)
-                  ? Math.floor(t.historyIndex)
-                  : history.length - 1;
-              return {
-                id: t.id,
-                history,
-                historyIndex: Math.max(0, Math.min(rawIdx, history.length - 1)),
-              };
-            })
-            .filter((t): t is SingleTabRecord<ListsDestination> => Boolean(t))
-        : [];
-      const overviewScope = isValidListsScope(parsed?.overviewScope)
-        ? parsed.overviewScope
-        : defaultScope;
-      const activeTabId =
-        typeof parsed?.activeTabId === "string" &&
-        validTabs.some((t) => t.id === parsed.activeTabId)
-          ? parsed.activeTabId
-          : validTabs[0]?.id ?? null;
-      return {
-        tabs: validTabs,
-        activeTabId,
-        overviewScope,
-      };
+    const raw = localStorage.getItem(LISTS_SCOPE_STORAGE_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw) as unknown;
+      if (isValidListsScope(parsed) && parsed.kind !== "space") {
+        return parsed;
+      }
     }
-
-    // One-time migration from legacy v1 workspace state
-    const rawLegacy = localStorage.getItem(LOCAL_WORKSPACE_KEY);
-    if (rawLegacy) {
-      const parsed = JSON.parse(rawLegacy) as {
-        scope?: unknown;
-        pinnedScopeKeys?: unknown;
-        openTabIds?: unknown;
-        activeTabKey?: unknown;
-        activeTabId?: unknown;
-      };
-      const overviewScope: ListsScope = isValidListsScope(parsed?.scope)
-        ? parsed.scope
-        : defaultScope;
-      const legacyActive =
-        typeof parsed?.activeTabKey === "string"
-          ? parsed.activeTabKey
-          : typeof parsed?.activeTabId === "string"
-            ? parsed.activeTabId
-            : null;
-      const migratedTabs: SingleTabRecord<ListsDestination>[] = [];
-      let migratedActiveId: string | null = null;
-
-      if (Array.isArray(parsed?.pinnedScopeKeys)) {
-        for (const key of parsed.pinnedScopeKeys) {
-          if (typeof key !== "string") continue;
-          const sc = parseLegacyScopeTabKey(key);
-          if (!sc) continue;
-          const tab = createSingleTab<ListsDestination>({
-            kind: "scope",
-            scope: sc,
-          });
-          migratedTabs.push(tab);
-          if (legacyActive === key) migratedActiveId = tab.id;
-        }
+    const rawLegacyTabs = localStorage.getItem("kanso_lists_single_tabs_v3");
+    if (rawLegacyTabs) {
+      const parsed = JSON.parse(rawLegacyTabs) as { overviewScope?: unknown };
+      if (
+        isValidListsScope(parsed?.overviewScope) &&
+        parsed.overviewScope.kind !== "space"
+      ) {
+        return parsed.overviewScope;
       }
-
-      if (Array.isArray(parsed?.openTabIds)) {
-        for (const itemId of parsed.openTabIds) {
-          if (typeof itemId !== "string" || !itemId) continue;
-          const tab = createSingleTab<ListsDestination>({
-            kind: "item",
-            itemId,
-          });
-          migratedTabs.push(tab);
-          if (legacyActive === itemId) migratedActiveId = tab.id;
-        }
-      }
-
-      if (migratedTabs.length === 0) {
-        const initTab = createSingleTab<ListsDestination>({
-          kind: "scope",
-          scope: overviewScope,
-        });
-        return {
-          tabs: [initTab],
-          activeTabId: initTab.id,
-          overviewScope,
-        };
-      }
-
-      return {
-        tabs: migratedTabs,
-        activeTabId: migratedActiveId ?? migratedTabs[0]?.id ?? null,
-        overviewScope,
-      };
     }
-
-    return freshFallback;
+    return defaultScope;
   } catch {
-    return freshFallback;
+    return defaultScope;
   }
 }
 
@@ -944,30 +747,12 @@ export const ListsView: React.FC<ListsViewProps> = ({
     }
   >(loadGlobalPrefs);
 
-  // Unified single-tab state (migrated from legacy v1 workspace state; local-only)
-  const initialSingleTabState = useMemo(
-    () => loadPersistedListsSingleTabState(activeLists[0]?.id || ""),
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-    [],
+  // Simple single-scope + optional Full Page item state (no horizontal tab strip)
+  const [overviewScope, setOverviewScope] = useState<ListsScope>(() =>
+    loadPersistedListsScope(activeLists[0]?.id || ""),
   );
-  const [tabs, setTabs] = useState<SingleTabRecord<ListsDestination>[]>(
-    initialSingleTabState.tabs,
-  );
-  const [activeTabId, setActiveTabId] = useState<string | null>(
-    initialSingleTabState.activeTabId,
-  );
-  const [overviewScope, setOverviewScope] = useState<ListsScope>(
-    initialSingleTabState.overviewScope,
-  );
-  const [splitItemId, setSplitItemId] = useState<string | null>(null);
+  const [fullPageItemId, setFullPageItemId] = useState<string | null>(null);
   const [mobileTreeDrawerOpen, setMobileTreeDrawerOpen] = useState(false);
-  const [mobileRootPickerOpen, setMobileRootPickerOpen] = useState(false);
-  const [newTabHubOpen, setNewTabHubOpen] = useState(false);
-
-  const tabsRef = useRef(tabs);
-  tabsRef.current = tabs;
-  const activeTabIdRef = useRef(activeTabId);
-  activeTabIdRef.current = activeTabId;
 
   // Device-local Lists workspace state (NEVER synced via Gist)
   const [localState, setLocalState] = useState<ListsWorkspaceState>(
@@ -1166,7 +951,6 @@ export const ListsView: React.FC<ListsViewProps> = ({
       setIsDesktop(mq.matches);
       if (mq.matches) {
         setMobileTreeDrawerOpen(false);
-        setMobileRootPickerOpen(false);
       }
     };
     update();
@@ -1196,35 +980,13 @@ export const ListsView: React.FC<ListsViewProps> = ({
     [workspace.listItems],
   );
 
-  const activeTab = useMemo(() => {
-    if (tabs.length === 0) return null;
-    return (activeTabId ? tabs.find((t) => t.id === activeTabId) : null) ?? tabs[0];
-  }, [tabs, activeTabId]);
-
-  useEffect(() => {
-    if (tabs.length === 0) {
-      if (activeTabId !== null) setActiveTabId(null);
-      return;
-    }
-    if (!activeTabId || !tabs.some((t) => t.id === activeTabId)) {
-      setActiveTabId(tabs[0].id);
-    }
-  }, [tabs, activeTabId]);
-
-  const activeDest = useMemo(() => getActiveDestination(activeTab), [activeTab]);
-
   const activeTabItem = useMemo(
     () =>
-      activeDest?.kind === "item"
-        ? listItemById.get(activeDest.itemId) ?? null
-        : null,
-    [activeDest, listItemById],
+      fullPageItemId ? listItemById.get(fullPageItemId) ?? null : null,
+    [fullPageItemId, listItemById],
   );
 
-  const scope: ListsScope = useMemo(() => {
-    if (activeDest?.kind === "scope") return activeDest.scope;
-    return overviewScope;
-  }, [activeDest, overviewScope]);
+  const scope: ListsScope = overviewScope;
 
   const activeListIdForVisibility =
     scope.kind === "list" ? scope.listId : null;
@@ -1267,19 +1029,14 @@ export const ListsView: React.FC<ListsViewProps> = ({
     }
   }, [localState]);
 
-  // Persist local single-tab state on device only
+  // Persist active scope on device only
   useEffect(() => {
     try {
-      const payload: PersistedListsSingleTabState = {
-        tabs,
-        activeTabId,
-        overviewScope,
-      };
-      localStorage.setItem(SINGLE_TABS_STORAGE_KEY, JSON.stringify(payload));
+      localStorage.setItem(LISTS_SCOPE_STORAGE_KEY, JSON.stringify(overviewScope));
     } catch {
       // Ignore
     }
-  }, [tabs, activeTabId, overviewScope]);
+  }, [overviewScope]);
 
   // Reconcile overviewScope if lists change; Spaces are removed so redirect any space scope cleanly
   useEffect(() => {
@@ -1298,7 +1055,7 @@ export const ListsView: React.FC<ListsViewProps> = ({
     }
   }, [activeLists, listById, overviewScope, smartAddTargetListId]);
 
-  // Reconcile tabs & selectedItemId when items, lists, or spaces are deleted
+  // Reconcile selectedItemId and fullPageItemId when items are deleted
   useEffect(() => {
     setLocalState((prev) => {
       if (prev.selectedItemId && !listItemById.has(prev.selectedItemId)) {
@@ -1306,63 +1063,8 @@ export const ListsView: React.FC<ListsViewProps> = ({
       }
       return prev;
     });
-
-    const isDestValid = (dest: ListsDestination): boolean => {
-      if (dest.kind === "item") return listItemById.has(dest.itemId);
-      if (dest.scope.kind === "list") return listById.has(dest.scope.listId);
-      if (dest.scope.kind === "space") return spaceById.has(dest.scope.spaceId);
-      return true;
-    };
-
-    setTabs((prev) => {
-      let changed = false;
-      const nextTabs: SingleTabRecord<ListsDestination>[] = [];
-      for (const tab of prev) {
-        const mappedHistory: ListsDestination[] = [];
-        let newIdx = tab.historyIndex;
-        for (let i = 0; i < tab.history.length; i++) {
-          const item = tab.history[i];
-          if (isDestValid(item)) {
-            mappedHistory.push(item);
-          } else {
-            changed = true;
-            if (i <= tab.historyIndex) newIdx -= 1;
-          }
-        }
-        if (mappedHistory.length === 0) {
-          changed = true;
-          continue;
-        }
-        const clampedIdx = Math.max(
-          0,
-          Math.min(newIdx, mappedHistory.length - 1),
-        );
-        if (
-          clampedIdx !== tab.historyIndex ||
-          mappedHistory.length !== tab.history.length
-        ) {
-          changed = true;
-        }
-        nextTabs.push({
-          ...tab,
-          history: mappedHistory,
-          historyIndex: clampedIdx,
-        });
-      }
-      return changed ? nextTabs : prev;
-    });
-  }, [listItemById, listById, spaceById]);
-
-  useEffect(() => {
-    if (
-      splitItemId &&
-      (!activeTabItem ||
-        !listItemById.has(splitItemId) ||
-        splitItemId === activeTabItem.id)
-    ) {
-      setSplitItemId(null);
-    }
-  }, [splitItemId, activeTabItem, listItemById]);
+    setFullPageItemId((prev) => (prev && !listItemById.has(prev) ? null : prev));
+  }, [listItemById]);
 
   // Prune stale selectedIds when items disappear
   useEffect(() => {
@@ -1376,8 +1078,6 @@ export const ListsView: React.FC<ListsViewProps> = ({
     if (changed) setSelectedIds(next);
   }, [listItemById, selectedIds]);
 
-  // Item-to-item side-by-side split view removed for simplicity
-  const splitTabItem: ListItem | null = null;
 
   const activeTabItemList = useMemo(
     () =>
@@ -1467,11 +1167,8 @@ export const ListsView: React.FC<ListsViewProps> = ({
       ? activeSpaces.find((sp) => sp.id === scope.spaceId) || null
       : null;
   const linkedContextList = activeTabItem ? activeTabItemList : currentList;
-  const hasOpenTabs = tabs.length > 0;
-  const showMobileRootPicker = !isDesktop && hasOpenTabs && mobileRootPickerOpen;
-  const showEmptyPicker = !hasOpenTabs || showMobileRootPicker;
   const scopeKey = getScopeStorageKey(scope);
-  const isScopeActiveOnCanvas = !showEmptyPicker && hasOpenTabs && !activeTabItem;
+  const isScopeActiveOnCanvas = !activeTabItem;
 
   const spaceMatchedCountMap = useMemo(() => {
     const map = new Map<string, number>();
@@ -1851,7 +1548,7 @@ export const ListsView: React.FC<ListsViewProps> = ({
     !isDesktop && activeLayout.viewMode === "split"
       ? "grid"
       : activeLayout.viewMode;
-  const splitVisible = Boolean(activeTabItem && isDesktop && prefs.splitOpen);
+
 
   const listItemCountsByCollection = listCounts.totalCounts;
   const directListItemCountsByCollection = listCounts.directCounts;
@@ -2050,7 +1747,6 @@ export const ListsView: React.FC<ListsViewProps> = ({
     updateShelfScrollState,
     effectiveBaseDirectSublists.length,
     currentList?.id,
-    splitVisible,
     localState.sidebarCollapsedDesktop,
   ]);
 
@@ -3166,116 +2862,46 @@ export const ListsView: React.FC<ListsViewProps> = ({
     };
   }, [highlightedItemId, activeTabItem, scope.kind, activeLayout.viewMode]);
 
-  // Unified Single-Tab Navigation Handlers (never auto-expand sidebar tree)
-  const navigateListsTab = useCallback(
-    (
-      destination: ListsDestination,
-      options?: { newTab?: boolean; activate?: boolean },
-    ) => {
-      const shouldActivate = options?.activate ?? true;
-      if (destination.kind === "scope" && (!options?.newTab || shouldActivate)) {
-        setSplitItemId(null);
-        setOverviewScope(destination.scope);
-        setAddingGroupKey(null);
-        setGroupDraftText("");
-        setSelectedIds(new Set());
-        setSelectionMode(false);
-        setFocusedRowIndex(-1);
-        if (destination.scope.kind === "list") {
-          setLocalState((prev) => ({
-            ...prev,
-            statusFilter: "all",
-            tagFilter: "all",
-          }));
-        } else {
-          setLocalState((prev) => ({
-            ...prev,
-            tagFilter: "all",
-            subTab: "items",
-          }));
-        }
-      }
-
-      const currTabs = tabsRef.current;
-      const currActiveId = activeTabIdRef.current;
-
-      if (options?.newTab) {
-        const nextTab = createSingleTab(destination);
-        setTabs((prev) => [...prev, nextTab]);
-        if (shouldActivate) {
-          setMobileRootPickerOpen(false);
-          setActiveTabId(nextTab.id);
-          if (destination.kind === "scope") {
-            setSplitItemId(null);
-          } else {
-            setSplitItemId((prev) =>
-              prev === destination.itemId ? null : prev,
-            );
-          }
-        }
-        return;
-      }
-
-      if (currTabs.length === 0) {
-        const firstTab = createSingleTab(destination);
-        setMobileRootPickerOpen(false);
-        setTabs([firstTab]);
-        setActiveTabId(firstTab.id);
-        return;
-      }
-
-      const targetTabId =
-        currActiveId && currTabs.some((t) => t.id === currActiveId)
-          ? currActiveId
-          : currTabs[0].id;
-
-      setTabs((prev) =>
-        prev.map((tab) =>
-          tab.id === targetTabId
-            ? pushDestinationToTab(tab, destination, isSameListsDestination)
-            : tab,
-        ),
-      );
-      setMobileRootPickerOpen(false);
-      setActiveTabId(targetTabId);
-      if (destination.kind === "item") {
-        setSplitItemId((prev) => (prev === destination.itemId ? null : prev));
-      } else {
-        setSplitItemId(null);
-      }
-    },
-    [],
-  );
-
+  // Simple navigation handlers (no horizontal tab strip)
   const handleSelectScope = useCallback(
-    (nextScope: ListsScope, options?: ListsSelectOptions) => {
+    (nextScope: ListsScope, _options?: ListsSelectOptions) => {
       clearSearchHighlight();
-      navigateListsTab(
-        { kind: "scope", scope: nextScope },
-        { newTab: options?.newTab, activate: options?.activate ?? true },
-      );
+      setFullPageItemId(null);
+      setOverviewScope(nextScope);
+      setAddingGroupKey(null);
+      setGroupDraftText("");
+      setSelectedIds(new Set());
+      setSelectionMode(false);
+      setFocusedRowIndex(-1);
+      if (nextScope.kind === "list") {
+        setLocalState((prev) => ({
+          ...prev,
+          statusFilter: "all",
+          tagFilter: "all",
+        }));
+      } else {
+        setLocalState((prev) => ({
+          ...prev,
+          tagFilter: "all",
+          subTab: "items",
+        }));
+      }
     },
-    [clearSearchHighlight, navigateListsTab],
+    [clearSearchHighlight],
   );
 
   const handleOpenItemTab = useCallback(
     (
       itemId: string,
-      options?: { newTab?: boolean; activate?: boolean },
+      _options?: { newTab?: boolean; activate?: boolean },
     ) => {
       if (!listItemById.has(itemId)) return;
       if (highlightedItemId === itemId) {
         clearSearchHighlight();
       }
-      navigateListsTab(
-        { kind: "item", itemId },
-        {
-          newTab: options?.newTab,
-          activate: options?.newTab ? (options.activate ?? true) : true,
-        },
-      );
+      setFullPageItemId(itemId);
     },
-    [listItemById, highlightedItemId, clearSearchHighlight, navigateListsTab],
+    [listItemById, highlightedItemId, clearSearchHighlight],
   );
 
   const handleRevealItemInList = useCallback(
@@ -3283,21 +2909,19 @@ export const ListsView: React.FC<ListsViewProps> = ({
       if (listById.has(item.listId)) {
         clearSearchHighlight();
         setSearch("");
+        setFullPageItemId(null);
         setLocalState((prev) => ({
           ...prev,
           statusFilter: "all",
           tagFilter: "all",
           subTab: "items",
         }));
-        navigateListsTab(
-          { kind: "scope", scope: { kind: "list", listId: item.listId } },
-          { activate: true },
-        );
+        setOverviewScope({ kind: "list", listId: item.listId });
       }
       setQuickEditAutoPlay(Boolean(item.url && parseYouTubeCourseUrl(item.url)));
       setQuickEditItemId(item.id);
     },
-    [listById, clearSearchHighlight, navigateListsTab],
+    [listById, clearSearchHighlight],
   );
 
   const lastConsumedItemJumpNonceRef = useRef<number | null>(null);
@@ -3309,10 +2933,7 @@ export const ListsView: React.FC<ListsViewProps> = ({
     lastConsumedItemJumpNonceRef.current = listItemJumpRequest.nonce;
 
     if (listItemJumpRequest.scope) {
-      handleSelectScope(listItemJumpRequest.scope, {
-        newTab: listItemJumpRequest.newTab,
-        activate: true,
-      });
+      handleSelectScope(listItemJumpRequest.scope);
       return;
     }
 
@@ -3328,10 +2949,7 @@ export const ListsView: React.FC<ListsViewProps> = ({
       return;
     }
 
-    handleOpenItemTab(targetItemId, {
-      newTab: listItemJumpRequest.newTab ?? tabsRef.current.length > 0,
-      activate: true,
-    });
+    handleOpenItemTab(targetItemId);
   }, [
     listItemJumpRequest,
     listItemById,
@@ -3340,102 +2958,6 @@ export const ListsView: React.FC<ListsViewProps> = ({
     handleRevealItemInList,
     handleSelectScope,
   ]);
-
-  const handleCloseTab = useCallback((tabId: string) => {
-    const closingTab = tabsRef.current.find((t) => t.id === tabId);
-    const closingDest = getActiveDestination(closingTab);
-    if (closingDest?.kind === "item") {
-      setSplitItemId((prev) => (prev === closingDest.itemId ? null : prev));
-    }
-    setTabs((prev) => {
-      const idx = prev.findIndex((t) => t.id === tabId);
-      if (idx === -1) return prev;
-      const next = prev.filter((t) => t.id !== tabId);
-      if (next.length === 0) {
-        setMobileRootPickerOpen(false);
-      }
-      if (activeTabIdRef.current === tabId) {
-        const fallback = next[idx] ?? next[idx - 1] ?? null;
-        setActiveTabId(fallback?.id ?? null);
-        if (!fallback) setSplitItemId(null);
-      }
-      return next;
-    });
-  }, []);
-
-  const handleCloseOtherTabs = useCallback((keepTabId: string) => {
-    setSplitItemId(null);
-    setTabs((prev) => prev.filter((t) => t.id === keepTabId));
-    setActiveTabId(keepTabId);
-  }, []);
-
-  const handleCloseAllTabs = useCallback(() => {
-    setSplitItemId(null);
-    setMobileRootPickerOpen(false);
-    setTabs([]);
-    setActiveTabId(null);
-  }, []);
-
-  const handleDuplicateTab = useCallback((tabId: string) => {
-    setTabs((prev) => {
-      const idx = prev.findIndex((t) => t.id === tabId);
-      if (idx === -1) return prev;
-      const src = prev[idx];
-      const copy: SingleTabRecord<ListsDestination> = {
-        id: generateSingleTabId(),
-        history: [...src.history],
-        historyIndex: src.historyIndex,
-      };
-      setMobileRootPickerOpen(false);
-      setActiveTabId(copy.id);
-      return [...prev.slice(0, idx + 1), copy, ...prev.slice(idx + 1)];
-    });
-  }, []);
-
-  const handleReorderSingleTabs = useCallback(
-    (draggedId: string, targetId: string, position: "before" | "after") => {
-      setTabs((prev) => reorderSingleTabs(prev, draggedId, targetId, position));
-    },
-    [],
-  );
-
-  const handleSelectSplitItem = useCallback(
-    (targetItemId: string) => {
-      if (!listItemById.has(targetItemId)) return;
-      if (activeTabItem?.id === targetItemId) {
-        pushToast("Pick a different item for the right split pane", "neutral");
-        return;
-      }
-      setSplitItemId(targetItemId);
-    },
-    [listItemById, activeTabItem?.id, pushToast],
-  );
-
-  const handleToggleSplitTab = useCallback(
-    (tabId: string) => {
-      const targetTab = tabsRef.current.find((t) => t.id === tabId);
-      const dest = getActiveDestination(targetTab);
-      if (!dest || dest.kind !== "item") {
-        pushToast("Select an item tab to compare side by side", "neutral");
-        return;
-      }
-      if (splitItemId === dest.itemId) {
-        setSplitItemId(null);
-        return;
-      }
-      if (!activeTabItem) {
-        setActiveTabId(tabId);
-        setSplitItemId(null);
-        return;
-      }
-      if (dest.itemId === activeTabItem.id) {
-        setSplitItemId(null);
-        return;
-      }
-      setSplitItemId(dest.itemId);
-    },
-    [splitItemId, activeTabItem, pushToast],
-  );
 
   const handlePlayYouTubeItem = useCallback(
     (itemId: string) => {
@@ -3466,12 +2988,9 @@ export const ListsView: React.FC<ListsViewProps> = ({
       );
       if (!created) return;
       setTargetListPickerOpen(false);
-      navigateListsTab(
-        { kind: "item", itemId: created.id },
-        { newTab: true, activate: true },
-      );
+      setFullPageItemId(created.id);
     },
-    [addListItem, listById, scope, navigateListsTab],
+    [addListItem, listById, scope],
   );
 
   const handleCreateItemInListForSpace = useCallback(
@@ -3491,37 +3010,24 @@ export const ListsView: React.FC<ListsViewProps> = ({
 
   useEffect(() => {
     if (openTabHandlerRef) {
-      openTabHandlerRef.current = (itemId: string) =>
-        handleOpenItemTab(itemId, { newTab: true, activate: true });
+      openTabHandlerRef.current = (itemId: string) => handleOpenItemTab(itemId);
     }
     return () => {
       if (openTabHandlerRef) openTabHandlerRef.current = null;
     };
   }, [openTabHandlerRef, handleOpenItemTab]);
 
-  const canGoBack =
-    canTabGoBack(activeTab) || Boolean(currentList?.parentId);
-  const canGoForward = canTabGoForward(activeTab);
+  const canGoBack = Boolean(activeTabItem || currentList?.parentId);
 
   const handleGoBack = useCallback(() => {
-    if (currentList?.parentId && listById.has(currentList.parentId)) {
-      handleSelectScope({ kind: "list", listId: currentList.parentId });
+    if (activeTabItem) {
+      setFullPageItemId(null);
       return;
     }
-    const currTab = activeTab;
-    if (!currTab || !canTabGoBack(currTab)) return;
-    setTabs((prev) =>
-      prev.map((t) => (t.id === currTab.id ? stepTabHistory(t, -1) : t)),
-    );
-  }, [activeTab, currentList?.parentId, listById, handleSelectScope]);
-
-  const handleGoForward = useCallback(() => {
-    const currTab = activeTab;
-    if (!currTab || !canTabGoForward(currTab)) return;
-    setTabs((prev) =>
-      prev.map((t) => (t.id === currTab.id ? stepTabHistory(t, 1) : t)),
-    );
-  }, [activeTab]);
+    if (currentList?.parentId && listById.has(currentList.parentId)) {
+      handleSelectScope({ kind: "list", listId: currentList.parentId });
+    }
+  }, [activeTabItem, currentList?.parentId, listById, handleSelectScope]);
 
   useBackHandler(headerMenuOpen, BACK_PRIORITY.POPOVER, () => {
     setHeaderMenuOpen(false);
@@ -3612,14 +3118,10 @@ export const ListsView: React.FC<ListsViewProps> = ({
     setSelectedIds(new Set());
   });
   useBackHandler(
-    hasOpenTabs && !showMobileRootPicker,
+    Boolean(activeTabItem),
     BACK_PRIORITY.SUBSCREEN,
     () => {
-      if (canGoBack) {
-        handleGoBack();
-        return true;
-      }
-      setMobileRootPickerOpen(true);
+      setFullPageItemId(null);
       return true;
     },
   );
@@ -5377,24 +4879,8 @@ export const ListsView: React.FC<ListsViewProps> = ({
         return;
       }
 
-      if (matchesActionShortcut(e, "newTab")) {
-        e.preventDefault();
-        setNewTabHubOpen(true);
-        return;
-      }
-
-      if (e.key === "Escape") {
-        setHeaderMenuOpen(false);
-        setStatusDropdownOpen(false);
-        setTagDropdownOpen(false);
-        setDisplayMenuOpen(false);
-        setOpenTableColMenu(null);
-        setOpenTablePropsMenuKey(null);
-      }
-
       if (
         quickSwitcherOpen ||
-        newTabHubOpen ||
         mobileTreeDrawerOpen ||
         listModal ||
         spaceModal ||
@@ -5462,7 +4948,6 @@ export const ListsView: React.FC<ListsViewProps> = ({
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [
     quickSwitcherOpen,
-    newTabHubOpen,
     mobileTreeDrawerOpen,
     listModal,
     spaceModal,
@@ -5516,226 +5001,6 @@ export const ListsView: React.FC<ListsViewProps> = ({
         ? `All ${activeSmartMeta.label}`
         : "Lists";
 
-  const singleTabDisplayItems = useMemo<SingleTabDisplayItem[]>(() => {
-    const parseDroppedItemId = (dt: DataTransfer): string | null =>
-      dt.getData("application/x-kanso-list-item-id") ||
-      activeDragItemIdRef.current ||
-      null;
-
-    type Bucket = { count: number; lines: string[] };
-    const pushBucket = (b: Bucket, title: string) => {
-      b.count += 1;
-      if (b.lines.length < 3 && title) b.lines.push(title);
-    };
-    const listBuckets = new Map<string, Bucket>();
-    const statusBuckets = new Map<ListItemStatus, Bucket>();
-    const hasScopeTab = tabs.some((t) => getActiveDestination(t)?.kind === "scope");
-    if (hasScopeTab) {
-      for (const item of listItemById.values()) {
-        const label = item.title?.trim() || "Untitled Item";
-        let lb = listBuckets.get(item.listId);
-        if (!lb) {
-          lb = { count: 0, lines: [] };
-          listBuckets.set(item.listId, lb);
-        }
-        pushBucket(lb, label);
-        let sb = statusBuckets.get(item.status);
-        if (!sb) {
-          sb = { count: 0, lines: [] };
-          statusBuckets.set(item.status, sb);
-        }
-        pushBucket(sb, label);
-      }
-    }
-    const formatItemCount = (count: number) =>
-      `${count} ${count === 1 ? "item" : "items"}`;
-
-    return tabs.map((tab): SingleTabDisplayItem => {
-      const dest = getActiveDestination(tab);
-      if (!dest) {
-        return {
-          tabId: tab.id,
-          title: "Lists",
-          icon: <ListIcon className="w-3.5 h-3.5 opacity-80" />,
-          previewBadge: `${listById.size} ${listById.size === 1 ? "list" : "lists"}`,
-        };
-      }
-      if (dest.kind === "item") {
-        const item = listItemById.get(dest.itemId);
-        const itemList = item ? listById.get(item.listId) : null;
-        return {
-          tabId: tab.id,
-          title: item?.title?.trim() || "Untitled Item",
-          subtitle:
-            itemList?.title ||
-            (item ? STATUS_META[item.status]?.label : undefined),
-          icon: itemList ? (
-            <CollectionIcon
-              name={itemList.icon}
-              className="w-3.5 h-3.5"
-              style={{ color: itemList.color || "var(--accent)" }}
-            />
-          ) : (
-            <FileText className="w-3.5 h-3.5 opacity-80" />
-          ),
-          previewText:
-            (item ? getListItemProvider(item) : "") ||
-            item?.contentPreview?.trim() ||
-            item?.url ||
-            undefined,
-          previewBadge: item ? STATUS_META[item.status]?.label : undefined,
-          isSplitPartner: false,
-          strikethrough: Boolean(
-            item &&
-              !isReferenceList(itemList) &&
-              (item.status === "done" || item.status === "dropped"),
-          ),
-        };
-      }
-
-      const sc = dest.scope;
-      if (sc.kind === "space") {
-        const sp = spaceById.get(sc.spaceId);
-        return {
-          tabId: tab.id,
-          title: sp?.name || "Space",
-          subtitle: "Space",
-          icon: (
-            <DynamicIcon
-              name={resolveSpaceOrListIcon(sp?.icon, "LayoutGrid")}
-              className="w-3.5 h-3.5"
-              style={{ color: "var(--accent)" }}
-            />
-          ),
-          previewText: sp?.description?.trim() || undefined,
-          previewBadge:
-            sp?.listIds && sp.listIds.length > 0
-              ? `${sp.listIds.length} ${sp.listIds.length === 1 ? "list" : "lists"}`
-              : undefined,
-          dropTarget: sp
-            ? {
-                acceptsMimeTypes: ["application/x-kanso-list-item-id"],
-                onDropDataTransfer: (dt) => {
-                  const itemId = parseDroppedItemId(dt);
-                  clearAllDragStates();
-                  if (itemId) {
-                    handleAddItemToSpace(sp.id, { itemIds: [itemId] });
-                  }
-                },
-              }
-            : undefined,
-        };
-      }
-
-      if (sc.kind === "list") {
-        const list = listById.get(sc.listId);
-        const bucket = listBuckets.get(sc.listId);
-        return {
-          tabId: tab.id,
-          title: list?.title || "List",
-          subtitle: "List",
-          icon: (
-            <CollectionIcon
-              name={list?.icon || "ListChecks"}
-              className="w-3.5 h-3.5"
-              style={{ color: list?.color || DEFAULT_LIST_COLOR }}
-            />
-          ),
-          previewLines: bucket?.lines,
-          previewBadge: bucket ? formatItemCount(bucket.count) : undefined,
-          dropTarget: list
-            ? {
-                acceptsMimeTypes: ["application/x-kanso-list-item-id"],
-                onDropDataTransfer: (dt) => {
-                  const itemId = parseDroppedItemId(dt);
-                  clearAllDragStates();
-                  if (itemId) handleMoveItemToList(itemId, list.id);
-                },
-              }
-            : undefined,
-        };
-      }
-
-      if (sc.kind === "smart_hub") {
-        if (sc.hub === "status") {
-          const sel = sc.selected as ListItemStatus | null | undefined;
-          if (sel && STATUS_META[sel]) {
-            const sm = STATUS_META[sel];
-            const StIcon = sm.icon;
-            const bucket = statusBuckets.get(sel);
-            return {
-              tabId: tab.id,
-              title: sm.label,
-              subtitle: "Status",
-              icon: <StIcon className="w-3.5 h-3.5" style={{ color: sm.color }} />,
-              previewLines: bucket?.lines,
-              previewBadge: bucket ? formatItemCount(bucket.count) : undefined,
-              dropTarget: {
-                acceptsMimeTypes: ["application/x-kanso-list-item-id"],
-                onDropDataTransfer: (dt) => {
-                  const itemId = parseDroppedItemId(dt);
-                  clearAllDragStates();
-                  if (itemId) handleChangeItemStatus(itemId, sel);
-                },
-              },
-            };
-          }
-          return {
-            tabId: tab.id,
-            title: "Status",
-            subtitle: "Smart view",
-            icon: <CheckCircle2 className="w-3.5 h-3.5" style={{ color: "var(--accent)" }} />,
-          };
-        }
-        const hubLabel =
-          sc.hub === "topics" ? "Topics" : sc.hub === "tags" ? "Tags" : "Providers";
-        const HubIcon =
-          sc.hub === "topics" ? Layers : sc.hub === "tags" ? Hash : UserRound;
-        const selectedLabel = sc.selected
-          ? sc.hub === "tags"
-            ? `#${sc.selected}`
-            : sc.selected
-          : hubLabel;
-        return {
-          tabId: tab.id,
-          title: selectedLabel,
-          subtitle: hubLabel,
-          icon: <HubIcon className="w-3.5 h-3.5" style={{ color: "var(--accent)" }} />,
-        };
-      }
-
-      const sm = STATUS_META[sc.status];
-      const StIcon = sm.icon;
-      const bucket = statusBuckets.get(sc.status);
-      return {
-        tabId: tab.id,
-        title: `All ${sm.label}`,
-        subtitle: "Smart view",
-        icon: <StIcon className="w-3.5 h-3.5" style={{ color: sm.color }} />,
-        previewLines: bucket?.lines,
-        previewBadge: bucket ? formatItemCount(bucket.count) : undefined,
-        dropTarget: {
-          acceptsMimeTypes: ["application/x-kanso-list-item-id"],
-          onDropDataTransfer: (dt) => {
-            const itemId = parseDroppedItemId(dt);
-            clearAllDragStates();
-            if (itemId) handleChangeItemStatus(itemId, sc.status);
-          },
-        },
-      };
-    });
-  }, [
-    tabs,
-    listItemById,
-    listById,
-    spaceById,
-    splitTabItem,
-    activeTabItem?.id,
-    clearAllDragStates,
-    handleMoveItemToList,
-    handleChangeItemStatus,
-    handleAddItemToSpace,
-  ]);
 
   const allWorkspaceTags = useMemo(() => {
     const set = new Set<string>();
@@ -5787,365 +5052,6 @@ export const ListsView: React.FC<ListsViewProps> = ({
     });
   }, [collapsibleGroupKeys, areAllGroupsCollapsed]);
 
-  const splitPickerOpenTabs = useMemo<SplitPickerCandidate[]>(() => {
-    const candidates: SplitPickerCandidate[] = [];
-    const seen = new Set<string>();
-    for (const tab of tabs) {
-      if (tab.id === activeTab?.id) continue;
-      const dest = getActiveDestination(tab);
-      if (!dest || dest.kind !== "item") continue;
-      if (dest.itemId === activeTabItem?.id || seen.has(dest.itemId)) continue;
-      const item = listItemById.get(dest.itemId);
-      if (!item) continue;
-      seen.add(item.id);
-      const itemList = listById.get(item.listId);
-      candidates.push({
-        id: item.id,
-        title: item.title?.trim() || "Untitled Item",
-        subtitle: itemList?.title || STATUS_META[item.status]?.label,
-        icon: itemList ? (
-          <CollectionIcon
-            name={itemList.icon}
-            className="w-3.5 h-3.5"
-            style={{ color: itemList.color || DEFAULT_LIST_COLOR }}
-          />
-        ) : (
-          <FileText className="w-3.5 h-3.5 opacity-75" />
-        ),
-      });
-    }
-    return candidates;
-  }, [tabs, activeTab?.id, activeTabItem?.id, listItemById, listById]);
-
-  const splitPickerWorkspaceItems = useMemo<SplitPickerCandidate[]>(() => {
-    return [...workspace.listItems]
-      .filter((it) => it.id !== activeTabItem?.id)
-      .sort(
-        (a, b) =>
-          new Date(b.updatedAt || b.createdAt).getTime() -
-          new Date(a.updatedAt || a.createdAt).getTime(),
-      )
-      .map((item) => {
-        const itemList = listById.get(item.listId);
-        return {
-          id: item.id,
-          title: item.title?.trim() || "Untitled Item",
-          subtitle: itemList?.title || STATUS_META[item.status]?.label,
-          icon: itemList ? (
-            <CollectionIcon
-              name={itemList.icon}
-              className="w-3.5 h-3.5"
-              style={{ color: itemList.color || DEFAULT_LIST_COLOR }}
-            />
-          ) : (
-            <FileText className="w-3.5 h-3.5 opacity-75" />
-          ),
-        };
-      });
-  }, [workspace.listItems, activeTabItem?.id, listById]);
-
-  const newTabHubQuickActions = useMemo<NewTabHubQuickAction[]>(
-    () => [
-      {
-        id: "new-list-item",
-        label: "New Item",
-        icon: <Plus className="w-3.5 h-3.5" />,
-        accent: true,
-        onTrigger: () => setTargetListPickerOpen(true),
-      },
-      {
-        id: "new-list-collection",
-        label: "New List",
-        icon: <FolderPlus className="w-3.5 h-3.5" />,
-        onTrigger: openCreateListModal,
-      },
-      {
-        id: "new-list-space",
-        label: "New Space",
-        icon: <LayoutGrid className="w-3.5 h-3.5" />,
-        onTrigger: () => setSpaceModal({ mode: "create" }),
-      },
-    ],
-    [openCreateListModal],
-  );
-
-  const newTabHubSmartViews = useMemo<NewTabHubItem<ListsDestination>[]>(
-    () => [
-      {
-        key: "hub-status",
-        title: "Status",
-        subtitle: `${smartHubCounts.status} items`,
-        icon: <CheckCircle2 className="w-4 h-4" style={{ color: "var(--accent)" }} />,
-        destination: {
-          kind: "scope",
-          scope: { kind: "smart_hub", hub: "status", selected: null },
-        },
-      },
-      {
-        key: "hub-topics",
-        title: "Topics",
-        subtitle: `${smartHubCounts.topics} topics`,
-        icon: <Layers className="w-4 h-4" style={{ color: "var(--accent)" }} />,
-        destination: {
-          kind: "scope",
-          scope: { kind: "smart_hub", hub: "topics", selected: null },
-        },
-      },
-      {
-        key: "hub-tags",
-        title: "Tags",
-        subtitle: `${smartHubCounts.tags} tags`,
-        icon: <Hash className="w-4 h-4" style={{ color: "var(--accent)" }} />,
-        destination: {
-          kind: "scope",
-          scope: { kind: "smart_hub", hub: "tags", selected: null },
-        },
-      },
-      {
-        key: "hub-provider",
-        title: "Provider",
-        subtitle: `${smartHubCounts.provider} providers`,
-        icon: <UserRound className="w-4 h-4" style={{ color: "var(--accent)" }} />,
-        destination: {
-          kind: "scope",
-          scope: { kind: "smart_hub", hub: "provider", selected: null },
-        },
-      },
-      {
-        key: "hub-domain",
-        title: "Domains",
-        subtitle: `${smartHubCounts.domain} domains`,
-        icon: <Globe className="w-4 h-4" style={{ color: "var(--accent)" }} />,
-        destination: {
-          kind: "scope",
-          scope: { kind: "smart_hub", hub: "domain", selected: null },
-        },
-      },
-    ],
-    [smartHubCounts],
-  );
-
-  const newTabHubContainers = useMemo<NewTabHubItem<ListsDestination>[]>(() => {
-    const items: NewTabHubItem<ListsDestination>[] = [];
-    for (const { list, depth } of flattenedLists) {
-      const count = listItemCountsByCollection.get(list.id) || 0;
-      const parentTitle =
-        depth > 0 && list.parentId
-          ? listById.get(list.parentId)?.title
-          : undefined;
-      items.push({
-        key: `list-${list.id}`,
-        title: list.title,
-        subtitle: parentTitle
-          ? `${parentTitle} · ${count}`
-          : `${count} ${count === 1 ? "item" : "items"}`,
-        icon: (
-          <CollectionIcon
-            name={list.icon}
-            className="w-4 h-4"
-            style={{ color: list.color || DEFAULT_LIST_COLOR }}
-          />
-        ),
-        destination: { kind: "scope", scope: { kind: "list", listId: list.id } },
-      });
-    }
-    return items;
-  }, [
-    activeSpaces,
-    spaceMatchedCountMap,
-    flattenedLists,
-    listItemCountsByCollection,
-    listById,
-  ]);
-
-  const newTabHubRecentItems = useMemo<NewTabHubItem<ListsDestination>[]>(
-    () =>
-      [...workspace.listItems]
-        .sort(
-          (a, b) =>
-            new Date(b.updatedAt || b.createdAt).getTime() -
-            new Date(a.updatedAt || a.createdAt).getTime(),
-        )
-        .map((item) => {
-          const itemList = listById.get(item.listId);
-          return {
-            key: `item-${item.id}`,
-            title: item.title?.trim() || "Untitled Item",
-            subtitle: itemList?.title || STATUS_META[item.status]?.label,
-            icon: itemList ? (
-              <CollectionIcon
-                name={itemList.icon}
-                className="w-3.5 h-3.5"
-                style={{ color: itemList.color || DEFAULT_LIST_COLOR }}
-              />
-            ) : (
-              <FileText className="w-3.5 h-3.5" />
-            ),
-            destination: { kind: "item", itemId: item.id },
-          };
-        }),
-    [workspace.listItems, listById],
-  );
-
-  const emptyPickerQuickActions = useMemo<EmptyPickerQuickAction[]>(
-    () => [
-      {
-        id: "lists-picker-new-item",
-        label: "New Item",
-        description: "Pick a list & add item",
-        icon: <Plus className="w-4 h-4" />,
-        accent: true,
-        onClick: () => setTargetListPickerOpen(true),
-      },
-      {
-        id: "lists-picker-new-list",
-        label: "New List",
-        description: "Create a list collection",
-        icon: <FolderPlus className="w-4 h-4" />,
-        onClick: openCreateListModal,
-      },
-      {
-        id: "lists-picker-new-space",
-        label: "New Space",
-        description: "Group lists & rules into a hub",
-        icon: <LayoutGrid className="w-4 h-4" />,
-        onClick: () => setSpaceModal({ mode: "create" }),
-      },
-      {
-        id: "lists-picker-inbox",
-        label: "All Inbox",
-        description: `${globalStatusCounts.inbox || 0} items`,
-        icon: <Inbox className="w-4 h-4" />,
-        onClick: () =>
-          handleSelectScope(
-            { kind: "smart", status: "inbox" },
-            { newTab: true, activate: true },
-          ),
-      },
-    ],
-    [globalStatusCounts.inbox, handleSelectScope, openCreateListModal],
-  );
-
-  const emptyPickerFolders = useMemo<EmptyPickerFolderCard[]>(() => {
-    const cards: EmptyPickerFolderCard[] = [];
-    for (const { list, depth } of flattenedLists) {
-      const count = listItemCountsByCollection.get(list.id) || 0;
-      const parentTitle =
-        depth > 0 && list.parentId
-          ? listById.get(list.parentId)?.title
-          : undefined;
-      cards.push({
-        id: list.id,
-        title: list.title,
-        subtitle: parentTitle,
-        meta: `${count} ${count === 1 ? "item" : "items"}`,
-        accentColor: list.color || DEFAULT_LIST_COLOR,
-        icon: <CollectionIcon name={list.icon} className="w-4 h-4" />,
-        onClick: () => {
-          setSearch("");
-          handleSelectScope(
-            { kind: "list", listId: list.id },
-            { newTab: true, activate: true },
-          );
-        },
-      });
-    }
-    return cards;
-  }, [
-    activeSpaces,
-    spaceMatchedCountMap,
-    flattenedLists,
-    listItemCountsByCollection,
-    listById,
-    handleSelectScope,
-  ]);
-
-  const emptyPickerRecents = useMemo<EmptyPickerRecentCard[]>(() => {
-    return [...workspace.listItems]
-      .sort(
-        (a, b) =>
-          new Date(b.updatedAt || b.createdAt).getTime() -
-          new Date(a.updatedAt || a.createdAt).getTime(),
-      )
-      .slice(0, 12)
-      .map((item) => {
-        const itemList = listById.get(item.listId);
-        const refList = isReferenceList(itemList);
-        const stMeta = STATUS_META[item.status] || STATUS_META.inbox;
-        const StIcon = refList ? FileText : stMeta.icon;
-        return {
-          id: item.id,
-          title: item.title?.trim() || "Untitled Item",
-          subtitle: itemList?.title || stMeta.label,
-          meta: refList ? "Reference" : stMeta.chipLabel,
-          icon: (
-            <StIcon
-              className="w-4 h-4"
-              style={{ color: refList ? "var(--text-muted)" : stMeta.color }}
-            />
-          ),
-          onClick: () =>
-            handleOpenItemTab(item.id, { newTab: true, activate: true }),
-        };
-      });
-  }, [workspace.listItems, listById, handleOpenItemTab]);
-
-  const pickerSearchResults = useMemo(() => {
-    const q = search.trim().toLowerCase();
-    if (!q || !showEmptyPicker) {
-      return {
-        spaces: [] as ListSpace[],
-        lists: [] as ListCollection[],
-        items: [] as ListItem[],
-      };
-    }
-    const matchedSpaces = activeSpaces.filter(
-      (sp) =>
-        sp.name.toLowerCase().includes(q) ||
-        (sp.description || "").toLowerCase().includes(q),
-    );
-    const matchedLists = flattenedLists
-      .filter(({ list }) => {
-        const ancestors = getListAncestors(list.id, listTreeIndex.byId)
-          .map((l) => l.title)
-          .join(" ")
-          .toLowerCase();
-        return list.title.toLowerCase().includes(q) || ancestors.includes(q);
-      })
-      .map(({ list }) => list);
-    const matchedItems = [...workspace.listItems]
-      .filter((item) => {
-        const listTitle = listById.get(item.listId)?.title.toLowerCase() || "";
-        const bodyHay =
-          listItemBodiesMap.get(item.id)?.searchText ??
-          (item.content ? item.content : item.contentPreview || "");
-        return (
-          item.title.toLowerCase().includes(q) ||
-          getListItemProvider(item).toLowerCase().includes(q) ||
-          getListItemTopics(item).some((t) => t.toLowerCase().includes(q)) ||
-          (item.url || "").toLowerCase().includes(q) ||
-          bodyHay.toLowerCase().includes(q) ||
-          listTitle.includes(q) ||
-          (item.tags || []).some((t) => t.toLowerCase().includes(q))
-        );
-      })
-      .sort(
-        (a, b) =>
-          new Date(b.updatedAt || b.createdAt).getTime() -
-          new Date(a.updatedAt || a.createdAt).getTime(),
-      )
-      .slice(0, 32);
-    return { spaces: matchedSpaces, lists: matchedLists, items: matchedItems };
-  }, [
-    search,
-    showEmptyPicker,
-    activeSpaces,
-    flattenedLists,
-    listTreeIndex.byId,
-    workspace.listItems,
-    listById,
-    listItemBodiesMap,
-  ]);
 
   const renderInlineSublistsSection = () => {
     if (!currentList || !effectiveHasSublists) return null;
@@ -6895,8 +5801,7 @@ export const ListsView: React.FC<ListsViewProps> = ({
         isScopeActiveOnCanvas={isScopeActiveOnCanvas}
         sidebarWidth={localState.sidebarWidth}
         isCollapsedDesktop={
-          localState.sidebarCollapsedDesktop &&
-          tabs.some((t) => getActiveDestination(t)?.kind === "item")
+          localState.sidebarCollapsedDesktop && Boolean(activeTabItem)
         }
         sectionsCollapsed={localState.sidebarSectionsCollapsed}
         expandedListIds={localState.expandedListIds}
@@ -6963,62 +5868,8 @@ export const ListsView: React.FC<ListsViewProps> = ({
 
       {/* Main Lists Workspace Column */}
       <div className="flex-1 min-w-0 h-full flex flex-col overflow-hidden">
-      {/* Show browser-style tab strip ONLY when at least one item is opened in Full Tab mode */}
-      {tabs.some((t) => getActiveDestination(t)?.kind === "item") && (
-      <SingleTabStrip
-        ariaLabel="Open item tabs"
-        tabs={singleTabDisplayItems}
-        activeTabId={activeTab?.id ?? null}
-        desktopSidebarCollapsed={localState.sidebarCollapsedDesktop}
-        onToggleDesktopSidebar={() =>
-          setLocalState((prev) => ({
-            ...prev,
-            sidebarCollapsedDesktop: !prev.sidebarCollapsedDesktop,
-          }))
-        }
-        mobileTitle={
-          showEmptyPicker
-            ? "Lists"
-            : activeTabItem
-              ? activeTabItem.title?.trim() || "Untitled Item"
-              : listsScopeTitle
-        }
-        onOpenMobileTreeDrawer={() => setMobileTreeDrawerOpen(true)}
-        onOpenSearch={() => setQuickSwitcherOpen(true)}
-        mobileCanGoBack={Boolean(activeTabItem || currentList?.parentId)}
-        onMobileGoBack={() => {
-          if (canGoBack) {
-            handleGoBack();
-          } else {
-            setMobileRootPickerOpen(true);
-          }
-        }}
-        canGoBack={canGoBack}
-        canGoForward={canGoForward}
-        onGoBack={handleGoBack}
-        onGoForward={handleGoForward}
-        onSelectTab={(tabId) => {
-          setMobileRootPickerOpen(false);
-          setActiveTabId(tabId);
-          const target = tabs.find((t) => t.id === tabId);
-          const dest = getActiveDestination(target);
-          if (dest?.kind === "scope") {
-            setOverviewScope(dest.scope);
-            setSplitItemId(null);
-          }
-        }}
-        onCloseTab={handleCloseTab}
-        onCloseOtherTabs={handleCloseOtherTabs}
-        onCloseAllTabs={handleCloseAllTabs}
-        onDuplicateTab={handleDuplicateTab}
-        onReorderTabs={handleReorderSingleTabs}
-        onOpenNewTabHub={() => setNewTabHubOpen(true)}
-        tabSheetTitle="Open Item Tabs"
-      />
-      )}
-
       {/* ================= UNIFIED ELEVATED HEADER BLOCK ================= */}
-      {!showEmptyPicker && !activeTabItem && (
+      {!activeTabItem && (
         <UnifiedViewHeaderBlock>
           {/* Row 1: Title + Mode Switcher | Display | Filter | Inspector | Overflow | Primary CTA */}
           <header className="flex flex-wrap items-center justify-between gap-2 py-2.5">
@@ -7688,432 +6539,29 @@ export const ListsView: React.FC<ListsViewProps> = ({
         </UnifiedViewHeaderBlock>
       )}
 
-      {/* ================= FULL-HEIGHT SPLIT BODY ================= */}
-      {!showEmptyPicker && activeTabItem ? (
+      {/* ================= FULL-PAGE ITEM VIEW OR LIST BODY ================= */}
+      {activeTabItem ? (
         <div className="flex-1 min-h-0 flex overflow-hidden">
-          <div
-            className={`flex-1 min-w-0 min-h-0 flex overflow-hidden ${
-              splitTabItem
-                ? "grid grid-cols-1 lg:grid-cols-2 divide-y lg:divide-y-0 lg:divide-x divide-[var(--border-subtle)]"
-                : ""
-            }`}
-          >
+          <div className="flex-1 min-w-0 min-h-0 flex overflow-hidden">
             <ListItemTabEditor
               key={activeTabItem.id}
               item={activeTabItem}
               lists={activeLists}
-              linkedPaneOpenDesktop={prefs.splitOpen}
-              isSplitView={Boolean(splitTabItem)}
-              splitPickerOpenTabs={splitPickerOpenTabs}
-              splitPickerWorkspaceItems={splitPickerWorkspaceItems}
-              onSelectSplitTarget={handleSelectSplitItem}
-              onCloseSplitPane={() => setSplitItemId(null)}
+              linkedPaneOpenDesktop={false}
+              onCloseEditor={() => setFullPageItemId(null)}
               onOpenQuickSwitcher={() => setQuickSwitcherOpen(true)}
-              onToggleDesktopLinkedPane={() =>
-                setPrefs((p) => ({ ...p, splitOpen: !p.splitOpen }))
-              }
+              onToggleDesktopLinkedPane={() => {}}
               onSelectParentListHome={(targetListId) =>
                 handleSelectScope({ kind: "list", listId: targetListId })
               }
               playLaunchRequest={studyPlayLaunchRequest}
               onJumpToBookLocation={onJumpToBookLocation}
               onJumpToNote={onJumpToNote}
-              onItemDeleted={(deletedId) =>
-                setSplitItemId((p) => (p === deletedId ? null : p))
-              }
+              onItemDeleted={() => setFullPageItemId(null)}
             />
           </div>
-
-          {/* DESKTOP RIGHT SPLIT PANE (Item Tab Active: Inspector hidden, Linked Notes & Events toggleable) */}
-          {splitVisible && linkedContextList && (
-            <aside
-              aria-label="Linked notes and events"
-              className="hidden lg:flex lg:flex-col w-80 xl:w-[400px] shrink-0 border-l overflow-hidden"
-              style={{
-                borderColor: "var(--border-subtle)",
-                backgroundColor: "var(--bg-canvas)",
-              }}
-            >
-              <div
-                className="shrink-0 flex items-center justify-between gap-2 px-4 py-2 border-b"
-                style={{ borderColor: "var(--border-subtle)" }}
-              >
-                <span
-                  className="text-xs font-semibold truncate"
-                  style={{ color: "var(--text-primary)" }}
-                >
-                  Linked · {linkedContextList.title}
-                </span>
-
-                <div className="flex items-center gap-1 shrink-0">
-                  <button
-                    type="button"
-                    onClick={() => setAttachModalKind(localState.contextTab)}
-                    title="Attach existing note or event"
-                    className="h-7 px-2 rounded-lg border text-xs font-medium inline-flex items-center gap-1 hover:bg-[var(--bg-surface-hover)] cursor-pointer"
-                    style={{
-                      backgroundColor: "var(--bg-surface)",
-                      borderColor: "var(--border-subtle)",
-                      color: "var(--text-secondary)",
-                    }}
-                  >
-                    <Link2 className="w-3 h-3" />
-                    <span>Attach</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() =>
-                      localState.contextTab === "notes"
-                        ? onOpenDetail({
-                            mode: "note",
-                            draft: {
-                              type: "note",
-                              title: "",
-                              listIds: [linkedContextList.id],
-                            },
-                          })
-                        : onOpenDetail({
-                            mode: "event",
-                            draft: {
-                              type: "event",
-                              title: "",
-                              listIds: [linkedContextList.id],
-                            },
-                          })
-                    }
-                    className="h-7 px-2.5 rounded-lg text-xs font-semibold inline-flex items-center gap-1 shrink-0 cursor-pointer"
-                    style={{
-                      backgroundColor: "var(--accent)",
-                      color: "var(--accent-fg)",
-                    }}
-                  >
-                    <Plus className="w-3.5 h-3.5" />
-                    <span>
-                      {localState.contextTab === "notes" ? "Note" : "Event"}
-                    </span>
-                  </button>
-                </div>
-              </div>
-
-              <div className="flex-1 min-h-0 flex flex-col overflow-hidden">
-                <div
-                  className="px-4 py-2 border-b flex items-center gap-1.5 shrink-0"
-                  style={{ borderColor: "var(--border-subtle)" }}
-                >
-                  <button
-                    type="button"
-                    onClick={() =>
-                      setLocalState((prev) => ({
-                        ...prev,
-                        contextTab: "notes",
-                      }))
-                    }
-                    className="h-7 px-2.5 rounded-md text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer"
-                    style={{
-                      backgroundColor:
-                        localState.contextTab === "notes"
-                          ? "var(--accent-soft)"
-                          : "transparent",
-                      color:
-                        localState.contextTab === "notes"
-                          ? "var(--accent)"
-                          : "var(--text-secondary)",
-                    }}
-                  >
-                    <span>Notes</span>
-                    <span className="tabular-nums text-[11px] opacity-75">
-                      {linkedNotes.length}
-                    </span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() =>
-                      setLocalState((prev) => ({
-                        ...prev,
-                        contextTab: "events",
-                      }))
-                    }
-                    className="h-7 px-2.5 rounded-md text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer"
-                    style={{
-                      backgroundColor:
-                        localState.contextTab === "events"
-                          ? "var(--accent-soft)"
-                          : "transparent",
-                      color:
-                        localState.contextTab === "events"
-                          ? "var(--accent)"
-                          : "var(--text-secondary)",
-                    }}
-                  >
-                    <span>Events</span>
-                    <span className="tabular-nums text-[11px] opacity-75">
-                      {linkedEvents.length}
-                    </span>
-                  </button>
-                </div>
-
-                <div className="flex-1 overflow-y-auto px-4 py-3.5">
-                  {localState.contextTab === "notes"
-                    ? renderLinkedNotesContent(true)
-                    : renderLinkedEventsContent()}
-                </div>
-              </div>
-            </aside>
-          )}
         </div>
-      ) : showEmptyPicker ? (
-        <EmptyTabsPickerPage
-          title="Lists"
-          subtitle={`${activeLists.length} ${
-            activeLists.length === 1 ? "list" : "lists"
-          } · ${workspace.listItems.length} ${
-            workspace.listItems.length === 1 ? "item" : "items"
-          }`}
-          icon={<ListIcon className="w-5 h-5" />}
-          searchSlot={
-            <div
-              className="flex items-center gap-2 h-11 px-3 rounded-xl border w-full"
-              style={{
-                backgroundColor: "var(--bg-surface)",
-                borderColor: "var(--border-subtle)",
-              }}
-            >
-              <Search
-                className="w-4 h-4 shrink-0"
-                style={{ color: "var(--accent)" }}
-              />
-              <input
-                type="text"
-                value={search}
-                onChange={(e) => setSearch(e.target.value)}
-                placeholder="Search spaces, lists, tags, or items..."
-                className="flex-1 min-w-0 bg-transparent text-xs sm:text-sm outline-none"
-                style={{ color: "var(--text-primary)" }}
-              />
-              {search && (
-                <button
-                  type="button"
-                  onClick={() => setSearch("")}
-                  aria-label="Clear search"
-                  className="h-7 w-7 flex items-center justify-center rounded-md hover:bg-[var(--bg-surface-hover)] cursor-pointer shrink-0"
-                  style={{ color: "var(--text-muted)" }}
-                >
-                  <X className="w-3.5 h-3.5" />
-                </button>
-              )}
-              <button
-                type="button"
-                onClick={() => setQuickSwitcherOpen(true)}
-                title="Master Search (Ctrl+K)"
-                className="hidden sm:inline-flex h-6 px-2 rounded border text-[11px] font-mono items-center gap-1 transition-colors hover:bg-[var(--bg-surface-subtle)] cursor-pointer shrink-0"
-                style={{
-                  backgroundColor: "var(--bg-canvas)",
-                  borderColor: "var(--border-subtle)",
-                  color: "var(--text-muted)",
-                }}
-              >
-                <span>Ctrl+K</span>
-              </button>
-            </div>
-          }
-          isSearching={Boolean(search.trim())}
-          searchResultsContent={
-            <div className="space-y-5">
-              {false && pickerSearchResults.spaces.length > 0 && (
-                <section aria-label="Matching spaces" className="space-y-2">
-                  <h2
-                    className="text-[11px] font-semibold uppercase tracking-wider px-0.5"
-                    style={{ color: "var(--text-muted)" }}
-                  >
-                    Spaces ({pickerSearchResults.spaces.length})
-                  </h2>
-                  <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-2.5">
-                    {pickerSearchResults.spaces.map((sp) => {
-                      const count = spaceMatchedCountMap.get(sp.id) || 0;
-                      return (
-                        <button
-                          key={sp.id}
-                          type="button"
-                          onClick={() => {
-                            setSearch("");
-                            handleSelectScope(
-                              { kind: "space", spaceId: sp.id },
-                              { newTab: true, activate: true },
-                            );
-                          }}
-                          className="rounded-xl border p-3 text-left transition-colors hover:bg-[var(--bg-surface-hover)] cursor-pointer flex items-center gap-2.5 min-w-0"
-                          style={{
-                            backgroundColor: "var(--bg-surface)",
-                            borderColor: "var(--border-subtle)",
-                          }}
-                        >
-                          <DynamicIcon
-                            name={resolveSpaceOrListIcon(sp.icon, "LayoutGrid")}
-                            className="w-4 h-4 shrink-0"
-                            style={{ color: "var(--accent)" }}
-                          />
-                          <div className="min-w-0">
-                            <div className="text-xs font-semibold truncate">
-                              {sp.name}
-                            </div>
-                            <div
-                              className="text-[11px] font-mono tabular-nums"
-                              style={{ color: "var(--text-muted)" }}
-                            >
-                              {count} {count === 1 ? "item" : "items"}
-                            </div>
-                          </div>
-                        </button>
-                      );
-                    })}
-                  </div>
-                </section>
-              )}
 
-              {pickerSearchResults.lists.length > 0 && (
-                <section aria-label="Matching lists" className="space-y-2">
-                  <h2
-                    className="text-[11px] font-semibold uppercase tracking-wider px-0.5"
-                    style={{ color: "var(--text-muted)" }}
-                  >
-                    Lists ({pickerSearchResults.lists.length})
-                  </h2>
-                  <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-2.5">
-                    {pickerSearchResults.lists.map((list) => {
-                      const count = listItemCountsByCollection.get(list.id) || 0;
-                      return (
-                        <button
-                          key={list.id}
-                          type="button"
-                          onClick={() => {
-                            setSearch("");
-                            handleSelectScope(
-                              { kind: "list", listId: list.id },
-                              { newTab: true, activate: true },
-                            );
-                          }}
-                          className="rounded-xl border p-3 text-left transition-colors hover:bg-[var(--bg-surface-hover)] cursor-pointer flex items-center gap-2.5 min-w-0"
-                          style={{
-                            backgroundColor: "var(--bg-surface)",
-                            borderColor: "var(--border-subtle)",
-                          }}
-                        >
-                          <CollectionIcon
-                            name={list.icon}
-                            className="w-4 h-4 shrink-0"
-                            style={{ color: list.color || DEFAULT_LIST_COLOR }}
-                          />
-                          <div className="min-w-0">
-                            <div className="text-xs font-semibold truncate">
-                              {list.title}
-                            </div>
-                            <div
-                              className="text-[11px] font-mono tabular-nums"
-                              style={{ color: "var(--text-muted)" }}
-                            >
-                              {count} {count === 1 ? "item" : "items"}
-                            </div>
-                          </div>
-                        </button>
-                      );
-                    })}
-                  </div>
-                </section>
-              )}
-
-              <section aria-label="Matching items" className="space-y-2">
-                <h2
-                  className="text-[11px] font-semibold uppercase tracking-wider px-0.5"
-                  style={{ color: "var(--text-muted)" }}
-                >
-                  Items ({pickerSearchResults.items.length})
-                </h2>
-                {pickerSearchResults.items.length === 0 ? (
-                  <div
-                    className="rounded-2xl border border-dashed px-4 py-14 text-center text-xs"
-                    style={{
-                      backgroundColor: "var(--bg-surface)",
-                      borderColor: "var(--border-subtle)",
-                      color: "var(--text-muted)",
-                    }}
-                  >
-                    No items match &ldquo;{search.trim()}&rdquo;.
-                  </div>
-                ) : (
-                  <div
-                    className="rounded-xl border overflow-hidden divide-y divide-[var(--border-subtle)]"
-                    style={{
-                      backgroundColor: "var(--bg-surface)",
-                      borderColor: "var(--border-subtle)",
-                    }}
-                  >
-                    {pickerSearchResults.items.map((item) => {
-                      const itemList = listById.get(item.listId);
-                      const isRef = isReferenceList(itemList);
-                      const stMeta =
-                        STATUS_META[item.status] || STATUS_META.inbox;
-                      const StIcon = isRef ? FileText : stMeta.icon;
-                      return (
-                        <button
-                          key={item.id}
-                          type="button"
-                          onClick={() =>
-                            handleOpenItemTab(item.id, {
-                              newTab: true,
-                              activate: true,
-                            })
-                          }
-                          className="w-full px-3.5 py-2.5 flex items-center justify-between gap-2.5 text-left hover:bg-[var(--bg-surface-hover)] cursor-pointer transition-colors min-w-0"
-                        >
-                          <div className="flex items-center gap-2.5 min-w-0">
-                            <StIcon
-                              className="w-4 h-4 shrink-0"
-                              style={{
-                                color: isRef
-                                  ? "var(--text-muted)"
-                                  : stMeta.color,
-                              }}
-                            />
-                            <div className="min-w-0">
-                              <div
-                                className="text-xs font-medium truncate"
-                                style={{ color: "var(--text-primary)" }}
-                              >
-                                {item.title?.trim() || "Untitled Item"}
-                              </div>
-                              {(getListItemProvider(item) || item.url) && (
-                                <div
-                                  className="text-[11px] truncate"
-                                  style={{ color: "var(--text-muted)" }}
-                                >
-                                  {getListItemProvider(item) || item.url}
-                                </div>
-                              )}
-                            </div>
-                          </div>
-                          <span
-                            className="text-[11px] font-mono shrink-0"
-                            style={{ color: "var(--text-muted)" }}
-                          >
-                            {itemList?.title ||
-                              (isRef ? "Reference" : stMeta.chipLabel)}
-                          </span>
-                        </button>
-                      );
-                    })}
-                  </div>
-                )}
-              </section>
-            </div>
-          }
-          quickActions={emptyPickerQuickActions}
-          foldersSectionTitle="Lists"
-          folders={emptyPickerFolders}
-          foldersEmptyMessage="No lists yet. Create a list to organize items, links, or checklists."
-          recentsSectionTitle="Recent Items"
-          recents={emptyPickerRecents}
-          recentsEmptyMessage="No list items yet."
-        />
       ) : !currentList && !isSmartScope && !currentSpace ? (
         <div className="flex-1 flex items-center justify-center p-6">
           <div
@@ -8353,8 +6801,7 @@ export const ListsView: React.FC<ListsViewProps> = ({
                     playLaunchRequest={studyPlayLaunchRequest}
                     onJumpToBookLocation={onJumpToBookLocation}
                     onJumpToNote={onJumpToNote}
-                    onItemDeleted={(deletedId) => {
-                      setSplitItemId((p) => (p === deletedId ? null : p));
+                    onItemDeleted={() => {
                       controls.onCloseEditor();
                     }}
                   />
@@ -8596,7 +7043,7 @@ export const ListsView: React.FC<ListsViewProps> = ({
                           const gridClassName = resolveListsGridClassName(
                             activeLayout.gridColumns,
                             isBookTrackingScope,
-                            splitVisible,
+                            false,
                             activeCardStyle,
                           );
 
@@ -11191,22 +9638,6 @@ export const ListsView: React.FC<ListsViewProps> = ({
         />
       </MobileTreeDrawer>
 
-      {/* New Tab Hub Modal (+ Button) */}
-      <NewTabHubModal<ListsDestination>
-        isOpen={newTabHubOpen}
-        onClose={() => setNewTabHubOpen(false)}
-        title="Open in New Lists Tab"
-        searchPlaceholder="Search lists, items, or statuses..."
-        quickActions={newTabHubQuickActions}
-        smartViews={newTabHubSmartViews}
-        containers={newTabHubContainers}
-        containerSectionLabel="Lists"
-        recentItems={newTabHubRecentItems}
-        recentSectionLabel="Recent List Items"
-        onSelectDestination={(dest) =>
-          navigateListsTab(dest, { newTab: true, activate: true })
-        }
-      />
 
       {quickEditItem && (
         <ListItemQuickEditModal

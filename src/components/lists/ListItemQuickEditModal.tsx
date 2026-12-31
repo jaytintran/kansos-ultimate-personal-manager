@@ -1311,13 +1311,13 @@ export const ListItemQuickEditModal: React.FC<ListItemQuickEditModalProps> = ({
             <button
               type="button"
               onClick={handleExpandToTab}
-              title="Open full tab (Ctrl/Cmd+Enter)"
-              aria-label="Open full tab"
+              title="Open full page (Ctrl/Cmd+Enter)"
+              aria-label="Open full page"
               className="h-8 px-2 rounded-lg text-xs font-medium inline-flex items-center gap-1.5 transition-colors hover:bg-[var(--bg-surface-hover)] cursor-pointer"
               style={{ color: "var(--text-secondary)" }}
             >
               <Maximize2 className="w-3.5 h-3.5" />
-              <span className="hidden sm:inline">Full Tab</span>
+              <span className="hidden sm:inline">Full Page</span>
             </button>
 
             {/* More (⋯) Menu */}
@@ -1462,7 +1462,7 @@ export const ListItemQuickEditModal: React.FC<ListItemQuickEditModalProps> = ({
                     style={{ color: "var(--text-primary)" }}
                   >
                     <Maximize2 className="w-3.5 h-3.5 opacity-75" />
-                    <span>Open Full Tab</span>
+                    <span>Open Full Page</span>
                   </button>
 
                   <button
