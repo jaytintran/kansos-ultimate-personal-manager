@@ -24,7 +24,7 @@ import {
   X,
 } from "lucide-react";
 import { DynamicIcon, NotePageIcon } from "../IconLibrary";
-import { SplitNoteEditorPane } from "./SplitNoteEditorPane";
+import { NoteTabEditor } from "./NoteTabEditor";
 import { TruncatedNoteTitle } from "./TruncatedNoteTitle";
 import {
   buildNotebookChildrenMap,
@@ -2191,14 +2191,20 @@ export const NoteSpaceCanvas: React.FC<NoteSpaceCanvasProps> = ({
               </div>
 
               {effectiveSplitNote ? (
-                <SplitNoteEditorPane
+                <NoteTabEditor
                   key={effectiveSplitNote.id}
+                  embedded
                   note={effectiveSplitNote}
                   allActiveNotes={allNotes}
-                  noteBodiesMap={noteBodiesMap}
-                  onOpenNote={onOpenNote}
+                  entryBodyMap={noteBodiesMap}
+                  onOpenInFullTab={onOpenNote}
+                  onOpenNoteTab={onOpenNote}
+                  onJumpToBrowserScope={(scope) => {
+                    if (scope.kind === "notebook") {
+                      onOpenNotebook(scope.notebookId);
+                    }
+                  }}
                   onRequestMoveNote={onRequestMoveNote}
-                  compactHeader
                 />
               ) : (
                 <div

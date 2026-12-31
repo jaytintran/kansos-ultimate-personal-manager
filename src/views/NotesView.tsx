@@ -122,7 +122,6 @@ import {
   type TableSecondColMode,
 } from "../components/notes/NoteListRow";
 import { NoteTabEditor } from "../components/notes/NoteTabEditor";
-import { SplitNoteEditorPane } from "../components/notes/SplitNoteEditorPane";
 import { NotebookSplitWorkspace } from "../components/notes/NotebookSplitWorkspace";
 import { NotesGlobalDisplayModal } from "../components/notes/NotesGlobalDisplayModal";
 import { NotesMobileActionSheet } from "../components/notes/NotesMobileActionSheet";
@@ -4986,6 +4985,68 @@ export const NotesView: React.FC<NotesViewProps> = ({
                 }`}
               >
                 <MobileNavDrawerTrigger />
+                {(() => {
+                  let parentLabel: string | null = null;
+                  let onGoParent: (() => void) | null = null;
+
+                  if (drilledParentNote) {
+                    const nextParentId =
+                      drilledParentNote.parentId &&
+                      noteById.has(drilledParentNote.parentId)
+                        ? drilledParentNote.parentId
+                        : null;
+                    const nextParentNote = nextParentId
+                      ? noteById.get(nextParentId) || null
+                      : null;
+                    parentLabel = nextParentNote
+                      ? nextParentNote.title?.trim() || "Untitled Note"
+                      : activeNotebook
+                        ? activeNotebook.name
+                        : scopeTitle;
+                    onGoParent = () => handleSetDrilledParent(nextParentId);
+                  } else if (activeNotebook) {
+                    const parentNb =
+                      activeNotebook.parentId &&
+                      notebookMap.has(activeNotebook.parentId)
+                        ? notebookMap.get(activeNotebook.parentId) || null
+                        : null;
+                    if (parentNb) {
+                      parentLabel = parentNb.name;
+                      onGoParent = () =>
+                        handleSelectScope({
+                          kind: "notebook",
+                          notebookId: parentNb.id,
+                        });
+                    } else {
+                      parentLabel = "Notebooks";
+                      onGoParent = () =>
+                        handleSelectScope({ kind: "notebooks" });
+                    }
+                  } else if (activeSpace) {
+                    parentLabel = "Notebooks";
+                    onGoParent = () => handleSelectScope({ kind: "notebooks" });
+                  } else if (effectiveScope.kind !== "all") {
+                    parentLabel = "All Notes";
+                    onGoParent = () => handleSelectScope({ kind: "all" });
+                  }
+
+                  if (!onGoParent || !parentLabel) return null;
+
+                  return (
+                    <button
+                      type="button"
+                      onClick={onGoParent}
+                      title={`Back to ${parentLabel}`}
+                      aria-label={`Back to ${parentLabel}`}
+                      className={`h-8 w-8 rounded-lg flex items-center justify-center transition-colors hover:bg-[var(--bg-surface-hover)] cursor-pointer shrink-0 ${
+                        activeSpace ? "mt-0.5" : ""
+                      }`}
+                      style={{ color: "var(--text-secondary)" }}
+                    >
+                      <ChevronLeft className="w-4 h-4" />
+                    </button>
+                  );
+                })()}
                 {activeNotebook ? (
                   <>
                     <div className="relative shrink-0">

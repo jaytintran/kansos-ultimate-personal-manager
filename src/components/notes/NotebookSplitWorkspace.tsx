@@ -42,7 +42,7 @@ import {
 import { resolveSpaceOrNotebookIcon } from "../../lib/noteSpaceUtils";
 import { formatCompactDayHeading, toLocalDateKey } from "../../utils/date";
 import { DynamicIcon, NotePageIcon } from "../IconLibrary";
-import { SplitNoteEditorPane } from "./SplitNoteEditorPane";
+import { NoteTabEditor } from "./NoteTabEditor";
 import {
   loadSplitNavSnapshot,
   NOTES_SPLIT_NAV_MEMORY_KEY,
@@ -2276,23 +2276,25 @@ export const NotebookSplitWorkspace: React.FC<NotebookSplitWorkspaceProps> = ({
           ) : null;
 
           return activeEditorNote ? (
-          <SplitNoteEditorPane
+          <NoteTabEditor
             key={activeEditorNote.id}
+            embedded
             note={activeEditorNote}
             allActiveNotes={allActiveNotes}
-            noteBodiesMap={noteBodiesMap}
-            subPages={activeSubPages}
-            notebookChain={activeNotebookChain}
-            onContextMenu={(e) => onNoteContextMenu(activeEditorNote, e)}
-            onTogglePin={onTogglePin}
+            entryBodyMap={noteBodiesMap}
+            onHeaderContextMenu={(e) => onNoteContextMenu(activeEditorNote, e)}
+            onTogglePinOverride={onTogglePin}
             onRequestMoveNote={onRequestMoveNote}
-            connectionsOpen={connectionsOpen}
-            onToggleConnections={onToggleConnections}
-            onOpenNote={onOpenNote}
-            onMobileBack={handleCloseEditor}
+            onOpenInFullTab={onOpenNote}
+            onOpenNoteTab={onOpenNote}
+            onJumpToBrowserScope={(scope) => {
+              if (scope.kind === "notebook") {
+                onSwitchNotebookScope(scope.notebookId);
+              } else if (scope.kind === "all") {
+                onSwitchNotebookScope(null);
+              }
+            }}
             onCloseEditor={handleCloseEditor}
-            breadcrumbBar={breadcrumbBar}
-            compactHeader={isDesktop && paneWidth > 380}
           />
         ) : (
           <>

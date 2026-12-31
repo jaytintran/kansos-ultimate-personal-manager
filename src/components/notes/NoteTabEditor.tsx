@@ -10,6 +10,7 @@ import {
   ChevronRight,
   Clock,
   Copy,
+  ExternalLink,
   Eye,
   FolderInput,
   Hash,
@@ -160,8 +161,17 @@ interface NoteTabEditorProps {
   entryBodyMap?: Map<string, NoteBodyRecord>;
   listItemBodyMap?: Map<string, ListItemBodyRecord>;
   contactBodyMap?: Map<string, ContactBodyRecord>;
-  sidebarCollapsedDesktop: boolean;
-  connOpenDesktop: boolean;
+  sidebarCollapsedDesktop?: boolean;
+  embedded?: boolean;
+  customBreadcrumbBar?: React.ReactNode;
+  onOpenInFullTab?: (
+    noteId: string,
+    options?: { newTab?: boolean; preview?: boolean },
+  ) => void;
+  onCloseEditor?: () => void;
+  onTogglePinOverride?: (note: Entry) => void;
+  onHeaderContextMenu?: (e: React.MouseEvent) => void;
+  connOpenDesktop?: boolean;
   connOpenMobile?: boolean;
   connMode?: ConnectionMapMode;
   onConnModeChange?: (mode: ConnectionMapMode) => void;
@@ -182,20 +192,20 @@ interface NoteTabEditorProps {
   onUnnestSubPage?: (childNoteId: string) => void;
   onDeleteSubPage?: (subPageId: string) => void;
   onExpandDesktopSidebar?: () => void;
-  onToggleDesktopConnections: () => void;
-  onOpenMobileConnections: () => void;
+  onToggleDesktopConnections?: () => void;
+  onOpenMobileConnections?: () => void;
   onCloseDesktopConnections?: () => void;
   onCloseMobileConnections?: () => void;
   onOpenNoteTab: (
     noteId: string,
     options?: { newTab?: boolean; preview?: boolean },
   ) => void;
-  onJumpToBrowserScope: (
+  onJumpToBrowserScope?: (
     scope: NotesScope,
     options?: { newTab?: boolean; preview?: boolean },
   ) => void;
   onCanvasInteract?: () => void;
-  onCreateNoteTab: (options?: {
+  onCreateNoteTab?: (options?: {
     notebookId?: string | null;
     parentId?: string | null;
     title?: string;
@@ -204,9 +214,9 @@ interface NoteTabEditorProps {
   onJumpToBookLocation?: (bookLink: BookNoteLink) => void;
   onJumpToListItem?: (listItemId: string) => void;
   onJumpToCrossViewBacklink?: (backlink: CrossViewBacklink) => void;
-  onRequestArchive: (note: Entry) => void;
-  onRequestDelete: (note: Entry) => void;
-  onRestoreNote: (noteId: string) => void;
+  onRequestArchive?: (note: Entry) => void;
+  onRequestDelete?: (note: Entry) => void;
+  onRestoreNote?: (noteId: string) => void;
   onOpenGlobalDisplay?: () => void;
   searchHighlightRequest?: NoteSearchHighlightRequest | null;
   onClearSearchHighlight?: (nonce: number) => void;
@@ -233,8 +243,14 @@ export const NoteTabEditor: React.FC<NoteTabEditorProps> = ({
   entryBodyMap,
   listItemBodyMap,
   contactBodyMap,
-  sidebarCollapsedDesktop: _sidebarCollapsedDesktop,
-  connOpenDesktop,
+  sidebarCollapsedDesktop: _sidebarCollapsedDesktop = false,
+  embedded = false,
+  customBreadcrumbBar,
+  onOpenInFullTab,
+  onCloseEditor,
+  onTogglePinOverride,
+  onHeaderContextMenu,
+  connOpenDesktop = false,
   connOpenMobile = false,
   connMode = "tree",
   onConnModeChange,
@@ -270,7 +286,98 @@ export const NoteTabEditor: React.FC<NoteTabEditorProps> = ({
   searchHighlightRequest = null,
   onClearSearchHighlight,
 }) => {
-  const { workspace, updateEntry, addNotePage, pushToast } = useWorkspace();
+  const {
+    workspace,
+    updateEntry,
+    addNotePage,
+    archiveNotePage,
+    deleteNotePage,
+    pushToast,
+  } = useWorkspace();
+  const [embeddedInspectorOpen, setEmbeddedInspectorOpen] = useState(false);
+  const [embeddedInspectorMobileOpen, setEmbeddedInspectorMobileOpen] =
+    useState(false);
+  const [embeddedInspectorTab, setEmbeddedInspectorTab] =
+    useState<NotesInspectorTab>("outline");
+  const [embeddedTocOpen, setEmbeddedTocOpen] = useState(false);
+  const effectiveConnOpenDesktop = embedded
+    ? embeddedInspectorOpen
+    : connOpenDesktop;
+  const effectiveConnOpenMobile = embedded
+    ? embeddedInspectorMobileOpen
+    : connOpenMobile;
+  const effectiveInspectorTab = embedded ? embeddedInspectorTab : inspectorTab;
+  const handleToggleDesktopInspector = () => {
+    if (embedded) {
+      setEmbeddedInspectorOpen((v) => !v);
+      return;
+    }
+    onToggleDesktopConnections?.();
+  };
+  const handleOpenMobileInspector = () => {
+    if (embedded) {
+      setEmbeddedInspectorMobileOpen(true);
+      return;
+    }
+    onOpenMobileConnections?.();
+  };
+  const handleCloseDesktopInspector = () => {
+    if (embedded) {
+      setEmbeddedInspectorOpen(false);
+      return;
+    }
+    if (onCloseDesktopConnections) {
+      onCloseDesktopConnections();
+    } else {
+      onToggleDesktopConnections?.();
+    }
+  };
+  const handleCloseMobileInspector = () => {
+    if (embedded) {
+      setEmbeddedInspectorMobileOpen(false);
+      return;
+    }
+    onCloseMobileConnections?.();
+  };
+  const handleInspectorTabChange = (tab: NotesInspectorTab) => {
+    if (embedded) {
+      setEmbeddedInspectorTab(tab);
+      return;
+    }
+    onInspectorTabChange?.(tab);
+  };
+  const handleTriggerArchive = (target: Entry) => {
+    if (onRequestArchive) {
+      onRequestArchive(target);
+      return;
+    }
+    archiveNotePage(target.id, true, "promote");
+    pushToast("Note archived", "success");
+  };
+  const handleTriggerDelete = (target: Entry) => {
+    if (onRequestDelete) {
+      onRequestDelete(target);
+      return;
+    }
+    deleteNotePage(target.id, "promote");
+    pushToast("Note deleted", "success");
+  };
+  const handleTriggerRestore = (targetId: string) => {
+    if (onRestoreNote) {
+      onRestoreNote(targetId);
+      return;
+    }
+    archiveNotePage(targetId, false, "promote");
+    pushToast("Note restored", "success");
+  };
+  const handleTogglePinned = () => {
+    if (onTogglePinOverride) {
+      onTogglePinOverride(note);
+      setPinned((p) => !p);
+      return;
+    }
+    setPinned((p) => !p);
+  };
   const { content: resolvedContent, isLoading: isBodyLoading } =
     useEntryContent(note);
   const onCanvasInteractRef = useRef(onCanvasInteract);
@@ -344,7 +451,11 @@ export const NoteTabEditor: React.FC<NoteTabEditorProps> = ({
     if (initialMode === "expanded") return true;
     return loadPropsOpenPref();
   });
-  const tocModeDesktop = pageDisplayPrefs.desktopTocMode;
+  const tocModeDesktop = embedded
+    ? embeddedTocOpen
+      ? "full"
+      : "compact"
+    : pageDisplayPrefs.desktopTocMode;
   const [fullWidth, setFullWidth] = useState<boolean>(() =>
     loadNoteFullWidthPref(note.id),
   );
@@ -1256,10 +1367,21 @@ export const NoteTabEditor: React.FC<NoteTabEditorProps> = ({
   const handleCreateSubPage = () => {
     if (debounceTimerRef.current) window.clearTimeout(debounceTimerRef.current);
     flushSave();
-    onCreateNoteTab({
+    if (onCreateNoteTab) {
+      onCreateNoteTab({
+        notebookId,
+        parentId: note.id,
+      });
+      return;
+    }
+    const created = addNotePage({
+      title: "",
+      content: "",
       notebookId,
       parentId: note.id,
+      syncToTimeline: workspace.settings.defaultNoteTimelineSync ?? false,
     });
+    onOpenNoteTab(created.id, { preview: false });
   };
 
   type BreadcrumbTrailNode =
@@ -1329,7 +1451,7 @@ export const NoteTabEditor: React.FC<NoteTabEditorProps> = ({
                 window.clearTimeout(debounceTimerRef.current);
               }
               flushSave();
-              onJumpToBrowserScope(
+              onJumpToBrowserScope?.(
                 nb
                   ? { kind: "notebook", notebookId: nb.id }
                   : { kind: "all" },
@@ -1482,14 +1604,22 @@ export const NoteTabEditor: React.FC<NoteTabEditorProps> = ({
     >
       {/* Clean Note Action & Breadcrumb Header */}
       <header
-        className="min-h-11 lg:h-11 py-1.5 px-3 sm:px-6 border-b flex items-center justify-between gap-2 sm:gap-3 shrink-0"
+        onContextMenu={onHeaderContextMenu}
+        className={`${
+          embedded ? "h-10 px-3 sm:px-4 gap-2" : "min-h-11 lg:h-11 py-1.5 px-3 sm:px-6 gap-2 sm:gap-3"
+        } border-b flex items-center justify-between shrink-0`}
         style={{
           backgroundColor: "var(--bg-sidebar)",
           borderColor: "var(--border-subtle)",
         }}
       >
-        <div className="flex items-center gap-2 min-w-0 flex-1">
-          {/* Navigable Truncated Breadcrumb Trail */}
+        <div className="flex items-center gap-2 min-w-0 flex-1 overflow-hidden">
+          {customBreadcrumbBar ? (
+            <div className="flex-1 min-w-0 flex items-center overflow-hidden">
+              {customBreadcrumbBar}
+            </div>
+          ) : (
+          /* Navigable Truncated Breadcrumb Trail */
           <nav
             ref={breadcrumbNavRef}
             aria-label="Page breadcrumb"
@@ -1589,39 +1719,113 @@ export const NoteTabEditor: React.FC<NoteTabEditorProps> = ({
               </button>
             )}
           </nav>
+          )}
         </div>
 
-        {/* Compact Right Controls: Inspector, Display, Actions */}
+        {/* Compact Right Controls: Embedded Actions, Inspector, Display, More, Close */}
         <div className="flex items-center gap-1 shrink-0">
+          {embedded && onOpenInFullTab && (
+            <button
+              type="button"
+              onClick={(e) => {
+                flushSave();
+                onOpenInFullTab(note.id, {
+                  newTab: e.ctrlKey || e.metaKey,
+                  preview: false,
+                });
+              }}
+              title="Open note in full tab"
+              aria-label="Open in tab"
+              className="h-7 px-2 rounded-lg border text-[11px] font-medium inline-flex items-center gap-1 hover:bg-[var(--bg-surface-hover)] cursor-pointer transition-colors whitespace-nowrap shrink-0"
+              style={{
+                backgroundColor: "var(--bg-surface)",
+                borderColor: "var(--border-subtle)",
+                color: "var(--text-primary)",
+              }}
+            >
+              <ExternalLink
+                className="w-3.5 h-3.5 shrink-0"
+                style={{ color: "var(--accent)" }}
+              />
+              <span className="hidden sm:inline">Open Tab</span>
+            </button>
+          )}
+
+          {embedded && !note.archived && (
+            <button
+              type="button"
+              onClick={handleTogglePinned}
+              title={pinned ? "Unpin note" : "Pin note"}
+              aria-label={pinned ? "Unpin note" : "Pin note"}
+              aria-pressed={pinned}
+              className="h-7 w-7 xl:w-auto xl:px-2 rounded-lg border text-[11px] font-medium inline-flex items-center justify-center gap-1 hover:bg-[var(--bg-surface-hover)] cursor-pointer transition-colors whitespace-nowrap shrink-0"
+              style={{
+                backgroundColor: pinned
+                  ? "var(--accent-soft)"
+                  : "var(--bg-surface)",
+                borderColor: pinned
+                  ? "var(--accent)"
+                  : "var(--border-subtle)",
+                color: pinned ? "var(--accent)" : "var(--text-secondary)",
+              }}
+            >
+              <Pin className="w-3.5 h-3.5 shrink-0" />
+              <span className="hidden xl:inline">
+                {pinned ? "Pinned" : "Pin"}
+              </span>
+            </button>
+          )}
+
+          {embedded && !note.archived && onRequestMoveNote && (
+            <button
+              type="button"
+              onClick={() => {
+                flushSave();
+                onRequestMoveNote(note);
+              }}
+              title="Move note to another notebook"
+              aria-label="Move note"
+              className="h-7 w-7 xl:w-auto xl:px-2 rounded-lg border text-[11px] font-medium inline-flex items-center justify-center gap-1 hover:bg-[var(--bg-surface-hover)] cursor-pointer transition-colors whitespace-nowrap shrink-0"
+              style={{
+                backgroundColor: "var(--bg-surface)",
+                borderColor: "var(--border-subtle)",
+                color: "var(--text-secondary)",
+              }}
+            >
+              <FolderInput className="w-3.5 h-3.5 shrink-0" />
+              <span className="hidden xl:inline">Move</span>
+            </button>
+          )}
+
           <button
             type="button"
-            onClick={onToggleDesktopConnections}
-            aria-pressed={connOpenDesktop}
+            onClick={handleToggleDesktopInspector}
+            aria-pressed={effectiveConnOpenDesktop}
             title={
-              connOpenDesktop
+              effectiveConnOpenDesktop
                 ? "Hide Inspector"
                 : "Show Inspector (Outline, Sub-pages & Links)"
             }
             className="hidden lg:inline-flex h-7 px-2 rounded-lg border text-xs font-medium items-center gap-1 transition-colors hover:bg-[var(--bg-surface-subtle)] cursor-pointer"
             style={{
-              backgroundColor: connOpenDesktop
+              backgroundColor: effectiveConnOpenDesktop
                 ? "var(--accent-soft)"
                 : "var(--bg-surface)",
-              borderColor: connOpenDesktop
+              borderColor: effectiveConnOpenDesktop
                 ? "var(--accent)"
                 : "var(--border-subtle)",
-              color: connOpenDesktop
+              color: effectiveConnOpenDesktop
                 ? "var(--accent)"
                 : "var(--text-secondary)",
             }}
           >
             <PanelRight className="w-3.5 h-3.5" />
-            <span className="hidden xl:inline">Inspector</span>
+            {!embedded && <span className="hidden xl:inline">Inspector</span>}
           </button>
 
           <button
             type="button"
-            onClick={onOpenMobileConnections}
+            onClick={handleOpenMobileInspector}
             aria-label="Open Inspector"
             title="Inspector"
             className="lg:hidden h-7 w-7 flex items-center justify-center rounded-lg border cursor-pointer"
@@ -1755,7 +1959,7 @@ export const NoteTabEditor: React.FC<NoteTabEditorProps> = ({
                     type="button"
                     role="menuitem"
                     onClick={() => {
-                      setPinned((p) => !p);
+                      handleTogglePinned();
                       setActionsMenuOpen(false);
                     }}
                     className="w-full px-2.5 py-1.5 rounded-lg flex items-center gap-2 text-left transition-colors hover:bg-[var(--bg-surface-hover)] cursor-pointer"
@@ -1814,10 +2018,10 @@ export const NoteTabEditor: React.FC<NoteTabEditorProps> = ({
                   <button
                     type="button"
                     role="menuitem"
-                    onClick={() => {
-                      setActionsMenuOpen(false);
-                      onRestoreNote(note.id);
-                    }}
+                      onClick={() => {
+                        setActionsMenuOpen(false);
+                        handleTriggerRestore(note.id);
+                      }}
                     className="w-full px-2.5 py-1.5 rounded-lg flex items-center gap-2 text-left transition-colors hover:bg-[var(--bg-surface-hover)] cursor-pointer"
                     style={{ color: "var(--accent)" }}
                   >
@@ -1831,7 +2035,7 @@ export const NoteTabEditor: React.FC<NoteTabEditorProps> = ({
                     onClick={() => {
                       setActionsMenuOpen(false);
                       flushSave();
-                      onRequestArchive(note);
+                      handleTriggerArchive(note);
                     }}
                     className="w-full px-2.5 py-1.5 rounded-lg flex items-center gap-2 text-left transition-colors hover:bg-[var(--bg-surface-hover)] cursor-pointer"
                     style={{ color: "var(--text-primary)" }}
@@ -1850,7 +2054,7 @@ export const NoteTabEditor: React.FC<NoteTabEditorProps> = ({
                   onClick={() => {
                     setActionsMenuOpen(false);
                     flushSave();
-                    onRequestDelete(note);
+                    handleTriggerDelete(note);
                   }}
                   className="w-full px-2.5 py-1.5 rounded-lg flex items-center gap-2 text-left transition-colors hover:bg-[var(--bg-surface-hover)] cursor-pointer"
                   style={{ color: "var(--danger)" }}
@@ -1861,6 +2065,26 @@ export const NoteTabEditor: React.FC<NoteTabEditorProps> = ({
               </div>
             )}
           </div>
+
+          {embedded && onCloseEditor && (
+            <button
+              type="button"
+              onClick={() => {
+                flushSave();
+                onCloseEditor();
+              }}
+              title="Close editor"
+              aria-label="Close editor"
+              className="h-7 w-7 rounded-lg border inline-flex items-center justify-center hover:bg-[var(--bg-surface-hover)] cursor-pointer transition-colors shrink-0 ml-0.5"
+              style={{
+                backgroundColor: "var(--bg-surface)",
+                borderColor: "var(--border-subtle)",
+                color: "var(--text-muted)",
+              }}
+            >
+              <X className="w-3.5 h-3.5" />
+            </button>
+          )}
         </div>
       </header>
 
@@ -1878,7 +2102,7 @@ export const NoteTabEditor: React.FC<NoteTabEditorProps> = ({
           <div className="flex items-center gap-2">
             <button
               type="button"
-              onClick={() => onRestoreNote(note.id)}
+              onClick={() => handleTriggerRestore(note.id)}
               className="h-7 px-2.5 rounded-md font-medium inline-flex items-center gap-1 transition-colors hover:bg-[var(--bg-surface-hover)] cursor-pointer"
               style={{ color: "var(--accent)" }}
             >
@@ -1897,8 +2121,8 @@ export const NoteTabEditor: React.FC<NoteTabEditorProps> = ({
           if (pageDisplayPrefs.desktopTocVisible) {
             setMobileTocOpen(true);
           } else {
-            onInspectorTabChange?.("outline");
-            onOpenMobileConnections();
+            handleInspectorTabChange("outline");
+            handleOpenMobileInspector();
           }
         }}
       />
@@ -1929,18 +2153,22 @@ export const NoteTabEditor: React.FC<NoteTabEditorProps> = ({
           }
           className={`kanso-note-canvas kanso-note-editor-surface ${
             effectiveFullWidth ? "kanso-note-full-width" : ""
-          } flex-1 min-h-0 overflow-y-auto overscroll-none px-5 sm:px-8 lg:px-10 py-6 lg:py-8 pb-24 lg:pb-12`}
+          } flex-1 min-h-0 overflow-y-auto overscroll-none ${
+            embedded
+              ? "px-4 sm:px-6 py-5 pb-16"
+              : "px-5 sm:px-8 lg:px-10 py-6 lg:py-8 pb-24 lg:pb-12"
+          }`}
         >
           <div
             style={
-              pageDisplayPrefs.centerNoteInViewport
+              !embedded && pageDisplayPrefs.centerNoteInViewport
                 ? ({
                     "--kanso-note-col-max": effectiveFullWidth
                       ? "72rem"
                       : `${displayPrefs.pageWidth}px`,
                     "--kanso-toc-reserve":
                       pageDisplayPrefs.desktopTocVisible &&
-                      !connOpenDesktop &&
+                      !effectiveConnOpenDesktop &&
                       tocHeadings.length >= 3
                         ? tocModeDesktop === "compact"
                           ? "48px"
@@ -1948,7 +2176,7 @@ export const NoteTabEditor: React.FC<NoteTabEditorProps> = ({
                         : "0px",
                     "--kanso-toc-reserve-xl":
                       pageDisplayPrefs.desktopTocVisible &&
-                      !connOpenDesktop &&
+                      !effectiveConnOpenDesktop &&
                       tocHeadings.length >= 3
                         ? tocModeDesktop === "compact"
                           ? "48px"
@@ -1958,17 +2186,17 @@ export const NoteTabEditor: React.FC<NoteTabEditorProps> = ({
                 : undefined
             }
             className={
-              pageDisplayPrefs.centerNoteInViewport
+              !embedded && pageDisplayPrefs.centerNoteInViewport
                 ? "kanso-note-center-grid"
-                : "flex items-start justify-center gap-6"
+                : "flex items-start justify-center gap-4 lg:gap-6"
             }
           >
-            {pageDisplayPrefs.centerNoteInViewport && (
+            {!embedded && pageDisplayPrefs.centerNoteInViewport && (
               <div className="hidden lg:block" aria-hidden="true" />
             )}
             <div
               style={
-                pageDisplayPrefs.centerNoteInViewport
+                !embedded && pageDisplayPrefs.centerNoteInViewport
                   ? pageDisplayPrefs.pageStyle === "paper"
                     ? {
                         backgroundColor: "var(--bg-surface)",
@@ -1988,7 +2216,7 @@ export const NoteTabEditor: React.FC<NoteTabEditorProps> = ({
                     }
               }
               className={`${
-                pageDisplayPrefs.centerNoteInViewport
+                !embedded && pageDisplayPrefs.centerNoteInViewport
                   ? "w-full min-w-0"
                   : effectiveFullWidth
                     ? "w-full min-w-0 max-w-6xl"
@@ -2866,21 +3094,25 @@ export const NoteTabEditor: React.FC<NoteTabEditorProps> = ({
             </section>
           )}
           </div>
-            {pageDisplayPrefs.desktopTocVisible && !connOpenDesktop && (
+            {pageDisplayPrefs.desktopTocVisible && !effectiveConnOpenDesktop && (
               <DesktopFloatingToc
                 headings={tocHeadings}
                 activeHeadingId={activeHeadingId}
                 isScrolledDown={isScrolledDown}
                 hasSubPagesSection={!note.archived && pageDisplayPrefs.showSubPages}
                 subPagesCount={childSubPages.length}
-                connOpenDesktop={connOpenDesktop}
+                connOpenDesktop={effectiveConnOpenDesktop}
                 preferredMode={tocModeDesktop}
-                disableAutoMargin={!pageDisplayPrefs.centerNoteInViewport}
-                onTogglePreferredMode={() =>
+                disableAutoMargin={embedded || !pageDisplayPrefs.centerNoteInViewport}
+                onTogglePreferredMode={() => {
+                  if (embedded) {
+                    setEmbeddedTocOpen((v) => !v);
+                    return;
+                  }
                   handlePageDisplayPrefsChange({
                     desktopTocMode: tocModeDesktop === "full" ? "compact" : "full",
-                  })
-                }
+                  });
+                }}
                 onJumpToHeading={handleJumpToHeading}
                 onJumpToTop={handleJumpToTop}
                 onJumpToSubPages={handleJumpToSubPages}
@@ -2920,7 +3152,7 @@ export const NoteTabEditor: React.FC<NoteTabEditorProps> = ({
                       window.clearTimeout(debounceTimerRef.current);
                     }
                     flushSave();
-                    onJumpToBrowserScope(
+                    onJumpToBrowserScope?.(
                       nb
                         ? { kind: "notebook", notebookId: nb.id }
                         : { kind: "all" },
@@ -3052,16 +3284,12 @@ export const NoteTabEditor: React.FC<NoteTabEditorProps> = ({
       )}
     </div>
     <NotesReaderInspector
-      isOpenDesktop={connOpenDesktop}
-      isOpenMobile={connOpenMobile}
-      activeTab={inspectorTab}
-      onTabChange={(tab) => onInspectorTabChange?.(tab)}
-      onCloseDesktop={() =>
-        onCloseDesktopConnections
-          ? onCloseDesktopConnections()
-          : onToggleDesktopConnections()
-      }
-      onCloseMobile={() => onCloseMobileConnections?.()}
+      isOpenDesktop={effectiveConnOpenDesktop}
+      isOpenMobile={effectiveConnOpenMobile}
+      activeTab={effectiveInspectorTab}
+      onTabChange={handleInspectorTabChange}
+      onCloseDesktop={handleCloseDesktopInspector}
+      onCloseMobile={handleCloseMobileInspector}
       headings={tocHeadings}
       activeHeadingId={activeHeadingId}
       isScrolledDown={isScrolledDown}

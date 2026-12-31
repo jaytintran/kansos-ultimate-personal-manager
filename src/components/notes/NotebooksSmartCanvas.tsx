@@ -23,7 +23,7 @@ import {
 } from "lucide-react";
 import { DynamicIcon, NotePageIcon } from "../IconLibrary";
 import { TruncatedNoteTitle } from "./TruncatedNoteTitle";
-import { SplitNoteEditorPane } from "./SplitNoteEditorPane";
+import { NoteTabEditor } from "./NoteTabEditor";
 import { getNotebookAncestorChain } from "../../lib/noteGraphUtils";
 import { formatShortDate } from "../../utils/date";
 import type { Entry, NoteBodyRecord, NoteNotebook } from "../../types";
@@ -1394,14 +1394,20 @@ export const NotebooksSmartCanvas: React.FC<NotebooksSmartCanvasProps> = ({
                   style={{ backgroundColor: "var(--bg-canvas)" }}
                 >
                   {effectiveSplitNote ? (
-                    <SplitNoteEditorPane
+                    <NoteTabEditor
                       key={effectiveSplitNote.id}
+                      embedded
                       note={effectiveSplitNote}
                       allActiveNotes={allNotes}
-                      noteBodiesMap={noteBodiesMap}
-                      onOpenNote={onOpenNote}
+                      entryBodyMap={noteBodiesMap}
+                      onOpenInFullTab={onOpenNote}
+                      onOpenNoteTab={(noteId, opts) => onOpenNote?.(noteId, opts)}
+                      onJumpToBrowserScope={(scope) => {
+                        if (scope.kind === "notebook") {
+                          onOpenNotebook(scope.notebookId);
+                        }
+                      }}
                       onRequestMoveNote={onRequestMoveNote}
-                      compactHeader
                     />
                   ) : (
                     <div
