@@ -1,5 +1,9 @@
 import type { BookVoiceOverride } from "../types/library";
 import {
+  applyMergedCustomSmartViewsFromSync,
+  CUSTOM_SMART_VIEWS_STORAGE_KEY,
+} from "../lib/customSmartViews";
+import {
   filterViewPrefsForPull,
   filterViewPrefsForPush,
   loadSyncScopeState,
@@ -25,6 +29,7 @@ export const SYNCED_VIEW_PREFERENCE_KEYS = [
   "kanso_finance_prefs_v1",
   "kanso_languages_prefs_v1",
   "kanso_dossier_prefs_v1",
+  CUSTOM_SMART_VIEWS_STORAGE_KEY,
 ] as const;
 
 const VOICE_PREFS_KEY = "kanso_library_voice_prefs_v1";
@@ -118,7 +123,11 @@ export function applySyncedViewPreferences(
   for (const [key, value] of Object.entries(incoming)) {
     if (allowedSet.has(key) && !localOnlySet.has(key) && typeof value === "string") {
       try {
-        localStorage.setItem(key, value);
+        if (key === CUSTOM_SMART_VIEWS_STORAGE_KEY) {
+          applyMergedCustomSmartViewsFromSync(value);
+        } else {
+          localStorage.setItem(key, value);
+        }
       } catch {
         // Ignore quota errors
       }

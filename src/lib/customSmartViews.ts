@@ -183,22 +183,76 @@ export function getSmartViewFieldLabel(
   return SMART_VIEW_FIELD_META[field].label;
 }
 
+function isValidCustomSmartView(v: unknown): v is CustomSmartView {
+  if (!v || typeof v !== "object") return false;
+  const candidate = v as Partial<CustomSmartView>;
+  return (
+    typeof candidate.id === "string" &&
+    candidate.id.length > 0 &&
+    (candidate.target === "notes" ||
+      candidate.target === "lists" ||
+      candidate.target === "ai_vault") &&
+    typeof candidate.name === "string" &&
+    Array.isArray(candidate.rules)
+  );
+}
+
+export function parseCustomSmartViewsJson(
+  raw: string | null | undefined,
+): CustomSmartView[] | null {
+  if (!raw || typeof raw !== "string") return null;
+  try {
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return null;
+    return parsed.filter(isValidCustomSmartView);
+  } catch {
+    return null;
+  }
+}
+
+function getSmartViewTimestamp(view: CustomSmartView): number {
+  const ts = Date.parse(view.updatedAt || view.createdAt || "");
+  return Number.isFinite(ts) ? ts : 0;
+}
+
+export function mergeCustomSmartViews(
+  localViews: CustomSmartView[],
+  remoteViews: CustomSmartView[],
+): CustomSmartView[] {
+  const byId = new Map<string, CustomSmartView>();
+  const orderedIds: string[] = [];
+
+  for (const view of localViews) {
+    if (!byId.has(view.id)) {
+      orderedIds.push(view.id);
+    }
+    byId.set(view.id, view);
+  }
+
+  for (const remote of remoteViews) {
+    const existing = byId.get(remote.id);
+    if (!existing) {
+      orderedIds.push(remote.id);
+      byId.set(remote.id, remote);
+      continue;
+    }
+    const remoteTs = getSmartViewTimestamp(remote);
+    const localTs = getSmartViewTimestamp(existing);
+    if (remoteTs >= localTs) {
+      byId.set(remote.id, remote);
+    }
+  }
+
+  return orderedIds
+    .map((id) => byId.get(id))
+    .filter((v): v is CustomSmartView => Boolean(v));
+}
+
 function readCustomSmartViewsFromStorage(): CustomSmartView[] {
   if (typeof window === "undefined") return [];
   try {
     const raw = window.localStorage.getItem(CUSTOM_SMART_VIEWS_STORAGE_KEY);
-    if (!raw) return [];
-    const parsed = JSON.parse(raw);
-    if (!Array.isArray(parsed)) return [];
-    return parsed.filter(
-      (v): v is CustomSmartView =>
-        Boolean(v) &&
-        typeof v === "object" &&
-        typeof v.id === "string" &&
-        (v.target === "notes" || v.target === "lists" || v.target === "ai_vault") &&
-        typeof v.name === "string" &&
-        Array.isArray(v.rules),
-    );
+    return parseCustomSmartViewsJson(raw) ?? [];
   } catch {
     return [];
   }
@@ -212,6 +266,17 @@ function writeCustomSmartViewsToStorage(views: CustomSmartView[]): void {
   } catch {
     // Ignore storage quota errors
   }
+}
+
+export function applyMergedCustomSmartViewsFromSync(
+  rawRemoteJson: string,
+): CustomSmartView[] {
+  const localViews = readCustomSmartViewsFromStorage();
+  const remoteViews = parseCustomSmartViewsJson(rawRemoteJson);
+  if (!remoteViews) return localViews;
+  const merged = mergeCustomSmartViews(localViews, remoteViews);
+  writeCustomSmartViewsToStorage(merged);
+  return merged;
 }
 
 export function loadCustomSmartViews(): CustomSmartView[] {

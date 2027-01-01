@@ -1,4 +1,5 @@
 import type { WorkspaceSettings } from "../types";
+import { CUSTOM_SMART_VIEWS_STORAGE_KEY } from "./customSmartViews";
 
 export const SYNC_SCOPE_STORAGE_KEY = "kanso_sync_scope_v1";
 export const SYNC_SCOPE_CHANGE_EVENT = "kanso:sync-scope-changed";
@@ -126,6 +127,11 @@ export const ALL_CONTROLLABLE_VIEW_PREF_KEYS: Array<{
     key: "kanso_dossier_prefs_v1",
     label: "Dossier View Preferences",
     description: "Resume/bio display preferences in Dossier",
+  },
+  {
+    key: CUSTOM_SMART_VIEWS_STORAGE_KEY,
+    label: "Custom Smart Views",
+    description: "Custom smart views for Notes, Lists, and AI Vault",
   },
 ];
 
@@ -300,8 +306,8 @@ export const SYNC_SCOPE_GROUPS: SyncScopeGroupDescriptor[] = [
   },
   {
     id: "parsersSearch",
-    label: "Parser Rules & Search Spaces",
-    description: "NLP completion/timeline rules and saved search views",
+    label: "Parser Rules, Search & Smart Views",
+    description: "NLP completion/timeline rules, saved search views, and custom smart views",
     items: [
       {
         id: "autofocusParserRules",
@@ -331,6 +337,13 @@ export const SYNC_SCOPE_GROUPS: SyncScopeGroupDescriptor[] = [
         kind: "setting",
         settingKeys: ["savedSearchSpaces"],
       },
+      {
+        id: "customSmartViews",
+        label: "Custom Smart Views",
+        description: "Saved smart views created in Notes, Lists, and AI Vault (merges by ID & updated date)",
+        kind: "viewPref",
+        viewPrefKey: CUSTOM_SMART_VIEWS_STORAGE_KEY,
+      },
     ],
   },
   {
@@ -351,7 +364,9 @@ export const SYNC_SCOPE_GROUPS: SyncScopeGroupDescriptor[] = [
     id: "viewPrefs",
     label: "Per-View Display Preferences",
     description: "Display popovers, sort orders, and column layouts stored in localStorage",
-    items: ALL_CONTROLLABLE_VIEW_PREF_KEYS.map((vp) => ({
+    items: ALL_CONTROLLABLE_VIEW_PREF_KEYS.filter(
+      (vp) => vp.key !== CUSTOM_SMART_VIEWS_STORAGE_KEY,
+    ).map((vp) => ({
       id: vp.key,
       label: vp.label,
       description: vp.description,
@@ -377,7 +392,9 @@ export const DEFAULT_LOCAL_ONLY_SETTING_KEYS: (keyof WorkspaceSettings)[] = [
 ];
 
 export const DEFAULT_LOCAL_ONLY_VIEW_PREF_KEYS: string[] =
-  ALL_CONTROLLABLE_VIEW_PREF_KEYS.map((vp) => vp.key);
+  ALL_CONTROLLABLE_VIEW_PREF_KEYS.map((vp) => vp.key).filter(
+    (key) => key !== CUSTOM_SMART_VIEWS_STORAGE_KEY,
+  );
 
 export const DEFAULT_SYNC_SCOPE_STATE: SyncScopeState = {
   policy: "cloud",

@@ -995,7 +995,7 @@ export const FocusView: React.FC<FocusViewProps> = ({
             <nav
               role="tablist"
               aria-label="Focus tabs"
-              className="flex max-w-6xl mx-auto h-8 px-4 sm:px-6 lg:px-8 pb-2.5 bg-transparent items-center gap-1 overflow-x-auto no-scrollbar select-none shrink-0"
+              className="flex max-w-6xl mx-auto px-4 sm:px-6 lg:px-8 pt-0.5 pb-2.5 bg-transparent items-center gap-1 overflow-x-auto no-scrollbar select-none shrink-0"
             >
               {(() => {
                 const focusTabs: Array<{

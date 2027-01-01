@@ -341,7 +341,7 @@ export const SettingsSyncModal: React.FC<SettingsSyncModalProps> = ({
       : false,
   );
   const [mobileView, setMobileView] = useState<"hub" | "detail">(() =>
-    initialTab === "appearance" ? "hub" : "detail",
+    initialTab === "workspace" || initialTab === "appearance" ? "hub" : "detail",
   );
   const [mobileSlideDir, setMobileSlideDir] = useState<1 | -1>(1);
   const [showToken, setShowToken] = useState(false);
@@ -501,7 +501,11 @@ export const SettingsSyncModal: React.FC<SettingsSyncModalProps> = ({
   useEffect(() => {
     if (open) {
       setTab(initialTab);
-      setMobileView(initialTab === "appearance" ? "hub" : "detail");
+      setMobileView(
+        initialTab === "workspace" || initialTab === "appearance"
+          ? "hub"
+          : "detail",
+      );
       setMobileSlideDir(1);
       setSyncError(null);
       setPullPreview(null);
