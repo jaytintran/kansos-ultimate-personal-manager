@@ -8,6 +8,7 @@ interface MobileTreeDrawerProps {
   title: string;
   subtitle?: string;
   headerActions?: React.ReactNode;
+  fullScreen?: boolean;
   children: React.ReactNode;
 }
 
@@ -17,6 +18,7 @@ export const MobileTreeDrawer: React.FC<MobileTreeDrawerProps> = ({
   title,
   subtitle,
   headerActions,
+  fullScreen = false,
   children,
 }) => {
   useBackHandler(isOpen, BACK_PRIORITY.SHEET, onClose);
@@ -34,19 +36,29 @@ export const MobileTreeDrawer: React.FC<MobileTreeDrawerProps> = ({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-end justify-center bg-black/50 backdrop-blur-[2px] overscroll-none"
-      onClick={onClose}
+      className={
+        fullScreen
+          ? "fixed inset-0 z-50 flex flex-col bg-[var(--bg-elevated)] overscroll-none"
+          : "fixed inset-0 z-50 flex items-end justify-center bg-black/50 backdrop-blur-[2px] overscroll-none"
+      }
+      onClick={fullScreen ? undefined : onClose}
     >
       <div
         role="dialog"
         aria-modal="true"
         aria-label={title}
         onClick={(e) => e.stopPropagation()}
-        className="w-full h-[100dvh] sm:h-[90dvh] sm:max-w-2xl rounded-none sm:rounded-t-2xl border-0 sm:border-t sm:border-x border-[var(--border-subtle)] bg-[var(--bg-elevated)] shadow-2xl flex flex-col overflow-hidden overscroll-none pt-safe pb-safe sm:pt-0 animate-folio-sheet-up"
+        className={
+          fullScreen
+            ? "w-full h-[100dvh] flex flex-col overflow-hidden overscroll-none pt-safe pb-safe bg-[var(--bg-elevated)]"
+            : "w-full h-[100dvh] sm:h-[90dvh] sm:max-w-2xl rounded-none sm:rounded-t-2xl border-0 sm:border-t sm:border-x border-[var(--border-subtle)] bg-[var(--bg-elevated)] shadow-2xl flex flex-col overflow-hidden overscroll-none pt-safe pb-safe sm:pt-0 animate-folio-sheet-up"
+        }
       >
-        <div className="hidden sm:flex pt-2.5 pb-1 justify-center shrink-0">
-          <div className="w-10 h-1 rounded-full bg-[var(--border-strong)]" />
-        </div>
+        {!fullScreen && (
+          <div className="hidden sm:flex pt-2.5 pb-1 justify-center shrink-0">
+            <div className="w-10 h-1 rounded-full bg-[var(--border-strong)]" />
+          </div>
+        )}
 
         <div className="px-4 py-3 sm:py-2.5 border-b border-[var(--border-subtle)] flex items-center justify-between gap-2 shrink-0">
           <div className="min-w-0">

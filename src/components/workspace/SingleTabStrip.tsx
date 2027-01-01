@@ -17,6 +17,10 @@ import {
 import { useWorkspace } from "../../context/WorkspaceContext";
 import { BACK_PRIORITY, useBackHandler } from "../../utils/androidBackNav";
 import { BottomSheet } from "../ui/BottomSheet";
+import {
+  MobileScopeSearchBar,
+  MobileSearchMenuButton,
+} from "./MobileSearchMenu";
 import { SingleTabMobileSwitcher } from "./SingleTabMobileSwitcher";
 
 export interface SingleTabDropTarget {
@@ -49,6 +53,10 @@ interface SingleTabStripProps {
   mobileTitle: string;
   onOpenMobileTreeDrawer: () => void;
   onOpenSearch?: () => void;
+  scopeSearchValue?: string;
+  onScopeSearchChange?: (value: string) => void;
+  scopeSearchPlaceholder?: string;
+  scopeSearchAriaLabel?: string;
   mobileCanGoBack?: boolean;
   onMobileGoBack?: () => void;
   canGoBack?: boolean;
@@ -81,6 +89,10 @@ export const SingleTabStrip: React.FC<SingleTabStripProps> = ({
   mobileTitle,
   onOpenMobileTreeDrawer,
   onOpenSearch,
+  scopeSearchValue,
+  onScopeSearchChange,
+  scopeSearchPlaceholder = "Search in current view...",
+  scopeSearchAriaLabel = "Search in current view",
   mobileCanGoBack = false,
   onMobileGoBack,
   canGoBack = false,
@@ -122,6 +134,7 @@ export const SingleTabStrip: React.FC<SingleTabStripProps> = ({
 
   const [desktopTabsMenuOpen, setDesktopTabsMenuOpen] = useState(false);
   const [mobileTabsSheetOpen, setMobileTabsSheetOpen] = useState(false);
+  const [mobileScopeSearchOpen, setMobileScopeSearchOpen] = useState(false);
 
   const menuRef = useRef<HTMLDivElement | null>(null);
   const desktopTabsMenuRef = useRef<HTMLDivElement | null>(null);
@@ -274,6 +287,16 @@ export const SingleTabStrip: React.FC<SingleTabStripProps> = ({
           aria-label={ariaLabel}
           className="order-last lg:order-none lg:hidden border-t border-[var(--border-subtle)] bg-[var(--bg-surface)] select-none shrink-0"
         >
+          {onScopeSearchChange && (
+            <MobileScopeSearchBar
+              open={mobileScopeSearchOpen}
+              value={scopeSearchValue ?? ""}
+              onChange={onScopeSearchChange}
+              onClose={() => setMobileScopeSearchOpen(false)}
+              placeholder={scopeSearchPlaceholder}
+              ariaLabel={scopeSearchAriaLabel}
+            />
+          )}
           <div className="px-3.5 py-2 flex items-center gap-1.5">
             <button
               type="button"
@@ -342,7 +365,14 @@ export const SingleTabStrip: React.FC<SingleTabStripProps> = ({
               </span>
             </button>
 
-            {onOpenSearch && (
+            {onOpenSearch && onScopeSearchChange ? (
+              <MobileSearchMenuButton
+                onOpenMasterSearch={onOpenSearch}
+                onOpenScopeSearch={() => setMobileScopeSearchOpen(true)}
+                hasActiveScopeQuery={(scopeSearchValue ?? "").trim().length > 0}
+                isScopeSearchOpen={mobileScopeSearchOpen}
+              />
+            ) : onOpenSearch ? (
               <button
                 type="button"
                 onClick={onOpenSearch}
@@ -357,7 +387,7 @@ export const SingleTabStrip: React.FC<SingleTabStripProps> = ({
               >
                 <Search className="w-4 h-4 shrink-0" />
               </button>
-            )}
+            ) : null}
           </div>
         </div>
       ) : (

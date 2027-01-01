@@ -66,6 +66,7 @@ interface ListsSmartHubPaneProps {
     sourceValue: string,
     targetValue?: string,
   ) => void;
+  onClose?: () => void;
   className?: string;
 }
 
@@ -139,6 +140,7 @@ export const ListsSmartHubPane: React.FC<ListsSmartHubPaneProps> = ({
   onSelectEntry,
   onChangeItemStatus,
   onMutateTaxonomy,
+  onClose,
   className = "",
 }) => {
   const isCustom = hubKind === "custom" && Boolean(customConfig);
@@ -515,6 +517,17 @@ export const ListsSmartHubPane: React.FC<ListsSmartHubPaneProps> = ({
             >
               {entries.length}
             </span>
+            {onClose && (
+              <button
+                type="button"
+                onClick={onClose}
+                aria-label="Close directory"
+                className="h-6 w-6 rounded-md flex items-center justify-center hover:bg-[var(--bg-surface-hover)] cursor-pointer shrink-0"
+                style={{ color: "var(--text-muted)" }}
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
+            )}
           </div>
         </div>
 

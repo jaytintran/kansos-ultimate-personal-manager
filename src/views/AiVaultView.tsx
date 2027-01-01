@@ -4681,6 +4681,10 @@ export const AiVaultView: React.FC<AiVaultViewProps> = ({
           }
           onOpenMobileTreeDrawer={() => setMobileTreeDrawerOpen(true)}
           onOpenSearch={() => setQuickSwitcherOpen(true)}
+          scopeSearchValue={searchQuery}
+          onScopeSearchChange={setSearchQuery}
+          scopeSearchPlaceholder="Search AI chats..."
+          scopeSearchAriaLabel="Search AI Vault"
           mobileCanGoBack={!showEmptyPicker && hasOpenTabs}
           onMobileGoBack={() => {
             if (canGoBack) {
@@ -5719,6 +5723,7 @@ export const AiVaultView: React.FC<AiVaultViewProps> = ({
 
               {/* Row 2: Unified Breadcrumb Left + Compact Search Right — hidden in Split Mode */}
               {effectiveDisplayMode !== "split" && (
+              <div className="hidden lg:block">
               <UnifiedHeaderBreadcrumbRow
                 ariaLabel="Scope Breadcrumb"
                 search={
@@ -5798,6 +5803,7 @@ export const AiVaultView: React.FC<AiVaultViewProps> = ({
                   </>
                 )}
               </UnifiedHeaderBreadcrumbRow>
+              </div>
               )}
             </UnifiedViewHeaderBlock>
 

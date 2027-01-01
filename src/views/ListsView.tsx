@@ -94,6 +94,10 @@ import {
   type ListSpaceDraftSubmit,
 } from "../components/lists/ListSpaceModal";
 import { ListsMobileActionSheet } from "../components/lists/ListsMobileActionSheet";
+import {
+  ListsMobileBottomBar,
+  type ListsMobileBreadcrumbSegment,
+} from "../components/lists/ListsMobileBottomBar";
 import { ListsQuickSwitcherModal } from "../components/lists/ListsQuickSwitcherModal";
 import {
   DEFAULT_LIST_COLOR,
@@ -5200,19 +5204,33 @@ export const ListsView: React.FC<ListsViewProps> = ({
   const activeSmartMeta = useMemo(() => {
     if (scope.kind === "smart") {
       const m = STATUS_META[scope.status];
-      return { label: m.label, color: m.color, icon: m.icon };
+      return {
+        title: m.label,
+        suffix: null as string | null,
+        label: m.label,
+        color: m.color,
+        icon: m.icon,
+      };
     }
     if (scope.kind === "smart_hub") {
       if (scope.hub === "status") {
         const sel = scope.selected as ListItemStatus | null;
         if (sel && STATUS_META[sel]) {
           return {
+            title: "Status",
+            suffix: STATUS_META[sel].label,
             label: STATUS_META[sel].label,
             color: STATUS_META[sel].color,
             icon: STATUS_META[sel].icon,
           };
         }
-        return { label: "Status · All", color: "var(--accent)", icon: CheckCircle2 };
+        return {
+          title: "Status",
+          suffix: null as string | null,
+          label: "Status",
+          color: "var(--accent)",
+          icon: CheckCircle2,
+        };
       }
       const selectedLower = scope.selected ? scope.selected.toLowerCase() : null;
       if (scope.hub === "topics") {
@@ -5220,7 +5238,9 @@ export const ListsView: React.FC<ListsViewProps> = ({
           ? topicsDirectory.find((t) => t.key === selectedLower)
           : null;
         return {
-          label: match ? `Topic: ${match.label}` : "Topics · All",
+          title: "Topics",
+          suffix: match ? match.label : null,
+          label: match ? `Topic: ${match.label}` : "Topics",
           color: "var(--accent)",
           icon: Layers,
         };
@@ -5230,7 +5250,9 @@ export const ListsView: React.FC<ListsViewProps> = ({
           ? tagsDirectory.find((t) => t.key === selectedLower)
           : null;
         return {
-          label: match ? `#${match.label}` : "Tags · All",
+          title: "Tags",
+          suffix: match ? `#${match.label}` : null,
+          label: match ? `#${match.label}` : "Tags",
           color: "var(--accent)",
           icon: Hash,
         };
@@ -5240,7 +5262,9 @@ export const ListsView: React.FC<ListsViewProps> = ({
           ? domainDirectory.find((d) => d.key === selectedLower)
           : null;
         return {
-          label: match ? match.label : "Weblinks · All",
+          title: "Weblinks",
+          suffix: match ? match.label : null,
+          label: match ? match.label : "Weblinks",
           color: "var(--accent)",
           icon: Globe,
         };
@@ -5249,7 +5273,9 @@ export const ListsView: React.FC<ListsViewProps> = ({
         ? providerDirectory.find((p) => p.key === selectedLower)
         : null;
       return {
-        label: match ? match.label : "Providers · All",
+        title: "Providers",
+        suffix: match ? match.label : null,
+        label: match ? match.label : "Providers",
         color: "var(--accent)",
         icon: UserRound,
       };
@@ -5260,6 +5286,8 @@ export const ListsView: React.FC<ListsViewProps> = ({
         const rootList = listTreeIndex.byId.get(sel.slice("root_list:".length));
         if (rootList) {
           return {
+            title: activeCustomSmartView.name,
+            suffix: rootList.title,
             label: `${activeCustomSmartView.name} · ${rootList.title}`,
             color: rootList.color || activeCustomSmartView.color || "var(--accent)",
             icon: Sparkles,
@@ -5270,6 +5298,8 @@ export const ListsView: React.FC<ListsViewProps> = ({
         const list = listTreeIndex.byId.get(sel.slice("list:".length));
         if (list) {
           return {
+            title: activeCustomSmartView.name,
+            suffix: list.title,
             label: `${activeCustomSmartView.name} · ${list.title}`,
             color: list.color || activeCustomSmartView.color || "var(--accent)",
             icon: Sparkles,
@@ -5281,15 +5311,20 @@ export const ListsView: React.FC<ListsViewProps> = ({
           (r) => r.id === sel.slice("rule:".length),
         );
         if (rule) {
+          const ruleLabel = formatSmartViewRuleLabel(rule, "lists");
           return {
-            label: `${activeCustomSmartView.name} · ${formatSmartViewRuleLabel(rule, "lists")}`,
+            title: activeCustomSmartView.name,
+            suffix: ruleLabel,
+            label: `${activeCustomSmartView.name} · ${ruleLabel}`,
             color: activeCustomSmartView.color || "var(--accent)",
             icon: Sparkles,
           };
         }
       }
       return {
-        label: `${activeCustomSmartView.name} · All`,
+        title: activeCustomSmartView.name,
+        suffix: null as string | null,
+        label: activeCustomSmartView.name,
         color: activeCustomSmartView.color || "var(--accent)",
         icon: Sparkles,
       };
@@ -6312,7 +6347,7 @@ export const ListsView: React.FC<ListsViewProps> = ({
       {!activeTabItem && (
         <UnifiedViewHeaderBlock>
           {/* Row 1: Title + Mode Switcher | Display | Filter | Inspector | Overflow | Primary CTA */}
-          <header className="flex flex-wrap items-center justify-between gap-2 py-2.5">
+          <header className="flex items-center justify-between gap-1.5 sm:gap-2 py-2.5 flex-nowrap">
             {currentSpace && currentSpaceResolved ? (
               <>
                 <div className="flex items-start gap-2.5 min-w-0 flex-1">
@@ -6431,13 +6466,13 @@ export const ListsView: React.FC<ListsViewProps> = ({
                     }}
                   >
                     <Plus className="w-3.5 h-3.5" />
-                    <span>New Item</span>
+                    <span>Item</span>
                   </button>
                 </div>
               </>
             ) : currentList ? (
               <>
-                <div className="flex items-center gap-2 min-w-0 flex-1">
+                <div className="flex items-center gap-1.5 sm:gap-2 min-w-0 flex-1">
                   <MobileNavDrawerTrigger />
                   {currentList.parentId && listById.has(currentList.parentId) && (
                     <button
@@ -6450,7 +6485,7 @@ export const ListsView: React.FC<ListsViewProps> = ({
                       }
                       title="Back to parent list"
                       aria-label="Back to parent list"
-                      className="h-8 w-8 rounded-lg border inline-flex items-center justify-center transition-colors hover:bg-[var(--bg-surface-hover)] cursor-pointer shrink-0"
+                      className="hidden sm:inline-flex h-8 w-8 rounded-lg border items-center justify-center transition-colors hover:bg-[var(--bg-surface-hover)] cursor-pointer shrink-0"
                       style={{
                         backgroundColor: "var(--bg-surface)",
                         borderColor: "var(--border-subtle)",
@@ -6466,7 +6501,7 @@ export const ListsView: React.FC<ListsViewProps> = ({
                       onClick={() => setHeaderIconPickerOpen((o) => !o)}
                       aria-label="Change list icon"
                       title="Change icon"
-                      className="h-8 w-8 rounded-lg flex items-center justify-center transition-colors hover:bg-[var(--bg-surface-hover)] cursor-pointer shrink-0"
+                      className="h-7 w-7 sm:h-8 sm:w-8 rounded-lg flex items-center justify-center transition-colors hover:bg-[var(--bg-surface-hover)] cursor-pointer shrink-0"
                       style={{
                         backgroundColor: headerIconPickerOpen
                           ? "var(--bg-surface-hover)"
@@ -6476,7 +6511,7 @@ export const ListsView: React.FC<ListsViewProps> = ({
                     >
                       <CollectionIcon
                         name={currentList.icon}
-                        className="w-4.5 h-4.5"
+                        className="w-4 h-4 sm:w-4.5 sm:h-4.5"
                       />
                     </button>
                     <IconPickerPopover
@@ -6551,8 +6586,8 @@ export const ListsView: React.FC<ListsViewProps> = ({
                   </div>
                 </div>
 
-                {/* Right: Mode Switcher + Display + Filter + Inspector + Overflow + + New Item */}
-                <div className="flex items-center gap-1.5 shrink-0 flex-wrap justify-end">
+                {/* Right: Mode Switcher + Display + Filter + Inspector + Overflow + + Item */}
+                <div className="flex items-center gap-1 sm:gap-1.5 shrink-0 flex-nowrap justify-end">
                   {/* Mobile Display Trigger */}
                   <DisplayDotButton
                     label="Display"
@@ -6560,6 +6595,7 @@ export const ListsView: React.FC<ListsViewProps> = ({
                     hasChanges={false}
                     onClick={() => setMobileFilterOpen(true)}
                     className="lg:hidden"
+                    compactOnMobile
                   />
 
                   {/* Desktop Display Trigger */}
@@ -6590,6 +6626,7 @@ export const ListsView: React.FC<ListsViewProps> = ({
                         setDisplayMenuOpen(false);
                         setTagDropdownQuery("");
                       }}
+                      compactOnMobile
                     />
                     {renderFiltersPopover()}
                   </div>
@@ -6711,23 +6748,23 @@ export const ListsView: React.FC<ListsViewProps> = ({
                   <button
                     type="button"
                     onClick={handleCreateDirectItem}
-                    className="h-8 px-3 rounded-lg text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0"
+                    className="h-8 px-2 sm:px-3 rounded-lg text-xs font-semibold inline-flex items-center gap-1 sm:gap-1.5 cursor-pointer whitespace-nowrap shrink-0"
                     style={{
                       backgroundColor: "var(--accent)",
                       color: "var(--accent-fg)",
                     }}
                   >
-                    <Plus className="w-3.5 h-3.5" />
-                    <span>New Item</span>
+                    <Plus className="w-3.5 h-3.5 shrink-0" />
+                    <span>Item</span>
                   </button>
                 </div>
               </>
             ) : activeSmartMeta && SmartHeaderIcon ? (
               <>
-                <div className="flex items-center gap-2 min-w-0">
+                <div className="flex items-center gap-1.5 sm:gap-2 min-w-0 flex-1">
                   <MobileNavDrawerTrigger />
                   <span
-                    className="h-8 w-8 rounded-xl flex items-center justify-center shrink-0"
+                    className="h-7 w-7 sm:h-8 sm:w-8 rounded-xl flex items-center justify-center shrink-0"
                     style={{
                       backgroundColor: "var(--bg-surface-subtle)",
                       color: activeSmartMeta.color,
@@ -6742,59 +6779,19 @@ export const ListsView: React.FC<ListsViewProps> = ({
                       <SmartHeaderIcon className="w-4 h-4" />
                     )}
                   </span>
-                  <div className="flex items-baseline gap-2 min-w-0">
-                    <h1 className="font-display text-lg sm:text-[20px] font-semibold tracking-tight leading-tight truncate">
-                      {activeSmartMeta.label}
-                    </h1>
-                    {activeCustomSmartView && (
-                      <button
-                        type="button"
-                        onClick={() =>
-                          setCustomSmartViewsModalState({
-                            open: true,
-                            editId: activeCustomSmartView.id,
-                          })
-                        }
-                        className="h-6 px-2 rounded-md border text-[11px] font-medium cursor-pointer shrink-0 hover:bg-[var(--bg-surface-hover)]"
-                        style={{
-                          backgroundColor: "var(--bg-surface)",
-                          borderColor: "var(--border-subtle)",
-                          color: "var(--text-secondary)",
-                        }}
-                      >
-                        Edit rules
-                      </button>
-                    )}
-                    {(activeSmartHub || activeCustomSmartView) && (
-                      <button
-                        type="button"
-                        onClick={() => setMobileHubDrawerOpen((v) => !v)}
-                        className="lg:hidden h-6 px-2 rounded-md border text-[11px] font-medium cursor-pointer shrink-0"
-                        style={{
-                          backgroundColor: mobileHubDrawerOpen
-                            ? "var(--accent-soft)"
-                            : "var(--bg-surface)",
-                          borderColor: mobileHubDrawerOpen
-                            ? "var(--accent)"
-                            : "var(--border-subtle)",
-                          color: mobileHubDrawerOpen
-                            ? "var(--accent)"
-                            : "var(--text-secondary)",
-                        }}
-                      >
-                        Browse
-                      </button>
-                    )}
-                  </div>
+                  <h1 className="font-display text-base sm:text-[20px] font-semibold tracking-tight leading-tight truncate min-w-0">
+                    {activeSmartMeta.title}
+                  </h1>
                 </div>
 
-                <div className="flex items-center gap-1.5 shrink-0 flex-wrap justify-end">
+                <div className="flex items-center gap-1 sm:gap-1.5 shrink-0 flex-nowrap justify-end">
                   <DisplayDotButton
                     label="Display"
                     isOpen={mobileFilterOpen}
                     hasChanges={false}
                     onClick={() => setMobileFilterOpen(true)}
                     className="lg:hidden"
+                    compactOnMobile
                   />
                   <div className="hidden lg:block relative">
                     <DisplayDotButton
@@ -6819,6 +6816,7 @@ export const ListsView: React.FC<ListsViewProps> = ({
                         setDisplayMenuOpen(false);
                         setTagDropdownQuery("");
                       }}
+                      compactOnMobile
                     />
                     {renderFiltersPopover()}
                   </div>
@@ -6826,20 +6824,20 @@ export const ListsView: React.FC<ListsViewProps> = ({
                   <button
                     type="button"
                     onClick={handleCreateDirectItem}
-                    className="h-8 px-3 rounded-lg text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0"
+                    className="h-8 px-2 sm:px-3 rounded-lg text-xs font-semibold inline-flex items-center gap-1 sm:gap-1.5 cursor-pointer whitespace-nowrap shrink-0"
                     style={{
                       backgroundColor: "var(--accent)",
                       color: "var(--accent-fg)",
                     }}
                   >
-                    <Plus className="w-3.5 h-3.5" />
-                    <span>New Item</span>
+                    <Plus className="w-3.5 h-3.5 shrink-0" />
+                    <span>Item</span>
                   </button>
                 </div>
               </>
             ) : (
               <div className="flex items-center justify-between w-full gap-2">
-                <div className="flex items-center gap-2">
+                <div className="flex items-center gap-1.5 sm:gap-2 min-w-0">
                   <MobileNavDrawerTrigger />
                   <h1 className="font-display text-lg sm:text-[20px] font-semibold tracking-tight leading-tight">
                     Lists
@@ -6882,6 +6880,7 @@ export const ListsView: React.FC<ListsViewProps> = ({
 
           {/* Row 2: Unified Breadcrumb Trail (left) + Compact Search (right) — hidden in Split Mode */}
           {!isItemsSplitView && (currentList || isSmartScope || currentSpace) && (
+            <div className="hidden lg:block">
             <UnifiedHeaderBreadcrumbRow
               ariaLabel="Lists Breadcrumb"
               search={
@@ -6897,12 +6896,18 @@ export const ListsView: React.FC<ListsViewProps> = ({
             >
               {currentSpace ? (
                 <>
-                  <span
-                    className="font-medium shrink-0"
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (!isDesktop) setMobileTreeDrawerOpen(true);
+                    }}
+                    className={`font-medium shrink-0 ${
+                      !isDesktop ? "hover:underline cursor-pointer" : "cursor-default"
+                    }`}
                     style={{ color: "var(--text-secondary)" }}
                   >
                     Spaces
-                  </span>
+                  </button>
                   <ChevronRight
                     className="w-3.5 h-3.5 shrink-0 opacity-60"
                     style={{ color: "var(--text-muted)" }}
@@ -6918,9 +6923,13 @@ export const ListsView: React.FC<ListsViewProps> = ({
                 <>
                   <button
                     type="button"
-                    onClick={() =>
-                      handleSelectScope({ kind: "smart", status: "inbox" })
-                    }
+                    onClick={() => {
+                      if (!isDesktop) {
+                        setMobileTreeDrawerOpen(true);
+                        return;
+                      }
+                      handleSelectScope({ kind: "smart", status: "inbox" });
+                    }}
                     className="font-medium hover:underline cursor-pointer shrink-0"
                     style={{ color: "var(--text-secondary)" }}
                   >
@@ -6980,25 +6989,69 @@ export const ListsView: React.FC<ListsViewProps> = ({
                 </>
               ) : activeSmartMeta ? (
                 <>
-                  <span
-                    className="font-medium shrink-0"
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (!isDesktop) setMobileTreeDrawerOpen(true);
+                    }}
+                    className={`font-medium shrink-0 ${
+                      !isDesktop ? "hover:underline cursor-pointer" : "cursor-default"
+                    }`}
                     style={{ color: "var(--text-secondary)" }}
                   >
                     Smart Views
-                  </span>
+                  </button>
                   <ChevronRight
                     className="w-3.5 h-3.5 shrink-0 opacity-60"
                     style={{ color: "var(--text-muted)" }}
                   />
-                  <span
-                    className="font-semibold truncate max-w-[280px] sm:max-w-[420px]"
-                    style={{ color: "var(--text-primary)" }}
-                  >
-                    {activeSmartMeta.label}
-                  </span>
+                  {activeSmartMeta.suffix ? (
+                    <>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          if (scope.kind === "smart_hub") {
+                            handleSelectScope({
+                              kind: "smart_hub",
+                              hub: scope.hub,
+                              selected: null,
+                            });
+                          } else if (scope.kind === "custom_smart") {
+                            handleSelectScope({
+                              kind: "custom_smart",
+                              smartViewId: scope.smartViewId,
+                              selected: null,
+                            });
+                          }
+                        }}
+                        className="font-medium hover:underline cursor-pointer truncate max-w-[180px] sm:max-w-[260px]"
+                        style={{ color: "var(--text-secondary)" }}
+                      >
+                        {activeSmartMeta.title}
+                      </button>
+                      <ChevronRight
+                        className="w-3.5 h-3.5 shrink-0 opacity-60"
+                        style={{ color: "var(--text-muted)" }}
+                      />
+                      <span
+                        className="font-semibold truncate max-w-[220px] sm:max-w-[360px]"
+                        style={{ color: "var(--text-primary)" }}
+                      >
+                        {activeSmartMeta.suffix}
+                      </span>
+                    </>
+                  ) : (
+                    <span
+                      className="font-semibold truncate max-w-[280px] sm:max-w-[420px]"
+                      style={{ color: "var(--text-primary)" }}
+                    >
+                      {activeSmartMeta.title}
+                    </span>
+                  )}
                 </>
               ) : null}
             </UnifiedHeaderBreadcrumbRow>
+            </div>
           )}
 
 
@@ -7142,6 +7195,7 @@ export const ListsView: React.FC<ListsViewProps> = ({
                         onMutateTaxonomy={(kind, action, sourceValue, targetValue) => {
                           batchMutateListTaxonomy(kind, action, sourceValue, targetValue);
                         }}
+                        onClose={() => setMobileHubDrawerOpen(false)}
                         className="flex-1 w-full"
                       />
                     </div>
@@ -10033,6 +10087,7 @@ export const ListsView: React.FC<ListsViewProps> = ({
       {/* Mobile Workspace Tree Drawer (≡ Button on < lg) */}
       <MobileTreeDrawer
         isOpen={mobileTreeDrawerOpen}
+        fullScreen
         onClose={() => setMobileTreeDrawerOpen(false)}
         title="Lists Workspace"
         subtitle={`${activeLists.length} lists · ${workspace.listItems.length} items`}
@@ -10206,6 +10261,144 @@ export const ListsView: React.FC<ListsViewProps> = ({
           setCustomSmartViewsModalState({ open: false, editId: null });
         }}
       />
+      {!activeTabItem && (() => {
+        const mobileSegments: ListsMobileBreadcrumbSegment[] = currentSpace
+          ? [
+              {
+                id: "root",
+                label: "Spaces",
+                onClick: () => setMobileTreeDrawerOpen(true),
+              },
+              { id: currentSpace.id, label: currentSpace.name },
+            ]
+          : currentList
+            ? [
+                {
+                  id: "root",
+                  label: "Lists",
+                  onClick: () => setMobileTreeDrawerOpen(true),
+                },
+                ...currentAncestors.map((anc, idx) => ({
+                  id: anc.id,
+                  label: anc.title,
+                  onClick:
+                    idx < currentAncestors.length - 1
+                      ? () =>
+                          handleSelectScope({ kind: "list", listId: anc.id })
+                      : undefined,
+                })),
+              ]
+            : activeSmartMeta
+              ? [
+                  {
+                    id: "root",
+                    label: "Smart Views",
+                    onClick: () => setMobileTreeDrawerOpen(true),
+                  },
+                  {
+                    id: "smart-title",
+                    label: activeSmartMeta.title,
+                    onClick: activeSmartMeta.suffix
+                      ? () => {
+                          if (scope.kind === "smart_hub") {
+                            handleSelectScope({
+                              kind: "smart_hub",
+                              hub: scope.hub,
+                              selected: null,
+                            });
+                          } else if (scope.kind === "custom_smart") {
+                            handleSelectScope({
+                              kind: "custom_smart",
+                              smartViewId: scope.smartViewId,
+                              selected: null,
+                            });
+                          }
+                        }
+                      : undefined,
+                  },
+                  ...(activeSmartMeta.suffix
+                    ? [
+                        {
+                          id: "smart-suffix",
+                          label: activeSmartMeta.suffix,
+                        },
+                      ]
+                    : []),
+                ]
+              : [
+                  {
+                    id: "root",
+                    label: "Lists",
+                    onClick: () => setMobileTreeDrawerOpen(true),
+                  },
+                ];
+
+        const mobileParentListId =
+          currentList?.parentId && listById.has(currentList.parentId)
+            ? currentList.parentId
+            : null;
+        const canGoBackSmartSubtab =
+          (scope.kind === "smart_hub" && Boolean(scope.selected)) ||
+          (scope.kind === "custom_smart" && Boolean(scope.selected));
+        const mobileCanGoBack = Boolean(mobileParentListId || canGoBackSmartSubtab);
+
+        const mobileActiveIcon = currentList ? (
+          <CollectionIcon
+            name={currentList.icon}
+            className="w-3.5 h-3.5 shrink-0"
+          />
+        ) : activeCustomSmartView ? (
+          <DynamicIcon
+            name={activeCustomSmartView.icon || "ListChecks"}
+            className="w-3.5 h-3.5 shrink-0"
+          />
+        ) : activeSmartMeta && SmartHeaderIcon ? (
+          <SmartHeaderIcon className="w-3.5 h-3.5 shrink-0" />
+        ) : currentSpace ? (
+          <DynamicIcon
+            name={resolveSpaceOrListIcon(currentSpace.icon, "LayoutGrid")}
+            className="w-3.5 h-3.5 shrink-0"
+          />
+        ) : undefined;
+
+        const hasSmartDirectory = Boolean(activeSmartHub || activeCustomSmartView);
+
+        return (
+          <ListsMobileBottomBar
+            segments={mobileSegments}
+            activeIcon={mobileActiveIcon}
+            onOpenWorkspace={() => setMobileTreeDrawerOpen(true)}
+            canGoBack={mobileCanGoBack}
+            onGoBack={() => {
+              if (mobileParentListId) {
+                handleSelectScope({ kind: "list", listId: mobileParentListId });
+              } else if (scope.kind === "smart_hub" && scope.selected) {
+                handleSelectScope({
+                  kind: "smart_hub",
+                  hub: scope.hub,
+                  selected: null,
+                });
+              } else if (scope.kind === "custom_smart" && scope.selected) {
+                handleSelectScope({
+                  kind: "custom_smart",
+                  smartViewId: scope.smartViewId,
+                  selected: null,
+                });
+              }
+            }}
+            browseCount={hasSmartDirectory ? activeSmartHubEntries.length : undefined}
+            browseOpen={hasSmartDirectory ? mobileHubDrawerOpen : false}
+            onOpenBrowse={
+              hasSmartDirectory
+                ? () => setMobileHubDrawerOpen((v) => !v)
+                : undefined
+            }
+            onOpenMasterSearch={() => setQuickSwitcherOpen(true)}
+            scopeSearchValue={search}
+            onScopeSearchChange={setSearch}
+          />
+        );
+      })()}
       </div>
     </div>
   );

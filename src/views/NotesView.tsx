@@ -4888,6 +4888,10 @@ export const NotesView: React.FC<NotesViewProps> = ({
           }
           onOpenMobileTreeDrawer={() => setMobileTreeDrawerOpen(true)}
           onOpenSearch={() => setQuickSwitcherOpen(true)}
+          scopeSearchValue={search}
+          onScopeSearchChange={setSearch}
+          scopeSearchPlaceholder="Search notes..."
+          scopeSearchAriaLabel="Search Current View"
           mobileCanGoBack={!showEmptyPicker && hasOpenTabs}
           onMobileGoBack={() => {
             if (canGoBack) {
@@ -6373,6 +6377,7 @@ export const NotesView: React.FC<NotesViewProps> = ({
           {!isSplitNotesViewActive &&
             effectiveScope.kind !== "notebooks" &&
             effectiveScope.kind !== "space" && (
+              <div className="hidden lg:block">
               <UnifiedHeaderBreadcrumbRow
                 ariaLabel="Notes Breadcrumb"
                 search={
@@ -6540,6 +6545,7 @@ export const NotesView: React.FC<NotesViewProps> = ({
                     </button>
                   )}
               </UnifiedHeaderBreadcrumbRow>
+              </div>
             )}
           </UnifiedViewHeaderBlock>
 

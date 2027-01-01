@@ -328,6 +328,7 @@ export const UnifiedViewHeaderBlock: React.FC<UnifiedViewHeaderBlockProps> = ({
 
 export interface UnifiedHeaderBreadcrumbRowProps {
   children: React.ReactNode;
+  leading?: React.ReactNode;
   search?: React.ReactNode;
   ariaLabel?: string;
   className?: string;
@@ -339,19 +340,28 @@ export interface UnifiedHeaderBreadcrumbRowProps {
  */
 export const UnifiedHeaderBreadcrumbRow: React.FC<
   UnifiedHeaderBreadcrumbRowProps
-> = ({ children, search, ariaLabel = "Current location", className = "" }) => {
+> = ({
+  children,
+  leading,
+  search,
+  ariaLabel = "Current location",
+  className = "",
+}) => {
   return (
     <div
-      className={`-mx-4 sm:-mx-5 lg:-mx-6 px-4 sm:px-5 lg:px-6 border-t flex items-center justify-between gap-3 min-h-[38px] py-1.5 text-xs ${className}`}
+      className={`-mx-4 sm:-mx-5 lg:-mx-6 px-4 sm:px-5 lg:px-6 border-t flex items-center justify-between gap-2 sm:gap-3 min-h-[38px] py-1.5 text-xs ${className}`}
       style={{ borderColor: "var(--border-subtle)" }}
     >
-      <nav
-        aria-label={ariaLabel}
-        className="flex items-center gap-1 flex-nowrap min-w-0 flex-1 overflow-x-auto no-scrollbar whitespace-nowrap"
-        style={{ color: "var(--text-muted)" }}
-      >
-        {children}
-      </nav>
+      <div className="flex items-center gap-1.5 min-w-0 flex-1">
+        {leading && <div className="shrink-0 flex items-center">{leading}</div>}
+        <nav
+          aria-label={ariaLabel}
+          className="flex items-center gap-1 flex-nowrap min-w-0 flex-1 overflow-x-auto no-scrollbar whitespace-nowrap"
+          style={{ color: "var(--text-muted)" }}
+        >
+          {children}
+        </nav>
+      </div>
       {search && <div className="shrink-0 flex items-center">{search}</div>}
     </div>
   );
@@ -427,6 +437,7 @@ export interface DisplayDotButtonProps {
   ariaLabel?: string;
   title?: string;
   className?: string;
+  compactOnMobile?: boolean;
 }
 
 /**
@@ -442,6 +453,7 @@ export const DisplayDotButton: React.FC<DisplayDotButtonProps> = ({
   ariaLabel,
   title,
   className = "",
+  compactOnMobile = false,
 }) => {
   return (
     <button
@@ -450,7 +462,7 @@ export const DisplayDotButton: React.FC<DisplayDotButtonProps> = ({
       aria-expanded={isOpen}
       aria-label={ariaLabel || label}
       title={title || label}
-      className={`h-8 px-2.5 rounded-lg border text-xs font-medium inline-flex items-center gap-1.5 transition-colors hover:bg-[var(--bg-surface-hover)] cursor-pointer whitespace-nowrap shrink-0 ${className}`}
+      className={`h-8 ${compactOnMobile ? "w-8 justify-center px-0 md:w-auto md:px-2.5" : "px-2.5"} rounded-lg border text-xs font-medium inline-flex items-center gap-1.5 transition-colors hover:bg-[var(--bg-surface-hover)] cursor-pointer whitespace-nowrap shrink-0 relative ${className}`}
       style={{
         backgroundColor:
           isOpen || hasChanges ? "var(--accent-soft)" : "var(--bg-surface)",
