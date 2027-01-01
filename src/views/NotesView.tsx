@@ -6247,8 +6247,8 @@ export const NotesView: React.FC<NotesViewProps> = ({
                     color: "var(--accent-fg)",
                   }}
                 >
-                  <FolderPlus className="w-3.5 h-3.5" />
-                  <span>New Notebook</span>
+                  <Plus className="w-3.5 h-3.5" />
+                  <span>Notebook</span>
                 </button>
               ) : effectiveScope.kind === "space" && activeSpace ? (
                 <div ref={spaceNewNotePickerRef} className="relative shrink-0">
@@ -6607,10 +6607,14 @@ export const NotesView: React.FC<NotesViewProps> = ({
           {/* Scrollable Notes Content */}
           <div
             ref={mainScrollRef}
-            onScroll={isSplitNotesViewActive ? undefined : handleMainScroll}
+            onScroll={
+              isSplitNotesViewActive || effectiveScope.kind === "notebooks"
+                ? undefined
+                : handleMainScroll
+            }
             className={
-              isSplitNotesViewActive
-                ? "flex-1 min-h-0 flex overflow-hidden p-0"
+              isSplitNotesViewActive || effectiveScope.kind === "notebooks"
+                ? "flex-1 min-h-0 flex flex-col overflow-hidden p-0"
                 : "flex-1 min-h-0 overflow-y-auto px-4 sm:px-6 lg:px-8 pt-4 pb-20 space-y-4"
             }
           >
@@ -7739,6 +7743,7 @@ export const NotesView: React.FC<NotesViewProps> = ({
                     });
                   }}
                   onDeleteNotebook={handleDeleteNotebook}
+                  onNestNotebook={handleNestNotebookUnderParent}
                 />
               );
             }
