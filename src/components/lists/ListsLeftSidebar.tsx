@@ -1,19 +1,23 @@
 import React, { useMemo, useRef, useState } from "react";
 import {
+  BookOpen,
   CheckCircle2,
   ChevronDown,
   ChevronRight,
   ChevronsDownUp,
   ChevronsUpDown,
   ExternalLink,
+  FolderKanban,
   FolderPlus,
   Globe,
+  GraduationCap,
   Hash,
   Layers,
   MoreVertical,
   Pencil,
   Plus,
   Search,
+  SquarePlay,
   Trash2,
   UserRound,
 } from "lucide-react";
@@ -39,7 +43,11 @@ export type ListsSmartHubKind =
   | "topics"
   | "tags"
   | "provider"
-  | "domain";
+  | "domain"
+  | "courses"
+  | "books"
+  | "projects"
+  | "youtube";
 
 export type ListsSidebarScope =
   | { kind: "list"; listId: string }
@@ -65,6 +73,10 @@ export interface ListsWorkspaceTreeProps {
     tags: number;
     provider: number;
     domain?: number;
+    courses?: number;
+    books?: number;
+    projects?: number;
+    youtube?: number;
   };
   statusOrder: ListItemStatus[];
   statusMeta: Record<
@@ -773,7 +785,7 @@ export const ListsWorkspaceTree: React.FC<
           </button>
 
           {!sectionsCollapsed.smart && (
-            <div className={isTab ? "space-y-1" : "space-y-0.5"}>
+            <div className={isTab ? "grid grid-cols-2 gap-1.5" : "grid grid-cols-2 gap-1"}>
               {(
                 [
                   {
@@ -807,9 +819,33 @@ export const ListsWorkspaceTree: React.FC<
                   },
                   {
                     hub: "domain" as ListsSmartHubKind,
-                    label: "Domains",
+                    label: "Weblinks",
                     icon: Globe,
                     count: smartHubCounts?.domain ?? 0,
+                  },
+                  {
+                    hub: "courses" as ListsSmartHubKind,
+                    label: "Courses",
+                    icon: GraduationCap,
+                    count: smartHubCounts?.courses ?? 0,
+                  },
+                  {
+                    hub: "books" as ListsSmartHubKind,
+                    label: "Books",
+                    icon: BookOpen,
+                    count: smartHubCounts?.books ?? 0,
+                  },
+                  {
+                    hub: "projects" as ListsSmartHubKind,
+                    label: "Projects",
+                    icon: FolderKanban,
+                    count: smartHubCounts?.projects ?? 0,
+                  },
+                  {
+                    hub: "youtube" as ListsSmartHubKind,
+                    label: "YouTube",
+                    icon: SquarePlay,
+                    count: smartHubCounts?.youtube ?? 0,
                   },
                 ] as const
               ).map((entry) => {
@@ -828,6 +864,7 @@ export const ListsWorkspaceTree: React.FC<
                   <button
                     key={entry.hub}
                     type="button"
+                    title={entry.label}
                     onContextMenu={(e) => {
                       e.preventDefault();
                       setSmartRowContextMenu({
@@ -856,21 +893,24 @@ export const ListsWorkspaceTree: React.FC<
                         });
                       }
                     }}
-                    className={`w-full flex items-center justify-between gap-2 rounded-lg transition-colors cursor-pointer hover:bg-[var(--bg-surface-hover)] ${
+                    className={`w-full min-w-0 flex items-center justify-between gap-1 rounded-lg border transition-colors cursor-pointer hover:bg-[var(--bg-surface-hover)] ${
                       isTab
-                        ? "min-h-[36px] px-2.5 py-2 text-[13px]"
-                        : "min-h-[29px] px-2 py-1 text-[12.5px]"
+                        ? "min-h-[34px] px-2 py-1.5 text-[12px]"
+                        : "min-h-[28px] px-1.5 py-1 text-[11.5px]"
                     }`}
                     style={{
                       backgroundColor: active
                         ? "var(--accent-soft)"
-                        : undefined,
+                        : "var(--bg-surface)",
+                      borderColor: active
+                        ? "color-mix(in srgb, var(--accent) 35%, transparent)"
+                        : "var(--border-subtle)",
                       color: active
                         ? "var(--accent)"
                         : "var(--text-secondary)",
                     }}
                   >
-                    <span className="flex items-center gap-2 min-w-0">
+                    <span className="flex items-center gap-1.5 min-w-0">
                       <Icon
                         className="w-3.5 h-3.5 shrink-0"
                         style={{
@@ -891,7 +931,7 @@ export const ListsWorkspaceTree: React.FC<
                       </span>
                     </span>
                     <span
-                      className="font-mono tabular-nums text-[11px] shrink-0"
+                      className="font-mono tabular-nums text-[10px] shrink-0"
                       style={{
                         color: active ? "var(--accent)" : "var(--text-muted)",
                       }}

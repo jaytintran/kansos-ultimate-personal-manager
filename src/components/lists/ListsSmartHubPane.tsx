@@ -2,14 +2,18 @@ import React, { useMemo, useState } from "react";
 import {
   ArrowDownAZ,
   ArrowDownWideNarrow,
+  BookOpen,
   CheckCircle2,
+  FolderKanban,
   GitMerge,
   Globe,
+  GraduationCap,
   Hash,
   Layers,
   MoreHorizontal,
   Pencil,
   Search,
+  SquarePlay,
   Trash2,
   UserRound,
   X,
@@ -20,6 +24,7 @@ import type { ListsSmartHubKind } from "./ListsLeftSidebar";
 export interface ListsSmartHubEntry {
   key: string;
   label: string;
+  subtitle?: string;
   count: number;
   color?: string;
   icon?: React.ComponentType<{
@@ -95,13 +100,49 @@ const HUB_META: Record<
     icon: UserRound,
   },
   domain: {
-    title: "Domains",
-    singular: "domain",
-    allLabel: "All Domains",
-    placeholder: "Search domains...",
-    emptyTitle: "No domains yet",
-    emptyDesc: "Save bookmarks or links with URLs to browse items grouped by website domain.",
+    title: "Weblinks",
+    singular: "weblink",
+    allLabel: "All Weblinks",
+    placeholder: "Search weblinks...",
+    emptyTitle: "No weblinks yet",
+    emptyDesc: "Save bookmarks or links with URLs to browse items grouped by weblink.",
     icon: Globe,
+  },
+  courses: {
+    title: "Courses",
+    singular: "list",
+    allLabel: "All Courses",
+    placeholder: "Search course lists...",
+    emptyTitle: "No Courses lists yet",
+    emptyDesc: "Name any list or sub-list \"Courses\" to gather its items (and nested sub-lists) here.",
+    icon: GraduationCap,
+  },
+  books: {
+    title: "Books",
+    singular: "list",
+    allLabel: "All Books",
+    placeholder: "Search book lists...",
+    emptyTitle: "No Books lists yet",
+    emptyDesc: "Name any list or sub-list \"Books\" to gather its items (and nested sub-lists) here.",
+    icon: BookOpen,
+  },
+  projects: {
+    title: "Projects",
+    singular: "list",
+    allLabel: "All Projects",
+    placeholder: "Search project lists...",
+    emptyTitle: "No Projects lists yet",
+    emptyDesc: "Name any list or sub-list \"Projects\" to gather its items (and nested sub-lists) here.",
+    icon: FolderKanban,
+  },
+  youtube: {
+    title: "YouTube",
+    singular: "list",
+    allLabel: "All YouTube",
+    placeholder: "Search YouTube lists...",
+    emptyTitle: "No YouTube lists yet",
+    emptyDesc: "Name any list or sub-list \"YouTube\" to gather its items (and nested sub-lists) here.",
+    icon: SquarePlay,
   },
 };
 
@@ -138,7 +179,11 @@ export const ListsSmartHubPane: React.FC<ListsSmartHubPaneProps> = ({
   const visibleEntries = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
     const filtered = q
-      ? entries.filter((entry) => entry.label.toLowerCase().includes(q))
+      ? entries.filter(
+          (entry) =>
+            entry.label.toLowerCase().includes(q) ||
+            (entry.subtitle?.toLowerCase().includes(q) ?? false),
+        )
       : entries;
     if (!isSortable) return filtered;
     const copy = [...filtered];
@@ -422,13 +467,23 @@ export const ListsSmartHubPane: React.FC<ListsSmartHubPaneProps> = ({
                             : entry.color ?? "var(--text-muted)",
                       }}
                     />
-                    <span
-                      className={`truncate ${
-                        hubKind === "tags" ? "font-mono text-[11.5px]" : ""
-                      }`}
-                    >
-                      {entry.label}
-                    </span>
+                    <div className="min-w-0 flex-1">
+                      <span
+                        className={`block truncate ${
+                          hubKind === "tags" ? "font-mono text-[11.5px]" : ""
+                        }`}
+                      >
+                        {entry.label}
+                      </span>
+                      {entry.subtitle && (
+                        <span
+                          className="block truncate text-[10px] font-normal"
+                          style={{ color: "var(--text-muted)" }}
+                        >
+                          {entry.subtitle}
+                        </span>
+                      )}
+                    </div>
                   </div>
 
                   <div className="flex items-center gap-1 shrink-0">

@@ -55,6 +55,8 @@ interface StreamVaultControlsSheetProps {
   onChangeViewMode: (mode: VaultViewMode) => void;
   cardDensity: VaultCardDensity;
   onChangeCardDensity: (density: VaultCardDensity) => void;
+  wrapTitle: boolean;
+  onChangeWrapTitle: (wrap: boolean) => void;
   sortBy: VaultSortMode;
   onChangeSortBy: (sort: VaultSortMode) => void;
   groupBy: VaultGroupByMode;
@@ -107,6 +109,8 @@ export const StreamVaultControlsSheet: React.FC<StreamVaultControlsSheetProps> =
   onChangeViewMode,
   cardDensity,
   onChangeCardDensity,
+  wrapTitle,
+  onChangeWrapTitle,
   sortBy,
   onChangeSortBy,
   groupBy,
@@ -261,6 +265,43 @@ export const StreamVaultControlsSheet: React.FC<StreamVaultControlsSheetProps> =
               )}
             </div>
           )}
+
+          {/* Stream Card Title Display (Truncate vs Wrap) */}
+          <div className="flex items-center justify-between gap-2 pt-2">
+            <span className="text-xs font-medium" style={{ color: 'var(--text-secondary)' }}>
+              Card Titles
+            </span>
+            <div
+              className="inline-flex items-center p-0.5 rounded-lg border"
+              style={{
+                backgroundColor: 'var(--bg-surface)',
+                borderColor: 'var(--border-subtle)',
+              }}
+            >
+              {(
+                [
+                  { id: false, label: 'Truncate' },
+                  { id: true, label: 'Wrap' },
+                ] as const
+              ).map((opt) => {
+                const active = wrapTitle === opt.id;
+                return (
+                  <button
+                    key={opt.label}
+                    type="button"
+                    onClick={() => onChangeWrapTitle(opt.id)}
+                    className="h-7 px-2.5 rounded-md text-[11px] font-semibold transition-colors cursor-pointer"
+                    style={{
+                      backgroundColor: active ? 'var(--accent-soft)' : 'transparent',
+                      color: active ? 'var(--accent)' : 'var(--text-muted)',
+                    }}
+                  >
+                    {opt.label}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
         </section>
         )}
 

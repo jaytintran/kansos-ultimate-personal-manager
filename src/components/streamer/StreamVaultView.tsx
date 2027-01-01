@@ -134,6 +134,7 @@ import { VaultCardContextMenu } from './VaultCardContextMenu';
 
 const VAULT_SORT_PREFS_KEY = 'kanso_streamer_vault_sort_v1';
 const VAULT_DENSITY_PREFS_KEY = 'kanso_streamer_vault_density_v1';
+const VAULT_WRAP_TITLE_PREFS_KEY = 'kanso_streamer_vault_wrap_title_v1';
 const VAULT_SCOPE_VIEW_PREFS_KEY = 'kanso_streamer_vault_scope_prefs_v1';
 const CHANNELS_PREFS_KEY = 'kanso_streamer_channels_prefs_v1';
 const VAULT_PLAYED_IDS_KEY = 'kanso_vault_played_ids_v1';
@@ -143,6 +144,7 @@ const STREAM_BATCH_SIZE = 24;
 interface VaultScopeViewPref {
   viewMode?: VaultViewMode;
   cardDensity?: VaultCardDensity;
+  wrapTitle?: boolean;
   sortBy?: VaultSortMode;
   groupBy?: VaultGroupByMode;
 }
@@ -364,6 +366,7 @@ interface VaultStreamRowProps {
   isBrokenThumb: boolean;
   singleCol: boolean;
   isCompactDensity: boolean;
+  wrapTitle?: boolean;
   bulkMode: boolean;
   isDraggingStreams: boolean;
   itemFolderNames: string;
@@ -405,6 +408,7 @@ const VaultStreamCard = React.memo<VaultStreamRowProps>(({
   isBrokenThumb,
   singleCol,
   isCompactDensity,
+  wrapTitle = false,
   bulkMode,
   isDraggingStreams,
   itemFolderNames,
@@ -562,7 +566,7 @@ const VaultStreamCard = React.memo<VaultStreamRowProps>(({
                 e.stopPropagation();
                 onToggleSelect(item.id, e.shiftKey);
               }}
-              className="absolute top-2 left-2 w-5 h-5 rounded-md border flex items-center justify-center z-20 shadow-md cursor-pointer"
+              className="absolute top-2 left-2 w-5 h-5 rounded-md border flex items-center justify-center z-30 shadow-md cursor-pointer"
               style={{
                 backgroundColor: isSelected ? 'var(--accent)' : 'var(--bg-surface)',
                 borderColor: isSelected ? 'var(--accent)' : 'var(--border-strong)',
@@ -573,57 +577,101 @@ const VaultStreamCard = React.memo<VaultStreamRowProps>(({
               {isSelected && <Check className="w-3.5 h-3.5 stroke-[3]" />}
             </div>
           )}
-          {!bulkMode && !isSelected && (
-            inGrid ? (
-              <span
-                className="absolute top-2 left-2 px-2 py-0.5 rounded-md text-[10px] font-semibold tracking-tight pointer-events-none shadow-sm"
-                style={{
-                  backgroundColor: 'var(--accent)',
-                  color: 'var(--accent-fg)',
-                }}
-              >
-                Stacked
-              </span>
-            ) : (
-              <span
-                className="absolute top-2 left-2 px-1.5 py-0.5 rounded-md bg-black/80 text-white/95 text-[10px] font-mono tabular-nums inline-flex items-center gap-1 pointer-events-none"
-                title={`${listens} ${listens === 1 ? 'listen' : 'listens'}`}
-              >
-                <Headphones className="w-2.5 h-2.5" />
-                <span>{listens}</span>
-              </span>
-            )
-          )}
-          {(rating > 0 || isVideoOffline || (isAudioStream && !isAudioFileAvailable)) && (
-            <div className="absolute top-2 right-2 flex items-center gap-1 pointer-events-none z-10">
-              {rating > 0 && (
-                <span
-                  className="px-1.5 py-0.5 rounded-md bg-black/80 text-[10px] font-mono tabular-nums font-semibold inline-flex items-center gap-0.5 shadow-sm"
-                  style={{ color: '#fbbf24' }}
-                  aria-label={`Rated ${rating} of 5`}
+          {isAudioStream && !isAudioFileAvailable ? (
+            <div
+              data-no-stream-drag="true"
+              data-no-long-press="true"
+              className={`absolute top-0 inset-x-0 z-20 ${
+                bulkMode || isSelected ? 'pl-9 pr-2' : 'px-2'
+              } py-1.5 flex items-center gap-1.5 text-[10px] border-b backdrop-blur-[2px]`}
+              style={{
+                backgroundColor: 'rgba(20, 14, 6, 0.88)',
+                borderColor: 'rgba(251, 191, 36, 0.45)',
+                color: '#fbbf24',
+              }}
+            >
+              <AlertTriangle className="w-3 h-3 shrink-0" />
+              <span className="font-semibold truncate mr-auto">Missing file</span>
+              {canPullCloudAudio && onPullAudio && (
+                <button
+                  type="button"
+                  data-no-stream-drag="true"
+                  data-no-long-press="true"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    onPullAudio(item);
+                  }}
+                  disabled={isPullingAudio}
+                  className="h-5 px-1.5 rounded text-[10px] font-semibold inline-flex items-center gap-1 cursor-pointer disabled:opacity-55 shrink-0"
+                  style={{
+                    backgroundColor: 'var(--accent)',
+                    color: 'var(--accent-fg)',
+                  }}
                 >
-                  <span>{rating}</span>
-                  <Star className="w-2.5 h-2.5 fill-current" />
-                </span>
+                  {isPullingAudio ? (
+                    <Loader2 className="w-2.5 h-2.5 animate-spin" />
+                  ) : (
+                    <CloudDownload className="w-2.5 h-2.5" />
+                  )}
+                  <span>Pull</span>
+                </button>
               )}
-              {isVideoOffline && (
-                <span
-                  title="Offline — reconnect to stream"
-                  aria-label="Offline"
-                  className="w-5 h-5 rounded-md bg-black/75 border border-white/15 text-amber-300 flex items-center justify-center shadow-sm"
+              {onRelinkAudio && (
+                <button
+                  type="button"
+                  data-no-stream-drag="true"
+                  data-no-long-press="true"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    onRelinkAudio(item);
+                  }}
+                  className="h-5 px-1.5 rounded border text-[10px] font-semibold inline-flex items-center gap-1 hover:bg-white/15 cursor-pointer shrink-0"
+                  style={{
+                    backgroundColor: 'rgba(255, 255, 255, 0.1)',
+                    borderColor: 'rgba(255, 255, 255, 0.25)',
+                    color: '#ffffff',
+                  }}
                 >
-                  <WifiOff className="w-3 h-3" />
-                </span>
-              )}
-              {isAudioStream && !isAudioFileAvailable && (
-                <span
-                  className="px-1.5 py-0.5 rounded-md bg-black/80 text-amber-300 text-[10px] font-semibold inline-flex items-center gap-1"
-                >
-                  <AlertTriangle className="w-3 h-3" />
-                  <span>Missing</span>
-                </span>
+                  <Link2 className="w-2.5 h-2.5" />
+                  <span>Relink</span>
+                </button>
               )}
             </div>
+          ) : (
+            <>
+              {!bulkMode && !isSelected && (
+                <span
+                  className="absolute top-2 left-2 px-1.5 py-0.5 rounded-md bg-black/80 text-white/95 text-[10px] font-mono tabular-nums inline-flex items-center gap-1 pointer-events-none"
+                  title={`${listens} ${listens === 1 ? 'listen' : 'listens'}`}
+                >
+                  <Headphones className="w-2.5 h-2.5" />
+                  <span>{listens}</span>
+                </span>
+              )}
+              {(rating > 0 || isVideoOffline) && (
+                <div className="absolute top-2 right-2 flex items-center gap-1 pointer-events-none z-10">
+                  {rating > 0 && (
+                    <span
+                      className="px-1.5 py-0.5 rounded-md bg-black/80 text-[10px] font-mono tabular-nums font-semibold inline-flex items-center gap-0.5 shadow-sm"
+                      style={{ color: '#fbbf24' }}
+                      aria-label={`Rated ${rating} of 5`}
+                    >
+                      <span>{rating}</span>
+                      <Star className="w-2.5 h-2.5 fill-current" />
+                    </span>
+                  )}
+                  {isVideoOffline && (
+                    <span
+                      title="Offline — reconnect to stream"
+                      aria-label="Offline"
+                      className="w-5 h-5 rounded-md bg-black/75 border border-white/15 text-amber-300 flex items-center justify-center shadow-sm"
+                    >
+                      <WifiOff className="w-3 h-3" />
+                    </span>
+                  )}
+                </div>
+              )}
+            </>
           )}
           {(item.resumeSeconds ?? item.startSeconds ?? 0) > 0 && (
             <span
@@ -634,7 +682,7 @@ const VaultStreamCard = React.memo<VaultStreamRowProps>(({
           )}
         </button>
 
-        {/* Bottom-right compact horizontal Stack / Unstack overlay box */}
+        {/* Bottom-right compact horizontal Stack / Stacked overlay box */}
         <div
           data-no-stream-drag="true"
           data-no-long-press="true"
@@ -663,7 +711,7 @@ const VaultStreamCard = React.memo<VaultStreamRowProps>(({
             aria-label={inGrid ? `Unstack ${item.customLabel || item.title}` : `Stack ${item.customLabel || item.title}`}
           >
             {inGrid ? <X className="w-2.5 h-2.5" /> : <Plus className="w-2.5 h-2.5" />}
-            <span>{inGrid ? 'Unstack' : 'Stack'}</span>
+            <span>{inGrid ? 'Stacked' : 'Stack'}</span>
           </button>
         </div>
         </div>
@@ -692,10 +740,11 @@ const VaultStreamCard = React.memo<VaultStreamRowProps>(({
                 shouldSuppressClick={shouldSuppressClick}
                 onToggleSelect={onToggleSelect}
                 onUpdateStream={onUpdateStream}
+                singleLine={!wrapTitle}
                 className={
                   isCompactDensity
-                    ? 'text-xs font-medium leading-snug line-clamp-2'
-                    : 'text-sm font-medium leading-snug line-clamp-2'
+                    ? `text-xs font-medium leading-snug ${wrapTitle ? 'whitespace-normal break-words' : ''}`
+                    : `text-sm font-medium leading-snug ${wrapTitle ? 'whitespace-normal break-words' : ''}`
                 }
               />
             </div>
@@ -734,26 +783,28 @@ const VaultStreamCard = React.memo<VaultStreamRowProps>(({
             >
               {item.category || 'Set topic'}
             </button>
-            <span aria-hidden="true" className="shrink-0">·</span>
-            <button
-              type="button"
-              data-no-stream-drag="true"
-              data-no-long-press="true"
-              onClick={(e) => {
-                if (shouldSuppressClick()) return;
-                e.stopPropagation();
-                onOpenInlinePopover(item.id, 'tags', e.currentTarget);
-              }}
-              className="truncate hover:text-[var(--text-primary)] hover:underline cursor-pointer min-w-0"
-              title="Edit tags"
-            >
-              {item.tags.length > 0
-                ? item.tags
+            {item.tags.length > 0 && (
+              <>
+                <span aria-hidden="true" className="shrink-0">·</span>
+                <button
+                  type="button"
+                  data-no-stream-drag="true"
+                  data-no-long-press="true"
+                  onClick={(e) => {
+                    if (shouldSuppressClick()) return;
+                    e.stopPropagation();
+                    onOpenInlinePopover(item.id, 'tags', e.currentTarget);
+                  }}
+                  className="truncate hover:text-[var(--text-primary)] hover:underline cursor-pointer min-w-0"
+                  title="Edit tags"
+                >
+                  {item.tags
                     .slice(0, isCompactDensity ? 2 : 3)
                     .map((t) => `#${t}`)
-                    .join(' ')
-                : '+tag'}
-            </button>
+                    .join(' ')}
+                </button>
+              </>
+            )}
           </div>
 
           {!isCompactDensity && previewText && (
@@ -763,58 +814,6 @@ const VaultStreamCard = React.memo<VaultStreamRowProps>(({
             >
               {previewText}
             </p>
-          )}
-
-          {isAudioStream && !isAudioFileAvailable && (
-            <div
-              className="flex flex-wrap items-center gap-1.5 px-2 py-1.5 rounded-lg border text-[11px] mt-auto"
-              style={{
-                backgroundColor: 'color-mix(in srgb, var(--warning) 8%, var(--bg-surface-subtle))',
-                borderColor: 'var(--warning)',
-                color: 'var(--warning)',
-              }}
-            >
-              <AlertTriangle className="w-3 h-3 shrink-0" />
-              <span className="font-medium mr-auto">Missing file</span>
-              {canPullCloudAudio && onPullAudio && (
-                <button
-                  type="button"
-                  data-no-stream-drag="true"
-                  data-no-long-press="true"
-                  onClick={() => onPullAudio(item)}
-                  disabled={isPullingAudio}
-                  className="h-6 px-2 rounded text-[10px] font-semibold inline-flex items-center gap-1 cursor-pointer disabled:opacity-55"
-                  style={{
-                    backgroundColor: 'var(--accent)',
-                    color: 'var(--accent-fg)',
-                  }}
-                >
-                  {isPullingAudio ? (
-                    <Loader2 className="w-2.5 h-2.5 animate-spin" />
-                  ) : (
-                    <CloudDownload className="w-2.5 h-2.5" />
-                  )}
-                  <span>Pull</span>
-                </button>
-              )}
-              {onRelinkAudio && (
-                <button
-                  type="button"
-                  data-no-stream-drag="true"
-                  data-no-long-press="true"
-                  onClick={() => onRelinkAudio(item)}
-                  className="h-6 px-2 rounded border text-[10px] font-medium inline-flex items-center gap-1 hover:bg-[var(--bg-surface-hover)] cursor-pointer"
-                  style={{
-                    backgroundColor: 'var(--bg-surface)',
-                    borderColor: 'var(--border-subtle)',
-                    color: 'var(--text-primary)',
-                  }}
-                >
-                  <Link2 className="w-2.5 h-2.5" />
-                  <span>Relink</span>
-                </button>
-              )}
-            </div>
           )}
         </div>
       </div>
@@ -829,6 +828,7 @@ interface VaultMobileRowProps {
   isBeingDragged: boolean;
   reorderPosition: 'before' | 'after' | null;
   isBrokenThumb: boolean;
+  wrapTitle?: boolean;
   bulkMode: boolean;
   isDraggingStreams: boolean;
   itemFolderNames: string;
@@ -864,6 +864,7 @@ const VaultMobileCompactRow = React.memo<VaultMobileRowProps>(({
   isBeingDragged,
   reorderPosition,
   isBrokenThumb,
+  wrapTitle = false,
   bulkMode,
   isDraggingStreams,
   itemFolderNames,
@@ -1042,8 +1043,8 @@ const VaultMobileCompactRow = React.memo<VaultMobileRowProps>(({
               shouldSuppressClick={shouldSuppressClick}
               onToggleSelect={onToggleSelect}
               onUpdateStream={onUpdateStream}
-              singleLine
-              className="text-xs font-semibold"
+              singleLine={!wrapTitle}
+              className={`text-xs font-semibold ${wrapTitle ? 'whitespace-normal break-words leading-snug' : ''}`}
             />
           </div>
         </div>
@@ -1078,20 +1079,24 @@ const VaultMobileCompactRow = React.memo<VaultMobileRowProps>(({
           >
             {item.category || 'Topic'}
           </button>
-          <span aria-hidden="true" className="shrink-0">·</span>
-          <button
-            type="button"
-            data-no-stream-drag="true"
-            onClick={(e) => {
-              if (shouldSuppressClick()) return;
-              e.stopPropagation();
-              onOpenInlinePopover(item.id, 'tags', e.currentTarget);
-            }}
-            className="truncate hover:text-[var(--text-primary)] hover:underline cursor-pointer shrink-0 max-w-[28%]"
-            title="Edit tags"
-          >
-            {item.tags.length > 0 ? `#${item.tags[0]}${item.tags.length > 1 ? `+${item.tags.length - 1}` : ''}` : '+tag'}
-          </button>
+          {item.tags.length > 0 && (
+            <>
+              <span aria-hidden="true" className="shrink-0">·</span>
+              <button
+                type="button"
+                data-no-stream-drag="true"
+                onClick={(e) => {
+                  if (shouldSuppressClick()) return;
+                  e.stopPropagation();
+                  onOpenInlinePopover(item.id, 'tags', e.currentTarget);
+                }}
+                className="truncate hover:text-[var(--text-primary)] hover:underline cursor-pointer shrink-0 max-w-[28%]"
+                title="Edit tags"
+              >
+                {`#${item.tags[0]}${item.tags.length > 1 ? `+${item.tags.length - 1}` : ''}`}
+              </button>
+            </>
+          )}
           <span aria-hidden="true" className="shrink-0">·</span>
           <button
             type="button"
@@ -1206,7 +1211,7 @@ const VaultMobileCompactRow = React.memo<VaultMobileRowProps>(({
           title={inGrid ? 'Remove all instances from Streamer grid' : 'Add stream to stack'}
         >
           {inGrid ? <X className="w-3 h-3" /> : <Plus className="w-3 h-3" />}
-          <span>{inGrid ? 'Unstack' : 'Stack'}</span>
+          <span>{inGrid ? 'Stacked' : 'Stack'}</span>
         </button>
       </div>
     </div>
@@ -1220,6 +1225,7 @@ interface VaultDesktopTableRowProps {
   isBeingDragged: boolean;
   reorderPosition: 'before' | 'after' | null;
   isBrokenThumb: boolean;
+  wrapTitle?: boolean;
   bulkMode: boolean;
   isDraggingStreams: boolean;
   itemFolderNames: string;
@@ -1260,6 +1266,7 @@ const VaultDesktopTableRow = React.memo<VaultDesktopTableRowProps>(({
   isBeingDragged,
   reorderPosition,
   isBrokenThumb,
+  wrapTitle = false,
   bulkMode,
   isDraggingStreams,
   itemFolderNames,
@@ -1417,8 +1424,8 @@ const VaultDesktopTableRow = React.memo<VaultDesktopTableRowProps>(({
               shouldSuppressClick={shouldSuppressClick}
               onToggleSelect={onToggleSelect}
               onUpdateStream={onUpdateStream}
-              singleLine
-              className="text-xs font-semibold"
+              singleLine={!wrapTitle}
+              className={`text-xs font-semibold ${wrapTitle ? 'whitespace-normal break-words leading-snug' : ''}`}
             />
             {isAudioStream && !isAudioFileAvailable ? (
               <div
@@ -1526,23 +1533,25 @@ const VaultDesktopTableRow = React.memo<VaultDesktopTableRowProps>(({
           >
             {item.category || 'Set topic'}
           </button>
-          <span aria-hidden="true" style={{ color: 'var(--text-muted)' }}>·</span>
-          <button
-            type="button"
-            data-no-stream-drag="true"
-            onClick={(e) => {
-              if (shouldSuppressClick()) return;
-              e.stopPropagation();
-              onOpenInlinePopover(item.id, 'tags', e.currentTarget);
-            }}
-            className="truncate hover:underline cursor-pointer"
-            style={{ color: 'var(--text-muted)' }}
-            title="Edit tags"
-          >
-            {item.tags.length > 0
-              ? item.tags.slice(0, 3).map((t) => `#${t}`).join(' ')
-              : '+ tags'}
-          </button>
+          {item.tags.length > 0 && (
+            <>
+              <span aria-hidden="true" style={{ color: 'var(--text-muted)' }}>·</span>
+              <button
+                type="button"
+                data-no-stream-drag="true"
+                onClick={(e) => {
+                  if (shouldSuppressClick()) return;
+                  e.stopPropagation();
+                  onOpenInlinePopover(item.id, 'tags', e.currentTarget);
+                }}
+                className="truncate hover:underline cursor-pointer"
+                style={{ color: 'var(--text-muted)' }}
+                title="Edit tags"
+              >
+                {item.tags.slice(0, 3).map((t) => `#${t}`).join(' ')}
+              </button>
+            </>
+          )}
         </div>
       </td>
 
@@ -1648,7 +1657,7 @@ const VaultDesktopTableRow = React.memo<VaultDesktopTableRowProps>(({
             title={inGrid ? 'Remove all instances from Streamer grid' : 'Add stream to stack'}
           >
             {inGrid ? <X className="w-3 h-3" /> : <Plus className="w-3 h-3" />}
-            <span>{inGrid ? 'Unstack' : 'Stack'}</span>
+            <span>{inGrid ? 'Stacked' : 'Stack'}</span>
           </button>
         </div>
       </td>
@@ -1734,6 +1743,13 @@ export const StreamVaultView: React.FC<StreamVaultViewProps> = ({
       // Ignore storage errors
     }
     return 'standard';
+  });
+  const [wrapTitle, setWrapTitle] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem(VAULT_WRAP_TITLE_PREFS_KEY) === 'true';
+    } catch {
+      return false;
+    }
   });
   const [groupBy, setGroupBy] = useState<VaultGroupByMode>('none');
   const [minRating, setMinRating] = useState<VaultMinRatingFilter>(0);
@@ -1995,6 +2011,9 @@ export const StreamVaultView: React.FC<StreamVaultViewProps> = ({
       if (saved.cardDensity === 'standard' || saved.cardDensity === 'compact') {
         setCardDensity(saved.cardDensity);
       }
+      if (typeof saved.wrapTitle === 'boolean') {
+        setWrapTitle(saved.wrapTitle);
+      }
       if (
         saved.sortBy === 'custom' ||
         saved.sortBy === 'recent' ||
@@ -2020,10 +2039,11 @@ export const StreamVaultView: React.FC<StreamVaultViewProps> = ({
     saveVaultScopeViewPref(currentScopeKey, {
       viewMode,
       cardDensity,
+      wrapTitle,
       sortBy,
       groupBy,
     });
-  }, [currentScopeKey, viewMode, cardDensity, sortBy, groupBy]);
+  }, [currentScopeKey, viewMode, cardDensity, wrapTitle, sortBy, groupBy]);
 
   useEffect(() => {
     try {
@@ -2040,6 +2060,14 @@ export const StreamVaultView: React.FC<StreamVaultViewProps> = ({
       // Ignore storage errors
     }
   }, [cardDensity]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(VAULT_WRAP_TITLE_PREFS_KEY, wrapTitle ? 'true' : 'false');
+    } catch {
+      // Ignore storage errors
+    }
+  }, [wrapTitle]);
 
   useEffect(() => {
     try {
@@ -3145,6 +3173,16 @@ export const StreamVaultView: React.FC<StreamVaultViewProps> = ({
     [allChannelsDirectory, onReorderChannels, channelSortBy],
   );
 
+  const channelSectionDropHandlerRef = useRef<
+    ((channelName: string, sectionId: string | null) => void) | null
+  >(null);
+  const handleRegisterChannelSectionDrop = useCallback(
+    (handler: ((channelName: string, sectionId: string | null) => void) | null) => {
+      channelSectionDropHandlerRef.current = handler;
+    },
+    [],
+  );
+
   const {
     isDraggingChannel,
     draggingChannelName,
@@ -3169,6 +3207,9 @@ export const StreamVaultView: React.FC<StreamVaultViewProps> = ({
     scrollContainerRef: mainScrollRef,
     secondaryScrollRef: splitListScrollRef,
     onReorderChannels: handleReorderChannels,
+    onDropChannelToSection: (channelName, sectionId) => {
+      channelSectionDropHandlerRef.current?.(channelName, sectionId);
+    },
   });
 
   const isChannelsSplitMode = scope.kind === 'channels' && channelsViewMode === 'split';
@@ -3613,6 +3654,7 @@ export const StreamVaultView: React.FC<StreamVaultViewProps> = ({
         isBrokenThumb={Boolean(brokenThumbs[item.id])}
         singleCol={isSingleGridCol}
         isCompactDensity={isCompactDensity}
+        wrapTitle={wrapTitle}
         bulkMode={bulkMode}
         isDraggingStreams={isDraggingStreams}
         itemFolderNames={meta?.folderNames ?? ''}
@@ -3661,6 +3703,7 @@ export const StreamVaultView: React.FC<StreamVaultViewProps> = ({
         isBeingDragged={activeDragStreamIds.has(item.id)}
         reorderPosition={reorderPosition}
         isBrokenThumb={Boolean(brokenThumbs[item.id])}
+        wrapTitle={wrapTitle}
         bulkMode={bulkMode}
         isDraggingStreams={isDraggingStreams}
         itemFolderNames={meta?.folderNames ?? ''}
@@ -3705,6 +3748,7 @@ export const StreamVaultView: React.FC<StreamVaultViewProps> = ({
         isBeingDragged={activeDragStreamIds.has(item.id)}
         reorderPosition={reorderPosition}
         isBrokenThumb={Boolean(brokenThumbs[item.id])}
+        wrapTitle={wrapTitle}
         bulkMode={bulkMode}
         isDraggingStreams={isDraggingStreams}
         itemFolderNames={meta?.folderNames ?? ''}
@@ -4967,6 +5011,7 @@ export const StreamVaultView: React.FC<StreamVaultViewProps> = ({
                 className="relative h-8 w-8 rounded-lg border inline-flex items-center justify-center shrink-0 cursor-pointer"
                 style={{
                   backgroundColor:
+                    wrapTitle ||
                     isCustomSort ||
                     (scope.kind === 'channels' &&
                       (isCustomChannelSort || collapseUnpinnedChannels)) ||
@@ -4974,6 +5019,7 @@ export const StreamVaultView: React.FC<StreamVaultViewProps> = ({
                       ? 'var(--accent-soft)'
                       : 'var(--bg-surface)',
                   borderColor:
+                    wrapTitle ||
                     isCustomSort ||
                     (scope.kind === 'channels' &&
                       (isCustomChannelSort || collapseUnpinnedChannels)) ||
@@ -4981,6 +5027,7 @@ export const StreamVaultView: React.FC<StreamVaultViewProps> = ({
                       ? 'var(--accent)'
                       : 'var(--border-subtle)',
                   color:
+                    wrapTitle ||
                     isCustomSort ||
                     (scope.kind === 'channels' &&
                       (isCustomChannelSort || collapseUnpinnedChannels)) ||
@@ -5097,6 +5144,7 @@ export const StreamVaultView: React.FC<StreamVaultViewProps> = ({
                 {(() => {
                   const hasDisplayCustomization =
                     cardDensity === 'compact' ||
+                    wrapTitle ||
                     isCustomSort ||
                     (scope.kind === 'channels' &&
                       (isCustomChannelSort || collapseUnpinnedChannels)) ||
@@ -5266,6 +5314,48 @@ export const StreamVaultView: React.FC<StreamVaultViewProps> = ({
                         </div>
                       </div>
                     )}
+
+                    {/* Stream Card Title Display (Truncate vs Wrap) */}
+                    <div className="flex items-center justify-between gap-2">
+                      <span
+                        className="text-xs font-medium"
+                        style={{ color: 'var(--text-secondary)' }}
+                      >
+                        Card Titles
+                      </span>
+                      <div
+                        className="inline-flex items-center p-0.5 rounded-lg border"
+                        style={{
+                          backgroundColor: 'var(--bg-surface)',
+                          borderColor: 'var(--border-subtle)',
+                        }}
+                      >
+                        {(
+                          [
+                            { id: false, label: 'Truncate' },
+                            { id: true, label: 'Wrap' },
+                          ] as const
+                        ).map((opt) => {
+                          const active = wrapTitle === opt.id;
+                          return (
+                            <button
+                              key={opt.label}
+                              type="button"
+                              onClick={() => setWrapTitle(opt.id)}
+                              className="h-6.5 px-2.5 rounded-md text-[11px] font-medium transition-colors cursor-pointer"
+                              style={{
+                                backgroundColor: active
+                                  ? 'var(--accent-soft)'
+                                  : 'transparent',
+                                color: active ? 'var(--accent)' : 'var(--text-muted)',
+                              }}
+                            >
+                              {opt.label}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
 
                     {/* Group By (all non-channels scopes) */}
                     {scope.kind !== 'channels' && (
@@ -5939,6 +6029,8 @@ export const StreamVaultView: React.FC<StreamVaultViewProps> = ({
               folders={folders}
               viewMode={channelsViewMode}
               cardDensity={cardDensity}
+              wrapTitle={wrapTitle}
+              onRegisterChannelSectionDrop={handleRegisterChannelSectionDrop}
               collapseUnpinned={collapseUnpinnedChannels}
               onToggleCollapseUnpinned={() => setCollapseUnpinnedChannels((v) => !v)}
               isCustomChannelSort={isCustomChannelSort}
@@ -6429,6 +6521,8 @@ export const StreamVaultView: React.FC<StreamVaultViewProps> = ({
         onChangeViewMode={setViewMode}
         cardDensity={cardDensity}
         onChangeCardDensity={setCardDensity}
+        wrapTitle={wrapTitle}
+        onChangeWrapTitle={setWrapTitle}
         sortBy={sortBy}
         onChangeSortBy={setSortBy}
         groupBy={groupBy}

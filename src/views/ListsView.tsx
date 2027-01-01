@@ -25,8 +25,10 @@ import {
   Eye,
   EyeOff,
   FileText,
+  FolderKanban,
   FolderPlus,
   Globe,
+  GraduationCap,
   GripVertical,
   Hash,
   Inbox,
@@ -48,6 +50,7 @@ import {
   Search,
   SlidersHorizontal,
   Sparkles,
+  SquarePlay,
   Table2,
   Tag,
   Trash2,
@@ -392,6 +395,42 @@ const STATUS_ORDER: ListItemStatus[] = [
   "maybe-later",
   "dropped",
 ];
+
+type ListTitleSmartHubKind = "courses" | "books" | "projects" | "youtube";
+
+interface ListTitleSmartHubEntry {
+  id: string;
+  title: string;
+  subtitle?: string;
+  color?: string;
+  count: number;
+  descendantIds: Set<string>;
+}
+
+interface ListTitleSmartHubData {
+  entries: ListTitleSmartHubEntry[];
+  entryById: Map<string, ListTitleSmartHubEntry>;
+  allListIds: Set<string>;
+  totalCount: number;
+}
+
+const LIST_TITLE_SMART_HUB_META: Record<
+  ListTitleSmartHubKind,
+  {
+    label: string;
+    titles: string[];
+    icon: React.ComponentType<{ className?: string; style?: React.CSSProperties }>;
+  }
+> = {
+  courses: { label: "Courses", titles: ["course", "courses"], icon: GraduationCap },
+  books: { label: "Books", titles: ["book", "books"], icon: BookOpen },
+  projects: { label: "Projects", titles: ["project", "projects"], icon: FolderKanban },
+  youtube: { label: "YouTube", titles: ["youtube"], icon: SquarePlay },
+};
+
+function isListTitleSmartHubKind(hub: ListsSmartHubKind): hub is ListTitleSmartHubKind {
+  return hub === "courses" || hub === "books" || hub === "projects" || hub === "youtube";
+}
 
 function getScopeStorageKey(scope: ListsScope): string {
   if (scope.kind === "smart") return `smart:${scope.status}`;
@@ -1143,6 +1182,73 @@ export const ListsView: React.FC<ListsViewProps> = ({
       (a, b) => b.count - a.count || a.label.localeCompare(b.label),
     );
   }, [workspace.listItems]);
+  const listTitleSmartHubData = useMemo<
+    Record<ListTitleSmartHubKind, ListTitleSmartHubData>
+  >(() => {
+    const buildForHub = (hub: ListTitleSmartHubKind): ListTitleSmartHubData => {
+      const targetTitles = new Set(LIST_TITLE_SMART_HUB_META[hub].titles);
+      const matchedLists = activeLists.filter((list) =>
+        targetTitles.has(list.title.trim().toLowerCase()),
+      );
+      const matchedIdSet = new Set(matchedLists.map((list) => list.id));
+      const topMatchedLists = matchedLists.filter((list) => {
+        const ancestors = getListAncestors(list.id, listTreeIndex.byId);
+        return !ancestors.some((anc) => matchedIdSet.has(anc.id));
+      });
+
+      const allListIds = new Set<string>();
+      const entries: ListTitleSmartHubEntry[] = [];
+      const entryById = new Map<string, ListTitleSmartHubEntry>();
+
+      for (const list of topMatchedLists) {
+        const descendantIds = new Set(
+          getDescendantListIds(list.id, listTreeIndex.childrenMap),
+        );
+        for (const id of descendantIds) allListIds.add(id);
+
+        const ancestors = getListAncestors(list.id, listTreeIndex.byId);
+        const subtitle =
+          ancestors.length > 0
+            ? ancestors.map((anc) => anc.title.trim()).filter(Boolean).join(" / ")
+            : undefined;
+        const count = workspace.listItems.reduce(
+          (sum, item) => (descendantIds.has(item.listId) ? sum + 1 : sum),
+          0,
+        );
+        const entry: ListTitleSmartHubEntry = {
+          id: list.id,
+          title: list.title.trim() || LIST_TITLE_SMART_HUB_META[hub].label,
+          subtitle,
+          color: list.color,
+          count,
+          descendantIds,
+        };
+        entries.push(entry);
+        entryById.set(entry.id, entry);
+      }
+
+      entries.sort(
+        (a, b) =>
+          b.count - a.count ||
+          (a.subtitle || "").localeCompare(b.subtitle || "") ||
+          a.title.localeCompare(b.title),
+      );
+
+      const totalCount = workspace.listItems.reduce(
+        (sum, item) => (allListIds.has(item.listId) ? sum + 1 : sum),
+        0,
+      );
+
+      return { entries, entryById, allListIds, totalCount };
+    };
+
+    return {
+      courses: buildForHub("courses"),
+      books: buildForHub("books"),
+      projects: buildForHub("projects"),
+      youtube: buildForHub("youtube"),
+    };
+  }, [activeLists, listTreeIndex.byId, listTreeIndex.childrenMap, workspace.listItems]);
   const smartHubCounts = useMemo(
     () => ({
       status: workspace.listItems.filter(
@@ -1152,6 +1258,10 @@ export const ListsView: React.FC<ListsViewProps> = ({
       tags: tagsDirectory.length,
       provider: providerDirectory.length,
       domain: domainDirectory.length,
+      courses: listTitleSmartHubData.courses.totalCount,
+      books: listTitleSmartHubData.books.totalCount,
+      projects: listTitleSmartHubData.projects.totalCount,
+      youtube: listTitleSmartHubData.youtube.totalCount,
     }),
     [
       workspace.listItems,
@@ -1160,6 +1270,10 @@ export const ListsView: React.FC<ListsViewProps> = ({
       tagsDirectory.length,
       providerDirectory.length,
       domainDirectory.length,
+      listTitleSmartHubData.courses.totalCount,
+      listTitleSmartHubData.books.totalCount,
+      listTitleSmartHubData.projects.totalCount,
+      listTitleSmartHubData.youtube.totalCount,
     ],
   );
   const currentSpace =
@@ -1627,10 +1741,17 @@ export const ListsView: React.FC<ListsViewProps> = ({
           return domain === sel;
         });
       }
+      if (isListTitleSmartHubKind(scope.hub)) {
+        const hubData = listTitleSmartHubData[scope.hub];
+        const rawSel = (scope.selected ?? "").trim();
+        const entry = rawSel ? hubData.entryById.get(rawSel) : null;
+        const targetIds = entry ? entry.descendantIds : hubData.allListIds;
+        return workspace.listItems.filter((i) => targetIds.has(i.listId));
+      }
     }
     if (!scopedListIdSet) return [];
     return workspace.listItems.filter((i) => scopedListIdSet.has(i.listId));
-  }, [workspace.listItems, scope, scopedListIdSet, listById]);
+  }, [workspace.listItems, scope, scopedListIdSet, listById, listTitleSmartHubData]);
 
   const scopeItemsWithDescendants = useMemo(() => {
     if (scope.kind !== "list" || includeNested) return scopeItemsAll;
@@ -3361,15 +3482,23 @@ export const ListsView: React.FC<ListsViewProps> = ({
   );
 
   const handleCreateDirectItem = useCallback(() => {
+    const smartHubDefaultListId =
+      scope.kind === "smart_hub" && isListTitleSmartHubKind(scope.hub)
+        ? scope.selected && listTitleSmartHubData[scope.hub].entryById.has(scope.selected)
+          ? scope.selected
+          : listTitleSmartHubData[scope.hub].entries[0]?.id || ""
+        : "";
     const targetListId = currentList
       ? currentList.id
-      : isSpaceScope && currentSpace
-        ? currentSpace.listIds.find((id) => listById.has(id)) ||
-          activeLists[0]?.id ||
-          ""
-        : smartAddTargetListId && listById.has(smartAddTargetListId)
-          ? smartAddTargetListId
-          : activeLists[0]?.id || "";
+      : smartHubDefaultListId
+        ? smartHubDefaultListId
+        : isSpaceScope && currentSpace
+          ? currentSpace.listIds.find((id) => listById.has(id)) ||
+            activeLists[0]?.id ||
+            ""
+          : smartAddTargetListId && listById.has(smartAddTargetListId)
+            ? smartAddTargetListId
+            : activeLists[0]?.id || "";
 
     if (!targetListId) {
       openCreateListModal();
@@ -3421,6 +3550,7 @@ export const ListsView: React.FC<ListsViewProps> = ({
     itemComposerPrefs.mobileMode,
     addListItem,
     isDesktop,
+    listTitleSmartHubData,
   ]);
 
   const handleSubmitComposerItem = useCallback(
@@ -4779,6 +4909,17 @@ export const ListsView: React.FC<ListsViewProps> = ({
         icon: Globe,
       }));
     }
+    if (isListTitleSmartHubKind(activeSmartHub)) {
+      const hubMeta = LIST_TITLE_SMART_HUB_META[activeSmartHub];
+      return listTitleSmartHubData[activeSmartHub].entries.map((entry) => ({
+        key: entry.id,
+        label: entry.title,
+        subtitle: entry.subtitle,
+        count: entry.count,
+        color: entry.color,
+        icon: hubMeta.icon,
+      }));
+    }
     return providerDirectory.map((p) => ({
       key: p.key,
       label: p.label,
@@ -4792,6 +4933,7 @@ export const ListsView: React.FC<ListsViewProps> = ({
     tagsDirectory,
     providerDirectory,
     domainDirectory,
+    listTitleSmartHubData,
   ]);
 
   const activeSmartHubTotalCount = useMemo(() => {
@@ -4806,8 +4948,11 @@ export const ListsView: React.FC<ListsViewProps> = ({
     if (activeSmartHub === "domain") {
       return workspace.listItems.filter((i) => Boolean(getCleanUrlDomain(i.url))).length;
     }
+    if (isListTitleSmartHubKind(activeSmartHub)) {
+      return listTitleSmartHubData[activeSmartHub].totalCount;
+    }
     return workspace.listItems.filter((i) => Boolean(getListItemProvider(i))).length;
-  }, [activeSmartHub, smartHubCounts.status, workspace.listItems]);
+  }, [activeSmartHub, smartHubCounts.status, workspace.listItems, listTitleSmartHubData]);
 
   const activeSmartMeta = useMemo(() => {
     if (scope.kind === "smart") {
@@ -4852,9 +4997,25 @@ export const ListsView: React.FC<ListsViewProps> = ({
           ? domainDirectory.find((d) => d.key === selectedLower)
           : null;
         return {
-          label: match ? match.label : "Domains · All",
+          label: match ? match.label : "Weblinks · All",
           color: "var(--accent)",
           icon: Globe,
+        };
+      }
+      if (isListTitleSmartHubKind(scope.hub)) {
+        const hubMeta = LIST_TITLE_SMART_HUB_META[scope.hub];
+        const rawSel = (scope.selected ?? "").trim();
+        const match = rawSel
+          ? listTitleSmartHubData[scope.hub].entryById.get(rawSel)
+          : null;
+        return {
+          label: match
+            ? match.subtitle
+              ? `${match.title} · ${match.subtitle}`
+              : match.title
+            : `${hubMeta.label} · All`,
+          color: "var(--accent)",
+          icon: hubMeta.icon,
         };
       }
       const match = selectedLower
@@ -4867,7 +5028,7 @@ export const ListsView: React.FC<ListsViewProps> = ({
       };
     }
     return null;
-  }, [scope, topicsDirectory, tagsDirectory, providerDirectory, domainDirectory]);
+  }, [scope, topicsDirectory, tagsDirectory, providerDirectory, domainDirectory, listTitleSmartHubData]);
   const SmartHeaderIcon = activeSmartMeta?.icon;
 
   // Global Ctrl+K Quick Switcher, Cmd/Ctrl+T New Tab Hub & Stacked-row Keyboard Navigation
@@ -7334,7 +7495,7 @@ export const ListsView: React.FC<ListsViewProps> = ({
                                       ? "URL"
                                       : activeItemVisibility.urlDisplay === "full"
                                         ? "URL"
-                                        : "Domain"}
+                                        : "Weblinks"}
                                   </div>
                                 )}
                                 {showStatusCol &&

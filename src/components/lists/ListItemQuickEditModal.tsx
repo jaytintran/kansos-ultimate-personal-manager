@@ -133,7 +133,7 @@ const ITEM_META: Record<
     dueLabel: "Review Date",
   },
   bookmark: {
-    subtitleLabel: "Site / Domain",
+    subtitleLabel: "Site / Weblinks",
     subtitlePlaceholder: "e.g. github.com / newsletter.com",
     dueLabel: "Read Date",
   },

@@ -828,7 +828,7 @@ export const ListItemComposer: React.FC<ListItemComposerProps> = ({
               setProvider(e.target.value);
               setProviderManuallyEdited(true);
             }}
-            placeholder={isBookScope ? "e.g. Cal Newport" : "Author or domain"}
+            placeholder={isBookScope ? "e.g. Cal Newport" : "Author or weblinks"}
             className="w-full h-9 px-2.5 rounded-lg border text-xs focus:outline-none focus:border-[var(--accent)]"
             style={{
               backgroundColor: "var(--bg-surface)",

@@ -206,7 +206,7 @@ export const LISTS_URL_DISPLAY_OPTIONS: Array<{
   label: string;
 }> = [
   { id: "off", label: "Off" },
-  { id: "domain", label: "Domain" },
+  { id: "domain", label: "Weblinks" },
   { id: "full", label: "Full" },
   { id: "icon", label: "Icon" },
 ];

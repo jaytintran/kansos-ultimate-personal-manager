@@ -2,10 +2,18 @@ import { ArrowUpDown, Tv } from "lucide-react";
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 
-export interface ChannelPointerDropTarget {
-  channelName: string;
-  position: "before" | "after";
-}
+export type ChannelPointerDropTarget =
+  | {
+      kind: "reorder";
+      channelName: string;
+      position: "before" | "after";
+      sectionId?: string | null;
+    }
+  | {
+      kind: "section";
+      sectionId: string | null;
+      sectionLabel: string;
+    };
 
 export interface ActiveChannelDragState {
   channelName: string;
@@ -37,6 +45,10 @@ interface UseVaultChannelDragOptions {
     draggedChannel: string,
     targetChannel: string,
     position: "before" | "after",
+  ) => void;
+  onDropChannelToSection?: (
+    draggedChannel: string,
+    sectionId: string | null,
   ) => void;
 }
 
@@ -97,6 +109,7 @@ export function useVaultChannelDrag({
   scrollContainerRef,
   secondaryScrollRef,
   onReorderChannels,
+  onDropChannelToSection,
 }: UseVaultChannelDragOptions) {
   const [dragState, setDragState] = useState<ActiveChannelDragState | null>(
     null,
@@ -113,6 +126,8 @@ export function useVaultChannelDrag({
   const justDraggedUntilRef = useRef(0);
   const onReorderRef = useRef(onReorderChannels);
   onReorderRef.current = onReorderChannels;
+  const onDropSectionRef = useRef(onDropChannelToSection);
+  onDropSectionRef.current = onDropChannelToSection;
 
   const resolveDropTargetAtPoint = useCallback(
     (
@@ -125,14 +140,27 @@ export function useVaultChannelDrag({
       const elements = document.elementsFromPoint(clientX, clientY);
       for (const el of elements) {
         if (!(el instanceof HTMLElement)) continue;
+        const sectionEl = el.closest<HTMLElement>("[data-channel-drop-section]");
+        if (sectionEl) {
+          const rawSectionId = sectionEl.dataset.channelDropSection;
+          if (rawSectionId) {
+            const sectionId =
+              rawSectionId === "__unassigned__" ? null : rawSectionId;
+            const sectionLabel =
+              sectionEl.dataset.channelDropSectionLabel ||
+              (sectionId ? "Section" : "Unassigned");
+            return { kind: "section", sectionId, sectionLabel };
+          }
+        }
         const reorderEl = el.closest<HTMLElement>("[data-channel-reorder-id]");
         if (!reorderEl) continue;
         const targetChannelName = reorderEl.dataset.channelReorderId;
         if (!targetChannelName || targetChannelName === draggedChannelName) {
           continue;
         }
+        const rawTargetSectionId = reorderEl.dataset.channelSectionId;
         const targetPinned = reorderEl.dataset.channelPinned === "true";
-        if (targetPinned !== draggedPinned) {
+        if (rawTargetSectionId === undefined && targetPinned !== draggedPinned) {
           continue;
         }
         const rect = reorderEl.getBoundingClientRect();
@@ -145,7 +173,17 @@ export function useVaultChannelDrag({
             : clientY < rect.top + rect.height / 2
               ? "before"
               : "after";
-        return { channelName: targetChannelName, position };
+        return {
+          kind: "reorder",
+          channelName: targetChannelName,
+          position,
+          sectionId:
+            rawTargetSectionId === undefined
+              ? undefined
+              : rawTargetSectionId === "__unassigned__"
+                ? null
+                : rawTargetSectionId,
+        };
       }
       return null;
     },
@@ -166,10 +204,17 @@ export function useVaultChannelDrag({
         draggedPinned,
       );
       const cur = activeDropRef.current;
-      if (
-        cur?.channelName !== next?.channelName ||
-        cur?.position !== next?.position
-      ) {
+      const isSame =
+        cur === next ||
+        (cur?.kind === "section" &&
+          next?.kind === "section" &&
+          cur.sectionId === next.sectionId) ||
+        (cur?.kind === "reorder" &&
+          next?.kind === "reorder" &&
+          cur.channelName === next.channelName &&
+          cur.position === next.position &&
+          cur.sectionId === next.sectionId);
+      if (!isSame) {
         activeDropRef.current = next;
         setActiveDropTarget(next);
       }
@@ -329,11 +374,18 @@ export function useVaultChannelDrag({
       const draggedName = active.channelName;
       stopActiveDrag(true);
       if (resolved) {
-        onReorderRef.current(
-          draggedName,
-          resolved.channelName,
-          resolved.position,
-        );
+        if (resolved.kind === "section") {
+          onDropSectionRef.current?.(draggedName, resolved.sectionId);
+        } else {
+          if (resolved.sectionId !== undefined) {
+            onDropSectionRef.current?.(draggedName, resolved.sectionId);
+          }
+          onReorderRef.current(
+            draggedName,
+            resolved.channelName,
+            resolved.position,
+          );
+        }
       }
     };
 
@@ -594,7 +646,9 @@ export function useVaultChannelDrag({
             </div>
             <div className="text-[11px] truncate text-[var(--text-muted)]">
               {activeDropTarget
-                ? `${activeDropTarget.position === "before" ? "Move before" : "Move after"} ${activeDropTarget.channelName}`
+                ? activeDropTarget.kind === "section"
+                  ? `Move to ${activeDropTarget.sectionLabel}`
+                  : `${activeDropTarget.position === "before" ? "Move before" : "Move after"} ${activeDropTarget.channelName}`
                 : `${dragState.streamCount} ${dragState.streamCount === 1 ? "stream" : "streams"}`}
             </div>
           </div>
