@@ -34,6 +34,7 @@ import {
   FolderPlus,
   FolderTree,
   GripVertical,
+  Home,
   LayoutGrid,
   LayoutTemplate,
   Library,
@@ -6461,19 +6462,15 @@ export const NotesView: React.FC<NotesViewProps> = ({
                     type="button"
                     data-no-preview-promote="true"
                     onClick={() => handleSelectScope({ kind: "all" })}
-                    className={`hover:underline cursor-pointer shrink-0 ${
+                    aria-label="All Notes"
+                    title="All Notes"
+                    className={`inline-flex items-center justify-center cursor-pointer shrink-0 transition-colors ${
                       effectiveScope.kind === "all" && !drilledParentNote
-                        ? "font-semibold"
-                        : "font-medium"
+                        ? "text-[var(--text-primary)]"
+                        : "text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
                     }`}
-                    style={{
-                      color:
-                        effectiveScope.kind === "all" && !drilledParentNote
-                          ? "var(--text-primary)"
-                          : "var(--text-secondary)",
-                    }}
                   >
-                    All Notes
+                    <Home className="w-3.5 h-3.5 shrink-0" />
                   </button>
                   {activeNotebook ? (
                     <>
@@ -6493,8 +6490,7 @@ export const NotesView: React.FC<NotesViewProps> = ({
                               })
                             }
                             title={anc.name}
-                            className="truncate max-w-[260px] md:max-w-[320px] lg:max-w-[380px] hover:underline cursor-pointer"
-                            style={{ color: "var(--text-secondary)" }}
+                            className="truncate max-w-[260px] md:max-w-[320px] lg:max-w-[380px] cursor-pointer transition-colors text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
                           >
                             {anc.name}
                           </button>
@@ -6508,14 +6504,11 @@ export const NotesView: React.FC<NotesViewProps> = ({
                         type="button"
                         onClick={() => handleSetDrilledParent(null)}
                         title={activeNotebook.name}
-                        className={`truncate max-w-[260px] md:max-w-[340px] lg:max-w-[420px] hover:underline cursor-pointer ${
-                          !drilledParentNote ? "font-semibold" : ""
+                        className={`truncate max-w-[260px] md:max-w-[340px] lg:max-w-[420px] cursor-pointer transition-colors ${
+                          !drilledParentNote
+                            ? "font-semibold text-[var(--text-primary)]"
+                            : "text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
                         }`}
-                        style={{
-                          color: !drilledParentNote
-                            ? "var(--text-primary)"
-                            : "var(--text-secondary)",
-                        }}
                       >
                         {activeNotebook.name}
                       </button>
@@ -6530,14 +6523,11 @@ export const NotesView: React.FC<NotesViewProps> = ({
                         type="button"
                         onClick={() => handleSetDrilledParent(null)}
                         title={scopeTitle}
-                        className={`truncate max-w-[260px] md:max-w-[340px] hover:underline cursor-pointer ${
-                          !drilledParentNote ? "font-semibold" : ""
+                        className={`truncate max-w-[260px] md:max-w-[340px] cursor-pointer transition-colors ${
+                          !drilledParentNote
+                            ? "font-semibold text-[var(--text-primary)]"
+                            : "text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
                         }`}
-                        style={{
-                          color: !drilledParentNote
-                            ? "var(--text-primary)"
-                            : "var(--text-secondary)",
-                        }}
                       >
                         {scopeTitle}
                       </button>
@@ -6564,14 +6554,11 @@ export const NotesView: React.FC<NotesViewProps> = ({
                                 : handleSetDrilledParent(anc.id)
                             }
                             title={anc.title || "Untitled Note"}
-                            className={`truncate max-w-[260px] md:max-w-[320px] hover:underline cursor-pointer ${
-                              isLast ? "font-semibold" : ""
+                            className={`truncate max-w-[260px] md:max-w-[320px] cursor-pointer transition-colors ${
+                              isLast
+                                ? "font-semibold text-[var(--text-primary)]"
+                                : "text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
                             }`}
-                            style={{
-                              color: isLast
-                                ? "var(--text-primary)"
-                                : "var(--text-secondary)",
-                            }}
                           >
                             {anc.title || "Untitled Note"}
                           </button>
@@ -6588,7 +6575,7 @@ export const NotesView: React.FC<NotesViewProps> = ({
                           newTab: e.ctrlKey || e.metaKey,
                         })
                       }
-                      className="ml-2 text-[11px] font-medium inline-flex items-center gap-0.5 hover:underline shrink-0 cursor-pointer whitespace-nowrap"
+                      className="ml-2 text-[11px] font-medium inline-flex items-center gap-0.5 shrink-0 cursor-pointer whitespace-nowrap transition-opacity hover:opacity-80"
                       style={{ color: "var(--accent)" }}
                     >
                       <span>Open Parent</span>

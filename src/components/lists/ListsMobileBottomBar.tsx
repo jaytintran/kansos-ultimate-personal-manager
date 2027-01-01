@@ -3,6 +3,7 @@ import {
   ArrowLeft,
   ChevronRight,
   FolderTree,
+  Home,
   PanelLeft,
 } from "lucide-react";
 import {
@@ -162,14 +163,6 @@ export const ListsMobileBottomBar: React.FC<ListsMobileBottomBarProps> = ({
             ref={trailRef}
             className="flex-1 min-w-0 h-full px-2.5 flex items-center gap-1 overflow-x-auto no-scrollbar whitespace-nowrap text-xs"
           >
-            {activeIcon && (
-              <span
-                className="shrink-0 inline-flex items-center justify-center mr-0.5"
-                style={{ color: "var(--accent)" }}
-              >
-                {activeIcon}
-              </span>
-            )}
             {displayItems.map((entry, idx) => (
               <React.Fragment
                 key={entry.kind === "ellipsis" ? `ellipsis-${idx}` : entry.seg.id}
@@ -190,13 +183,36 @@ export const ListsMobileBottomBar: React.FC<ListsMobileBottomBarProps> = ({
                   >
                     …
                   </button>
+                ) : idx === 0 ? (
+                  <button
+                    type="button"
+                    onClick={entry.seg.onClick ?? onOpenWorkspace}
+                    aria-label={entry.seg.label}
+                    title={entry.seg.label}
+                    className="inline-flex items-center justify-center p-0.5 rounded hover:bg-[var(--bg-surface-hover)] shrink-0 cursor-pointer transition-colors"
+                    style={{
+                      color: entry.isLast
+                        ? "var(--text-primary)"
+                        : "var(--text-secondary)",
+                    }}
+                  >
+                    <Home className="w-3.5 h-3.5 shrink-0" />
+                  </button>
                 ) : entry.isLast ? (
                   <span
-                    className="font-semibold shrink-0"
+                    className="inline-flex items-center gap-1 font-semibold shrink-0"
                     style={{ color: "var(--text-primary)" }}
                     title={entry.seg.label}
                   >
-                    {truncateLabel(entry.seg.label)}
+                    {activeIcon && (
+                      <span
+                        className="shrink-0 inline-flex items-center justify-center"
+                        style={{ color: "var(--accent)" }}
+                      >
+                        {activeIcon}
+                      </span>
+                    )}
+                    <span>{truncateLabel(entry.seg.label)}</span>
                   </span>
                 ) : entry.seg.onClick ? (
                   <button

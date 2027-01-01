@@ -27,6 +27,7 @@ import {
   FolderPlus,
   GripVertical,
   Hash,
+  Home,
   Inbox,
   Layers,
   LayoutGrid,
@@ -5744,17 +5745,15 @@ export const AiVaultView: React.FC<AiVaultViewProps> = ({
                 <button
                   type="button"
                   onClick={() => handleSelectScope({ kind: "all" })}
-                  className={`hover:underline cursor-pointer shrink-0 ${
-                    displayScope.kind === "all" ? "font-semibold" : "font-medium"
+                  aria-label="All AI Chats"
+                  title="All AI Chats"
+                  className={`inline-flex items-center justify-center cursor-pointer shrink-0 transition-colors ${
+                    displayScope.kind === "all"
+                      ? "text-[var(--text-primary)]"
+                      : "text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
                   }`}
-                  style={{
-                    color:
-                      displayScope.kind === "all"
-                        ? "var(--text-primary)"
-                        : "var(--text-secondary)",
-                  }}
                 >
-                  All AI Chats
+                  <Home className="w-3.5 h-3.5 shrink-0" />
                 </button>
                 {displayScope.kind === "folder" &&
                   scopeFolderBreadcrumb.map((f, idx) => {
@@ -5774,14 +5773,11 @@ export const AiVaultView: React.FC<AiVaultViewProps> = ({
                             })
                           }
                           title={f.name}
-                          className={`truncate max-w-[260px] md:max-w-[340px] lg:max-w-[420px] hover:underline cursor-pointer ${
-                            isLast ? "font-semibold" : ""
+                          className={`truncate max-w-[260px] md:max-w-[340px] lg:max-w-[420px] cursor-pointer transition-colors ${
+                            isLast
+                              ? "font-semibold text-[var(--text-primary)]"
+                              : "text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
                           }`}
-                          style={{
-                            color: isLast
-                              ? "var(--text-primary)"
-                              : "var(--text-secondary)",
-                          }}
                         >
                           {f.name}
                         </button>

@@ -2142,56 +2142,61 @@ export const NotebookSplitWorkspace: React.FC<NotebookSplitWorkspaceProps> = ({
               className="flex items-center gap-1 min-w-0 overflow-hidden text-[11px]"
               style={{ color: "var(--text-muted)" }}
             >
-              {parentAncestors.map((anc) => (
+              {parentAncestors.map((anc, idx) => (
                 <React.Fragment key={`parent:${anc.id}`}>
                   <button
                     type="button"
                     onClick={() => onSwitchNotebookScope(anc.id)}
+                    aria-label={idx === 0 ? anc.name : undefined}
                     title={`Go to ${anc.name}`}
-                    className="hover:underline cursor-pointer truncate max-w-[120px] shrink min-w-0 whitespace-nowrap"
+                    className={
+                      idx === 0
+                        ? "inline-flex items-center justify-center shrink-0 cursor-pointer transition-colors text-[var(--text-muted)] hover:text-[var(--text-primary)]"
+                        : "cursor-pointer truncate max-w-[120px] shrink min-w-0 whitespace-nowrap transition-colors text-[var(--text-muted)] hover:text-[var(--text-primary)]"
+                    }
                   >
-                    {anc.name}
+                    {idx === 0 ? <Home className="w-3.5 h-3.5 shrink-0" /> : anc.name}
                   </button>
                   <ChevronRight className="w-3 h-3 shrink-0 opacity-50" />
                 </React.Fragment>
               ))}
-              <button
-                type="button"
-                onClick={() => {
-                  setDrillNotebookId(null);
-                  setPreviewNotebookId(null);
-                  setSelectedSpaceId(null);
-                  setSelectedFacetKey(null);
-                  setInlineEditorNoteId(null);
-                }}
-                title={scopeTitle}
-                className={`hover:underline cursor-pointer truncate whitespace-nowrap min-w-0 ${
+              {(() => {
+                const isRoot = parentAncestors.length === 0;
+                const isActive =
                   localDrillTrail.length === 0 &&
                   !activeSpaceObj &&
                   !activeFacet &&
-                  !activeEditorNote
-                    ? "shrink-0 max-w-[200px]"
-                    : "shrink max-w-[120px]"
-                }`}
-                style={{
-                  color:
-                    localDrillTrail.length === 0 &&
-                    !activeSpaceObj &&
-                    !activeFacet &&
-                    !activeEditorNote
-                      ? "var(--text-primary)"
-                      : "var(--text-muted)",
-                  fontWeight:
-                    localDrillTrail.length === 0 &&
-                    !activeSpaceObj &&
-                    !activeFacet &&
-                    !activeEditorNote
-                      ? 600
-                      : 400,
-                }}
-              >
-                {scopeTitle}
-              </button>
+                  !activeEditorNote;
+                return (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setDrillNotebookId(null);
+                      setPreviewNotebookId(null);
+                      setSelectedSpaceId(null);
+                      setSelectedFacetKey(null);
+                      setInlineEditorNoteId(null);
+                    }}
+                    aria-label={isRoot ? scopeTitle : undefined}
+                    title={scopeTitle}
+                    className={`cursor-pointer transition-colors ${
+                      isRoot
+                        ? "inline-flex items-center justify-center shrink-0"
+                        : `truncate whitespace-nowrap min-w-0 ${
+                            isActive
+                              ? "shrink-0 max-w-[200px]"
+                              : "shrink max-w-[120px]"
+                          }`
+                    } ${
+                      isActive
+                        ? "text-[var(--text-primary)] font-semibold"
+                        : "text-[var(--text-muted)] hover:text-[var(--text-primary)] font-normal"
+                    }`}
+                  >
+                    {isRoot ? <Home className="w-3.5 h-3.5 shrink-0" /> : scopeTitle}
+                  </button>
+                );
+              })()}
               {activeSpaceObj && (
                 <>
                   <ChevronRight className="w-3 h-3 shrink-0 opacity-50" />
@@ -2204,7 +2209,7 @@ export const NotebookSplitWorkspace: React.FC<NotebookSplitWorkspaceProps> = ({
                       setInlineEditorNoteId(null);
                     }}
                     title={activeSpaceObj.name}
-                    className="hover:underline cursor-pointer truncate max-w-[120px] shrink min-w-0 whitespace-nowrap"
+                    className="cursor-pointer truncate max-w-[120px] shrink min-w-0 whitespace-nowrap transition-colors text-[var(--text-muted)] hover:text-[var(--text-primary)]"
                   >
                     {activeSpaceObj.name}
                   </button>
@@ -2226,15 +2231,11 @@ export const NotebookSplitWorkspace: React.FC<NotebookSplitWorkspaceProps> = ({
                         setInlineEditorNoteId(null);
                       }}
                       title={anc.name}
-                      className={`hover:underline cursor-pointer truncate whitespace-nowrap min-w-0 ${
-                        isLast ? "shrink-0 max-w-[200px]" : "shrink max-w-[110px]"
+                      className={`cursor-pointer truncate whitespace-nowrap min-w-0 transition-colors ${
+                        isLast
+                          ? "shrink-0 max-w-[200px] text-[var(--text-primary)] font-semibold"
+                          : "shrink max-w-[110px] text-[var(--text-muted)] hover:text-[var(--text-primary)] font-normal"
                       }`}
-                      style={{
-                        color: isLast
-                          ? "var(--text-primary)"
-                          : "var(--text-muted)",
-                        fontWeight: isLast ? 600 : 400,
-                      }}
                     >
                       {anc.name}
                     </button>

@@ -29,6 +29,7 @@ import {
   Globe,
   GripVertical,
   Hash,
+  Home,
   Inbox,
   LayoutGrid,
   Layers,
@@ -6176,6 +6177,14 @@ export const ListsView: React.FC<ListsViewProps> = ({
         hasSublists={effectiveHasSublists}
         includeNested={includeNested}
         onChangeIncludeNested={setIncludeNestedForScope}
+        showSectionSwitch={Boolean(currentList)}
+        activeSection={localState.subTab}
+        sectionCounts={{
+          items: scopeItemsAll.length,
+          notes: linkedNotes.length,
+          events: linkedEvents.length,
+        }}
+        onChangeSection={handleSelectContextTab}
         viewMode={effectiveDisplayMode}
         boardBy={effectiveBoardBy}
         onChangeBoardBy={(mode) =>
@@ -6243,6 +6252,7 @@ export const ListsView: React.FC<ListsViewProps> = ({
         onResetFilters={() =>
           setLocalState((prev) => ({
             ...prev,
+            subTab: "items",
             statusFilter: "all",
             tagFilter: "all",
           }))
@@ -6586,12 +6596,12 @@ export const ListsView: React.FC<ListsViewProps> = ({
                   </div>
                 </div>
 
-                {/* Right: Mode Switcher + Display + Filter + Inspector + Overflow + + Item */}
+                {/* Right: Display + Overflow + + Item */}
                 <div className="flex items-center gap-1 sm:gap-1.5 shrink-0 flex-nowrap justify-end">
                   {/* Mobile Display Trigger */}
                   <DisplayDotButton
                     label="Display"
-                    isOpen={mobileFilterOpen}
+                    isOpen={false}
                     hasChanges={false}
                     onClick={() => setMobileFilterOpen(true)}
                     className="lg:hidden"
@@ -6602,7 +6612,7 @@ export const ListsView: React.FC<ListsViewProps> = ({
                   <div className="hidden lg:block relative">
                     <DisplayDotButton
                       label="Display"
-                      isOpen={displayMenuOpen}
+                      isOpen={false}
                       hasChanges={false}
                       onClick={() => {
                         setDisplayMenuOpen((o) => !o);
@@ -6612,23 +6622,6 @@ export const ListsView: React.FC<ListsViewProps> = ({
                       }}
                     />
                     {renderDisplayPopover()}
-                  </div>
-
-                  {/* Unified Filter Popover (Items|Notes|Events + Sublist Scope + Status + Tags) */}
-                  <div className="relative">
-                    <DisplayDotButton
-                      label="Filters"
-                      icon={ListFilter}
-                      isOpen={filterMenuOpen}
-                      hasChanges={listsFilterHasChanges}
-                      onClick={() => {
-                        setFilterMenuOpen((o) => !o);
-                        setDisplayMenuOpen(false);
-                        setTagDropdownQuery("");
-                      }}
-                      compactOnMobile
-                    />
-                    {renderFiltersPopover()}
                   </div>
 
                   {renderInspectorHeaderControl()}
@@ -6787,7 +6780,7 @@ export const ListsView: React.FC<ListsViewProps> = ({
                 <div className="flex items-center gap-1 sm:gap-1.5 shrink-0 flex-nowrap justify-end">
                   <DisplayDotButton
                     label="Display"
-                    isOpen={mobileFilterOpen}
+                    isOpen={false}
                     hasChanges={false}
                     onClick={() => setMobileFilterOpen(true)}
                     className="lg:hidden"
@@ -6796,7 +6789,7 @@ export const ListsView: React.FC<ListsViewProps> = ({
                   <div className="hidden lg:block relative">
                     <DisplayDotButton
                       label="Display"
-                      isOpen={displayMenuOpen}
+                      isOpen={false}
                       hasChanges={false}
                       onClick={() => {
                         setDisplayMenuOpen((o) => !o);
@@ -6804,21 +6797,6 @@ export const ListsView: React.FC<ListsViewProps> = ({
                       }}
                     />
                     {renderDisplayPopover()}
-                  </div>
-                  <div className="relative">
-                    <DisplayDotButton
-                      label="Filters"
-                      icon={ListFilter}
-                      isOpen={filterMenuOpen}
-                      hasChanges={listsFilterHasChanges}
-                      onClick={() => {
-                        setFilterMenuOpen((o) => !o);
-                        setDisplayMenuOpen(false);
-                        setTagDropdownQuery("");
-                      }}
-                      compactOnMobile
-                    />
-                    {renderFiltersPopover()}
                   </div>
                   {renderInspectorHeaderControl()}
                   <button
@@ -6901,12 +6879,15 @@ export const ListsView: React.FC<ListsViewProps> = ({
                     onClick={() => {
                       if (!isDesktop) setMobileTreeDrawerOpen(true);
                     }}
-                    className={`font-medium shrink-0 ${
-                      !isDesktop ? "hover:underline cursor-pointer" : "cursor-default"
+                    aria-label="Spaces"
+                    title="Spaces"
+                    className={`inline-flex items-center justify-center shrink-0 transition-colors text-[var(--text-secondary)] ${
+                      !isDesktop
+                        ? "hover:text-[var(--text-primary)] cursor-pointer"
+                        : "cursor-default"
                     }`}
-                    style={{ color: "var(--text-secondary)" }}
                   >
-                    Spaces
+                    <Home className="w-3.5 h-3.5 shrink-0" />
                   </button>
                   <ChevronRight
                     className="w-3.5 h-3.5 shrink-0 opacity-60"
@@ -6930,10 +6911,11 @@ export const ListsView: React.FC<ListsViewProps> = ({
                       }
                       handleSelectScope({ kind: "smart", status: "inbox" });
                     }}
-                    className="font-medium hover:underline cursor-pointer shrink-0"
-                    style={{ color: "var(--text-secondary)" }}
+                    aria-label="Lists"
+                    title="Lists"
+                    className="inline-flex items-center justify-center shrink-0 cursor-pointer transition-colors text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
                   >
-                    Lists
+                    <Home className="w-3.5 h-3.5 shrink-0" />
                   </button>
                   {currentAncestors.map((anc, idx) => {
                     const isLast =
@@ -6962,8 +6944,7 @@ export const ListsView: React.FC<ListsViewProps> = ({
                                 listId: anc.id,
                               })
                             }
-                            className="hover:underline cursor-pointer truncate max-w-[200px] sm:max-w-[280px]"
-                            style={{ color: "var(--text-secondary)" }}
+                            className="cursor-pointer truncate max-w-[200px] sm:max-w-[280px] transition-colors text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
                             title={anc.title}
                           >
                             {anc.title}
@@ -6994,12 +6975,15 @@ export const ListsView: React.FC<ListsViewProps> = ({
                     onClick={() => {
                       if (!isDesktop) setMobileTreeDrawerOpen(true);
                     }}
-                    className={`font-medium shrink-0 ${
-                      !isDesktop ? "hover:underline cursor-pointer" : "cursor-default"
+                    aria-label="Smart Views"
+                    title="Smart Views"
+                    className={`inline-flex items-center justify-center shrink-0 transition-colors text-[var(--text-secondary)] ${
+                      !isDesktop
+                        ? "hover:text-[var(--text-primary)] cursor-pointer"
+                        : "cursor-default"
                     }`}
-                    style={{ color: "var(--text-secondary)" }}
                   >
-                    Smart Views
+                    <Home className="w-3.5 h-3.5 shrink-0" />
                   </button>
                   <ChevronRight
                     className="w-3.5 h-3.5 shrink-0 opacity-60"
@@ -7024,8 +7008,7 @@ export const ListsView: React.FC<ListsViewProps> = ({
                             });
                           }
                         }}
-                        className="font-medium hover:underline cursor-pointer truncate max-w-[180px] sm:max-w-[260px]"
-                        style={{ color: "var(--text-secondary)" }}
+                        className="font-medium cursor-pointer truncate max-w-[180px] sm:max-w-[260px] transition-colors text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
                       >
                         {activeSmartMeta.title}
                       </button>
@@ -9490,6 +9473,14 @@ export const ListsView: React.FC<ListsViewProps> = ({
         hasSublists={effectiveHasSublists}
         includeNested={includeNested}
         onChangeIncludeNested={setIncludeNestedForScope}
+        showSectionSwitch={Boolean(currentList)}
+        activeSection={localState.subTab}
+        sectionCounts={{
+          items: scopeItemsAll.length,
+          notes: linkedNotes.length,
+          events: linkedEvents.length,
+        }}
+        onChangeSection={handleSelectContextTab}
         viewMode={activeLayout.viewMode}
         boardBy={effectiveBoardBy}
         onChangeBoardBy={(mode) =>
@@ -9555,6 +9546,7 @@ export const ListsView: React.FC<ListsViewProps> = ({
         onResetFilters={() =>
           setLocalState((prev) => ({
             ...prev,
+            subTab: "items",
             statusFilter: "all",
             tagFilter: "all",
           }))

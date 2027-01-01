@@ -13,6 +13,7 @@ import {
   FolderInput,
   FolderKanban,
   Hash,
+  Home,
   Image as ImageIcon,
   Layers,
   Link2,
@@ -840,7 +841,7 @@ export const ListItemTabEditor: React.FC<ListItemTabEditorProps> = ({
             className="flex-1 min-w-0 overflow-x-auto no-scrollbar touch-pan-x whitespace-nowrap flex items-center gap-1.5 text-xs"
             style={{ color: "var(--text-muted)" }}
           >
-            {ancestorChain.map((anc) => (
+            {ancestorChain.map((anc, idx) => (
               <React.Fragment key={anc.id}>
                 <button
                   type="button"
@@ -848,16 +849,22 @@ export const ListItemTabEditor: React.FC<ListItemTabEditorProps> = ({
                     flushSave();
                     onSelectParentListHome(anc.id);
                   }}
-                  className="inline-flex items-center gap-1.5 hover:underline cursor-pointer shrink-0 whitespace-nowrap"
-                  style={{ color: "var(--text-secondary)" }}
+                  aria-label={idx === 0 ? anc.title : undefined}
+                  className="inline-flex items-center gap-1.5 cursor-pointer shrink-0 whitespace-nowrap transition-colors text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
                   title={`Go to ${anc.title}`}
                 >
-                  <CollectionIcon
-                    name={anc.icon}
-                    className="w-3.5 h-3.5 shrink-0"
-                    style={{ color: anc.color || "#4f46e5" }}
-                  />
-                  <span>{anc.title}</span>
+                  {idx === 0 ? (
+                    <Home className="w-3.5 h-3.5 shrink-0" />
+                  ) : (
+                    <>
+                      <CollectionIcon
+                        name={anc.icon}
+                        className="w-3.5 h-3.5 shrink-0"
+                        style={{ color: anc.color || "#4f46e5" }}
+                      />
+                      <span>{anc.title}</span>
+                    </>
+                  )}
                 </button>
                 <ChevronRight className="w-3 h-3 shrink-0 opacity-60" />
               </React.Fragment>

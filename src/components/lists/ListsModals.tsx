@@ -487,6 +487,10 @@ interface MobileListsFilterSheetProps {
   hasSublists?: boolean;
   includeNested?: boolean;
   onChangeIncludeNested?: (include: boolean) => void;
+  showSectionSwitch?: boolean;
+  activeSection?: "items" | "notes" | "events";
+  sectionCounts?: { items: number; notes: number; events: number };
+  onChangeSection?: (next: "items" | "notes" | "events") => void;
   viewMode: ListsViewMode;
   boardBy?: "status" | "sublist";
   onChangeBoardBy?: (mode: "status" | "sublist") => void;
@@ -535,6 +539,10 @@ export const MobileListsFilterSheet: React.FC<MobileListsFilterSheetProps> = ({
   hasSublists = false,
   includeNested = true,
   onChangeIncludeNested,
+  showSectionSwitch = false,
+  activeSection = "items",
+  sectionCounts,
+  onChangeSection,
   viewMode,
   boardBy = "status",
   onChangeBoardBy,
@@ -631,6 +639,10 @@ export const MobileListsFilterSheet: React.FC<MobileListsFilterSheetProps> = ({
           hasSublists={hasSublists}
           includeNested={includeNested}
           onChangeIncludeNested={onChangeIncludeNested}
+          showSectionSwitch={showSectionSwitch}
+          activeSection={activeSection}
+          sectionCounts={sectionCounts}
+          onChangeSection={onChangeSection}
           viewMode={viewMode}
           boardBy={boardBy}
           onChangeBoardBy={onChangeBoardBy}

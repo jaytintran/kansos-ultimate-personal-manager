@@ -14,6 +14,7 @@ import {
   Eye,
   FolderInput,
   Hash,
+  Home,
   Link2,
   ListChecks,
   MoreHorizontal,
@@ -1435,6 +1436,7 @@ export const NoteTabEditor: React.FC<NoteTabEditorProps> = ({
   const renderCrumbNode = (
     item: BreadcrumbTrailNode,
     showTrailingChevron: boolean,
+    isLeading = false,
   ) => {
     if (item.kind === "notebook" || item.kind === "scope") {
       const nb = item.notebook;
@@ -1458,21 +1460,27 @@ export const NoteTabEditor: React.FC<NoteTabEditorProps> = ({
                 { newTab: e.ctrlKey || e.metaKey },
               );
             }}
+            aria-label={isLeading ? label : undefined}
             title={`Jump to ${label} · Ctrl+Click for new tab`}
-            className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md transition-colors hover:bg-[var(--bg-surface-hover)] hover:text-[var(--text-primary)] cursor-pointer shrink-0 whitespace-nowrap min-w-0"
-            style={{ color: "var(--text-secondary)" }}
+            className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md transition-colors text-[var(--text-secondary)] hover:bg-[var(--bg-surface-hover)] hover:text-[var(--text-primary)] cursor-pointer shrink-0 whitespace-nowrap min-w-0"
           >
-            <DynamicIcon
-              name={nb ? resolveNotebookIconName(nb.icon) : "BookOpen"}
-              className="w-3 h-3 shrink-0 opacity-80"
-            />
-            <span
-              className={`${
-                isRootScope ? "font-medium" : ""
-              } truncate max-w-[110px] sm:max-w-[155px]`}
-            >
-              {label}
-            </span>
+            {isLeading ? (
+              <Home className="w-3.5 h-3.5 shrink-0" />
+            ) : (
+              <>
+                <DynamicIcon
+                  name={nb ? resolveNotebookIconName(nb.icon) : "BookOpen"}
+                  className="w-3 h-3 shrink-0 opacity-80"
+                />
+                <span
+                  className={`${
+                    isRootScope ? "font-medium" : ""
+                  } truncate max-w-[110px] sm:max-w-[155px]`}
+                >
+                  {label}
+                </span>
+              </>
+            )}
           </button>
           {showTrailingChevron &&
             (isRootScope ? (
@@ -1522,8 +1530,7 @@ export const NoteTabEditor: React.FC<NoteTabEditorProps> = ({
             });
           }}
           title={`${ancLabel} · Ctrl+Click for new tab`}
-          className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md transition-colors hover:bg-[var(--bg-surface-hover)] hover:text-[var(--text-primary)] cursor-pointer shrink-0 whitespace-nowrap min-w-0"
-          style={{ color: "var(--text-secondary)" }}
+          className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md transition-colors text-[var(--text-secondary)] hover:bg-[var(--bg-surface-hover)] hover:text-[var(--text-primary)] cursor-pointer shrink-0 whitespace-nowrap min-w-0"
         >
           {anc.icon && (
             <NotePageIcon
@@ -1631,7 +1638,7 @@ export const NoteTabEditor: React.FC<NoteTabEditorProps> = ({
             style={{ color: "var(--text-muted)" }}
           >
             {leadingCrumb &&
-              renderCrumbNode(leadingCrumb, !shouldCollapseMiddleCrumbs)}
+              renderCrumbNode(leadingCrumb, !shouldCollapseMiddleCrumbs, true)}
 
             {shouldCollapseMiddleCrumbs && (
               <>

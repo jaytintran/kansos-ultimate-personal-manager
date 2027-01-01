@@ -30,6 +30,7 @@ import {
   GitBranch,
   Hash,
   History,
+  Home,
   Image as ImageIcon,
   Link2,
   ListChecks,
@@ -3459,8 +3460,12 @@ const DetailSheetInner: React.FC<DetailSheetInnerProps> = ({
                   className="flex flex-wrap items-center gap-1 text-xs -mb-1"
                   style={{ color: "var(--text-muted)" }}
                 >
-                  <span className="truncate max-w-[140px]">
-                    {activeNotebookObj ? activeNotebookObj.name : "All Notes"}
+                  <span
+                    className="inline-flex items-center shrink-0"
+                    title={activeNotebookObj ? activeNotebookObj.name : "All Notes"}
+                    aria-label={activeNotebookObj ? activeNotebookObj.name : "All Notes"}
+                  >
+                    <Home className="w-3.5 h-3.5 shrink-0" />
                   </span>
                   {ancestorChain.map((anc) => (
                     <React.Fragment key={anc.id}>
@@ -3468,8 +3473,7 @@ const DetailSheetInner: React.FC<DetailSheetInnerProps> = ({
                       <button
                         type="button"
                         onClick={() => handleNavigateToNote(anc.id)}
-                        className="truncate max-w-[160px] hover:underline cursor-pointer"
-                        style={{ color: "var(--text-secondary)" }}
+                        className="truncate max-w-[160px] cursor-pointer transition-colors text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
                       >
                         {anc.title || "Untitled Note"}
                       </button>

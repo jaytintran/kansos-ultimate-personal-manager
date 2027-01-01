@@ -2541,51 +2541,58 @@ export const ListsSplitWorkspace: React.FC<ListsSplitWorkspaceProps> = ({
               className="flex items-center gap-1 min-w-0 overflow-hidden text-[11px]"
               style={{ color: "var(--text-muted)" }}
             >
-              {parentAncestors.map((anc) => (
+              {parentAncestors.map((anc, idx) => (
                 <React.Fragment key={`parent:${anc.id}`}>
                   <button
                     type="button"
                     onClick={() => onNavigateToSublist(anc.id)}
+                    aria-label={idx === 0 ? anc.title : undefined}
                     title={`Go to ${anc.title}`}
-                    className="hover:underline cursor-pointer truncate max-w-[120px] shrink min-w-0 whitespace-nowrap"
+                    className={
+                      idx === 0
+                        ? "inline-flex items-center justify-center shrink-0 cursor-pointer transition-colors text-[var(--text-muted)] hover:text-[var(--text-primary)]"
+                        : "cursor-pointer truncate max-w-[120px] shrink min-w-0 whitespace-nowrap transition-colors text-[var(--text-muted)] hover:text-[var(--text-primary)]"
+                    }
                   >
-                    {anc.title}
+                    {idx === 0 ? <Home className="w-3.5 h-3.5 shrink-0" /> : anc.title}
                   </button>
                   <ChevronRight className="w-3 h-3 shrink-0 opacity-50" />
                 </React.Fragment>
               ))}
-              <button
-                type="button"
-                onClick={() => {
-                  setDrillSublistId(null);
-                  setPreviewBucketKey(null);
-                  setInlineEditorItemId(null);
-                }}
-                title={scopeLabel}
-                className={`hover:underline cursor-pointer truncate whitespace-nowrap min-w-0 ${
+              {(() => {
+                const isRoot = parentAncestors.length === 0;
+                const isActive =
                   sublistTrail.length === 0 &&
                   !activePreviewBucket &&
-                  !activeEditorItem
-                    ? "shrink-0 max-w-[200px]"
-                    : "shrink max-w-[120px]"
-                }`}
-                style={{
-                  color:
-                    sublistTrail.length === 0 &&
-                    !activePreviewBucket &&
-                    !activeEditorItem
-                      ? "var(--text-primary)"
-                      : "var(--text-muted)",
-                  fontWeight:
-                    sublistTrail.length === 0 &&
-                    !activePreviewBucket &&
-                    !activeEditorItem
-                      ? 600
-                      : 400,
-                }}
-              >
-                {scopeLabel}
-              </button>
+                  !activeEditorItem;
+                return (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setDrillSublistId(null);
+                      setPreviewBucketKey(null);
+                      setInlineEditorItemId(null);
+                    }}
+                    aria-label={isRoot ? scopeLabel : undefined}
+                    title={scopeLabel}
+                    className={`cursor-pointer transition-colors ${
+                      isRoot
+                        ? "inline-flex items-center justify-center shrink-0"
+                        : `truncate whitespace-nowrap min-w-0 ${
+                            isActive
+                              ? "shrink-0 max-w-[200px]"
+                              : "shrink max-w-[120px]"
+                          }`
+                    } ${
+                      isActive
+                        ? "text-[var(--text-primary)] font-semibold"
+                        : "text-[var(--text-muted)] hover:text-[var(--text-primary)] font-normal"
+                    }`}
+                  >
+                    {isRoot ? <Home className="w-3.5 h-3.5 shrink-0" /> : scopeLabel}
+                  </button>
+                );
+              })()}
               {sublistTrail.map((anc, idx) => {
                 const isLast =
                   idx === sublistTrail.length - 1 && !activeEditorItem;
@@ -2600,15 +2607,11 @@ export const ListsSplitWorkspace: React.FC<ListsSplitWorkspaceProps> = ({
                         setInlineEditorItemId(null);
                       }}
                       title={anc.title}
-                      className={`hover:underline cursor-pointer truncate whitespace-nowrap min-w-0 ${
-                        isLast ? "shrink-0 max-w-[200px]" : "shrink max-w-[110px]"
+                      className={`cursor-pointer truncate whitespace-nowrap min-w-0 transition-colors ${
+                        isLast
+                          ? "shrink-0 max-w-[200px] text-[var(--text-primary)] font-semibold"
+                          : "shrink max-w-[110px] text-[var(--text-muted)] hover:text-[var(--text-primary)] font-normal"
                       }`}
-                      style={{
-                        color: isLast
-                          ? "var(--text-primary)"
-                          : "var(--text-muted)",
-                        fontWeight: isLast ? 600 : 400,
-                      }}
                     >
                       {anc.title}
                     </button>

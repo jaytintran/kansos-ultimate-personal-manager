@@ -39,6 +39,10 @@ export interface ListsDisplayTabsPanelProps {
   hasSublists?: boolean;
   includeNested?: boolean;
   onChangeIncludeNested?: (include: boolean) => void;
+  showSectionSwitch?: boolean;
+  activeSection?: "items" | "notes" | "events";
+  sectionCounts?: { items: number; notes: number; events: number };
+  onChangeSection?: (next: "items" | "notes" | "events") => void;
   viewMode: ListsViewMode;
   boardBy?: "status" | "sublist";
   onChangeBoardBy?: (mode: "status" | "sublist") => void;
@@ -98,6 +102,10 @@ export const ListsDisplayTabsPanel: React.FC<ListsDisplayTabsPanelProps> = ({
   hasSublists = false,
   includeNested = true,
   onChangeIncludeNested,
+  showSectionSwitch = false,
+  activeSection = "items",
+  sectionCounts,
+  onChangeSection,
   viewMode,
   boardBy = "status",
   onChangeBoardBy,
@@ -644,7 +652,62 @@ export const ListsDisplayTabsPanel: React.FC<ListsDisplayTabsPanelProps> = ({
         )}
 
         {activeTab === "filter" && (
-          <div className="space-y-2">
+          <div className="space-y-2.5">
+            {showSectionSwitch && onChangeSection && (
+              <div className="space-y-1.5">
+                <div
+                  className="text-[11px] font-semibold uppercase tracking-wider"
+                  style={{ color: "var(--text-muted)" }}
+                >
+                  Section
+                </div>
+                <div
+                  role="tablist"
+                  aria-label="List canvas sections"
+                  className="grid grid-cols-3 p-0.5 rounded-lg border"
+                  style={{
+                    backgroundColor: "var(--bg-surface)",
+                    borderColor: "var(--border-subtle)",
+                  }}
+                >
+                  {(
+                    [
+                      { id: "items" as const, label: "Items" },
+                      { id: "notes" as const, label: "Notes" },
+                      { id: "events" as const, label: "Events" },
+                    ] as const
+                  ).map((sec) => {
+                    const active = activeSection === sec.id;
+                    const count = sectionCounts?.[sec.id];
+                    return (
+                      <button
+                        key={sec.id}
+                        type="button"
+                        role="tab"
+                        aria-selected={active}
+                        onClick={() => onChangeSection(sec.id)}
+                        className="h-7 px-1.5 rounded-md text-[11px] font-medium inline-flex items-center justify-center gap-1 cursor-pointer whitespace-nowrap"
+                        style={{
+                          backgroundColor: active
+                            ? "var(--accent-soft)"
+                            : "transparent",
+                          color: active
+                            ? "var(--accent)"
+                            : "var(--text-secondary)",
+                        }}
+                      >
+                        <span>{sec.label}</span>
+                        {count !== undefined && (
+                          <span className="font-mono tabular-nums text-[10px] opacity-75">
+                            {count}
+                          </span>
+                        )}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
             {!isSmartScope && !hideStatusControls && (
               <div className="space-y-1.5">
                 <div
