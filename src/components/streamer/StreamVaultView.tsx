@@ -89,7 +89,7 @@ import {
   StreamChannelsOverview,
 } from './StreamChannelsOverview';
 import { VaultNowPlayingBar } from './VaultNowPlayingBar';
-import { StreamEditorDrawer } from './StreamEditorDrawer';
+import { StreamItemQuickEditModal } from './StreamItemQuickEditModal';
 import { StreamFolderAddStreamsModal } from './StreamFolderAddStreamsModal';
 import {
   ActiveInlinePopoverState,
@@ -6235,9 +6235,9 @@ export const StreamVaultView: React.FC<StreamVaultViewProps> = ({
         </div>
       </div>
 
-      {/* Add / Edit Slide-Over Inspector Drawer */}
+      {/* Add / Edit Stream Modal (desktop) / Sheet (mobile) */}
       {isActiveView && drawerState.open && (
-        <StreamEditorDrawer
+        <StreamItemQuickEditModal
           mode={drawerState.mode}
           stream={editingStream}
           allStreams={streams}

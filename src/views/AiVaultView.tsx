@@ -4,12 +4,12 @@ import { ThemedSelect } from "../components/ui/ThemedSelect";
 import { matchesActionShortcut } from "../lib/keyboardShortcuts";
 import {
   ArrowDown,
-  ArrowLeft,
   ArrowUp,
   Brain,
   Check,
   CheckSquare,
   ChevronDown,
+  ChevronLeft,
   ChevronRight,
   Code2,
   Columns2,
@@ -5110,6 +5110,63 @@ export const AiVaultView: React.FC<AiVaultViewProps> = ({
                 <div className="flex items-center gap-2 min-w-0">
                   <MobileNavDrawerTrigger />
                   {(() => {
+                    let parentLabel: string | null = null;
+                    let onGoParent: (() => void) | null = null;
+
+                    if (displayScope.kind === "folder") {
+                      const currentFolder = folderById.get(displayScope.folderId);
+                      const parentFolder = currentFolder?.parentId
+                        ? folderById.get(currentFolder.parentId)
+                        : undefined;
+                      if (parentFolder) {
+                        parentLabel = parentFolder.name || "Parent Folder";
+                        onGoParent = () =>
+                          handleSelectScope({
+                            kind: "folder",
+                            folderId: parentFolder.id,
+                          });
+                      } else {
+                        parentLabel = "All AI Chats";
+                        onGoParent = () => handleSelectScope({ kind: "all" });
+                      }
+                    } else if (isHubScope) {
+                      if (activeHubSelectedEntry) {
+                        parentLabel = scopeTitle;
+                        onGoParent = () => {
+                          if (activeHubKind === "topics") setSelectedHubTopic(null);
+                          else if (activeHubKind === "tags") setSelectedHubTag(null);
+                          else if (activeHubKind === "models")
+                            setSelectedHubModelKey(null);
+                          setHubMobileShowList(false);
+                        };
+                      } else if (!isDesktop && hubMobileShowList) {
+                        parentLabel = scopeTitle;
+                        onGoParent = () => setHubMobileShowList(false);
+                      } else {
+                        parentLabel = "All AI Chats";
+                        onGoParent = () => handleSelectScope({ kind: "all" });
+                      }
+                    } else if (displayScope.kind !== "all") {
+                      parentLabel = "All AI Chats";
+                      onGoParent = () => handleSelectScope({ kind: "all" });
+                    }
+
+                    if (!onGoParent || !parentLabel) return null;
+
+                    return (
+                      <button
+                        type="button"
+                        onClick={onGoParent}
+                        title={`Back to ${parentLabel}`}
+                        aria-label={`Back to ${parentLabel}`}
+                        className="h-8 w-8 rounded-lg flex items-center justify-center transition-colors hover:bg-[var(--bg-surface-hover)] cursor-pointer shrink-0"
+                        style={{ color: "var(--text-secondary)" }}
+                      >
+                        <ChevronLeft className="w-4 h-4" />
+                      </button>
+                    );
+                  })()}
+                  {(() => {
                     const HeaderIcon =
                       displayScope.kind === "favorites"
                         ? Star
@@ -5138,22 +5195,6 @@ export const AiVaultView: React.FC<AiVaultViewProps> = ({
                       </span>
                     );
                   })()}
-                  {isHubScope && (
-                    <button
-                      type="button"
-                      onClick={() => setHubMobileShowList(false)}
-                      aria-label={`Back to ${scopeTitle}`}
-                      className="md:hidden h-7 px-2 rounded-lg border text-xs font-medium inline-flex items-center gap-1 hover:bg-[var(--bg-surface-hover)] cursor-pointer shrink-0"
-                      style={{
-                        backgroundColor: "var(--bg-surface)",
-                        borderColor: "var(--border-subtle)",
-                        color: "var(--text-secondary)",
-                      }}
-                    >
-                      <ArrowLeft className="w-3.5 h-3.5" />
-                      <span>{scopeTitle}</span>
-                    </button>
-                  )}
                   <h1 className="font-display text-lg sm:text-[20px] font-semibold tracking-tight leading-tight truncate">
                     {isHubScope
                       ? activeHubSelectedEntry
@@ -5852,6 +5893,9 @@ export const AiVaultView: React.FC<AiVaultViewProps> = ({
                     chat={chat}
                     isEmbeddedSplit
                     onCloseEditor={controls.onCloseEditor}
+                    onOpenInFullTab={(chatId) =>
+                      openChatTab(chatId, { activate: true })
+                    }
                     breadcrumbBar={controls.breadcrumbBar}
                     folders={folders}
                     allVaultTags={allVaultTags}

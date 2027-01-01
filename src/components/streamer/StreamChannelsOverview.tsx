@@ -43,7 +43,10 @@ import { findMatchedAudioTrack, isAudioStreamItem } from '../../utils/streamerAu
 import { AudioArtwork } from '../audio/AudioArtwork';
 import { DynamicIcon } from '../IconLibrary';
 import { BottomSheet } from '../ui/BottomSheet';
+import { QueueMosaicCover, type QueueCoverItem } from './QueueMosaicCover';
 import { InlineEditField, InlineStreamTitle } from './StreamInlineEdit';
+
+const ALL_CHANNELS_SPLIT_KEY = '__all_channels__';
 
 export type ChannelsViewMode = 'carousels' | 'directory' | 'split';
 export type ChannelsSortMode =
@@ -1465,7 +1468,7 @@ export const StreamChannelsOverview: React.FC<StreamChannelsOverviewProps> = ({
   const [renamingChannel, setRenamingChannel] = useState<string | null>(null);
   const [renameDraft, setRenameDraft] = useState('');
   const [selectedSplitChannel, setSelectedSplitChannel] = useState<string | null>(
-    () => channels[0]?.name ?? null,
+    () => ALL_CHANNELS_SPLIT_KEY,
   );
   const [mobileActionsChannel, setMobileActionsChannel] = useState<{
     name: string;
@@ -1709,11 +1712,12 @@ export const StreamChannelsOverview: React.FC<StreamChannelsOverviewProps> = ({
   // Keep split selection valid when channels list changes (search, rename, delete)
   useEffect(() => {
     if (channels.length === 0) {
-      setSelectedSplitChannel(null);
+      setSelectedSplitChannel(ALL_CHANNELS_SPLIT_KEY);
       return;
     }
+    if (selectedSplitChannel === ALL_CHANNELS_SPLIT_KEY) return;
     if (!selectedSplitChannel || !channels.some((c) => c.name === selectedSplitChannel)) {
-      setSelectedSplitChannel(channels[0].name);
+      setSelectedSplitChannel(ALL_CHANNELS_SPLIT_KEY);
     }
   }, [channels, selectedSplitChannel]);
 
@@ -1771,7 +1775,10 @@ export const StreamChannelsOverview: React.FC<StreamChannelsOverviewProps> = ({
   }, [hasMoreChannels, mainScrollRef]);
 
   const activeSplitChannel = useMemo(
-    () => channels.find((c) => c.name === selectedSplitChannel) ?? channels[0] ?? null,
+    () =>
+      selectedSplitChannel === ALL_CHANNELS_SPLIT_KEY
+        ? null
+        : channels.find((c) => c.name === selectedSplitChannel) ?? channels[0] ?? null,
     [channels, selectedSplitChannel],
   );
   const hasMoreSplitStreams =
@@ -2677,16 +2684,19 @@ export const StreamChannelsOverview: React.FC<StreamChannelsOverviewProps> = ({
      VIEW MODE 3: SPLIT MASTER-DETAIL LIST (Lists/Notes-inspired full-bleed 2-pane split)
      -------------------------------------------------------------------------- */
   const renderSplitView = () => {
+    const isAllChannelsSelected = selectedSplitChannel === ALL_CHANNELS_SPLIT_KEY;
     const activeChannel =
-      channels.find((c) => c.name === selectedSplitChannel) ?? channels[0];
-    if (!activeChannel) return null;
+      isAllChannelsSelected
+        ? channels[0] ?? null
+        : channels.find((c) => c.name === selectedSplitChannel) ?? channels[0] ?? null;
+    if (!activeChannel && channels.length === 0) return null;
 
-    const isRenamingActive = renamingChannel === activeChannel.name;
+    const isRenamingActive = activeChannel ? renamingChannel === activeChannel.name : false;
     const isCompactSplit = splitDensity === 'compact';
     const hasCustomSections = sectionsState.sections.length > 0;
 
     const renderSplitChannelRow = (ch: ChannelSummaryEntry) => {
-      const isSelectedDetail = activeChannel.name === ch.name;
+      const isSelectedDetail = !isAllChannelsSelected && activeChannel?.name === ch.name;
       const isChannelBulkChecked = selectedChannelNames.has(ch.name);
       const isPinned = Boolean(ch.meta.pinned);
       const isDraggingThis = draggingChannelName === ch.name;
@@ -3080,8 +3090,55 @@ export const StreamChannelsOverview: React.FC<StreamChannelsOverviewProps> = ({
             role="tablist"
             aria-label="Channels strip"
           >
+            <button
+              ref={(el) => {
+                if (el) {
+                  mobileStripBtnRefs.current.set(ALL_CHANNELS_SPLIT_KEY, el);
+                } else {
+                  mobileStripBtnRefs.current.delete(ALL_CHANNELS_SPLIT_KEY);
+                }
+              }}
+              type="button"
+              role="tab"
+              aria-selected={isAllChannelsSelected}
+              onClick={() => setSelectedSplitChannel(ALL_CHANNELS_SPLIT_KEY)}
+              className="snap-start shrink-0 h-8 px-2.5 rounded-lg border flex items-center gap-1.5 transition-colors cursor-pointer"
+              style={{
+                backgroundColor: isAllChannelsSelected
+                  ? 'var(--accent-soft)'
+                  : 'var(--bg-surface)',
+                borderColor: isAllChannelsSelected
+                  ? 'var(--accent)'
+                  : 'var(--border-subtle)',
+              }}
+            >
+              <LayoutGrid
+                className="w-3.5 h-3.5 shrink-0"
+                style={{ color: isAllChannelsSelected ? 'var(--accent)' : 'var(--text-muted)' }}
+              />
+              <span
+                className={`text-xs whitespace-nowrap ${
+                  isAllChannelsSelected ? 'font-semibold' : 'font-medium'
+                }`}
+                style={{
+                  color: isAllChannelsSelected
+                    ? 'var(--text-primary)'
+                    : 'var(--text-secondary)',
+                }}
+              >
+                All Channels
+              </span>
+              <span
+                className="text-[11px] font-mono tabular-nums shrink-0 px-1 py-0.25 rounded"
+                style={{
+                  color: isAllChannelsSelected ? 'var(--accent)' : 'var(--text-muted)',
+                }}
+              >
+                {channels.length}
+              </span>
+            </button>
             {channels.map((ch) => {
-              const isSelected = ch.name === activeChannel.name;
+              const isSelected = !isAllChannelsSelected && ch.name === activeChannel?.name;
               const isPinned = Boolean(ch.meta.pinned);
               return (
                 <button
@@ -3430,6 +3487,67 @@ export const StreamChannelsOverview: React.FC<StreamChannelsOverviewProps> = ({
                 </button>
               </form>
             )}
+
+            {/* First Row: All Channels collection view */}
+            <button
+              type="button"
+              onClick={() => setSelectedSplitChannel(ALL_CHANNELS_SPLIT_KEY)}
+              data-no-channel-drag="true"
+              className={`relative w-full px-2.5 ${
+                isCompactSplit ? 'py-1.5' : 'py-2'
+              } rounded-lg flex items-center justify-between gap-2 text-left transition-colors cursor-pointer ${
+                isAllChannelsSelected
+                  ? ''
+                  : 'hover:bg-[var(--bg-surface-hover)]'
+              }`}
+              style={{
+                backgroundColor: isAllChannelsSelected
+                  ? 'var(--accent-soft)'
+                  : 'transparent',
+              }}
+            >
+              {isAllChannelsSelected && (
+                <span
+                  aria-hidden="true"
+                  className="absolute left-0 top-1.5 bottom-1.5 w-[3px] rounded-r-full"
+                  style={{ backgroundColor: 'var(--accent)' }}
+                />
+              )}
+              <span className="flex items-center gap-2 min-w-0">
+                <LayoutGrid
+                  className="w-3.5 h-3.5 shrink-0"
+                  style={{
+                    color: isAllChannelsSelected
+                      ? 'var(--accent)'
+                      : 'var(--text-muted)',
+                  }}
+                />
+                <span
+                  className="text-xs font-semibold truncate"
+                  style={{
+                    color: isAllChannelsSelected
+                      ? 'var(--accent)'
+                      : 'var(--text-primary)',
+                  }}
+                >
+                  All Channels
+                </span>
+              </span>
+              <span
+                className="text-[11px] font-mono tabular-nums shrink-0"
+                style={{
+                  color: isAllChannelsSelected
+                    ? 'var(--accent)'
+                    : 'var(--text-muted)',
+                }}
+              >
+                {channels.length}
+              </span>
+            </button>
+            <div
+              className="my-1 mx-1 border-t"
+              style={{ borderColor: 'var(--border-subtle)' }}
+            />
 
             {splitDesktopFiltered.length === 0 && !hasCustomSections ? (
               <div className="px-3 py-8 text-center space-y-2">
@@ -4021,7 +4139,174 @@ export const StreamChannelsOverview: React.FC<StreamChannelsOverviewProps> = ({
           )}
         </BottomSheet>
 
-        {/* ================= RIGHT PANE (Full-bleed Detail Stream Panel) ================= */}
+        {/* ================= RIGHT PANE (All Channels Mosaic Grid OR Full-bleed Detail Stream Panel) ================= */}
+        {isAllChannelsSelected || !activeChannel ? (
+          <div
+            data-no-channel-drag="true"
+            className="flex-1 min-w-0 min-h-0 flex flex-col overflow-hidden"
+            style={{ backgroundColor: 'var(--bg-canvas)' }}
+          >
+            <div
+              className="px-4 h-11 border-b flex items-center justify-between gap-3 shrink-0"
+              style={{
+                backgroundColor: 'var(--bg-surface)',
+                borderColor: 'var(--border-subtle)',
+              }}
+            >
+              <div className="min-w-0 flex items-center gap-2.5">
+                <span
+                  className="w-7 h-7 rounded-lg flex items-center justify-center shrink-0 border"
+                  style={{
+                    backgroundColor: 'var(--accent-soft)',
+                    borderColor: 'color-mix(in srgb, var(--accent) 30%, var(--border-subtle))',
+                    color: 'var(--accent)',
+                  }}
+                >
+                  <LayoutGrid className="w-3.5 h-3.5" />
+                </span>
+                <div className="min-w-0 flex items-baseline gap-2">
+                  <span
+                    className="font-display text-sm font-semibold truncate"
+                    style={{ color: 'var(--text-primary)' }}
+                  >
+                    All Channels
+                  </span>
+                  <span
+                    className="text-[11px] font-mono tabular-nums shrink-0"
+                    style={{ color: 'var(--text-muted)' }}
+                  >
+                    {channels.length} {channels.length === 1 ? 'channel' : 'channels'}
+                  </span>
+                </div>
+              </div>
+              <span
+                className="text-[11px] font-mono tabular-nums shrink-0"
+                style={{ color: 'var(--text-muted)' }}
+              >
+                {channels.reduce((sum, ch) => sum + ch.streams.length, 0)} streams
+              </span>
+            </div>
+
+            <div
+              ref={resolvedSplitDetailScrollRef}
+              className="flex-1 min-h-0 overflow-y-auto px-4 py-4 pb-16"
+            >
+              {(() => {
+                const displayChannels =
+                  splitDesktopFiltered.length > 0 || normalizedSplitQuery || splitPinnedOnly
+                    ? splitDesktopFiltered
+                    : channels;
+                if (displayChannels.length === 0) {
+                  return (
+                    <div
+                      className="rounded-xl border px-4 py-10 text-center text-xs"
+                      style={{
+                        borderColor: 'var(--border-subtle)',
+                        backgroundColor: 'var(--bg-surface)',
+                        color: 'var(--text-muted)',
+                      }}
+                    >
+                      No channels match the current filter.
+                    </div>
+                  );
+                }
+                return (
+                  <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-4 gap-4 max-w-[1800px]">
+                    {displayChannels.map((ch) => {
+                      const coverItems: QueueCoverItem[] = ch.streams
+                        .slice(0, 4)
+                        .map((s) => ({
+                          stream: s,
+                          matchedAudioTrack: findMatchedAudioTrack(
+                            s,
+                            audioTracks ?? [],
+                            audioTrackById,
+                          ),
+                        }));
+                      const isPinned = Boolean(ch.meta.pinned);
+                      return (
+                        <article
+                          key={ch.name}
+                          role="button"
+                          tabIndex={0}
+                          onClick={() => setSelectedSplitChannel(ch.name)}
+                          onKeyDown={(e) => {
+                            if (e.key === 'Enter' || e.key === ' ') {
+                              e.preventDefault();
+                              setSelectedSplitChannel(ch.name);
+                            }
+                          }}
+                          className="group relative rounded-xl border overflow-hidden cursor-pointer transition-all hover:-translate-y-0.5 hover:border-[var(--accent)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--accent)]"
+                          style={{
+                            backgroundColor: 'var(--bg-surface)',
+                            borderColor: 'var(--border-subtle)',
+                          }}
+                        >
+                          {/* Header matching Queue Folder Card top strip */}
+                          <div
+                            className="px-3 py-2 border-b flex items-center justify-between gap-2"
+                            style={{
+                              borderColor: 'color-mix(in srgb, var(--accent) 18%, var(--border-subtle))',
+                              backgroundColor: 'color-mix(in srgb, var(--accent) 5%, var(--bg-surface-subtle))',
+                            }}
+                          >
+                            <div className="flex items-center gap-1.5 min-w-0">
+                              <span
+                                className="shrink-0 flex items-center justify-center"
+                                style={{ color: ch.meta.color || 'var(--accent)' }}
+                              >
+                                {renderChannelIcon(ch, 'w-3.5 h-3.5')}
+                              </span>
+                              <span
+                                className="text-xs font-semibold truncate"
+                                style={{ color: 'var(--text-primary)' }}
+                              >
+                                {ch.name}
+                              </span>
+                              {isPinned && (
+                                <Pin
+                                  className="w-3 h-3 fill-current shrink-0"
+                                  style={{ color: 'var(--accent)' }}
+                                  aria-label="Pinned"
+                                />
+                              )}
+                            </div>
+                            <span
+                              className="text-[11px] font-mono tabular-nums shrink-0"
+                              style={{ color: 'var(--text-muted)' }}
+                            >
+                              {ch.streams.length}
+                            </span>
+                          </div>
+
+                          {/* 16:9 QueueMosaicCover Thumbnail Grid */}
+                          <div className="relative aspect-video w-full bg-neutral-950 overflow-hidden">
+                            <QueueMosaicCover
+                              items={coverItems}
+                              maxCovers={4}
+                              totalCount={ch.streams.length}
+                            />
+                            <div className="pointer-events-none absolute inset-0 bg-gradient-to-t from-black/50 via-transparent to-transparent" />
+                            <div className="absolute bottom-2 left-2.5 right-2.5 flex items-center justify-between gap-2 text-[11px] text-white/95 drop-shadow">
+                              <span className="truncate font-medium">
+                                {ch.meta.defaultTopic || `${ch.streams.length} ${ch.streams.length === 1 ? 'stream' : 'streams'}`}
+                              </span>
+                              {ch.meta.defaultTopic && (
+                                <span className="font-mono tabular-nums text-[10px] px-1.5 py-0.5 rounded bg-black/55 border border-white/15 shrink-0">
+                                  {ch.streams.length}
+                                </span>
+                              )}
+                            </div>
+                          </div>
+                        </article>
+                      );
+                    })}
+                  </div>
+                );
+              })()}
+            </div>
+          </div>
+        ) : (
         <div
           data-no-channel-drag="true"
           className="flex-1 min-w-0 min-h-0 flex flex-col overflow-hidden"
@@ -4420,6 +4705,7 @@ export const StreamChannelsOverview: React.FC<StreamChannelsOverviewProps> = ({
             )}
           </div>
         </div>
+        )}
       </div>
     );
   };

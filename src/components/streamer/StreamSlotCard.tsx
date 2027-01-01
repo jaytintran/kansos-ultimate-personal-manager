@@ -2902,6 +2902,49 @@ export const StreamSlotCard: React.FC<StreamSlotCardProps> = ({
                 )}
               </div>
 
+              {isQueue && queueCount > 1 && (onQueuePrev || onQueueNext) && (
+                <div className="flex md:hidden items-center gap-1 shrink-0">
+                  {onQueuePrev && (
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        onQueuePrev();
+                      }}
+                      title="Previous track in queue"
+                      aria-label="Previous track in queue"
+                      className="h-8 w-8 rounded-full border flex items-center justify-center shrink-0 cursor-pointer hover:bg-[var(--bg-surface-hover)]"
+                      style={{
+                        backgroundColor: 'var(--bg-surface-subtle)',
+                        borderColor: 'var(--border-subtle)',
+                        color: 'var(--text-secondary)',
+                      }}
+                    >
+                      <SkipBack className="w-3.5 h-3.5" />
+                    </button>
+                  )}
+                  {onQueueNext && (
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        onQueueNext();
+                      }}
+                      title="Next track in queue"
+                      aria-label="Next track in queue"
+                      className="h-8 w-8 rounded-full border flex items-center justify-center shrink-0 cursor-pointer hover:bg-[var(--bg-surface-hover)]"
+                      style={{
+                        backgroundColor: 'var(--bg-surface-subtle)',
+                        borderColor: 'var(--border-subtle)',
+                        color: 'var(--text-secondary)',
+                      }}
+                    >
+                      <SkipForward className="w-3.5 h-3.5" />
+                    </button>
+                  )}
+                </div>
+              )}
+
               <button
                 type="button"
                 onClick={onToggleMute}
@@ -3683,6 +3726,48 @@ export const StreamSlotCard: React.FC<StreamSlotCardProps> = ({
                   </div>
 
                   <div className="ml-auto flex items-center gap-1 shrink-0">
+                    {isQueue && queueCount > 1 && (onQueuePrev || onQueueNext) && (
+                      <>
+                        {onQueuePrev && (
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              onQueuePrev();
+                            }}
+                            title="Previous track in queue"
+                            aria-label="Previous track in queue"
+                            className="h-8 w-8 rounded-lg border flex items-center justify-center shrink-0 transition-colors cursor-pointer hover:bg-[var(--bg-surface-hover)]"
+                            style={{
+                              backgroundColor: 'var(--bg-surface-subtle)',
+                              borderColor: 'var(--border-subtle)',
+                              color: 'var(--text-secondary)',
+                            }}
+                          >
+                            <SkipBack className="w-3.5 h-3.5" />
+                          </button>
+                        )}
+                        {onQueueNext && (
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              onQueueNext();
+                            }}
+                            title="Next track in queue"
+                            aria-label="Next track in queue"
+                            className="h-8 w-8 rounded-lg border flex items-center justify-center shrink-0 transition-colors cursor-pointer hover:bg-[var(--bg-surface-hover)]"
+                            style={{
+                              backgroundColor: 'var(--bg-surface-subtle)',
+                              borderColor: 'var(--border-subtle)',
+                              color: 'var(--text-secondary)',
+                            }}
+                          >
+                            <SkipForward className="w-3.5 h-3.5" />
+                          </button>
+                        )}
+                      </>
+                    )}
                     {renderLoopControls(false)}
                   </div>
                 </div>

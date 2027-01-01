@@ -8,6 +8,7 @@ import {
   Quote,
 } from "lucide-react";
 import { useResolvedBookCover } from "../../lib/coverStore";
+import { useListItemCover } from "../../utils/listItemCovers";
 import {
   extractDomainLabel,
   formatRelativeDate,
@@ -35,13 +36,26 @@ export const SearchMasonryCard: React.FC<SearchMasonryCardProps> = React.memo(
     onJumpToView,
     onToggleComplete,
   }) => {
-    const [imgFailed, setImgFailed] = useState(false);
+    const [failedSrc, setFailedSrc] = useState<string | null>(null);
     const resolvedBookCover = useResolvedBookCover(card.book?.coverDataUrl);
+    const { src: resolvedListItemCover } = useListItemCover(
+      card.entityKind === "list_item" ? card.listItem : null,
+      { disabled: card.entityKind !== "list_item" },
+    );
 
     const visualSrc =
       card.entityKind === "book" || card.entityKind === "highlight"
         ? resolvedBookCover || undefined
-        : card.coverUrl;
+        : card.entityKind === "list_item"
+          ? resolvedListItemCover || card.coverUrl || resolvedBookCover || undefined
+          : card.coverUrl;
+    const isBookCoverAspect =
+      card.entityKind === "book" ||
+      (card.entityKind === "list_item" &&
+        !resolvedListItemCover &&
+        !card.coverUrl &&
+        Boolean(resolvedBookCover));
+    const imgFailed = Boolean(visualSrc && failedSrc === visualSrc);
 
     const showBanner = Boolean(
       (visualSrc && !imgFailed) ||
@@ -113,7 +127,7 @@ export const SearchMasonryCard: React.FC<SearchMasonryCardProps> = React.memo(
         {showBanner && (
           <div
             className={
-              card.entityKind === "book"
+              isBookCoverAspect
                 ? "relative w-full aspect-[3/4] max-h-64 overflow-hidden"
                 : "relative w-full aspect-[16/10] max-h-44 overflow-hidden"
             }
@@ -125,7 +139,7 @@ export const SearchMasonryCard: React.FC<SearchMasonryCardProps> = React.memo(
                 alt={card.title}
                 referrerPolicy="no-referrer"
                 loading="lazy"
-                onError={() => setImgFailed(true)}
+                onError={() => setFailedSrc(visualSrc)}
                 className="w-full h-full object-cover"
               />
             ) : (

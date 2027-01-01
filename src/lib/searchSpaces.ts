@@ -4,8 +4,10 @@ import {
   type GlobalSearchResultKind,
 } from "./globalSearchIndex";
 import { getNoteEffectiveMeta } from "./notePreviewCache";
+import { buildListTreeIndex, getDescendantListIds } from "./listTree";
 import { VIEW_META_MAP } from "./viewNavigation";
 import { stripHtmlToText } from "../utils/date";
+import { getListItemBookLink } from "../utils/listBookLinks";
 import { parseYouTubeUrl } from "../utils/youtube";
 import type {
   AiChatRecord,
@@ -433,6 +435,17 @@ export function buildAllResolvedSearchCards(params: {
   const highlightMap = new Map(
     (workspace.bookHighlights || []).map((h) => [h.id, h]),
   );
+  const { byId: listById, childrenMap: listChildrenMap } = buildListTreeIndex(
+    workspace.lists || [],
+  );
+  const listDescendantCache = new Map<string, Set<string>>();
+  const getListFamilyIds = (rootListId: string): Set<string> => {
+    const cached = listDescendantCache.get(rootListId);
+    if (cached) return cached;
+    const ids = new Set(getDescendantListIds(rootListId, listChildrenMap));
+    listDescendantCache.set(rootListId, ids);
+    return ids;
+  };
 
   // Build candidate cards:
   // When there is free text, lean on the existing 37-kind globalSearchIndex scorer.
@@ -525,6 +538,10 @@ export function buildAllResolvedSearchCards(params: {
       return acc;
     }, 0);
     const sourceLabel = list?.title || li.provider || domain || "Lists";
+    const linkedBookRef = getListItemBookLink(li.id);
+    const linkedBook = linkedBookRef?.bookId
+      ? bookMap.get(linkedBookRef.bookId)
+      : undefined;
     return {
       item: scoreItem ?? {
         id: `list-item:${li.id}`,
@@ -567,12 +584,15 @@ export function buildAllResolvedSearchCards(params: {
       completed: li.status === "done",
       url: li.url,
       coverUrl: li.coverUrl || ytThumb,
+      bookId: linkedBook?.id ?? linkedBookRef?.bookId ?? undefined,
+      bookAuthor: linkedBook?.author ?? linkedBookRef?.bookAuthor,
       wordCount: li.wordCount,
       linkedCount: linkedNotesCount,
       updatedAtMs,
       paletteSeed: `li:${li.id}`,
       listItem: li,
       list,
+      book: linkedBook,
     };
   };
 
@@ -1018,11 +1038,28 @@ export function buildAllResolvedSearchCards(params: {
           return false;
         }
       } else if (anchor.kind === "list") {
-        if (
-          c.entityKind !== "list_item" ||
-          (c.listItem?.listId !== anchor.value &&
-            normalizeToken(c.list?.title || "") !== valNorm)
-        ) {
+        if (c.entityKind !== "list_item" || !c.listItem?.listId) {
+          return false;
+        }
+        const matchedRootIds = new Set<string>();
+        if (listById.has(anchor.value)) {
+          matchedRootIds.add(anchor.value);
+        }
+        for (const candidateList of workspace.lists || []) {
+          if (normalizeToken(candidateList.title) === valNorm) {
+            matchedRootIds.add(candidateList.id);
+          }
+        }
+        let inTargetFamily = c.listItem.listId === anchor.value;
+        if (!inTargetFamily) {
+          for (const rootId of matchedRootIds) {
+            if (getListFamilyIds(rootId).has(c.listItem.listId)) {
+              inTargetFamily = true;
+              break;
+            }
+          }
+        }
+        if (!inTargetFamily) {
           return false;
         }
       } else if (anchor.kind === "tag") {

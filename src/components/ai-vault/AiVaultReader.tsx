@@ -10,6 +10,7 @@ import {
   ClipboardPaste,
   Copy,
   Download,
+  ExternalLink,
   FileText,
   FolderInput,
   GripVertical,
@@ -135,6 +136,7 @@ interface AiVaultReaderProps {
   onOpenQuickSwitcher?: () => void;
   onCloseSplitPane?: () => void;
   onCloseEditor?: () => void;
+  onOpenInFullTab?: (chatId: string) => void;
   breadcrumbBar?: React.ReactNode;
   onSelectScope?: (scope: AiVaultScope) => void;
 }
@@ -244,9 +246,29 @@ export const AiVaultReader: React.FC<AiVaultReaderProps> = ({
   onOpenQuickSwitcher,
   onCloseSplitPane,
   onCloseEditor,
-  breadcrumbBar,
+  onOpenInFullTab,
   onSelectScope,
 }) => {
+  const [embeddedInspectorOpen, setEmbeddedInspectorOpen] = useState(false);
+  const effectiveInspectorOpenDesktop = isEmbeddedSplit
+    ? embeddedInspectorOpen
+    : inspectorOpenDesktop;
+  const handleToggleEffectiveInspectorDesktop = useCallback(() => {
+    if (isEmbeddedSplit) {
+      setEmbeddedInspectorOpen((v) => !v);
+    } else {
+      onToggleInspectorDesktop();
+    }
+  }, [isEmbeddedSplit, onToggleInspectorDesktop]);
+  const handleOpenInspectorTab = useCallback(
+    (tab: AiInspectorTab) => {
+      onInspectorTabChange(tab);
+      if (isEmbeddedSplit) {
+        setEmbeddedInspectorOpen(true);
+      }
+    },
+    [isEmbeddedSplit, onInspectorTabChange],
+  );
 
   const [body, setBody] = useState<AiChatBodyRecord | null>(null);
   const [bodyLoaded, setBodyLoaded] = useState(false);
@@ -1049,11 +1071,17 @@ export const AiVaultReader: React.FC<AiVaultReaderProps> = ({
 
     persistBody(nextTurns, [...annotations, newAnn]);
     setActiveAnnotationId(id);
-    if (!inspectorOpenDesktop && typeof window !== "undefined" && window.innerWidth >= 1024) {
-      onInspectorTabChange("highlights");
-      onToggleInspectorDesktop();
+    if (
+      !effectiveInspectorOpenDesktop &&
+      typeof window !== "undefined" &&
+      window.innerWidth >= 1024
+    ) {
+      handleOpenInspectorTab("highlights");
+      if (!isEmbeddedSplit) {
+        onToggleInspectorDesktop();
+      }
     } else {
-      onInspectorTabChange("highlights");
+      handleOpenInspectorTab("highlights");
     }
   };
 
@@ -1256,22 +1284,13 @@ export const AiVaultReader: React.FC<AiVaultReaderProps> = ({
             e.stopPropagation();
             onOpenContextMenu({ kind: "ai_chat", chat }, e);
           }}
-          className={`${
-            isEmbeddedSplit ? "h-10 px-3 sm:px-4" : "min-h-12 py-1.5 px-3 sm:px-5"
-          } border-b flex items-center justify-between gap-2 sm:gap-3 shrink-0`}
+          className="min-h-12 py-1.5 px-3 sm:px-5 border-b flex items-center justify-between gap-2 sm:gap-3 shrink-0"
           style={{
-            backgroundColor: isEmbeddedSplit
-              ? "var(--bg-sidebar)"
-              : "var(--bg-surface)",
+            backgroundColor: "var(--bg-surface)",
             borderColor: "var(--border-subtle)",
           }}
         >
-          {/* Left Zone: Breadcrumb slot in embedded Split, or Favorite + Breadcrumb */}
-          {isEmbeddedSplit ? (
-            <div className="min-w-0 flex-1 flex items-center overflow-hidden">
-              {breadcrumbBar}
-            </div>
-          ) : (
+          {/* Left Zone: Favorite + Breadcrumb */}
           <div className="flex items-center gap-1.5 sm:gap-2 min-w-0 flex-1">
             <button
               type="button"
@@ -1344,9 +1363,8 @@ export const AiVaultReader: React.FC<AiVaultReaderProps> = ({
               </span>
             </nav>
           </div>
-          )}
 
-          {/* Right Zone: Display + Inspector + Overflow + Close */}
+          {/* Right Zone: Embedded Actions + Display + Inspector + Overflow + Close */}
           <div className="flex items-center gap-1 shrink-0 overflow-x-auto no-scrollbar">
             {onOpenQuickSwitcher && !isSecondaryPane && !isEmbeddedSplit && (
               <button
@@ -1376,6 +1394,68 @@ export const AiVaultReader: React.FC<AiVaultReaderProps> = ({
                 buttonHeightClass="h-8"
               />
             )}
+            {isEmbeddedSplit && onOpenInFullTab && (
+              <button
+                type="button"
+                onClick={() => onOpenInFullTab(chat.id)}
+                title="Open chat in full tab"
+                aria-label="Open in tab"
+                className="h-8 px-2.5 rounded-lg border text-xs font-medium inline-flex items-center gap-1.5 hover:bg-[var(--bg-surface-hover)] cursor-pointer transition-colors whitespace-nowrap shrink-0"
+                style={{
+                  borderColor: "var(--border-subtle)",
+                  color: "var(--text-primary)",
+                }}
+              >
+                <ExternalLink
+                  className="w-3.5 h-3.5 shrink-0"
+                  style={{ color: "var(--accent)" }}
+                />
+                <span className="hidden sm:inline">Open Tab</span>
+              </button>
+            )}
+
+            {isEmbeddedSplit && (
+              <button
+                type="button"
+                disabled={turns.length === 0}
+                onClick={() =>
+                  onSendToNote(
+                    chat,
+                    turns,
+                    chat.title || "AI Conversation Note",
+                    buildNoteHtmlFromAiTurns(chat, turns),
+                  )
+                }
+                title="Send thread to note"
+                aria-label="Send thread to note"
+                className="h-8 w-8 xl:w-auto xl:px-2.5 rounded-lg border text-xs font-medium inline-flex items-center justify-center gap-1.5 hover:bg-[var(--bg-surface-hover)] disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer transition-colors whitespace-nowrap shrink-0"
+                style={{
+                  borderColor: "var(--border-subtle)",
+                  color: "var(--text-secondary)",
+                }}
+              >
+                <FileText className="w-3.5 h-3.5 shrink-0" />
+                <span className="hidden xl:inline">Send to Note</span>
+              </button>
+            )}
+
+            {isEmbeddedSplit && onRequestMoveChat && (
+              <button
+                type="button"
+                onClick={() => onRequestMoveChat(chat)}
+                title="Move to folder"
+                aria-label="Move to folder"
+                className="h-8 w-8 xl:w-auto xl:px-2.5 rounded-lg border text-xs font-medium inline-flex items-center justify-center gap-1.5 hover:bg-[var(--bg-surface-hover)] cursor-pointer transition-colors whitespace-nowrap shrink-0"
+                style={{
+                  borderColor: "var(--border-subtle)",
+                  color: "var(--text-secondary)",
+                }}
+              >
+                <FolderInput className="w-3.5 h-3.5 shrink-0" />
+                <span className="hidden xl:inline">Move</span>
+              </button>
+            )}
+
             {/* T Display Popover */}
             <ReaderDisplayPopover
               prefs={displayPrefs}
@@ -1383,7 +1463,7 @@ export const AiVaultReader: React.FC<AiVaultReaderProps> = ({
               onChange={onDisplayPrefsChange}
               onReset={() => onDisplayPrefsChange({ ...DEFAULT_AI_VAULT_DISPLAY_PREFS })}
               showTurnSpacing
-              buttonHeightClass={isEmbeddedSplit ? "h-7" : "h-8"}
+              buttonHeightClass="h-8"
               onOpenChange={(isOpen) => {
                 if (isOpen) setMoreMenuOpen(false);
               }}
@@ -1422,22 +1502,18 @@ export const AiVaultReader: React.FC<AiVaultReaderProps> = ({
                 if (typeof window !== "undefined" && window.innerWidth < 1024) {
                   setMobileInspectorOpen(true);
                 } else {
-                  onToggleInspectorDesktop();
+                  handleToggleEffectiveInspectorDesktop();
                 }
               }}
-              className={`${
-                isEmbeddedSplit ? "h-7 px-2" : "h-8 px-2.5"
-              } rounded-lg border text-xs font-medium inline-flex items-center gap-1.5 hover:bg-[var(--bg-surface-hover)] cursor-pointer whitespace-nowrap`}
+              className="h-8 px-2.5 rounded-lg border text-xs font-medium inline-flex items-center gap-1.5 hover:bg-[var(--bg-surface-hover)] cursor-pointer whitespace-nowrap"
               style={{
-                backgroundColor: inspectorOpenDesktop
+                backgroundColor: effectiveInspectorOpenDesktop
                   ? "var(--accent-soft)"
-                  : isEmbeddedSplit
-                    ? "var(--bg-surface)"
-                    : "transparent",
-                borderColor: inspectorOpenDesktop
+                  : "transparent",
+                borderColor: effectiveInspectorOpenDesktop
                   ? "var(--accent)"
                   : "var(--border-subtle)",
-                color: inspectorOpenDesktop
+                color: effectiveInspectorOpenDesktop
                   ? "var(--accent)"
                   : "var(--text-secondary)",
               }}
@@ -1461,13 +1537,8 @@ export const AiVaultReader: React.FC<AiVaultReaderProps> = ({
                 }}
                 aria-label="Conversation actions"
                 title="More actions"
-                className={`${
-                  isEmbeddedSplit ? "h-7 w-7" : "h-8 w-8"
-                } flex items-center justify-center rounded-lg border hover:bg-[var(--bg-surface-hover)] cursor-pointer`}
+                className="h-8 w-8 flex items-center justify-center rounded-lg border hover:bg-[var(--bg-surface-hover)] cursor-pointer"
                 style={{
-                  backgroundColor: isEmbeddedSplit
-                    ? "var(--bg-surface)"
-                    : undefined,
                   borderColor: "var(--border-subtle)",
                   color: "var(--text-secondary)",
                 }}
@@ -1484,28 +1555,6 @@ export const AiVaultReader: React.FC<AiVaultReaderProps> = ({
                     boxShadow: "var(--shadow-popover)",
                   }}
                 >
-                  {isEmbeddedSplit && (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setMoreMenuOpen(false);
-                        onUpdateChatMeta(chat.id, { favorite: !chat.favorite });
-                      }}
-                      className="w-full px-2.5 py-1.5 rounded-lg flex items-center gap-2 hover:bg-[var(--bg-surface-hover)] cursor-pointer text-left"
-                    >
-                      <Star
-                        className={`w-3.5 h-3.5 shrink-0 ${
-                          chat.favorite ? "fill-amber-400 text-amber-400" : "opacity-75"
-                        }`}
-                      />
-                      <span>
-                        {chat.favorite
-                          ? "Remove From Favorites"
-                          : "Mark as Favorite"}
-                      </span>
-                    </button>
-                  )}
-
                   {onRequestMoveChat && (
                     <button
                       type="button"
@@ -1633,13 +1682,13 @@ export const AiVaultReader: React.FC<AiVaultReaderProps> = ({
                 onClick={onCloseEditor}
                 title="Close Editor (Esc)"
                 aria-label="Close Editor"
-                className="h-7 w-7 rounded-md border inline-flex items-center justify-center hover:bg-[var(--bg-surface-hover)] cursor-pointer transition-colors shrink-0 ml-0.5"
+                className="h-8 w-8 flex items-center justify-center rounded-lg border hover:bg-[var(--bg-surface-hover)] cursor-pointer shrink-0"
                 style={{
                   borderColor: "var(--border-subtle)",
                   color: "var(--text-secondary)",
                 }}
               >
-                <X className="w-3.5 h-3.5" />
+                <X className="w-4 h-4" />
               </button>
             )}
 
@@ -1676,7 +1725,7 @@ export const AiVaultReader: React.FC<AiVaultReaderProps> = ({
             pageWidth={displayPrefs.pageWidth}
             outlineVisible={
               layoutPrefs.floatingOutlineVisible &&
-              !inspectorOpenDesktop &&
+              !effectiveInspectorOpenDesktop &&
               turns.length > 0
             }
             outlineMode={outlineMode}
@@ -1717,13 +1766,13 @@ export const AiVaultReader: React.FC<AiVaultReaderProps> = ({
                   onUpdateChatMeta={onUpdateChatMeta}
                   onRequestMoveChat={onRequestMoveChat}
                   onOpenHighlights={() => {
-                    onInspectorTabChange("highlights");
+                    handleOpenInspectorTab("highlights");
                     if (
                       typeof window !== "undefined" &&
                       window.innerWidth < 1024
                     ) {
                       setMobileInspectorOpen(true);
-                    } else if (!inspectorOpenDesktop) {
+                    } else if (!isEmbeddedSplit && !inspectorOpenDesktop) {
                       onToggleInspectorDesktop();
                     }
                   }}
@@ -2423,13 +2472,13 @@ export const AiVaultReader: React.FC<AiVaultReaderProps> = ({
                                 onClick={(e) => {
                                   e.stopPropagation();
                                   setActiveAnnotationId(turnAnns[0].id);
-                                  onInspectorTabChange("highlights");
+                                  handleOpenInspectorTab("highlights");
                                   if (
                                     typeof window !== "undefined" &&
                                     window.innerWidth < 1024
                                   ) {
                                     setMobileInspectorOpen(true);
-                                  } else if (!inspectorOpenDesktop) {
+                                  } else if (!isEmbeddedSplit && !inspectorOpenDesktop) {
                                     onToggleInspectorDesktop();
                                   }
                                 }}
@@ -2504,7 +2553,7 @@ export const AiVaultReader: React.FC<AiVaultReaderProps> = ({
             </div>
 
             {/* Compact Floating Right Outline when Inspector Drawer is closed */}
-            {!inspectorOpenDesktop && turns.length > 0 && (
+            {!effectiveInspectorOpenDesktop && turns.length > 0 && (
               <DesktopAiVaultOutline
                 items={outlineItems}
                 activeItemId={activeOutlineId}
@@ -2522,11 +2571,11 @@ export const AiVaultReader: React.FC<AiVaultReaderProps> = ({
 
       {/* Unified Right Inspector (Outline | Highlights | Links) */}
       <AiVaultInspector
-        isOpenDesktop={inspectorOpenDesktop}
+        isOpenDesktop={effectiveInspectorOpenDesktop}
         isOpenMobile={mobileInspectorOpen}
         activeTab={inspectorTab}
-        onTabChange={onInspectorTabChange}
-        onCloseDesktop={onToggleInspectorDesktop}
+        onTabChange={handleOpenInspectorTab}
+        onCloseDesktop={handleToggleEffectiveInspectorDesktop}
         onCloseMobile={() => setMobileInspectorOpen(false)}
         outlineItems={outlineItems}
         activeOutlineId={activeOutlineId}

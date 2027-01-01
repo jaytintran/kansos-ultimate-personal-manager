@@ -21,7 +21,7 @@ import {
   SlidersHorizontal,
 } from "lucide-react";
 import { AudioArtwork } from "../components/audio/AudioArtwork";
-import { StreamEditorDrawer } from "../components/streamer/StreamEditorDrawer";
+import { StreamItemQuickEditModal } from "../components/streamer/StreamItemQuickEditModal";
 import { StreamQuickEditModal } from "../components/streamer/StreamQuickEditModal";
 import {
   DEFAULT_STREAMER_SIDEBAR_WIDTH,
@@ -2907,9 +2907,9 @@ export const StreamerView = forwardRef<
           />
         )}
 
-        {/* Global Stream Details / Edit Drawer */}
+        {/* Global Stream Details / Edit Modal (desktop) / Sheet (mobile) */}
         {editingStream && (
-          <StreamEditorDrawer
+          <StreamItemQuickEditModal
             mode="edit"
             stream={editingStream}
             allStreams={streams}
