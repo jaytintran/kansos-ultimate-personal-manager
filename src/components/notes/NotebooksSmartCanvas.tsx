@@ -789,7 +789,7 @@ export const NotebooksSmartCanvas: React.FC<NotebooksSmartCanvasProps> = ({
               onOpenNotebook(nb.id);
             }
           }}
-          className={`group relative w-[224px] shrink-0 rounded-xl border px-3 py-2.5 transition-all cursor-pointer shadow-[0_1px_2px_rgba(0,0,0,0.03)] ${
+          className={`group relative w-[244px] shrink-0 rounded-xl border px-3 py-2.5 transition-all cursor-pointer shadow-[0_1px_2px_rgba(0,0,0,0.03)] ${
             isDropTarget
               ? "bg-[var(--accent-soft)] border-[var(--accent)] ring-2 ring-[var(--accent)]/35"
               : "bg-[var(--bg-surface)] hover:bg-[var(--bg-surface-hover)] hover:border-[var(--border-strong)] hover:shadow-[0_3px_10px_rgba(0,0,0,0.05)]"
@@ -802,38 +802,63 @@ export const NotebooksSmartCanvas: React.FC<NotebooksSmartCanvasProps> = ({
                 : "var(--border-subtle)",
           }}
         >
-          {/* Card Top Row: Icon + Title + Quiet Hover Actions */}
-          <div className="flex items-start justify-between gap-1.5 min-w-0">
-            <div className="flex items-center gap-2 min-w-0 flex-1">
-              <span
-                className={`${
-                  isRoot ? "w-7 h-7" : "w-6 h-6"
-                } rounded-lg border flex items-center justify-center shrink-0`}
-                style={{
-                  backgroundColor: "var(--bg-surface-subtle)",
-                  borderColor: "var(--border-subtle)",
-                  color: nb.color || "var(--accent)",
-                }}
-              >
-                <DynamicIcon
-                  name={iconName}
-                  className={isRoot ? "w-3.5 h-3.5" : "w-3 h-3"}
-                />
-              </span>
-              <span
-                className={`font-display truncate leading-snug ${
-                  isRoot
-                    ? "text-[13.5px] font-semibold"
-                    : "text-[12.5px] font-medium"
-                }`}
-                style={{ color: "var(--text-primary)" }}
-                title={nb.name}
-              >
-                {nb.name}
-              </span>
-            </div>
+          {/* Card Top Row: Full-width Icon + Title (up to 2 lines) */}
+          <div className="flex items-start gap-2.5 min-w-0">
+            <span
+              className={`${
+                isRoot ? "w-7 h-7" : "w-6 h-6"
+              } mt-0.5 rounded-lg border flex items-center justify-center shrink-0`}
+              style={{
+                backgroundColor: "var(--bg-surface-subtle)",
+                borderColor: "var(--border-subtle)",
+                color: nb.color || "var(--accent)",
+              }}
+            >
+              <DynamicIcon
+                name={iconName}
+                className={isRoot ? "w-3.5 h-3.5" : "w-3 h-3"}
+              />
+            </span>
+            <span
+              className={`font-display flex-1 min-w-0 line-clamp-2 break-words leading-snug ${
+                isRoot
+                  ? "text-[13.5px] font-semibold"
+                  : "text-[12.5px] font-medium"
+              }`}
+              style={{ color: "var(--text-primary)" }}
+              title={nb.name}
+            >
+              {nb.name}
+            </span>
+          </div>
 
-            <div className="flex items-center gap-0.5 shrink-0 opacity-100 lg:opacity-0 lg:group-hover:opacity-100 lg:focus-within:opacity-100 transition-opacity -mr-1 -mt-0.5">
+          {/* Card Footer Metadata (swaps date for quiet quick actions on desktop hover without height shift) */}
+          <div
+            className="mt-2 pt-1.5 border-t text-[10.5px] font-mono tabular-nums"
+            style={{
+              borderColor: "var(--border-subtle)",
+              color: "var(--text-muted)",
+            }}
+          >
+            <div className="h-6 flex items-center justify-between gap-2">
+            <span
+              className="truncate"
+              title={
+                directNotes !== stats.totalNotes
+                  ? `${directNotes} direct · ${stats.totalNotes} total`
+                  : undefined
+              }
+            >
+              {directNotes !== stats.totalNotes
+                ? `${directNotes} · ${stats.totalNotes} notes`
+                : `${stats.totalNotes} ${stats.totalNotes === 1 ? "note" : "notes"}`}
+            </span>
+
+            <span className="hidden lg:inline-block shrink-0 group-hover:hidden group-focus-within:hidden">
+              {updatedLabel}
+            </span>
+
+            <div className="flex lg:hidden lg:group-hover:flex lg:group-focus-within:flex items-center gap-0.5 shrink-0 -mr-1">
               <button
                 type="button"
                 onClick={(e) => {
@@ -874,29 +899,7 @@ export const NotebooksSmartCanvas: React.FC<NotebooksSmartCanvasProps> = ({
                 <Trash2 className="w-3 h-3" />
               </button>
             </div>
-          </div>
-
-          {/* Card Footer Metadata */}
-          <div
-            className="mt-2 pt-1.5 border-t flex items-center justify-between gap-2 text-[10.5px] font-mono tabular-nums"
-            style={{
-              borderColor: "var(--border-subtle)",
-              color: "var(--text-muted)",
-            }}
-          >
-            <span
-              className="truncate"
-              title={
-                directNotes !== stats.totalNotes
-                  ? `${directNotes} direct · ${stats.totalNotes} total`
-                  : undefined
-              }
-            >
-              {directNotes !== stats.totalNotes
-                ? `${directNotes} · ${stats.totalNotes} notes`
-                : `${stats.totalNotes} ${stats.totalNotes === 1 ? "note" : "notes"}`}
-            </span>
-            <span className="shrink-0">{updatedLabel}</span>
+            </div>
           </div>
 
           {/* Compact Mindmap Expand / Collapse Pill on Right Edge */}
