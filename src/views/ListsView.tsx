@@ -1175,7 +1175,7 @@ export const ListsView: React.FC<ListsViewProps> = ({
   const activeCustomSmartTabMode: CustomSmartViewTabMode = activeCustomSmartView
     ? (customSmartTabModes[activeCustomSmartView.id] ??
         loadCustomSmartViewTabMode(activeCustomSmartView.id))
-    : "lists";
+    : "root_lists";
   const handleChangeCustomSmartTabMode = useCallback(
     (viewId: string, nextMode: CustomSmartViewTabMode) => {
       saveCustomSmartViewTabMode(viewId, nextMode);
@@ -1741,6 +1741,14 @@ export const ListsView: React.FC<ListsViewProps> = ({
       if (!activeCustomSmartView) return [];
       const sel = (scope.selected ?? "").trim();
       if (!sel) return customSmartMatchedItems;
+      if (sel.startsWith("root_list:")) {
+        const rootListId = sel.slice("root_list:".length);
+        return customSmartMatchedItems.filter((item) => {
+          const ancestors = getListAncestors(item.listId, listById);
+          const itemRootId = ancestors[0]?.id ?? item.listId;
+          return itemRootId === rootListId;
+        });
+      }
       if (sel.startsWith("list:")) {
         const listId = sel.slice("list:".length);
         return customSmartMatchedItems.filter((item) => item.listId === listId);
@@ -2188,6 +2196,33 @@ export const ListsView: React.FC<ListsViewProps> = ({
                 ),
               }))
               .filter((g) => g.items.length > 0);
+          }
+          if (activeCustomSmartTabMode === "root_lists") {
+            const byRootList = new Map<string, ListItem[]>();
+            for (const item of items) {
+              const ancestors = getListAncestors(item.listId, listTreeIndex.byId);
+              const rootId = ancestors[0]?.id ?? item.listId;
+              const arr = byRootList.get(rootId) || [];
+              arr.push(item);
+              byRootList.set(rootId, arr);
+            }
+            return Array.from(byRootList.entries())
+              .map(([rootId, arr]) => {
+                const rootList = listTreeIndex.byId.get(rootId);
+                return {
+                  key: `root_list:${rootId}`,
+                  label: rootList?.title.trim() || "Unknown List",
+                  listId: rootId,
+                  color: rootList?.color || "#4f46e5",
+                  icon: rootList?.icon,
+                  items: arr,
+                };
+              })
+              .sort(
+                (a, b) =>
+                  b.items.length - a.items.length ||
+                  a.label.localeCompare(b.label),
+              );
           }
           const byList = new Map<string, ListItem[]>();
           for (const item of items) {
@@ -3620,9 +3655,11 @@ export const ListsView: React.FC<ListsViewProps> = ({
 
   const handleCreateDirectItem = useCallback(() => {
     const customSmartDefaultListId =
-      scope.kind === "custom_smart" && scope.selected?.startsWith("list:")
-        ? scope.selected.slice("list:".length)
-        : "";
+      scope.kind === "custom_smart" && scope.selected?.startsWith("root_list:")
+        ? scope.selected.slice("root_list:".length)
+        : scope.kind === "custom_smart" && scope.selected?.startsWith("list:")
+          ? scope.selected.slice("list:".length)
+          : "";
     const targetListId = currentList
       ? currentList.id
       : customSmartDefaultListId && listById.has(customSmartDefaultListId)
@@ -5030,6 +5067,26 @@ export const ListsView: React.FC<ListsViewProps> = ({
           icon: ListFilter,
         }));
       }
+      if (activeCustomSmartTabMode === "root_lists") {
+        const map = new Map<string, number>();
+        for (const item of customSmartMatchedItems) {
+          const ancestors = getListAncestors(item.listId, listTreeIndex.byId);
+          const rootId = ancestors[0]?.id ?? item.listId;
+          map.set(rootId, (map.get(rootId) || 0) + 1);
+        }
+        return Array.from(map.entries())
+          .map(([rootId, count]) => {
+            const rootList = listTreeIndex.byId.get(rootId);
+            return {
+              key: `root_list:${rootId}`,
+              label: rootList?.title.trim() || "Unknown List",
+              count,
+              color: rootList?.color || activeCustomSmartView.color,
+              iconName: rootList?.icon || "ListChecks",
+            };
+          })
+          .sort((a, b) => b.count - a.count || a.label.localeCompare(b.label));
+      }
       const map = new Map<string, number>();
       for (const item of customSmartMatchedItems) {
         map.set(item.listId, (map.get(item.listId) || 0) + 1);
@@ -5199,6 +5256,16 @@ export const ListsView: React.FC<ListsViewProps> = ({
     }
     if (scope.kind === "custom_smart" && activeCustomSmartView) {
       const sel = scope.selected ?? null;
+      if (sel?.startsWith("root_list:")) {
+        const rootList = listTreeIndex.byId.get(sel.slice("root_list:".length));
+        if (rootList) {
+          return {
+            label: `${activeCustomSmartView.name} · ${rootList.title}`,
+            color: rootList.color || activeCustomSmartView.color || "var(--accent)",
+            icon: Sparkles,
+          };
+        }
+      }
       if (sel?.startsWith("list:")) {
         const list = listTreeIndex.byId.get(sel.slice("list:".length));
         if (list) {
@@ -10130,6 +10197,11 @@ export const ListsView: React.FC<ListsViewProps> = ({
         initialEditId={customSmartViewsModalState.editId}
         onClose={() => setCustomSmartViewsModalState({ open: false, editId: null })}
         onSelectCreated={(_target, smartViewId) => {
+          saveCustomSmartViewTabMode(smartViewId, "root_lists");
+          setCustomSmartTabModes((prev) => ({
+            ...prev,
+            [smartViewId]: "root_lists",
+          }));
           handleSelectScope({ kind: "custom_smart", smartViewId, selected: null });
           setCustomSmartViewsModalState({ open: false, editId: null });
         }}

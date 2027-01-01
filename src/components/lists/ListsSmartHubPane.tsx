@@ -1,10 +1,12 @@
-import React, { useEffect, useMemo, useRef, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import {
   ArrowDownAZ,
   ArrowDownWideNarrow,
   Check,
   CheckCircle2,
   Filter,
+  Folder,
   FolderTree,
   GitMerge,
   Globe,
@@ -144,20 +146,31 @@ export const ListsSmartHubPane: React.FC<ListsSmartHubPaneProps> = ({
     hubKind === "custom" && customConfig
       ? {
           title: customConfig.name,
-          singular: customConfig.tabMode === "lists" ? "list" : "rule",
+          singular:
+            customConfig.tabMode === "root_lists"
+              ? "root list"
+              : customConfig.tabMode === "lists"
+                ? "list"
+                : "rule",
           allLabel: `All ${customConfig.name}`,
           placeholder:
-            customConfig.tabMode === "lists"
-              ? "Search matched lists..."
-              : "Search rules...",
+            customConfig.tabMode === "root_lists"
+              ? "Search root lists..."
+              : customConfig.tabMode === "lists"
+                ? "Search matched lists..."
+                : "Search rules...",
           emptyTitle:
-            customConfig.tabMode === "lists"
-              ? "No matching lists yet"
-              : "No rules configured",
+            customConfig.tabMode === "root_lists"
+              ? "No matching root lists yet"
+              : customConfig.tabMode === "lists"
+                ? "No matching lists yet"
+                : "No rules configured",
           emptyDesc:
-            customConfig.tabMode === "lists"
-              ? "Items matching this Smart View's rules will group by their source list here."
-              : "Edit this Smart View to add matching rules.",
+            customConfig.tabMode === "root_lists"
+              ? "Items matching this Smart View's rules will roll up under their top-level parent list here."
+              : customConfig.tabMode === "lists"
+                ? "Items matching this Smart View's rules will group by their source list here."
+                : "Edit this Smart View to add matching rules.",
           icon: Sparkles,
         }
       : HUB_META[hubKind === "custom" ? "status" : hubKind];
@@ -167,7 +180,12 @@ export const ListsSmartHubPane: React.FC<ListsSmartHubPaneProps> = ({
 
   const [sortBy, setSortBy] = useState<"count" | "name">("count");
   const [modeMenuOpen, setModeMenuOpen] = useState(false);
-  const modeMenuRef = useRef<HTMLDivElement | null>(null);
+  const [modeMenuPos, setModeMenuPos] = useState<{
+    top: number;
+    left: number;
+  } | null>(null);
+  const modeTriggerRef = useRef<HTMLButtonElement | null>(null);
+  const modePopoverRef = useRef<HTMLDivElement | null>(null);
   const [dropStatusKey, setDropStatusKey] = useState<string | null>(null);
   const [contextMenu, setContextMenu] = useState<{
     entry: ListsSmartHubEntry;
@@ -180,23 +198,70 @@ export const ListsSmartHubPane: React.FC<ListsSmartHubPaneProps> = ({
     value: string;
   } | null>(null);
 
+  const computeModeMenuPos = useCallback(() => {
+    const btn = modeTriggerRef.current;
+    if (!btn) return null;
+    const rect = btn.getBoundingClientRect();
+    const menuWidth = 240;
+    const estimatedHeight = 224;
+    const margin = 12;
+    const maxLeft = Math.max(margin, window.innerWidth - menuWidth - margin);
+    const left = Math.min(Math.max(margin, rect.left), maxLeft);
+    const spaceBelow = window.innerHeight - rect.bottom - margin;
+    const top =
+      spaceBelow >= estimatedHeight || rect.top < estimatedHeight + margin
+        ? Math.min(
+            Math.max(margin, rect.bottom + 6),
+            Math.max(margin, window.innerHeight - estimatedHeight - margin),
+          )
+        : Math.max(margin, rect.top - estimatedHeight - 6);
+    return { top, left };
+  }, []);
+
   useEffect(() => {
     if (!modeMenuOpen) return;
     const onOutside = (e: MouseEvent) => {
-      if (modeMenuRef.current && !modeMenuRef.current.contains(e.target as Node)) {
-        setModeMenuOpen(false);
+      const target = e.target as Node;
+      if (
+        modeTriggerRef.current?.contains(target) ||
+        modePopoverRef.current?.contains(target)
+      ) {
+        return;
       }
+      setModeMenuOpen(false);
     };
     const onKey = (e: KeyboardEvent) => {
       if (e.key === "Escape") setModeMenuOpen(false);
     };
+    const onRepositionOrClose = () => {
+      const next = computeModeMenuPos();
+      if (next) {
+        setModeMenuPos(next);
+      } else {
+        setModeMenuOpen(false);
+      }
+    };
+    const onScroll = (e: Event) => {
+      if (
+        modePopoverRef.current &&
+        e.target instanceof Node &&
+        modePopoverRef.current.contains(e.target)
+      ) {
+        return;
+      }
+      onRepositionOrClose();
+    };
     document.addEventListener("mousedown", onOutside);
     document.addEventListener("keydown", onKey);
+    window.addEventListener("resize", onRepositionOrClose);
+    window.addEventListener("scroll", onScroll, true);
     return () => {
       document.removeEventListener("mousedown", onOutside);
       document.removeEventListener("keydown", onKey);
+      window.removeEventListener("resize", onRepositionOrClose);
+      window.removeEventListener("scroll", onScroll, true);
     };
-  }, [modeMenuOpen]);
+  }, [modeMenuOpen, computeModeMenuPos]);
 
   const visibleEntries = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
@@ -285,11 +350,19 @@ export const ListsSmartHubPane: React.FC<ListsSmartHubPaneProps> = ({
           </div>
           <div className="flex items-center gap-1 shrink-0">
             {isCustom && customConfig && (
-              <div ref={modeMenuRef} className="relative">
+              <div className="relative">
                 <button
+                  ref={modeTriggerRef}
                   type="button"
-                  onClick={() => setModeMenuOpen((v) => !v)}
-                  title="Switch sidebar tabs between matched lists and rules"
+                  onClick={() => {
+                    if (modeMenuOpen) {
+                      setModeMenuOpen(false);
+                      return;
+                    }
+                    setModeMenuPos(computeModeMenuPos());
+                    setModeMenuOpen(true);
+                  }}
+                  title="Switch sidebar tabs between root lists, matched lists, and rules"
                   aria-label="Custom Smart View sidebar tab mode"
                   aria-expanded={modeMenuOpen}
                   className="h-6 w-6 rounded-md flex items-center justify-center hover:bg-[var(--bg-surface-hover)] cursor-pointer transition-colors"
@@ -300,111 +373,124 @@ export const ListsSmartHubPane: React.FC<ListsSmartHubPaneProps> = ({
                 >
                   <SlidersHorizontal className="w-3.5 h-3.5" />
                 </button>
-                {modeMenuOpen && (
-                  <div
-                    role="dialog"
-                    aria-label="Sidebar tab mode"
-                    className="absolute right-0 top-[calc(100%+6px)] z-50 w-56 rounded-xl border p-1.5 space-y-1"
-                    style={{
-                      backgroundColor: "var(--bg-elevated)",
-                      borderColor: "var(--border-strong)",
-                      boxShadow: "var(--shadow-popover)",
-                    }}
-                  >
+                {modeMenuOpen &&
+                  modeMenuPos &&
+                  typeof document !== "undefined" &&
+                  createPortal(
                     <div
-                      className="px-2 py-1 text-[10px] font-mono uppercase tracking-wider"
-                      style={{ color: "var(--text-muted)" }}
+                      ref={modePopoverRef}
+                      role="dialog"
+                      aria-label="Sidebar tab mode"
+                      className="fixed z-[120] w-60 rounded-xl border p-1.5 space-y-1"
+                      style={{
+                        top: modeMenuPos.top,
+                        left: modeMenuPos.left,
+                        backgroundColor: "var(--bg-elevated)",
+                        borderColor: "var(--border-strong)",
+                        boxShadow: "var(--shadow-popover)",
+                      }}
                     >
-                      Sidebar Tabs
-                    </div>
-                    {(
-                      [
-                        {
-                          id: "lists" as const,
-                          label: "Matched Lists",
-                          desc: "Group by owning list/container",
-                          icon: FolderTree,
-                        },
-                        {
-                          id: "rules" as const,
-                          label: "Rules",
-                          desc: `Show ${customConfig.ruleCount} ${customConfig.ruleCount === 1 ? "rule" : "rules"} (${customConfig.matchMode === "all" ? "All" : "Any"})`,
-                          icon: Filter,
-                        },
-                      ] as const
-                    ).map((opt) => {
-                      const OptIcon = opt.icon;
-                      const active = customConfig.tabMode === opt.id;
-                      return (
-                        <button
-                          key={opt.id}
-                          type="button"
-                          onClick={() => {
-                            setModeMenuOpen(false);
-                            if (customConfig.tabMode !== opt.id) {
-                              customConfig.onChangeTabMode(opt.id);
-                            }
-                          }}
-                          className="w-full px-2 py-1.5 rounded-lg text-left flex items-center justify-between gap-2 hover:bg-[var(--bg-surface-subtle)] cursor-pointer transition-colors"
-                          style={{
-                            backgroundColor: active ? "var(--accent-soft)" : "transparent",
-                          }}
-                        >
-                          <div className="flex items-start gap-2 min-w-0">
-                            <OptIcon
-                              className="w-3.5 h-3.5 mt-0.5 shrink-0"
-                              style={{
-                                color: active ? "var(--accent)" : "var(--text-muted)",
-                              }}
-                            />
-                            <div className="min-w-0">
-                              <div
-                                className="text-[11.5px] font-medium truncate"
+                      <div
+                        className="px-2 py-1 text-[10px] font-mono uppercase tracking-wider"
+                        style={{ color: "var(--text-muted)" }}
+                      >
+                        Sidebar Tabs
+                      </div>
+                      {(
+                        [
+                          {
+                            id: "root_lists" as const,
+                            label: "Matched Root Lists",
+                            desc: "Roll up by top-level parent list",
+                            icon: Folder,
+                          },
+                          {
+                            id: "lists" as const,
+                            label: "Matched Lists",
+                            desc: "Group by owning list/container",
+                            icon: FolderTree,
+                          },
+                          {
+                            id: "rules" as const,
+                            label: "Rules",
+                            desc: `Show ${customConfig.ruleCount} ${customConfig.ruleCount === 1 ? "rule" : "rules"} (${customConfig.matchMode === "all" ? "All" : "Any"})`,
+                            icon: Filter,
+                          },
+                        ] as const
+                      ).map((opt) => {
+                        const OptIcon = opt.icon;
+                        const active = customConfig.tabMode === opt.id;
+                        return (
+                          <button
+                            key={opt.id}
+                            type="button"
+                            onClick={() => {
+                              setModeMenuOpen(false);
+                              if (customConfig.tabMode !== opt.id) {
+                                customConfig.onChangeTabMode(opt.id);
+                              }
+                            }}
+                            className="w-full px-2 py-1.5 rounded-lg text-left flex items-center justify-between gap-2 hover:bg-[var(--bg-surface-subtle)] cursor-pointer transition-colors"
+                            style={{
+                              backgroundColor: active ? "var(--accent-soft)" : "transparent",
+                            }}
+                          >
+                            <div className="flex items-start gap-2 min-w-0">
+                              <OptIcon
+                                className="w-3.5 h-3.5 mt-0.5 shrink-0"
                                 style={{
-                                  color: active ? "var(--accent)" : "var(--text-primary)",
+                                  color: active ? "var(--accent)" : "var(--text-muted)",
                                 }}
-                              >
-                                {opt.label}
-                              </div>
-                              <div
-                                className="text-[10px] truncate"
-                                style={{ color: "var(--text-muted)" }}
-                              >
-                                {opt.desc}
+                              />
+                              <div className="min-w-0">
+                                <div
+                                  className="text-[11.5px] font-medium truncate"
+                                  style={{
+                                    color: active ? "var(--accent)" : "var(--text-primary)",
+                                  }}
+                                >
+                                  {opt.label}
+                                </div>
+                                <div
+                                  className="text-[10px] truncate"
+                                  style={{ color: "var(--text-muted)" }}
+                                >
+                                  {opt.desc}
+                                </div>
                               </div>
                             </div>
-                          </div>
-                          {active && (
-                            <Check
-                              className="w-3.5 h-3.5 shrink-0"
-                              style={{ color: "var(--accent)" }}
-                            />
-                          )}
-                        </button>
-                      );
-                    })}
-                    {customConfig.onEditView && (
-                      <>
-                        <div
-                          className="h-px my-1"
-                          style={{ backgroundColor: "var(--border-subtle)" }}
-                        />
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setModeMenuOpen(false);
-                            customConfig.onEditView?.();
-                          }}
-                          className="w-full px-2 py-1.5 rounded-lg text-left flex items-center gap-2 text-[11.5px] font-medium hover:bg-[var(--bg-surface-subtle)] cursor-pointer"
-                          style={{ color: "var(--text-secondary)" }}
-                        >
-                          <Pencil className="w-3.5 h-3.5 shrink-0 opacity-75" />
-                          <span>Edit Smart View rules...</span>
-                        </button>
-                      </>
-                    )}
-                  </div>
-                )}
+                            {active && (
+                              <Check
+                                className="w-3.5 h-3.5 shrink-0"
+                                style={{ color: "var(--accent)" }}
+                              />
+                            )}
+                          </button>
+                        );
+                      })}
+                      {customConfig.onEditView && (
+                        <>
+                          <div
+                            className="h-px my-1"
+                            style={{ backgroundColor: "var(--border-subtle)" }}
+                          />
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setModeMenuOpen(false);
+                              customConfig.onEditView?.();
+                            }}
+                            className="w-full px-2 py-1.5 rounded-lg text-left flex items-center gap-2 text-[11.5px] font-medium hover:bg-[var(--bg-surface-subtle)] cursor-pointer"
+                            style={{ color: "var(--text-secondary)" }}
+                          >
+                            <Pencil className="w-3.5 h-3.5 shrink-0 opacity-75" />
+                            <span>Edit Smart View rules...</span>
+                          </button>
+                        </>
+                      )}
+                    </div>,
+                    document.body,
+                  )}
               </div>
             )}
             {isSortable && (

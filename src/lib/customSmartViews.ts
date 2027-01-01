@@ -361,7 +361,7 @@ function collectAncestorNames<T extends { id: string; parentId?: string | null }
   return names;
 }
 
-export type CustomSmartViewTabMode = "lists" | "rules";
+export type CustomSmartViewTabMode = "root_lists" | "lists" | "rules";
 
 const CUSTOM_SMART_VIEW_TAB_MODE_STORAGE_KEY =
   "kanso_custom_smart_view_tab_mode_v1";
@@ -369,16 +369,20 @@ const CUSTOM_SMART_VIEW_TAB_MODE_STORAGE_KEY =
 export function loadCustomSmartViewTabMode(
   viewId: string,
 ): CustomSmartViewTabMode {
-  if (typeof window === "undefined" || !viewId) return "lists";
+  if (typeof window === "undefined" || !viewId) return "root_lists";
   try {
     const raw = window.localStorage.getItem(
       CUSTOM_SMART_VIEW_TAB_MODE_STORAGE_KEY,
     );
-    if (!raw) return "lists";
+    if (!raw) return "root_lists";
     const parsed = JSON.parse(raw) as Record<string, unknown>;
-    return parsed?.[viewId] === "rules" ? "rules" : "lists";
+    const saved = parsed?.[viewId];
+    if (saved === "lists" || saved === "rules" || saved === "root_lists") {
+      return saved;
+    }
+    return "root_lists";
   } catch {
-    return "lists";
+    return "root_lists";
   }
 }
 
