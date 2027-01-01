@@ -166,7 +166,7 @@ export const ListsDisplayTabsPanel: React.FC<ListsDisplayTabsPanelProps> = ({
     { id: "grid", icon: LayoutGrid, label: "Grid" },
     { id: "table", icon: Table2, label: "Table" },
     { id: "board", icon: Columns3, label: "Kanban" },
-    ...(isDesktop
+    ...(isDesktop && !isSmartScope
       ? [{ id: "split" as const, icon: Columns2, label: "2-Pane" }]
       : []),
   ];
@@ -456,6 +456,9 @@ export const ListsDisplayTabsPanel: React.FC<ListsDisplayTabsPanelProps> = ({
                       value={groupBy}
                       onChange={(v) => onChangeGroupBy(v as ListsGroupBy)}
                       options={[
+                        ...(isSmartScope
+                          ? [{ value: "subtab", label: "Sub-tabs" }]
+                          : []),
                         ...(hasSublists && includeNested
                           ? [{ value: "sublist", label: "Sublist" }]
                           : []),

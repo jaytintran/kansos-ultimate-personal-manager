@@ -1,24 +1,27 @@
-import React, { useMemo, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import {
   ArrowDownAZ,
   ArrowDownWideNarrow,
-  BookOpen,
+  Check,
   CheckCircle2,
-  FolderKanban,
+  Filter,
+  FolderTree,
   GitMerge,
   Globe,
-  GraduationCap,
   Hash,
   Layers,
   MoreHorizontal,
   Pencil,
   Search,
-  SquarePlay,
+  SlidersHorizontal,
+  Sparkles,
   Trash2,
   UserRound,
   X,
 } from "lucide-react";
 import type { ListItemStatus } from "../../types";
+import type { CustomSmartViewTabMode } from "../../lib/customSmartViews";
+import { DynamicIcon } from "../IconLibrary";
 import type { ListsSmartHubKind } from "./ListsLeftSidebar";
 
 export interface ListsSmartHubEntry {
@@ -27,14 +30,27 @@ export interface ListsSmartHubEntry {
   subtitle?: string;
   count: number;
   color?: string;
+  iconName?: string;
   icon?: React.ComponentType<{
     className?: string;
     style?: React.CSSProperties;
   }>;
 }
 
+export interface ListsSmartHubCustomConfig {
+  name: string;
+  iconName?: string;
+  color?: string;
+  tabMode: CustomSmartViewTabMode;
+  matchMode: "all" | "any";
+  ruleCount: number;
+  onChangeTabMode: (mode: CustomSmartViewTabMode) => void;
+  onEditView?: () => void;
+}
+
 interface ListsSmartHubPaneProps {
-  hubKind: ListsSmartHubKind;
+  hubKind: ListsSmartHubKind | "custom";
+  customConfig?: ListsSmartHubCustomConfig;
   entries: ListsSmartHubEntry[];
   totalItemsCount: number;
   selectedKey: string | null;
@@ -108,46 +124,11 @@ const HUB_META: Record<
     emptyDesc: "Save bookmarks or links with URLs to browse items grouped by weblink.",
     icon: Globe,
   },
-  courses: {
-    title: "Courses",
-    singular: "list",
-    allLabel: "All Courses",
-    placeholder: "Search course lists...",
-    emptyTitle: "No Courses lists yet",
-    emptyDesc: "Name any list or sub-list \"Courses\" to gather its items (and nested sub-lists) here.",
-    icon: GraduationCap,
-  },
-  books: {
-    title: "Books",
-    singular: "list",
-    allLabel: "All Books",
-    placeholder: "Search book lists...",
-    emptyTitle: "No Books lists yet",
-    emptyDesc: "Name any list or sub-list \"Books\" to gather its items (and nested sub-lists) here.",
-    icon: BookOpen,
-  },
-  projects: {
-    title: "Projects",
-    singular: "list",
-    allLabel: "All Projects",
-    placeholder: "Search project lists...",
-    emptyTitle: "No Projects lists yet",
-    emptyDesc: "Name any list or sub-list \"Projects\" to gather its items (and nested sub-lists) here.",
-    icon: FolderKanban,
-  },
-  youtube: {
-    title: "YouTube",
-    singular: "list",
-    allLabel: "All YouTube",
-    placeholder: "Search YouTube lists...",
-    emptyTitle: "No YouTube lists yet",
-    emptyDesc: "Name any list or sub-list \"YouTube\" to gather its items (and nested sub-lists) here.",
-    icon: SquarePlay,
-  },
 };
 
 export const ListsSmartHubPane: React.FC<ListsSmartHubPaneProps> = ({
   hubKind,
+  customConfig,
   entries,
   totalItemsCount,
   selectedKey,
@@ -158,12 +139,35 @@ export const ListsSmartHubPane: React.FC<ListsSmartHubPaneProps> = ({
   onMutateTaxonomy,
   className = "",
 }) => {
-  const meta = HUB_META[hubKind];
+  const isCustom = hubKind === "custom" && Boolean(customConfig);
+  const meta =
+    hubKind === "custom" && customConfig
+      ? {
+          title: customConfig.name,
+          singular: customConfig.tabMode === "lists" ? "list" : "rule",
+          allLabel: `All ${customConfig.name}`,
+          placeholder:
+            customConfig.tabMode === "lists"
+              ? "Search matched lists..."
+              : "Search rules...",
+          emptyTitle:
+            customConfig.tabMode === "lists"
+              ? "No matching lists yet"
+              : "No rules configured",
+          emptyDesc:
+            customConfig.tabMode === "lists"
+              ? "Items matching this Smart View's rules will group by their source list here."
+              : "Edit this Smart View to add matching rules.",
+          icon: Sparkles,
+        }
+      : HUB_META[hubKind === "custom" ? "status" : hubKind];
   const HubIcon = meta.icon;
   const isTaxonomy = hubKind === "topics" || hubKind === "tags" || hubKind === "provider";
-  const isSortable = hubKind !== "status";
+  const isSortable = hubKind !== "status" && !(isCustom && customConfig?.tabMode === "rules");
 
   const [sortBy, setSortBy] = useState<"count" | "name">("count");
+  const [modeMenuOpen, setModeMenuOpen] = useState(false);
+  const modeMenuRef = useRef<HTMLDivElement | null>(null);
   const [dropStatusKey, setDropStatusKey] = useState<string | null>(null);
   const [contextMenu, setContextMenu] = useState<{
     entry: ListsSmartHubEntry;
@@ -175,6 +179,24 @@ export const ListsSmartHubPane: React.FC<ListsSmartHubPaneProps> = ({
     entry: ListsSmartHubEntry;
     value: string;
   } | null>(null);
+
+  useEffect(() => {
+    if (!modeMenuOpen) return;
+    const onOutside = (e: MouseEvent) => {
+      if (modeMenuRef.current && !modeMenuRef.current.contains(e.target as Node)) {
+        setModeMenuOpen(false);
+      }
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setModeMenuOpen(false);
+    };
+    document.addEventListener("mousedown", onOutside);
+    document.addEventListener("keydown", onKey);
+    return () => {
+      document.removeEventListener("mousedown", onOutside);
+      document.removeEventListener("keydown", onKey);
+    };
+  }, [modeMenuOpen]);
 
   const visibleEntries = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
@@ -242,10 +264,18 @@ export const ListsSmartHubPane: React.FC<ListsSmartHubPaneProps> = ({
       >
         <div className="flex items-center justify-between gap-2">
           <div className="flex items-center gap-2 min-w-0">
-            <HubIcon
-              className="w-4 h-4 shrink-0"
-              style={{ color: "var(--accent)" }}
-            />
+            {isCustom && customConfig ? (
+              <DynamicIcon
+                name={customConfig.iconName || "ListChecks"}
+                className="w-4 h-4 shrink-0"
+                style={{ color: customConfig.color || "var(--accent)" }}
+              />
+            ) : (
+              <HubIcon
+                className="w-4 h-4 shrink-0"
+                style={{ color: "var(--accent)" }}
+              />
+            )}
             <h2
               className="font-display text-sm font-semibold tracking-tight truncate"
               style={{ color: "var(--text-primary)" }}
@@ -254,6 +284,129 @@ export const ListsSmartHubPane: React.FC<ListsSmartHubPaneProps> = ({
             </h2>
           </div>
           <div className="flex items-center gap-1 shrink-0">
+            {isCustom && customConfig && (
+              <div ref={modeMenuRef} className="relative">
+                <button
+                  type="button"
+                  onClick={() => setModeMenuOpen((v) => !v)}
+                  title="Switch sidebar tabs between matched lists and rules"
+                  aria-label="Custom Smart View sidebar tab mode"
+                  aria-expanded={modeMenuOpen}
+                  className="h-6 w-6 rounded-md flex items-center justify-center hover:bg-[var(--bg-surface-hover)] cursor-pointer transition-colors"
+                  style={{
+                    color: modeMenuOpen ? "var(--accent)" : "var(--text-muted)",
+                    backgroundColor: modeMenuOpen ? "var(--accent-soft)" : "transparent",
+                  }}
+                >
+                  <SlidersHorizontal className="w-3.5 h-3.5" />
+                </button>
+                {modeMenuOpen && (
+                  <div
+                    role="dialog"
+                    aria-label="Sidebar tab mode"
+                    className="absolute right-0 top-[calc(100%+6px)] z-50 w-56 rounded-xl border p-1.5 space-y-1"
+                    style={{
+                      backgroundColor: "var(--bg-elevated)",
+                      borderColor: "var(--border-strong)",
+                      boxShadow: "var(--shadow-popover)",
+                    }}
+                  >
+                    <div
+                      className="px-2 py-1 text-[10px] font-mono uppercase tracking-wider"
+                      style={{ color: "var(--text-muted)" }}
+                    >
+                      Sidebar Tabs
+                    </div>
+                    {(
+                      [
+                        {
+                          id: "lists" as const,
+                          label: "Matched Lists",
+                          desc: "Group by owning list/container",
+                          icon: FolderTree,
+                        },
+                        {
+                          id: "rules" as const,
+                          label: "Rules",
+                          desc: `Show ${customConfig.ruleCount} ${customConfig.ruleCount === 1 ? "rule" : "rules"} (${customConfig.matchMode === "all" ? "All" : "Any"})`,
+                          icon: Filter,
+                        },
+                      ] as const
+                    ).map((opt) => {
+                      const OptIcon = opt.icon;
+                      const active = customConfig.tabMode === opt.id;
+                      return (
+                        <button
+                          key={opt.id}
+                          type="button"
+                          onClick={() => {
+                            setModeMenuOpen(false);
+                            if (customConfig.tabMode !== opt.id) {
+                              customConfig.onChangeTabMode(opt.id);
+                            }
+                          }}
+                          className="w-full px-2 py-1.5 rounded-lg text-left flex items-center justify-between gap-2 hover:bg-[var(--bg-surface-subtle)] cursor-pointer transition-colors"
+                          style={{
+                            backgroundColor: active ? "var(--accent-soft)" : "transparent",
+                          }}
+                        >
+                          <div className="flex items-start gap-2 min-w-0">
+                            <OptIcon
+                              className="w-3.5 h-3.5 mt-0.5 shrink-0"
+                              style={{
+                                color: active ? "var(--accent)" : "var(--text-muted)",
+                              }}
+                            />
+                            <div className="min-w-0">
+                              <div
+                                className="text-[11.5px] font-medium truncate"
+                                style={{
+                                  color: active ? "var(--accent)" : "var(--text-primary)",
+                                }}
+                              >
+                                {opt.label}
+                              </div>
+                              <div
+                                className="text-[10px] truncate"
+                                style={{ color: "var(--text-muted)" }}
+                              >
+                                {opt.desc}
+                              </div>
+                            </div>
+                          </div>
+                          {active && (
+                            <Check
+                              className="w-3.5 h-3.5 shrink-0"
+                              style={{ color: "var(--accent)" }}
+                            />
+                          )}
+                        </button>
+                      );
+                    })}
+                    {customConfig.onEditView && (
+                      <>
+                        <div
+                          className="h-px my-1"
+                          style={{ backgroundColor: "var(--border-subtle)" }}
+                        />
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setModeMenuOpen(false);
+                            customConfig.onEditView?.();
+                          }}
+                          className="w-full px-2 py-1.5 rounded-lg text-left flex items-center gap-2 text-[11.5px] font-medium hover:bg-[var(--bg-surface-subtle)] cursor-pointer"
+                          style={{ color: "var(--text-secondary)" }}
+                        >
+                          <Pencil className="w-3.5 h-3.5 shrink-0 opacity-75" />
+                          <span>Edit Smart View rules...</span>
+                        </button>
+                      </>
+                    )}
+                  </div>
+                )}
+              </div>
+            )}
             {isSortable && (
               <button
                 type="button"
@@ -344,7 +497,7 @@ export const ListsSmartHubPane: React.FC<ListsSmartHubPaneProps> = ({
         </button>
 
         {entries.length === 0 ? (
-          <div className="px-3 py-8 text-center space-y-1.5">
+          <div className="px-3 py-8 text-center space-y-2">
             <p
               className="text-xs font-medium"
               style={{ color: "var(--text-secondary)" }}
@@ -357,6 +510,21 @@ export const ListsSmartHubPane: React.FC<ListsSmartHubPaneProps> = ({
             >
               {meta.emptyDesc}
             </p>
+            {isCustom && customConfig?.onEditView && (
+              <button
+                type="button"
+                onClick={customConfig.onEditView}
+                className="mt-1 inline-flex items-center gap-1.5 h-7 px-2.5 rounded-lg border text-[11px] font-medium hover:bg-[var(--bg-surface-hover)] cursor-pointer"
+                style={{
+                  borderColor: "var(--border-subtle)",
+                  color: "var(--text-primary)",
+                  backgroundColor: "var(--bg-surface)",
+                }}
+              >
+                <Pencil className="w-3 h-3" />
+                <span>Edit Rules</span>
+              </button>
+            )}
           </div>
         ) : visibleEntries.length === 0 ? (
           <div
@@ -458,15 +626,28 @@ export const ListsSmartHubPane: React.FC<ListsSmartHubPaneProps> = ({
                   }}
                 >
                   <div className="flex items-center gap-2 min-w-0 flex-1">
-                    <EntryIcon
-                      className="w-3.5 h-3.5 shrink-0"
-                      style={{
-                        color:
-                          isSelected || isDropTarget
-                            ? "var(--accent)"
-                            : entry.color ?? "var(--text-muted)",
-                      }}
-                    />
+                    {entry.iconName ? (
+                      <DynamicIcon
+                        name={entry.iconName}
+                        className="w-3.5 h-3.5 shrink-0"
+                        style={{
+                          color:
+                            isSelected || isDropTarget
+                              ? "var(--accent)"
+                              : entry.color ?? "var(--text-muted)",
+                        }}
+                      />
+                    ) : (
+                      <EntryIcon
+                        className="w-3.5 h-3.5 shrink-0"
+                        style={{
+                          color:
+                            isSelected || isDropTarget
+                              ? "var(--accent)"
+                              : entry.color ?? "var(--text-muted)",
+                        }}
+                      />
+                    )}
                     <div className="min-w-0 flex-1">
                       <span
                         className={`block truncate ${

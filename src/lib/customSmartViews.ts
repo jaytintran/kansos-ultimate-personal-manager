@@ -361,41 +361,126 @@ function collectAncestorNames<T extends { id: string; parentId?: string | null }
   return names;
 }
 
+export type CustomSmartViewTabMode = "lists" | "rules";
+
+const CUSTOM_SMART_VIEW_TAB_MODE_STORAGE_KEY =
+  "kanso_custom_smart_view_tab_mode_v1";
+
+export function loadCustomSmartViewTabMode(
+  viewId: string,
+): CustomSmartViewTabMode {
+  if (typeof window === "undefined" || !viewId) return "lists";
+  try {
+    const raw = window.localStorage.getItem(
+      CUSTOM_SMART_VIEW_TAB_MODE_STORAGE_KEY,
+    );
+    if (!raw) return "lists";
+    const parsed = JSON.parse(raw) as Record<string, unknown>;
+    return parsed?.[viewId] === "rules" ? "rules" : "lists";
+  } catch {
+    return "lists";
+  }
+}
+
+export function saveCustomSmartViewTabMode(
+  viewId: string,
+  mode: CustomSmartViewTabMode,
+): void {
+  if (typeof window === "undefined" || !viewId) return;
+  try {
+    const raw = window.localStorage.getItem(
+      CUSTOM_SMART_VIEW_TAB_MODE_STORAGE_KEY,
+    );
+    const parsed = raw ? (JSON.parse(raw) as Record<string, string>) : {};
+    const next = { ...(parsed && typeof parsed === "object" ? parsed : {}), [viewId]: mode };
+    window.localStorage.setItem(
+      CUSTOM_SMART_VIEW_TAB_MODE_STORAGE_KEY,
+      JSON.stringify(next),
+    );
+  } catch {
+    // Ignore storage quota errors
+  }
+}
+
+export function formatSmartViewRuleLabel(
+  rule: CustomSmartViewRule,
+  target: SmartViewTarget,
+): string {
+  const fieldLabel =
+    rule.field === "container_name"
+      ? target === "lists"
+        ? "List"
+        : target === "notes"
+          ? "Notebook"
+          : "Folder"
+      : getSmartViewFieldLabel(rule.field, target);
+  const operators = getOperatorsForField(rule.field);
+  const opLabel =
+    operators.find((o) => o.id === rule.operator)?.label ?? rule.operator;
+  const kind = SMART_VIEW_FIELD_META[rule.field].kind;
+
+  if (kind === "boolean" || rule.operator === "has_value") {
+    return `${fieldLabel} ${opLabel}`;
+  }
+  if (kind === "enum" && (target === "notes" || target === "lists")) {
+    const statusLabel =
+      SMART_VIEW_STATUS_OPTIONS[target].find(
+        (opt) => opt.value.toLowerCase() === rule.value.trim().toLowerCase(),
+      )?.label ?? rule.value.trim();
+    return `${fieldLabel} ${opLabel} ${statusLabel || "—"}`;
+  }
+  const value = rule.value.trim();
+  return value ? `${fieldLabel} ${opLabel} "${value}"` : `${fieldLabel} ${opLabel}`;
+}
+
+export function evaluateCustomSmartViewListItemRule(
+  rule: CustomSmartViewRule,
+  item: ListItem,
+  listById: Map<string, ListCollection>,
+  includeNested = true,
+): boolean {
+  switch (rule.field) {
+    case "title":
+      return matchTextValue([item.title || ""], rule.operator, rule.value);
+    case "container_name": {
+      const names = collectAncestorNames(
+        item.listId,
+        listById,
+        (l) => l.title || "",
+        includeNested,
+      );
+      return matchTextValue(names, rule.operator, rule.value);
+    }
+    case "tag":
+      return matchTextValue(item.tags || [], rule.operator, rule.value);
+    case "topic":
+      return matchTextValue(item.topics || [], rule.operator, rule.value);
+    case "status":
+      return matchEnumValue(item.status || "", rule.operator, rule.value);
+    case "favorite":
+      return matchBooleanValue(Boolean(item.favorite), rule.operator);
+    case "url":
+      return matchTextValue([item.url || ""], rule.operator, rule.value);
+    case "provider":
+      return matchTextValue(
+        [item.provider || item.subtitle || ""],
+        rule.operator,
+        rule.value,
+      );
+    default:
+      return false;
+  }
+}
+
 export function matchesCustomSmartViewListItem(
   view: CustomSmartView,
   item: ListItem,
   listById: Map<string, ListCollection>,
 ): boolean {
   const includeNested = view.includeNested !== false;
-  return evaluateRules(view, (rule) => {
-    switch (rule.field) {
-      case "title":
-        return matchTextValue([item.title || ""], rule.operator, rule.value);
-      case "container_name": {
-        const names = collectAncestorNames(
-          item.listId,
-          listById,
-          (l) => l.title || "",
-          includeNested,
-        );
-        return matchTextValue(names, rule.operator, rule.value);
-      }
-      case "tag":
-        return matchTextValue(item.tags || [], rule.operator, rule.value);
-      case "topic":
-        return matchTextValue(item.topics || [], rule.operator, rule.value);
-      case "status":
-        return matchEnumValue(item.status || "", rule.operator, rule.value);
-      case "favorite":
-        return matchBooleanValue(Boolean(item.favorite), rule.operator);
-      case "url":
-        return matchTextValue([item.url || ""], rule.operator, rule.value);
-      case "provider":
-        return matchTextValue([item.provider || item.subtitle || ""], rule.operator, rule.value);
-      default:
-        return false;
-    }
-  });
+  return evaluateRules(view, (rule) =>
+    evaluateCustomSmartViewListItemRule(rule, item, listById, includeNested),
+  );
 }
 
 export function matchesCustomSmartViewNote(

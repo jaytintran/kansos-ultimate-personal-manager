@@ -1,23 +1,19 @@
 import React, { useMemo, useRef, useState } from "react";
 import {
-  BookOpen,
   CheckCircle2,
   ChevronDown,
   ChevronRight,
   ChevronsDownUp,
   ChevronsUpDown,
   ExternalLink,
-  FolderKanban,
   FolderPlus,
   Globe,
-  GraduationCap,
   Hash,
   Layers,
   MoreVertical,
   Pencil,
   Plus,
   Search,
-  SquarePlay,
   Trash2,
   UserRound,
 } from "lucide-react";
@@ -44,17 +40,13 @@ export type ListsSmartHubKind =
   | "topics"
   | "tags"
   | "provider"
-  | "domain"
-  | "courses"
-  | "books"
-  | "projects"
-  | "youtube";
+  | "domain";
 
 export type ListsSidebarScope =
   | { kind: "list"; listId: string }
   | { kind: "smart"; status: ListItemStatus }
   | { kind: "smart_hub"; hub: ListsSmartHubKind; selected?: string | null }
-  | { kind: "custom_smart"; smartViewId: string }
+  | { kind: "custom_smart"; smartViewId: string; selected?: string | null }
   | { kind: "space"; spaceId: string };
 
 export interface ListsSelectOptions {
@@ -75,10 +67,6 @@ export interface ListsWorkspaceTreeProps {
     tags: number;
     provider: number;
     domain?: number;
-    courses?: number;
-    books?: number;
-    projects?: number;
-    youtube?: number;
   };
   customSmartViews?: CustomSmartView[];
   onOpenCustomSmartViewsModal?: (editId?: string) => void;
@@ -833,26 +821,6 @@ export const ListsWorkspaceTree: React.FC<
                     label: "Weblinks",
                     icon: Globe,
                   },
-                  {
-                    hub: "courses" as ListsSmartHubKind,
-                    label: "Courses",
-                    icon: GraduationCap,
-                  },
-                  {
-                    hub: "books" as ListsSmartHubKind,
-                    label: "Books",
-                    icon: BookOpen,
-                  },
-                  {
-                    hub: "projects" as ListsSmartHubKind,
-                    label: "Projects",
-                    icon: FolderKanban,
-                  },
-                  {
-                    hub: "youtube" as ListsSmartHubKind,
-                    label: "YouTube",
-                    icon: SquarePlay,
-                  },
                 ] as const
               ).map((entry) => {
                 const Icon = entry.icon;
@@ -932,6 +900,7 @@ export const ListsWorkspaceTree: React.FC<
                 const nextScope: ListsSidebarScope = {
                   kind: "custom_smart",
                   smartViewId: cv.id,
+                  selected: null,
                 };
                 return (
                   <button

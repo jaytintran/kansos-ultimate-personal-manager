@@ -35,7 +35,10 @@ import type {
   ListsScopeGroupPrefs,
 } from "../../types";
 import type { ListsGroupBy } from "./ListsModals";
-import { getDirectChildBranchId } from "../../lib/listTree";
+import {
+  getDirectChildBranchId,
+  wouldCreateListCycle,
+} from "../../lib/listTree";
 import {
   applyCustomGroupOrder,
   getCollapsedGroupSet,
@@ -94,6 +97,7 @@ const MIN_SPLIT_WIDTH = 236;
 const MAX_SPLIT_WIDTH = 520;
 const LIST_ITEM_MIME = "application/x-kanso-list-item-id";
 const LIST_ITEMS_MIME = "application/x-kanso-list-item-ids";
+const LIST_TAB_MIME = "application/x-kanso-list-tab-id";
 
 const LENS_OPTIONS: ReadonlyArray<{
   id: ListsSplitLens;
@@ -266,6 +270,11 @@ interface ListsSplitWorkspaceProps {
   onCreateSublistFor?: (parent: ListCollection) => void;
   onEditSublist?: (sub: ListCollection) => void;
   onDeleteSublist?: (sub: ListCollection) => void;
+  onReorderList?: (
+    draggedId: string,
+    targetId: string,
+    position: "before" | "after" | "inside",
+  ) => void;
   onOpenItemInTab?: (itemId: string) => void;
   onQuickAddItem: (
     rawText: string,
@@ -341,6 +350,7 @@ export const ListsSplitWorkspace: React.FC<ListsSplitWorkspaceProps> = ({
   onCreateSublistFor,
   onEditSublist,
   onDeleteSublist,
+  onReorderList,
   onOpenItemInTab,
   onQuickAddItem,
   onDropItemOnSublist,
@@ -471,12 +481,45 @@ export const ListsSplitWorkspace: React.FC<ListsSplitWorkspaceProps> = ({
   const [rightDropHoverKey, setRightDropHoverKey] = useState<string | null>(
     null,
   );
+  const dragSublistIdRef = useRef<string | null>(null);
+  const [draggingSublistId, setDraggingSublistId] = useState<string | null>(
+    null,
+  );
+  const [sublistRowDropTarget, setSublistRowDropTarget] = useState<{
+    listId: string;
+    position: "before" | "after" | "inside";
+  } | null>(null);
   const rightScrollContainerRef = useRef<HTMLDivElement | null>(null);
+
+  const computeSublistRowDropPosition = (
+    e: React.DragEvent<HTMLDivElement>,
+    draggedId: string | null,
+    targetList: ListCollection,
+  ): "before" | "after" | "inside" | null => {
+    if (!draggedId || draggedId === targetList.id) return null;
+    const rect = e.currentTarget.getBoundingClientRect();
+    const relY = e.clientY - rect.top;
+    const rawPos: "before" | "after" | "inside" =
+      relY < rect.height * 0.28
+        ? "before"
+        : relY > rect.height * 0.72
+          ? "after"
+          : "inside";
+    const candidateParentId =
+      rawPos === "inside" ? targetList.id : (targetList.parentId ?? null);
+    if (wouldCreateListCycle(draggedId, candidateParentId, listTreeById)) {
+      return null;
+    }
+    return rawPos;
+  };
 
   useEffect(() => {
     const clearHover = () => {
       setDragHoverTarget(null);
       setRightDropHoverKey(null);
+      dragSublistIdRef.current = null;
+      setDraggingSublistId(null);
+      setSublistRowDropTarget(null);
     };
     window.addEventListener("dragend", clearHover);
     window.addEventListener("drop", clearHover);
@@ -2062,6 +2105,11 @@ export const ListsSplitWorkspace: React.FC<ListsSplitWorkspaceProps> = ({
               const active = previewBucketKey === row.key;
               const focused = focusedRowKey === row.key;
               const isDropTarget = dragHoverTarget === row.key;
+              const isBeingDragged = draggingSublistId === sub.id;
+              const dropPos =
+                sublistRowDropTarget?.listId === sub.id
+                  ? sublistRowDropTarget.position
+                  : null;
               const stats = sublistStatsMap.get(sub.id);
               return (
                 <div
@@ -2071,6 +2119,26 @@ export const ListsSplitWorkspace: React.FC<ListsSplitWorkspaceProps> = ({
                   }}
                   role="button"
                   tabIndex={-1}
+                  draggable={Boolean(onReorderList)}
+                  onDragStart={(e) => {
+                    if (!onReorderList) {
+                      e.preventDefault();
+                      return;
+                    }
+                    e.stopPropagation();
+                    e.dataTransfer.setData(LIST_TAB_MIME, sub.id);
+                    e.dataTransfer.effectAllowed = "move";
+                    dragSublistIdRef.current = sub.id;
+                    setDraggingSublistId(sub.id);
+                  }}
+                  onDragEnd={() => {
+                    dragSublistIdRef.current = null;
+                    setDraggingSublistId(null);
+                    setSublistRowDropTarget(null);
+                    setDragHoverTarget(null);
+                    setRightDropHoverKey(null);
+                    onClearDragStates();
+                  }}
                   onClick={() => {
                     setFocusedRowKey(row.key);
                     setPreviewBucketKey(row.key);
@@ -2091,39 +2159,104 @@ export const ListsSplitWorkspace: React.FC<ListsSplitWorkspaceProps> = ({
                     });
                   }}
                   onDragOver={(e) => {
-                    if (!hasListItemMime(e)) return;
-                    e.preventDefault();
-                    e.dataTransfer.dropEffect = "move";
-                    setDragHoverTarget(row.key);
+                    const types = Array.from(e.dataTransfer.types);
+                    if (hasListItemMime(e)) {
+                      e.preventDefault();
+                      e.dataTransfer.dropEffect = "move";
+                      setSublistRowDropTarget(null);
+                      setDragHoverTarget(row.key);
+                      return;
+                    }
+                    if (onReorderList && types.includes(LIST_TAB_MIME)) {
+                      const pos = computeSublistRowDropPosition(
+                        e,
+                        dragSublistIdRef.current,
+                        sub,
+                      );
+                      if (!pos) return;
+                      e.preventDefault();
+                      e.stopPropagation();
+                      e.dataTransfer.dropEffect = "move";
+                      setDragHoverTarget(null);
+                      setSublistRowDropTarget((prev) =>
+                        prev?.listId === sub.id && prev.position === pos
+                          ? prev
+                          : { listId: sub.id, position: pos },
+                      );
+                    }
                   }}
-                  onDragLeave={() =>
-                    setDragHoverTarget((prev) =>
-                      prev === row.key ? null : prev,
-                    )
-                  }
+                  onDragLeave={(e) => {
+                    if (!e.currentTarget.contains(e.relatedTarget as Node)) {
+                      setDragHoverTarget((prev) =>
+                        prev === row.key ? null : prev,
+                      );
+                      setSublistRowDropTarget((prev) =>
+                        prev?.listId === sub.id ? null : prev,
+                      );
+                    }
+                  }}
                   onDrop={(e) => {
-                    const itemIds = getDraggedItemIds(e);
-                    setDragHoverTarget(null);
-                    setRightDropHoverKey(null);
-                    onClearDragStates();
-                    if (itemIds.length === 0) return;
-                    e.preventDefault();
-                    dispatchDropOnSublist(itemIds, sub.id);
+                    const types = Array.from(e.dataTransfer.types);
+                    if (hasListItemMime(e)) {
+                      const itemIds = getDraggedItemIds(e);
+                      setDragHoverTarget(null);
+                      setRightDropHoverKey(null);
+                      setSublistRowDropTarget(null);
+                      onClearDragStates();
+                      if (itemIds.length === 0) return;
+                      e.preventDefault();
+                      dispatchDropOnSublist(itemIds, sub.id);
+                      return;
+                    }
+                    if (onReorderList && types.includes(LIST_TAB_MIME)) {
+                      const draggedId =
+                        e.dataTransfer.getData(LIST_TAB_MIME) ||
+                        dragSublistIdRef.current;
+                      const pos = computeSublistRowDropPosition(
+                        e,
+                        draggedId,
+                        sub,
+                      );
+                      dragSublistIdRef.current = null;
+                      setDraggingSublistId(null);
+                      setSublistRowDropTarget(null);
+                      setDragHoverTarget(null);
+                      onClearDragStates();
+                      if (!draggedId || !pos) return;
+                      e.preventDefault();
+                      e.stopPropagation();
+                      onReorderList(draggedId, sub.id, pos);
+                      if (pos === "inside") {
+                        setExpandedSublistIds((prev) => ({
+                          ...prev,
+                          [sub.id]: true,
+                        }));
+                      }
+                    }
                   }}
                   className={`group relative w-full pr-2 ${
                     isCompact ? "py-1.5" : "py-2"
-                  } rounded-lg flex items-center justify-between gap-1.5 text-left transition-colors hover:bg-[var(--bg-surface-hover)] cursor-pointer`}
+                  } rounded-lg flex items-center justify-between gap-1.5 text-left transition-colors hover:bg-[var(--bg-surface-hover)] cursor-pointer ${
+                    isBeingDragged ? "opacity-45" : ""
+                  } ${
+                    isDropTarget || dropPos === "inside"
+                      ? "ring-1 ring-[var(--accent)]"
+                      : ""
+                  }`}
                   style={{
                     paddingLeft: `${8 + depth * 14}px`,
                     backgroundColor:
-                      isDropTarget || active
+                      isDropTarget || dropPos === "inside" || active
                         ? "var(--accent-soft)"
                         : focused
                           ? "var(--bg-surface-subtle)"
                           : "transparent",
-                    outline: isDropTarget
-                      ? "1.5px solid var(--accent)"
-                      : "none",
+                    boxShadow:
+                      dropPos === "before"
+                        ? "inset 0 2px 0 var(--accent)"
+                        : dropPos === "after"
+                          ? "inset 0 -2px 0 var(--accent)"
+                          : undefined,
                   }}
                   title={
                     stats && stats.nestedSublists > 0
