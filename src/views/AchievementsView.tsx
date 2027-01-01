@@ -930,9 +930,7 @@ export const AchievementsView: React.FC<AchievementsViewProps> = ({
                     }}
                   >
                     <Plus className="w-3.5 h-3.5 shrink-0" />
-                    <span>
-                      New<span className="hidden sm:inline"> Achievement</span>
-                    </span>
+                    <span>Trophy</span>
                   </button>
                 </div>
               </div>

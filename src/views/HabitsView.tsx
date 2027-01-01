@@ -1315,7 +1315,7 @@ export const HabitsView: React.FC<HabitsViewProps> = ({ onOpenDetail }) => {
                 }}
               >
                 <Plus className="w-3.5 h-3.5 shrink-0" />
-                <span>New Habit</span>
+                <span>Habit</span>
               </button>
             </div>
           </div>

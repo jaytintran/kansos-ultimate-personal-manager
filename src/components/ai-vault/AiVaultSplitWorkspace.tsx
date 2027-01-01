@@ -1876,7 +1876,7 @@ export const AiVaultSplitWorkspace: React.FC<AiVaultSplitWorkspaceProps> = ({
                     }}
                   >
                     <Plus className="w-3.5 h-3.5" />
-                    <span>New AI Chat</span>
+                    <span>Chat</span>
                   </button>
                 </div>
               ) : (

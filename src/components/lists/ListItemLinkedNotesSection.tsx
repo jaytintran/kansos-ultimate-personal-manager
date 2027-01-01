@@ -338,7 +338,7 @@ export const ListItemLinkedNotesSection: React.FC<
             }}
           >
             <Plus className="w-3.5 h-3.5" />
-            <span>New Note</span>
+            <span>Note</span>
           </button>
         </div>
       </div>

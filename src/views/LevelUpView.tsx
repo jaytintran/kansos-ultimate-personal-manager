@@ -1065,7 +1065,7 @@ export const LevelUpView: React.FC<LevelUpViewProps> = ({
                   }}
                 >
                   <Plus className="w-3 h-3" />
-                  <span>New Resource</span>
+                  <span>Resource</span>
                 </button>
               </div>
             </div>
@@ -1796,7 +1796,7 @@ export const LevelUpView: React.FC<LevelUpViewProps> = ({
               title="New Resource"
             >
               <Plus className="w-3.5 h-3.5 shrink-0" />
-              <span>New Resource</span>
+              <span>Resource</span>
             </button>
           )}
 

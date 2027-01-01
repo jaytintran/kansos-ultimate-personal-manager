@@ -575,7 +575,7 @@ export const EventsView: React.FC<EventsViewProps> = ({
                   className="h-8 pl-3 pr-2.5 text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer hover:brightness-105 transition-all"
                 >
                   <Plus className="w-3.5 h-3.5" />
-                  <span>New Event</span>
+                  <span>Event</span>
                 </button>
                 <span
                   aria-hidden="true"

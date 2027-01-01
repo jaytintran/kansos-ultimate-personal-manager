@@ -1225,7 +1225,7 @@ export const NotebooksSmartCanvas: React.FC<NotebooksSmartCanvasProps> = ({
                       }}
                     >
                       <Plus className="w-3 h-3" />
-                      <span>New Note</span>
+                      <span>Note</span>
                     </button>
                   )}
                   <button

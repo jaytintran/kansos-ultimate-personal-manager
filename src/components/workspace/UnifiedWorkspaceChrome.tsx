@@ -486,7 +486,7 @@ export const DisplayDotButton: React.FC<DisplayDotButtonProps> = ({
       {hasChanges && (
         <span
           aria-hidden="true"
-          className="md:hidden w-1.5 h-1.5 rounded-full shrink-0"
+          className="md:hidden absolute top-1 right-1 w-1.5 h-1.5 rounded-full pointer-events-none"
           style={{ backgroundColor: "var(--accent)" }}
         />
       )}

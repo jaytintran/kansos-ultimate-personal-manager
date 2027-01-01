@@ -9062,7 +9062,7 @@ export const ListsView: React.FC<ListsViewProps> = ({
                           }}
                         >
                           <Plus className="w-3.5 h-3.5" />
-                          <span>New Note</span>
+                          <span>Note</span>
                         </button>
                       </div>
                     </div>
@@ -9113,7 +9113,7 @@ export const ListsView: React.FC<ListsViewProps> = ({
                           }}
                         >
                           <Plus className="w-3.5 h-3.5" />
-                          <span>New Event</span>
+                          <span>Event</span>
                         </button>
                       </div>
                     </div>

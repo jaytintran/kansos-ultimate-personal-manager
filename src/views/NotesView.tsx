@@ -838,6 +838,7 @@ export const NotesView: React.FC<NotesViewProps> = ({
   const [displayPopoverOpen, setDisplayPopoverOpen] = useState(false);
   const [headerMoreOpen, setHeaderMoreOpen] = useState(false);
   const [spaceNewNotePickerOpen, setSpaceNewNotePickerOpen] = useState(false);
+  const [newNoteMenuOpen, setNewNoteMenuOpen] = useState(false);
   const [openColumnMenu, setOpenColumnMenu] = useState<{
     tableKey: string;
     col: TableColumnKey;
@@ -848,6 +849,7 @@ export const NotesView: React.FC<NotesViewProps> = ({
   const displayPopoverRef = useRef<HTMLDivElement | null>(null);
   const headerMoreRef = useRef<HTMLDivElement | null>(null);
   const spaceNewNotePickerRef = useRef<HTMLDivElement | null>(null);
+  const newNoteMenuRef = useRef<HTMLDivElement | null>(null);
 
   // Extra UX states: Quick Switcher, Multi-select Bulk Actions, Keyboard Nav, Back/Forward History, Notebook Card Menu
   const [quickSwitcherOpen, setQuickSwitcherOpen] = useState(false);
@@ -2236,6 +2238,9 @@ export const NotesView: React.FC<NotesViewProps> = ({
   });
   useBackHandler(spaceNewNotePickerOpen, BACK_PRIORITY.POPOVER, () => {
     setSpaceNewNotePickerOpen(false);
+  });
+  useBackHandler(newNoteMenuOpen, BACK_PRIORITY.POPOVER, () => {
+    setNewNoteMenuOpen(false);
   });
   useBackHandler(Boolean(openColumnMenu), BACK_PRIORITY.POPOVER, () => {
     setOpenColumnMenu(null);
@@ -4088,6 +4093,7 @@ export const NotesView: React.FC<NotesViewProps> = ({
       !displayPopoverOpen &&
       !headerMoreOpen &&
       !spaceNewNotePickerOpen &&
+      !newNoteMenuOpen &&
       !openColumnMenu &&
       !openTablePropsMenuKey
     ) {
@@ -4111,6 +4117,9 @@ export const NotesView: React.FC<NotesViewProps> = ({
       ) {
         setSpaceNewNotePickerOpen(false);
       }
+      if (newNoteMenuOpen && !newNoteMenuRef.current?.contains(target)) {
+        setNewNoteMenuOpen(false);
+      }
       if (
         (openColumnMenu || openTablePropsMenuKey) &&
         !target?.closest("[data-notes-table-menu]")
@@ -4124,6 +4133,7 @@ export const NotesView: React.FC<NotesViewProps> = ({
         setDisplayPopoverOpen(false);
         setHeaderMoreOpen(false);
         setSpaceNewNotePickerOpen(false);
+        setNewNoteMenuOpen(false);
         setOpenColumnMenu(null);
         setOpenTablePropsMenuKey(null);
       }
@@ -4139,6 +4149,7 @@ export const NotesView: React.FC<NotesViewProps> = ({
     displayPopoverOpen,
     headerMoreOpen,
     spaceNewNotePickerOpen,
+    newNoteMenuOpen,
     openColumnMenu,
     openTablePropsMenuKey,
   ]);
@@ -4150,6 +4161,7 @@ export const NotesView: React.FC<NotesViewProps> = ({
     setEditingHeaderTitle("");
     setHeaderIconPickerOpen(false);
     setSpaceNewNotePickerOpen(false);
+    setNewNoteMenuOpen(false);
   }, [currentViewScopeKey, viewMode, activeNotebook?.id]);
 
   // Track horizontal overflow scroll state for Notebooks shelf
@@ -4932,7 +4944,7 @@ export const NotesView: React.FC<NotesViewProps> = ({
             contactBodyMap={contactBodiesMap}
             sidebarCollapsedDesktop={sidebarCollapsedDesktop}
             connOpenDesktop={connOpenDesktop}
-            connOpenMobile={mobileConnOpen}
+            connOpenMobile={false}
             connMode={connMode}
             onConnModeChange={setConnMode}
             inspectorTab={inspectorTab}
@@ -4955,7 +4967,7 @@ export const NotesView: React.FC<NotesViewProps> = ({
             }}
             onExpandDesktopSidebar={() => setSidebarCollapsedDesktop(false)}
             onToggleDesktopConnections={() => setConnOpenDesktop((v) => !v)}
-            onOpenMobileConnections={() => setMobileConnOpen(true)}
+            onOpenMobileConnections={undefined}
             onCloseDesktopConnections={() => setConnOpenDesktop(false)}
             onCloseMobileConnections={() => setMobileConnOpen(false)}
             onOpenNoteTab={handleOpenNoteById}
@@ -6046,21 +6058,6 @@ export const NotesView: React.FC<NotesViewProps> = ({
                 </span>
               </button>
 
-              <button
-                type="button"
-                onClick={() => setMobileConnOpen(true)}
-                aria-label="Open connections map"
-                title="Connections map"
-                className="lg:hidden h-8 w-8 flex items-center justify-center rounded-lg border shrink-0 cursor-pointer"
-                style={{
-                  backgroundColor: "var(--bg-surface)",
-                  borderColor: "var(--border-subtle)",
-                  color: "var(--text-secondary)",
-                }}
-              >
-                <Network className="w-4 h-4" />
-              </button>
-
               {/* Space-specific header actions merged into single top bar */}
               {effectiveScope.kind === "space" && activeSpace && (
                 <button
@@ -6082,8 +6079,8 @@ export const NotesView: React.FC<NotesViewProps> = ({
                 </button>
               )}
 
-              {/* Unified Header Actions Menu (Workspace + Notebook sections) */}
-              <div ref={headerMoreRef} className="relative">
+              {/* Unified Header Actions Menu (Desktop only; hidden on mobile) */}
+              <div ref={headerMoreRef} className="hidden lg:block relative">
                 <button
                   type="button"
                   onClick={() => setHeaderMoreOpen((v) => !v)}
@@ -6117,23 +6114,6 @@ export const NotesView: React.FC<NotesViewProps> = ({
                       >
                         Workspace
                       </div>
-                    )}
-                    {effectiveScope.kind !== "archive" && (
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setHeaderMoreOpen(false);
-                          setTemplateModalOpen(true);
-                        }}
-                        className="w-full px-2.5 py-1.5 rounded-lg text-xs flex items-center gap-2 hover:bg-[var(--bg-surface-hover)] cursor-pointer text-left"
-                        style={{ color: "var(--text-primary)" }}
-                      >
-                        <LayoutTemplate
-                          className="w-3.5 h-3.5"
-                          style={{ color: "var(--text-muted)" }}
-                        />
-                        <span>New from Template</span>
-                      </button>
                     )}
                     <button
                       type="button"
@@ -6296,10 +6276,8 @@ export const NotesView: React.FC<NotesViewProps> = ({
                     }}
                   >
                     <Plus className="w-3.5 h-3.5" />
-                    <span>New Note</span>
-                    {activeSpaceOrderedNotebooks.length > 1 && (
-                      <ChevronDown className="w-3 h-3 opacity-85" />
-                    )}
+                    <span>Note</span>
+                    <ChevronDown className="w-3 h-3 opacity-85" />
                   </button>
 
                   {spaceNewNotePickerOpen && (
@@ -6311,6 +6289,25 @@ export const NotesView: React.FC<NotesViewProps> = ({
                         boxShadow: "var(--shadow-popover)",
                       }}
                     >
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setSpaceNewNotePickerOpen(false);
+                          setTemplateModalOpen(true);
+                        }}
+                        className="w-full px-2.5 py-1.5 rounded-lg text-xs font-medium flex items-center gap-2 hover:bg-[var(--bg-surface-hover)] cursor-pointer text-left"
+                        style={{ color: "var(--text-primary)" }}
+                      >
+                        <LayoutTemplate
+                          className="w-3.5 h-3.5 shrink-0"
+                          style={{ color: "var(--accent)" }}
+                        />
+                        <span>New from Template</span>
+                      </button>
+                      <div
+                        className="my-1 border-t"
+                        style={{ borderColor: "var(--border-subtle)" }}
+                      />
                       <div
                         className="px-2 py-1 text-[10.5px] font-semibold uppercase tracking-wider"
                         style={{ color: "var(--text-muted)" }}
@@ -6348,13 +6345,14 @@ export const NotesView: React.FC<NotesViewProps> = ({
                   )}
                 </div>
               ) : (
-                effectiveScope.kind !== "archive" && (
+                effectiveScope.kind !== "archive" &&
+                (drilledParentNote ? (
                   <button
                     type="button"
                     onClick={() =>
                       handleCreateNoteDirect({
                         notebookId: activeNotebook ? activeNotebook.id : null,
-                        parentId: drilledParentNote ? drilledParentNote.id : null,
+                        parentId: drilledParentNote.id,
                         syncToTimeline:
                           effectiveScope.kind === "timeline" ? true : undefined,
                       })
@@ -6366,9 +6364,79 @@ export const NotesView: React.FC<NotesViewProps> = ({
                     }}
                   >
                     <Plus className="w-3.5 h-3.5" />
-                    <span>{drilledParentNote ? "Sub-page" : "New Note"}</span>
+                    <span>Sub-page</span>
                   </button>
-                )
+                ) : (
+                  <div ref={newNoteMenuRef} className="relative">
+                    <button
+                      type="button"
+                      onClick={() => setNewNoteMenuOpen((v) => !v)}
+                      aria-expanded={newNoteMenuOpen}
+                      aria-haspopup="menu"
+                      className="h-8 px-2.5 sm:px-3 rounded-lg text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0"
+                      style={{
+                        backgroundColor: "var(--accent)",
+                        color: "var(--accent-fg)",
+                      }}
+                    >
+                      <Plus className="w-3.5 h-3.5 shrink-0" />
+                      <span>Note</span>
+                      <ChevronDown className="w-3 h-3 opacity-85 shrink-0" />
+                    </button>
+                    {newNoteMenuOpen && (
+                      <div
+                        role="menu"
+                        aria-label="Create note options"
+                        className="absolute right-0 top-full mt-1.5 w-52 rounded-xl border p-1 z-50 space-y-0.5"
+                        style={{
+                          backgroundColor: "var(--bg-elevated)",
+                          borderColor: "var(--border-strong)",
+                          boxShadow: "var(--shadow-popover)",
+                        }}
+                      >
+                        <button
+                          type="button"
+                          role="menuitem"
+                          onClick={() => {
+                            setNewNoteMenuOpen(false);
+                            handleCreateNoteDirect({
+                              notebookId: activeNotebook ? activeNotebook.id : null,
+                              parentId: null,
+                              syncToTimeline:
+                                effectiveScope.kind === "timeline"
+                                  ? true
+                                  : undefined,
+                            });
+                          }}
+                          className="w-full px-2.5 py-2 rounded-lg text-xs font-medium flex items-center gap-2 hover:bg-[var(--bg-surface-hover)] cursor-pointer text-left"
+                          style={{ color: "var(--text-primary)" }}
+                        >
+                          <Plus
+                            className="w-3.5 h-3.5 shrink-0"
+                            style={{ color: "var(--accent)" }}
+                          />
+                          <span>New Empty Note</span>
+                        </button>
+                        <button
+                          type="button"
+                          role="menuitem"
+                          onClick={() => {
+                            setNewNoteMenuOpen(false);
+                            setTemplateModalOpen(true);
+                          }}
+                          className="w-full px-2.5 py-2 rounded-lg text-xs font-medium flex items-center gap-2 hover:bg-[var(--bg-surface-hover)] cursor-pointer text-left"
+                          style={{ color: "var(--text-primary)" }}
+                        >
+                          <LayoutTemplate
+                            className="w-3.5 h-3.5 shrink-0"
+                            style={{ color: "var(--text-muted)" }}
+                          />
+                          <span>New from Template</span>
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                ))
               )}
             </div>
           </header>
@@ -9016,7 +9084,7 @@ export const NotesView: React.FC<NotesViewProps> = ({
           notebooks={notebooks}
           focusedNoteId={activeCanvasNoteId ?? focusedNoteId}
           isOpenDesktop={connOpenDesktop}
-          isOpenMobile={mobileConnOpen}
+          isOpenMobile={false}
           mode={connMode}
           onModeChange={setConnMode}
           onFocusNote={setFocusedNoteId}
