@@ -2,6 +2,11 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { MobileNavDrawerTrigger } from "../components/MobileNavContext";
 import { ThemedSelect } from "../components/ui/ThemedSelect";
 import { matchesActionShortcut } from "../lib/keyboardShortcuts";
+import { CustomSmartViewsModal } from "../components/workspace/CustomSmartViewsModal";
+import {
+  matchesCustomSmartViewChat,
+  useCustomSmartViews,
+} from "../lib/customSmartViews";
 import {
   ArrowDown,
   ArrowUp,
@@ -540,6 +545,8 @@ function getScopeLabel(scope: AiVaultScope, folders: AiChatFolder[]): string {
       return "Tags";
     case "models_hub":
       return "Models";
+    case "custom_smart":
+      return "Smart View";
   }
 }
 
@@ -1628,9 +1635,25 @@ export const AiVaultView: React.FC<AiVaultViewProps> = ({
     [],
   );
 
+  const { views: customSmartViews } = useCustomSmartViews("ai_vault");
+  const [customSmartViewsModalState, setCustomSmartViewsModalState] = useState<{
+    open: boolean;
+    editId?: string | null;
+  }>({ open: false, editId: null });
+  const activeCustomSmartView = useMemo(
+    () =>
+      displayScope.kind === "custom_smart"
+        ? customSmartViews.find((v) => v.id === displayScope.smartViewId) || null
+        : null,
+    [displayScope, customSmartViews],
+  );
+
   const scopeTitle = useMemo(
-    () => getScopeLabel(displayScope, folders),
-    [displayScope, folders],
+    () =>
+      displayScope.kind === "custom_smart"
+        ? activeCustomSmartView?.name || "Smart View"
+        : getScopeLabel(displayScope, folders),
+    [displayScope, folders, activeCustomSmartView],
   );
 
   const scopeFolderBreadcrumb = useMemo(() => {
@@ -1953,6 +1976,12 @@ export const AiVaultView: React.FC<AiVaultViewProps> = ({
         const chatModelKey = `${chat.platform}::${chatModel}`;
         if (chatModelKey !== selectedHubModelKey) return false;
       }
+      if (displayScope.kind === "custom_smart") {
+        if (!activeCustomSmartView) return false;
+        if (!matchesCustomSmartViewChat(activeCustomSmartView, chat, folderById)) {
+          return false;
+        }
+      }
 
       if (platformFilter !== "all" && chat.platform !== platformFilter) {
         return false;
@@ -2034,6 +2063,8 @@ export const AiVaultView: React.FC<AiVaultViewProps> = ({
     bodiesById,
     prefs.sortKey,
     prefs.sortDir,
+    activeCustomSmartView,
+    folderById,
   ]);
 
   // Double Grouping (1st-tier -> 2nd-tier nested elevated cards) for Grid & Quiet Ledger views
@@ -4575,6 +4606,10 @@ export const AiVaultView: React.FC<AiVaultViewProps> = ({
       <AiVaultSidebar
         chats={chats}
         folders={folders}
+        customSmartViews={customSmartViews}
+        onOpenCustomSmartViewsModal={(editId) =>
+          setCustomSmartViewsModalState({ open: true, editId: editId ?? null })
+        }
         scope={displayScope}
         isScopeActiveOnCanvas={!showEmptyPicker && hasOpenTabs && !activeChat}
         width={prefs.sidebarWidth}
@@ -6912,6 +6947,10 @@ export const AiVaultView: React.FC<AiVaultViewProps> = ({
           isMobile
           chats={chats}
           folders={folders}
+          customSmartViews={customSmartViews}
+          onOpenCustomSmartViewsModal={(editId) =>
+            setCustomSmartViewsModalState({ open: true, editId: editId ?? null })
+          }
           scope={displayScope}
           isScopeActiveOnCanvas={!showEmptyPicker && hasOpenTabs && !activeChat}
           expandedFolders={prefs.expandedFolders}
@@ -7007,6 +7046,20 @@ export const AiVaultView: React.FC<AiVaultViewProps> = ({
           {touchGripDragState.label}
         </div>
       )}
+
+      <CustomSmartViewsModal
+        open={customSmartViewsModalState.open}
+        initialTarget="ai_vault"
+        initialEditId={customSmartViewsModalState.editId}
+        onClose={() => setCustomSmartViewsModalState({ open: false, editId: null })}
+        onSelectCreated={(_target, smartViewId) => {
+          navigateAiTab({
+            kind: "scope",
+            scope: { kind: "custom_smart", smartViewId },
+          });
+          setCustomSmartViewsModalState({ open: false, editId: null });
+        }}
+      />
     </div>
   );
 };

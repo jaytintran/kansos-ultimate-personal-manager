@@ -242,6 +242,12 @@ import {
   parseYouTubeCourseUrl,
 } from "../utils/youtube";
 
+import { CustomSmartViewsModal } from "../components/workspace/CustomSmartViewsModal";
+import {
+  matchesCustomSmartViewListItem,
+  useCustomSmartViews,
+} from "../lib/customSmartViews";
+
 type ListsSubTab = "items" | "notes" | "events";
 type ContextPaneTab = "notes" | "events";
 type RightPaneMode = "inspector" | "linked";
@@ -250,6 +256,7 @@ type ListsScope =
   | { kind: "list"; listId: string }
   | { kind: "smart"; status: ListItemStatus }
   | { kind: "smart_hub"; hub: ListsSmartHubKind; selected?: string | null }
+  | { kind: "custom_smart"; smartViewId: string }
   | { kind: "space"; spaceId: string };
 
 
@@ -436,6 +443,9 @@ function getScopeStorageKey(scope: ListsScope): string {
   if (scope.kind === "smart") return `smart:${scope.status}`;
   if (scope.kind === "smart_hub") {
     return `smart_hub:${scope.hub}:${encodeURIComponent(scope.selected ?? "")}`;
+  }
+  if (scope.kind === "custom_smart") {
+    return `custom_smart:${scope.smartViewId}`;
   }
   if (scope.kind === "space") return `space:${scope.spaceId}`;
   return `list:${scope.listId}`;
@@ -1150,7 +1160,22 @@ export const ListsView: React.FC<ListsViewProps> = ({
       : scope.kind === "smart"
         ? scope.status
         : null;
-  const isSmartScope = scope.kind === "smart" || scope.kind === "smart_hub";
+  const { views: customSmartViews } = useCustomSmartViews("lists");
+  const [customSmartViewsModalState, setCustomSmartViewsModalState] = useState<{
+    open: boolean;
+    editId?: string | null;
+  }>({ open: false, editId: null });
+  const activeCustomSmartView = useMemo(
+    () =>
+      scope.kind === "custom_smart"
+        ? customSmartViews.find((v) => v.id === scope.smartViewId) || null
+        : null,
+    [scope, customSmartViews],
+  );
+  const isSmartScope =
+    scope.kind === "smart" ||
+    scope.kind === "smart_hub" ||
+    scope.kind === "custom_smart";
   const isSpaceScope = scope.kind === "space";
   const currentList =
     scope.kind === "list"
@@ -1749,9 +1774,15 @@ export const ListsView: React.FC<ListsViewProps> = ({
         return workspace.listItems.filter((i) => targetIds.has(i.listId));
       }
     }
+    if (scope.kind === "custom_smart") {
+      if (!activeCustomSmartView) return [];
+      return workspace.listItems.filter((item) =>
+        matchesCustomSmartViewListItem(activeCustomSmartView, item, listById),
+      );
+    }
     if (!scopedListIdSet) return [];
     return workspace.listItems.filter((i) => scopedListIdSet.has(i.listId));
-  }, [workspace.listItems, scope, scopedListIdSet, listById, listTitleSmartHubData]);
+  }, [workspace.listItems, scope, scopedListIdSet, listById, listTitleSmartHubData, activeCustomSmartView]);
 
   const scopeItemsWithDescendants = useMemo(() => {
     if (scope.kind !== "list" || includeNested) return scopeItemsAll;
@@ -5027,8 +5058,15 @@ export const ListsView: React.FC<ListsViewProps> = ({
         icon: UserRound,
       };
     }
+    if (scope.kind === "custom_smart" && activeCustomSmartView) {
+      return {
+        label: activeCustomSmartView.name,
+        color: activeCustomSmartView.color || "var(--accent)",
+        icon: Sparkles,
+      };
+    }
     return null;
-  }, [scope, topicsDirectory, tagsDirectory, providerDirectory, domainDirectory, listTitleSmartHubData]);
+  }, [scope, topicsDirectory, tagsDirectory, providerDirectory, domainDirectory, listTitleSmartHubData, activeCustomSmartView]);
   const SmartHeaderIcon = activeSmartMeta?.icon;
 
   // Global Ctrl+K Quick Switcher, Cmd/Ctrl+T New Tab Hub & Stacked-row Keyboard Navigation
@@ -5956,6 +5994,10 @@ export const ListsView: React.FC<ListsViewProps> = ({
         spaceMatchedCountMap={spaceMatchedCountMap}
         globalStatusCounts={globalStatusCounts}
         smartHubCounts={smartHubCounts}
+        customSmartViews={customSmartViews}
+        onOpenCustomSmartViewsModal={(editId) =>
+          setCustomSmartViewsModalState({ open: true, editId: editId ?? null })
+        }
         statusOrder={STATUS_ORDER}
         statusMeta={STATUS_META}
         scope={scope}
@@ -6454,12 +6496,38 @@ export const ListsView: React.FC<ListsViewProps> = ({
                       color: activeSmartMeta.color,
                     }}
                   >
-                    <SmartHeaderIcon className="w-4 h-4" />
+                    {activeCustomSmartView ? (
+                      <DynamicIcon
+                        name={activeCustomSmartView.icon || "ListChecks"}
+                        className="w-4 h-4"
+                      />
+                    ) : (
+                      <SmartHeaderIcon className="w-4 h-4" />
+                    )}
                   </span>
                   <div className="flex items-baseline gap-2 min-w-0">
                     <h1 className="font-display text-lg sm:text-[20px] font-semibold tracking-tight leading-tight truncate">
                       {activeSmartMeta.label}
                     </h1>
+                    {activeCustomSmartView && (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setCustomSmartViewsModalState({
+                            open: true,
+                            editId: activeCustomSmartView.id,
+                          })
+                        }
+                        className="h-6 px-2 rounded-md border text-[11px] font-medium cursor-pointer shrink-0 hover:bg-[var(--bg-surface-hover)]"
+                        style={{
+                          backgroundColor: "var(--bg-surface)",
+                          borderColor: "var(--border-subtle)",
+                          color: "var(--text-secondary)",
+                        }}
+                      >
+                        Edit rules
+                      </button>
+                    )}
                     {activeSmartHub && (
                       <button
                         type="button"
@@ -9731,6 +9799,10 @@ export const ListsView: React.FC<ListsViewProps> = ({
           spaceMatchedCountMap={spaceMatchedCountMap}
           globalStatusCounts={globalStatusCounts}
           smartHubCounts={smartHubCounts}
+          customSmartViews={customSmartViews}
+          onOpenCustomSmartViewsModal={(editId) =>
+            setCustomSmartViewsModalState({ open: true, editId: editId ?? null })
+          }
           statusOrder={STATUS_ORDER}
           statusMeta={STATUS_META}
           scope={scope}
@@ -9855,6 +9927,16 @@ export const ListsView: React.FC<ListsViewProps> = ({
           }}
         />
       )}
+      <CustomSmartViewsModal
+        open={customSmartViewsModalState.open}
+        initialTarget="lists"
+        initialEditId={customSmartViewsModalState.editId}
+        onClose={() => setCustomSmartViewsModalState({ open: false, editId: null })}
+        onSelectCreated={(_target, smartViewId) => {
+          handleSelectScope({ kind: "custom_smart", smartViewId });
+          setCustomSmartViewsModalState({ open: false, editId: null });
+        }}
+      />
       </div>
     </div>
   );

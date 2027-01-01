@@ -108,7 +108,8 @@ export type AiVaultScope =
   | { kind: "folder"; folderId: string }
   | { kind: "model"; platform: AiPlatform; modelName: string }
   | { kind: "topic"; topic: string }
-  | { kind: "tag"; tag: string };
+  | { kind: "tag"; tag: string }
+  | { kind: "custom_smart"; smartViewId: string };
 
 export interface AiVaultContextHandlers {
   openChatTab: (

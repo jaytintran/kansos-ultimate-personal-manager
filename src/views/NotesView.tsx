@@ -2,6 +2,11 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { MobileNavDrawerTrigger } from "../components/MobileNavContext";
 import { ThemedSelect } from "../components/ui/ThemedSelect";
 import { matchesActionShortcut } from "../lib/keyboardShortcuts";
+import { CustomSmartViewsModal } from "../components/workspace/CustomSmartViewsModal";
+import {
+  matchesCustomSmartViewNote,
+  useCustomSmartViews,
+} from "../lib/customSmartViews";
 import {
   AlignLeft,
   Archive,
@@ -288,6 +293,13 @@ function isValidNotesScope(raw: unknown): raw is NotesScope {
     candidate.kind === "space" &&
     typeof candidate.spaceId === "string" &&
     candidate.spaceId.length > 0
+  ) {
+    return true;
+  }
+  if (
+    candidate.kind === "custom_smart" &&
+    typeof (candidate as { smartViewId?: unknown }).smartViewId === "string" &&
+    ((candidate as { smartViewId: string }).smartViewId.length > 0)
   ) {
     return true;
   }
@@ -1376,13 +1388,28 @@ export const NotesView: React.FC<NotesViewProps> = ({
     return null;
   }, [activeDest, activeTab, overviewDrilledParentId]);
 
+  const { views: customSmartViews } = useCustomSmartViews("notes");
+  const [customSmartViewsModalState, setCustomSmartViewsModalState] = useState<{
+    open: boolean;
+    editId?: string | null;
+  }>({ open: false, editId: null });
+  const activeCustomSmartView = useMemo(
+    () =>
+      effectiveScope.kind === "custom_smart"
+        ? customSmartViews.find((v) => v.id === effectiveScope.smartViewId) || null
+        : null,
+    [effectiveScope, customSmartViews],
+  );
+
   const currentViewScopeKey = drilledParentId
     ? `page:${drilledParentId}`
     : effectiveScope.kind === "notebook"
       ? `nb:${effectiveScope.notebookId}`
       : effectiveScope.kind === "space"
         ? `sp:${effectiveScope.spaceId}`
-        : `sv:${effectiveScope.kind}`;
+        : effectiveScope.kind === "custom_smart"
+          ? `csv:${effectiveScope.smartViewId}`
+          : `sv:${effectiveScope.kind}`;
 
   const rawSavedViewMode =
     viewModeByScope[currentViewScopeKey] ?? defaultViewMode;
@@ -1560,6 +1587,12 @@ export const NotesView: React.FC<NotesViewProps> = ({
         (n) => (!n.notebookId || !notebookMap.has(n.notebookId)) && !n.bookLink,
       );
     }
+    if (effectiveScope.kind === "custom_smart") {
+      if (!activeCustomSmartView) return [];
+      return [...nonTimelineNotes, ...archivedNotes].filter((n) =>
+        matchesCustomSmartViewNote(activeCustomSmartView, n, notebookMap),
+      );
+    }
     if (search.trim() || notebookIncludeNested) {
       const subIds = getNotebookDescendantIds(effectiveScope.notebookId, notebooks);
       return allNotes.filter(
@@ -1581,6 +1614,7 @@ export const NotesView: React.FC<NotesViewProps> = ({
     notebooks,
     search,
     notebookIncludeNested,
+    activeCustomSmartView,
   ]);
 
   const scopeTags = useMemo(() => {
@@ -4172,7 +4206,9 @@ export const NotesView: React.FC<NotesViewProps> = ({
                 ? "Unfiled Notes"
                 : effectiveScope.kind === "archive"
                   ? "Archived Notes"
-                  : "All Notes";
+                  : effectiveScope.kind === "custom_smart"
+                    ? activeCustomSmartView?.name || "Smart View"
+                    : "All Notes";
 
   const singleTabDisplayItems = useMemo<SingleTabDisplayItem[]>(() => {
     const parseDroppedIds = (dt: DataTransfer): string[] => {
@@ -4424,6 +4460,21 @@ export const NotesView: React.FC<NotesViewProps> = ({
           previewBadge: formatNoteCount(archiveBucket.count),
         };
       }
+      if (sc.kind === "custom_smart") {
+        const cv = customSmartViews.find((v) => v.id === sc.smartViewId);
+        return {
+          tabId: tab.id,
+          title: cv?.name || "Smart View",
+          icon: (
+            <DynamicIcon
+              name={cv?.icon || "FileText"}
+              className="w-3.5 h-3.5 opacity-80"
+            />
+          ),
+          previewLines: [],
+          previewBadge: undefined,
+        };
+      }
       return {
         tabId: tab.id,
         title: "All Notes",
@@ -4442,6 +4493,7 @@ export const NotesView: React.FC<NotesViewProps> = ({
     clearAllDragStates,
     handleMoveNoteToNotebook,
     handleAddItemToSpace,
+    customSmartViews,
   ]);
 
   const newTabHubQuickActions = useMemo<NewTabHubQuickAction[]>(
@@ -4749,6 +4801,10 @@ export const NotesView: React.FC<NotesViewProps> = ({
         archivedNotesCount={archivedNotes.length}
         bookNotesCount={bookNotes.length}
         listNotesCount={listNotes.length}
+        customSmartViews={customSmartViews}
+        onOpenCustomSmartViewsModal={(editId) =>
+          setCustomSmartViewsModalState({ open: true, editId: editId ?? null })
+        }
         notebooks={notebooks}
         spaces={spaces}
         scope={effectiveScope}
@@ -9542,6 +9598,10 @@ export const NotesView: React.FC<NotesViewProps> = ({
           archivedNotesCount={archivedNotes.length}
           bookNotesCount={bookNotes.length}
           listNotesCount={listNotes.length}
+          customSmartViews={customSmartViews}
+          onOpenCustomSmartViewsModal={(editId) =>
+            setCustomSmartViewsModalState({ open: true, editId: editId ?? null })
+          }
           notebooks={notebooks}
           spaces={spaces}
           scope={effectiveScope}
@@ -9655,6 +9715,17 @@ export const NotesView: React.FC<NotesViewProps> = ({
         onSelectDestination={(dest) =>
           navigateNotesTab(dest, { newTab: true, activate: true })
         }
+      />
+
+      <CustomSmartViewsModal
+        open={customSmartViewsModalState.open}
+        initialTarget="notes"
+        initialEditId={customSmartViewsModalState.editId}
+        onClose={() => setCustomSmartViewsModalState({ open: false, editId: null })}
+        onSelectCreated={(_target, smartViewId) => {
+          handleSelectScope({ kind: "custom_smart", smartViewId });
+          setCustomSmartViewsModalState({ open: false, editId: null });
+        }}
       />
     </div>
   );

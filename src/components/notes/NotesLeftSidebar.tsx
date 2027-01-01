@@ -44,6 +44,7 @@ import {
 } from "../../lib/noteSpaceUtils";
 import { isVisibleOnTimeline } from "../../utils/date";
 import type { Entry, NoteNotebook, NoteSpace } from "../../types";
+import type { CustomSmartView } from "../../lib/customSmartViews";
 import { SidebarNotebookRow, SidebarPageRow } from "./NotesSidebarRows";
 
 export const DEFAULT_NOTES_SIDEBAR_WIDTH = 252;
@@ -59,7 +60,8 @@ export type NotesScope =
   | { kind: "unfiled" }
   | { kind: "archive" }
   | { kind: "notebook"; notebookId: string }
-  | { kind: "space"; spaceId: string };
+  | { kind: "space"; spaceId: string }
+  | { kind: "custom_smart"; smartViewId: string };
 
 export interface NotesWorkspaceTreeProps {
   allNotes: Entry[];
@@ -132,6 +134,8 @@ export interface NotesWorkspaceTreeProps {
     position: "before" | "after",
   ) => void;
   onCreateSpace?: () => void;
+  customSmartViews?: CustomSmartView[];
+  onOpenCustomSmartViewsModal?: (editId?: string) => void;
   onEditSpace?: (space: NoteSpace) => void;
   onDeleteSpace?: (space: NoteSpace) => void;
   onReorderSpace?: (
@@ -243,6 +247,8 @@ const NotesWorkspaceTreeBody: React.FC<
   listNotesCount: _listNotesCount,
   notebooks,
   spaces = [],
+  customSmartViews = [],
+  onOpenCustomSmartViewsModal,
   scope,
   isScopeActiveOnCanvas,
   activeCanvasNoteId,
@@ -1253,26 +1259,42 @@ const NotesWorkspaceTreeBody: React.FC<
         }`}
       >
           <>
-            {/* Compact 2x2 Smart Views Grid */}
-            {smartViewItems.length > 0 && (
+            {/* Compact 2-column Smart Views Grid (North Star styling) */}
+            {(smartViewItems.length > 0 ||
+              customSmartViews.length > 0 ||
+              Boolean(onOpenCustomSmartViewsModal)) && (
               <div className="space-y-1.5">
-                <button
-                  type="button"
-                  onClick={() =>
-                    setSectionsCollapsed((s) => ({ ...s, smart: !s.smart }))
-                  }
-                  className={`w-full px-1.5 flex items-center justify-between font-semibold uppercase tracking-wider cursor-pointer ${
-                    isTab ? "text-[11px]" : "text-[10.5px]"
-                  }`}
-                  style={{ color: "var(--text-muted)" }}
-                >
-                  <span>Smart Views</span>
-                  {sectionsCollapsed.smart ? (
-                    <ChevronRight className="w-3.5 h-3.5" />
-                  ) : (
-                    <ChevronDown className="w-3.5 h-3.5" />
+                <div className="px-1.5 flex items-center justify-between gap-1">
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setSectionsCollapsed((s) => ({ ...s, smart: !s.smart }))
+                    }
+                    className={`flex-1 min-w-0 flex items-center gap-1 font-semibold uppercase tracking-wider cursor-pointer text-left ${
+                      isTab ? "text-[11px]" : "text-[10.5px]"
+                    }`}
+                    style={{ color: "var(--text-muted)" }}
+                  >
+                    <span className="truncate">Smart Views</span>
+                    {sectionsCollapsed.smart ? (
+                      <ChevronRight className="w-3.5 h-3.5 shrink-0" />
+                    ) : (
+                      <ChevronDown className="w-3.5 h-3.5 shrink-0" />
+                    )}
+                  </button>
+                  {onOpenCustomSmartViewsModal && (
+                    <button
+                      type="button"
+                      onClick={() => onOpenCustomSmartViewsModal()}
+                      title="Create & manage custom Smart Views"
+                      aria-label="Manage custom Smart Views"
+                      className="h-5 w-5 rounded-md flex items-center justify-center hover:bg-[var(--bg-surface-hover)] cursor-pointer shrink-0"
+                      style={{ color: "var(--text-muted)" }}
+                    >
+                      <Plus className="w-3.5 h-3.5" />
+                    </button>
                   )}
-                </button>
+                </div>
 
                 {(!sectionsCollapsed.smart || Boolean(normalizedSidebarSearch)) && (
                   <div className="grid grid-cols-2 gap-1">
@@ -1284,83 +1306,148 @@ const NotesWorkspaceTreeBody: React.FC<
                       const isUnfiledHover =
                         "isDropUnfiled" in item && dropHighlightKey === dropKey;
 
-                    return (
-                      <button
-                        key={item.kind}
-                        type="button"
-                        onClick={(e) =>
-                          onSelectScope(
-                            { kind: item.kind },
-                            { newTab: e.ctrlKey || e.metaKey },
-                          )
-                        }
-                        onAuxClick={(e) => {
-                          if (e.button === 1) {
-                            e.preventDefault();
-                            onSelectScope({ kind: item.kind }, { newTab: true });
+                      return (
+                        <button
+                          key={item.kind}
+                          type="button"
+                          onClick={(e) =>
+                            onSelectScope(
+                              { kind: item.kind },
+                              { newTab: e.ctrlKey || e.metaKey },
+                            )
                           }
-                        }}
-                        onDragOver={(e) => {
-                          if (!("isDropUnfiled" in item)) return;
-                          if (!hasDraggedNoteType(e.dataTransfer.types)) return;
-                          e.preventDefault();
-                          e.dataTransfer.dropEffect = "move";
-                          setDropHighlightKey(dropKey);
-                        }}
-                        onDragLeave={() => {
-                          setDropHighlightKey((prev) =>
-                            prev === dropKey ? null : prev,
-                          );
-                        }}
-                        onDrop={(e) => {
-                          if (!("isDropUnfiled" in item)) return;
-                          if (!hasDraggedNoteType(e.dataTransfer.types)) return;
-                          const noteIds = extractDraggedNoteIds(
-                            e,
-                            dragNoteIdRef.current || externalDraggedNoteId,
-                          );
-                          clearDragLocal();
-                          if (noteIds.length === 0) return;
-                          e.preventDefault();
-                          onMoveNoteToNotebook(
-                            noteIds.length === 1 ? noteIds[0] : noteIds,
-                            null,
-                            { clearParent: true },
-                          );
-                        }}
-                        title={item.label}
-                        className={`flex items-center justify-between gap-1.5 transition-colors cursor-pointer hover:bg-[var(--bg-surface-hover)] ${
-                          isTab
-                            ? "min-h-[36px] px-2.5 py-2 rounded-lg text-xs"
-                            : "min-h-[28px] px-2 py-1 rounded-lg text-[12px]"
-                        } ${
-                          isUnfiledHover ? "ring-1 ring-[var(--accent)]" : ""
-                        }`}
-                        style={{
-                          backgroundColor: isUnfiledHover
-                            ? "var(--accent-soft)"
-                            : undefined,
-                          color:
-                            active || isUnfiledHover
+                          onAuxClick={(e) => {
+                            if (e.button === 1) {
+                              e.preventDefault();
+                              onSelectScope({ kind: item.kind }, { newTab: true });
+                            }
+                          }}
+                          onDragOver={(e) => {
+                            if (!("isDropUnfiled" in item)) return;
+                            if (!hasDraggedNoteType(e.dataTransfer.types)) return;
+                            e.preventDefault();
+                            e.dataTransfer.dropEffect = "move";
+                            setDropHighlightKey(dropKey);
+                          }}
+                          onDragLeave={() => {
+                            setDropHighlightKey((prev) =>
+                              prev === dropKey ? null : prev,
+                            );
+                          }}
+                          onDrop={(e) => {
+                            if (!("isDropUnfiled" in item)) return;
+                            if (!hasDraggedNoteType(e.dataTransfer.types)) return;
+                            const noteIds = extractDraggedNoteIds(
+                              e,
+                              dragNoteIdRef.current || externalDraggedNoteId,
+                            );
+                            clearDragLocal();
+                            if (noteIds.length === 0) return;
+                            e.preventDefault();
+                            onMoveNoteToNotebook(
+                              noteIds.length === 1 ? noteIds[0] : noteIds,
+                              null,
+                              { clearParent: true },
+                            );
+                          }}
+                          title={item.label}
+                          className={`flex items-center justify-between gap-1.5 transition-colors cursor-pointer hover:bg-[var(--bg-surface-hover)] min-w-0 ${
+                            isTab
+                              ? "min-h-[36px] px-2.5 py-2 rounded-lg text-xs"
+                              : "min-h-[28px] px-2 py-1 rounded-lg text-[12px]"
+                          } ${
+                            isUnfiledHover ? "ring-1 ring-[var(--accent)]" : ""
+                          }`}
+                          style={{
+                            backgroundColor: isUnfiledHover
+                              ? "var(--accent-soft)"
+                              : undefined,
+                            color:
+                              active || isUnfiledHover
+                                ? "var(--accent)"
+                                : "var(--text-secondary)",
+                          }}
+                        >
+                          <span className="flex items-center gap-1.5 min-w-0">
+                            <Icon className="w-3.5 h-3.5 shrink-0" />
+                            <span
+                              className={`truncate ${
+                                active ? "font-semibold" : "font-medium"
+                              }`}
+                            >
+                              {item.label}
+                            </span>
+                          </span>
+                        </button>
+                      );
+                    })}
+
+                    {customSmartViews.map((cv) => {
+                      const active =
+                        isScopeActiveOnCanvas &&
+                        scope.kind === "custom_smart" &&
+                        scope.smartViewId === cv.id;
+                      const nextScope: NotesScope = {
+                        kind: "custom_smart",
+                        smartViewId: cv.id,
+                      };
+                      return (
+                        <button
+                          key={cv.id}
+                          type="button"
+                          onClick={(e) =>
+                            onSelectScope(nextScope, {
+                              newTab: e.ctrlKey || e.metaKey,
+                            })
+                          }
+                          onAuxClick={(e) => {
+                            if (e.button === 1) {
+                              e.preventDefault();
+                              onSelectScope(nextScope, { newTab: true });
+                            }
+                          }}
+                          onContextMenu={(e) => {
+                            if (!onOpenCustomSmartViewsModal) return;
+                            e.preventDefault();
+                            onOpenCustomSmartViewsModal(cv.id);
+                          }}
+                          title={`${cv.name} (Right-click to edit)`}
+                          className={`flex items-center justify-between gap-1.5 transition-colors cursor-pointer hover:bg-[var(--bg-surface-hover)] min-w-0 ${
+                            isTab
+                              ? "min-h-[36px] px-2.5 py-2 rounded-lg text-xs"
+                              : "min-h-[28px] px-2 py-1 rounded-lg text-[12px]"
+                          }`}
+                          style={{
+                            color: active
                               ? "var(--accent)"
                               : "var(--text-secondary)",
-                        }}
-                      >
-                        <span className="flex items-center gap-1.5 min-w-0">
-                          <Icon className="w-3.5 h-3.5 shrink-0" />
-                          <span
-                            className={`truncate ${
-                              active ? "font-normal" : "font-medium"
-                            }`}
-                          >
-                            {item.label}
+                          }}
+                        >
+                          <span className="flex items-center gap-1.5 min-w-0">
+                            <DynamicIcon
+                              name={cv.icon || "FileText"}
+                              className="w-3.5 h-3.5 shrink-0"
+                              style={
+                                active
+                                  ? { color: "var(--accent)" }
+                                  : cv.color
+                                    ? { color: cv.color }
+                                    : undefined
+                              }
+                            />
+                            <span
+                              className={`truncate ${
+                                active ? "font-semibold" : "font-medium"
+                              }`}
+                            >
+                              {cv.name}
+                            </span>
                           </span>
-                        </span>
-                      </button>
-                    );
-                  })}
-                </div>
-              )}
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
               </div>
             )}
 

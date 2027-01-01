@@ -30,7 +30,8 @@ import type {
   AiPlatform,
   AiVaultScope,
 } from "../../types/aiVault";
-import { NotePageIcon } from "../IconLibrary";
+import { DynamicIcon, NotePageIcon } from "../IconLibrary";
+import type { CustomSmartView } from "../../lib/customSmartViews";
 import { TruncatedNoteTitle } from "../notes/TruncatedNoteTitle";
 import { AI_PLATFORM_META } from "./aiVaultUiUtils";
 
@@ -58,6 +59,8 @@ export function serializeAiVaultScope(scope: AiVaultScope): string {
       return `topic:${scope.topic}`;
     case "tag":
       return `tag:${scope.tag}`;
+    case "custom_smart":
+      return `custom_smart:${scope.smartViewId}`;
   }
 }
 
@@ -96,6 +99,8 @@ export interface AiVaultWorkspaceTreeProps {
   onOpenDisplaySettings?: () => void;
   onOpenQuickSwitcher?: () => void;
   onOpenDisplayGrid?: () => void;
+  customSmartViews?: CustomSmartView[];
+  onOpenCustomSmartViewsModal?: (editId?: string) => void;
 }
 
 interface AiVaultSidebarProps extends AiVaultWorkspaceTreeProps {
@@ -159,6 +164,8 @@ export const AiVaultWorkspaceTree: React.FC<
   onOpenDisplaySettings,
   onOpenQuickSwitcher,
   onOpenDisplayGrid,
+  customSmartViews = [],
+  onOpenCustomSmartViewsModal,
   isMobile = false,
 }) => {
   const [internalExpandedFolders, setInternalExpandedFolders] = useState<
@@ -710,28 +717,44 @@ export const AiVaultWorkspaceTree: React.FC<
           </div>
         )}
 
-        {/* Smart Views (2-per-row grid matching Notes & Lists sidebars) */}
-        {coreCollections.length > 0 && (
-        <div className="space-y-1">
-          <button
-            type="button"
-            onClick={() => setSmartCollapsed((v) => !v)}
-            className="w-full px-2 flex items-center justify-between text-left cursor-pointer"
-            style={{ color: "var(--text-muted)" }}
-          >
-            <span className="text-[10.5px] font-semibold uppercase tracking-wider">
-              Smart Views
-            </span>
-            {!normalizedSearch && smartCollapsed ? (
-              <ChevronRight className="w-3.5 h-3.5" />
-            ) : (
-              <ChevronDown className="w-3.5 h-3.5" />
+        {/* Smart Views (Unified borderless 2-col grid matching Notes north star) */}
+        {(coreCollections.length > 0 ||
+          customSmartViews.length > 0 ||
+          Boolean(onOpenCustomSmartViewsModal)) && (
+        <div className="space-y-1.5">
+          <div className="px-1.5 flex items-center justify-between gap-1">
+            <button
+              type="button"
+              onClick={() => setSmartCollapsed((v) => !v)}
+              className="flex-1 min-w-0 flex items-center gap-1 text-left cursor-pointer"
+              style={{ color: "var(--text-muted)" }}
+            >
+              <span className="text-[10.5px] font-semibold uppercase tracking-wider truncate">
+                Smart Views
+              </span>
+              {!normalizedSearch && smartCollapsed ? (
+                <ChevronRight className="w-3.5 h-3.5 shrink-0" />
+              ) : (
+                <ChevronDown className="w-3.5 h-3.5 shrink-0" />
+              )}
+            </button>
+            {onOpenCustomSmartViewsModal && (
+              <button
+                type="button"
+                onClick={() => onOpenCustomSmartViewsModal()}
+                title="Create & manage custom Smart Views"
+                aria-label="Manage custom Smart Views"
+                className="h-5 w-5 rounded-md flex items-center justify-center hover:bg-[var(--bg-surface-hover)] cursor-pointer shrink-0"
+                style={{ color: "var(--text-muted)" }}
+              >
+                <Plus className="w-3.5 h-3.5" />
+              </button>
             )}
-          </button>
+          </div>
 
           {(!smartCollapsed || Boolean(normalizedSearch)) && (
           <div className="grid grid-cols-2 gap-1">
-            {coreCollections.map(({ scopeItem, label, count, icon: Icon, allowChatDrop, activeKinds }) => {
+            {coreCollections.map(({ scopeItem, label, icon: Icon, allowChatDrop, activeKinds }) => {
               const active =
                 isScopeActiveOnCanvas && activeKinds.includes(scope.kind);
               const isDropUnfiled =
@@ -785,7 +808,7 @@ export const AiVaultWorkspaceTree: React.FC<
                   className={`flex items-center justify-between gap-1.5 rounded-lg transition-colors hover:bg-[var(--bg-surface-hover)] cursor-pointer min-w-0 ${
                     isMobile
                       ? "min-h-[36px] px-2.5 py-2 text-xs"
-                      : "min-h-[30px] px-2 py-1 text-[12px]"
+                      : "min-h-[28px] px-2 py-1 text-[12px]"
                   } ${isDropUnfiled ? "ring-1 ring-[var(--accent)]" : ""}`}
                   style={{
                     color:
@@ -794,18 +817,11 @@ export const AiVaultWorkspaceTree: React.FC<
                         : "var(--text-secondary)",
                     backgroundColor: isDropUnfiled
                       ? "var(--accent-soft)"
-                      : active
-                        ? "color-mix(in srgb, var(--accent-soft) 72%, transparent)"
-                        : undefined,
+                      : undefined,
                   }}
                 >
                   <span className="flex items-center gap-1.5 min-w-0">
-                    <Icon
-                      className="w-3.5 h-3.5 shrink-0"
-                      style={{
-                        color: active || isDropUnfiled ? "var(--accent)" : "var(--text-muted)",
-                      }}
-                    />
+                    <Icon className="w-3.5 h-3.5 shrink-0" />
                     <span
                       className={`truncate ${
                         active ? "font-semibold" : "font-medium"
@@ -814,13 +830,61 @@ export const AiVaultWorkspaceTree: React.FC<
                       {label}
                     </span>
                   </span>
-                  <span
-                    className="text-[11px] font-mono tabular-nums shrink-0"
-                    style={{
-                      color: active || isDropUnfiled ? "var(--accent)" : "var(--text-muted)",
-                    }}
-                  >
-                    {count}
+                </button>
+              );
+            })}
+
+            {customSmartViews.map((cv) => {
+              const active =
+                isScopeActiveOnCanvas &&
+                scope.kind === "custom_smart" &&
+                scope.smartViewId === cv.id;
+              const nextScope: AiVaultScope = {
+                kind: "custom_smart",
+                smartViewId: cv.id,
+              };
+              return (
+                <button
+                  key={cv.id}
+                  type="button"
+                  title={`${cv.name} (Right-click to edit)`}
+                  onClick={(e) => handleScopeClick(e, nextScope)}
+                  onAuxClick={(e) => handleScopeAuxClick(e, nextScope)}
+                  onContextMenu={(e) => {
+                    if (!onOpenCustomSmartViewsModal) return;
+                    e.preventDefault();
+                    onOpenCustomSmartViewsModal(cv.id);
+                  }}
+                  className={`flex items-center justify-between gap-1.5 rounded-lg transition-colors hover:bg-[var(--bg-surface-hover)] cursor-pointer min-w-0 ${
+                    isMobile
+                      ? "min-h-[36px] px-2.5 py-2 text-xs"
+                      : "min-h-[28px] px-2 py-1 text-[12px]"
+                  }`}
+                  style={{
+                    color: active
+                      ? "var(--accent)"
+                      : "var(--text-secondary)",
+                  }}
+                >
+                  <span className="flex items-center gap-1.5 min-w-0">
+                    <DynamicIcon
+                      name={cv.icon || "MessageSquare"}
+                      className="w-3.5 h-3.5 shrink-0"
+                      style={
+                        active
+                          ? { color: "var(--accent)" }
+                          : cv.color
+                            ? { color: cv.color }
+                            : undefined
+                      }
+                    />
+                    <span
+                      className={`truncate ${
+                        active ? "font-semibold" : "font-medium"
+                      }`}
+                    >
+                      {cv.name}
+                    </span>
                   </span>
                 </button>
               );

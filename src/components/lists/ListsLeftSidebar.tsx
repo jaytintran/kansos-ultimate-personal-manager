@@ -29,6 +29,7 @@ import {
 } from "../../lib/listSpaceUtils";
 import { buildListTreeIndex, wouldCreateListCycle } from "../../lib/listTree";
 import type { ListCollection, ListItemStatus, ListSpace } from "../../types";
+import type { CustomSmartView } from "../../lib/customSmartViews";
 import {
   WorkspaceSidebarDualSearch,
   WorkspaceSidebarHeader,
@@ -53,6 +54,7 @@ export type ListsSidebarScope =
   | { kind: "list"; listId: string }
   | { kind: "smart"; status: ListItemStatus }
   | { kind: "smart_hub"; hub: ListsSmartHubKind; selected?: string | null }
+  | { kind: "custom_smart"; smartViewId: string }
   | { kind: "space"; spaceId: string };
 
 export interface ListsSelectOptions {
@@ -78,6 +80,8 @@ export interface ListsWorkspaceTreeProps {
     projects?: number;
     youtube?: number;
   };
+  customSmartViews?: CustomSmartView[];
+  onOpenCustomSmartViewsModal?: (editId?: string) => void;
   statusOrder: ListItemStatus[];
   statusMeta: Record<
     ListItemStatus,
@@ -184,6 +188,8 @@ export const ListsWorkspaceTree: React.FC<
   spaceMatchedCountMap,
   globalStatusCounts,
   smartHubCounts,
+  customSmartViews = [],
+  onOpenCustomSmartViewsModal,
   statusOrder,
   statusMeta,
   scope,
@@ -766,86 +772,86 @@ export const ListsWorkspaceTree: React.FC<
           isTab ? "px-3.5 py-3.5 pb-6 space-y-4" : "px-2 py-2.5 space-y-3"
         }`}
       >
-        {/* Section 1: Cross-List Smart Views (AI Vault style) */}
-        <div className="space-y-1">
-          <button
-            type="button"
-            onClick={() => onToggleSection("smart")}
-            className={`w-full px-1.5 flex items-center justify-between font-semibold uppercase tracking-wider cursor-pointer ${
-              isTab ? "text-[11px]" : "text-[10.5px]"
-            }`}
-            style={{ color: "var(--text-muted)" }}
-          >
-            <span>Smart Views</span>
-            {sectionsCollapsed.smart ? (
-              <ChevronRight className="w-3.5 h-3.5" />
-            ) : (
-              <ChevronDown className="w-3.5 h-3.5" />
+        {/* Section 1: Cross-List Smart Views (Unified borderless 2-col grid matching Notes) */}
+        <div className="space-y-1.5">
+          <div className="px-1.5 flex items-center justify-between gap-1">
+            <button
+              type="button"
+              onClick={() => onToggleSection("smart")}
+              className={`flex-1 min-w-0 flex items-center gap-1 font-semibold uppercase tracking-wider cursor-pointer text-left ${
+                isTab ? "text-[11px]" : "text-[10.5px]"
+              }`}
+              style={{ color: "var(--text-muted)" }}
+            >
+              <span className="truncate">Smart Views</span>
+              {sectionsCollapsed.smart ? (
+                <ChevronRight className="w-3.5 h-3.5 shrink-0" />
+              ) : (
+                <ChevronDown className="w-3.5 h-3.5 shrink-0" />
+              )}
+            </button>
+            {onOpenCustomSmartViewsModal && (
+              <button
+                type="button"
+                onClick={() => onOpenCustomSmartViewsModal()}
+                title="Create & manage custom Smart Views"
+                aria-label="Manage custom Smart Views"
+                className="h-5 w-5 rounded-md flex items-center justify-center hover:bg-[var(--bg-surface-hover)] cursor-pointer shrink-0"
+                style={{ color: "var(--text-muted)" }}
+              >
+                <Plus className="w-3.5 h-3.5" />
+              </button>
             )}
-          </button>
+          </div>
 
           {!sectionsCollapsed.smart && (
-            <div className={isTab ? "grid grid-cols-2 gap-1.5" : "grid grid-cols-2 gap-1"}>
+            <div className="grid grid-cols-2 gap-1">
               {(
                 [
                   {
                     hub: "status" as ListsSmartHubKind,
                     label: "Status",
                     icon: CheckCircle2,
-                    count:
-                      smartHubCounts?.status ??
-                      statusOrder.reduce(
-                        (sum, st) => sum + (globalStatusCounts[st] || 0),
-                        0,
-                      ),
                   },
                   {
                     hub: "topics" as ListsSmartHubKind,
                     label: "Topics",
                     icon: Layers,
-                    count: smartHubCounts?.topics ?? 0,
                   },
                   {
                     hub: "tags" as ListsSmartHubKind,
                     label: "Tags",
                     icon: Hash,
-                    count: smartHubCounts?.tags ?? 0,
                   },
                   {
                     hub: "provider" as ListsSmartHubKind,
                     label: "Provider",
                     icon: UserRound,
-                    count: smartHubCounts?.provider ?? 0,
                   },
                   {
                     hub: "domain" as ListsSmartHubKind,
                     label: "Weblinks",
                     icon: Globe,
-                    count: smartHubCounts?.domain ?? 0,
                   },
                   {
                     hub: "courses" as ListsSmartHubKind,
                     label: "Courses",
                     icon: GraduationCap,
-                    count: smartHubCounts?.courses ?? 0,
                   },
                   {
                     hub: "books" as ListsSmartHubKind,
                     label: "Books",
                     icon: BookOpen,
-                    count: smartHubCounts?.books ?? 0,
                   },
                   {
                     hub: "projects" as ListsSmartHubKind,
                     label: "Projects",
                     icon: FolderKanban,
-                    count: smartHubCounts?.projects ?? 0,
                   },
                   {
                     hub: "youtube" as ListsSmartHubKind,
                     label: "YouTube",
                     icon: SquarePlay,
-                    count: smartHubCounts?.youtube ?? 0,
                   },
                 ] as const
               ).map((entry) => {
@@ -893,50 +899,99 @@ export const ListsWorkspaceTree: React.FC<
                         });
                       }
                     }}
-                    className={`w-full min-w-0 flex items-center justify-between gap-1 rounded-lg border transition-colors cursor-pointer hover:bg-[var(--bg-surface-hover)] ${
+                    className={`flex items-center justify-between gap-1.5 rounded-lg transition-colors cursor-pointer hover:bg-[var(--bg-surface-hover)] min-w-0 ${
                       isTab
-                        ? "min-h-[34px] px-2 py-1.5 text-[12px]"
-                        : "min-h-[28px] px-1.5 py-1 text-[11.5px]"
+                        ? "min-h-[36px] px-2.5 py-2 text-xs"
+                        : "min-h-[28px] px-2 py-1 text-[12px]"
                     }`}
                     style={{
-                      backgroundColor: active
-                        ? "var(--accent-soft)"
-                        : "var(--bg-surface)",
-                      borderColor: active
-                        ? "color-mix(in srgb, var(--accent) 35%, transparent)"
-                        : "var(--border-subtle)",
                       color: active
                         ? "var(--accent)"
                         : "var(--text-secondary)",
                     }}
                   >
                     <span className="flex items-center gap-1.5 min-w-0">
-                      <Icon
-                        className="w-3.5 h-3.5 shrink-0"
-                        style={{
-                          color: active ? "var(--accent)" : "var(--text-muted)",
-                        }}
-                      />
+                      <Icon className="w-3.5 h-3.5 shrink-0" />
                       <span
                         className={`truncate ${
-                          active ? "font-semibold" : "font-normal"
+                          active ? "font-semibold" : "font-medium"
                         }`}
-                        style={{
-                          color: active
-                            ? "var(--accent)"
-                            : "var(--text-primary)",
-                        }}
                       >
                         {entry.label}
                       </span>
                     </span>
-                    <span
-                      className="font-mono tabular-nums text-[10px] shrink-0"
-                      style={{
-                        color: active ? "var(--accent)" : "var(--text-muted)",
-                      }}
-                    >
-                      {entry.count}
+                  </button>
+                );
+              })}
+
+              {customSmartViews.map((cv) => {
+                const active =
+                  isScopeActiveOnCanvas &&
+                  scope.kind === "custom_smart" &&
+                  scope.smartViewId === cv.id;
+                const nextScope: ListsSidebarScope = {
+                  kind: "custom_smart",
+                  smartViewId: cv.id,
+                };
+                return (
+                  <button
+                    key={cv.id}
+                    type="button"
+                    title={`${cv.name} (Right-click to edit)`}
+                    onContextMenu={(e) => {
+                      if (!onOpenCustomSmartViewsModal) return;
+                      e.preventDefault();
+                      onOpenCustomSmartViewsModal(cv.id);
+                    }}
+                    onClick={(e) => {
+                      if (e.ctrlKey || e.metaKey) {
+                        onSelectScope(nextScope, {
+                          newTab: true,
+                          activate: false,
+                        });
+                        return;
+                      }
+                      onSelectScope(nextScope);
+                    }}
+                    onAuxClick={(e) => {
+                      if (e.button === 1) {
+                        e.preventDefault();
+                        onSelectScope(nextScope, {
+                          newTab: true,
+                          activate: false,
+                        });
+                      }
+                    }}
+                    className={`flex items-center justify-between gap-1.5 rounded-lg transition-colors cursor-pointer hover:bg-[var(--bg-surface-hover)] min-w-0 ${
+                      isTab
+                        ? "min-h-[36px] px-2.5 py-2 text-xs"
+                        : "min-h-[28px] px-2 py-1 text-[12px]"
+                    }`}
+                    style={{
+                      color: active
+                        ? "var(--accent)"
+                        : "var(--text-secondary)",
+                    }}
+                  >
+                    <span className="flex items-center gap-1.5 min-w-0">
+                      <DynamicIcon
+                        name={cv.icon || "ListChecks"}
+                        className="w-3.5 h-3.5 shrink-0"
+                        style={
+                          active
+                            ? { color: "var(--accent)" }
+                            : cv.color
+                              ? { color: cv.color }
+                              : undefined
+                        }
+                      />
+                      <span
+                        className={`truncate ${
+                          active ? "font-semibold" : "font-medium"
+                        }`}
+                      >
+                        {cv.name}
+                      </span>
                     </span>
                   </button>
                 );
