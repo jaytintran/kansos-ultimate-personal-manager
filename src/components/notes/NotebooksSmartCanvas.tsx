@@ -12,7 +12,6 @@ import {
   FileText,
   FolderPlus,
   FolderTree,
-  GripVertical,
   Home,
   LayoutGrid,
   PanelLeft,
@@ -744,8 +743,6 @@ export const NotebooksSmartCanvas: React.FC<NotebooksSmartCanvasProps> = ({
   const renderHierarchyBranch = (
     nb: NoteNotebook,
     depth: number,
-    ancestorContinuations: boolean[],
-    isLastSibling: boolean,
     visited: Set<string>,
   ): React.ReactNode => {
     if (visited.has(nb.id)) return null;
@@ -758,10 +755,8 @@ export const NotebooksSmartCanvas: React.FC<NotebooksSmartCanvasProps> = ({
         ? rawChildren.filter((c) => visibleTreeIds.has(c.id))
         : rawChildren,
     );
-    const hasChildren = rawChildren.length > 0;
-    const isExpanded = normalizedSearch
-      ? visibleChildren.length > 0
-      : !collapsedIds[nb.id];
+    const hasChildren = visibleChildren.length > 0;
+    const isExpanded = normalizedSearch ? hasChildren : !collapsedIds[nb.id];
 
     const stats = getNotebookStats(nb);
     const directNotes = directNoteCounts.get(nb.id) || 0;
@@ -771,9 +766,11 @@ export const NotebooksSmartCanvas: React.FC<NotebooksSmartCanvasProps> = ({
     );
     const isDropTarget = dropTargetId === nb.id;
     const isDragging = draggingId === nb.id;
+    const isRoot = depth === 0;
 
     return (
-      <div key={nb.id} className="relative">
+      <div key={nb.id} className="inline-flex items-center">
+        {/* Refined Mindmap Node Card */}
         <div
           role="button"
           tabIndex={0}
@@ -792,208 +789,209 @@ export const NotebooksSmartCanvas: React.FC<NotebooksSmartCanvasProps> = ({
               onOpenNotebook(nb.id);
             }
           }}
-          className={`group relative flex items-stretch px-3.5 sm:px-5 border-b transition-colors cursor-pointer ${
+          className={`group relative w-[224px] shrink-0 rounded-xl border px-3 py-2.5 transition-all cursor-pointer shadow-[0_1px_2px_rgba(0,0,0,0.03)] ${
             isDropTarget
-              ? "bg-[var(--accent-soft)] ring-1 ring-inset ring-[var(--accent)]"
-              : "hover:bg-[var(--bg-surface-hover)]"
-          } ${isDragging ? "opacity-50" : ""}`}
-          style={{ borderColor: "var(--border-subtle)" }}
+              ? "bg-[var(--accent-soft)] border-[var(--accent)] ring-2 ring-[var(--accent)]/35"
+              : "bg-[var(--bg-surface)] hover:bg-[var(--bg-surface-hover)] hover:border-[var(--border-strong)] hover:shadow-[0_3px_10px_rgba(0,0,0,0.05)]"
+          } ${isDragging ? "opacity-45 scale-[0.98]" : ""}`}
+          style={{
+            borderColor: isDropTarget
+              ? "var(--accent)"
+              : isRoot
+                ? "var(--border-strong)"
+                : "var(--border-subtle)",
+          }}
         >
-          {/* Spine & Elbow Connectors for Nested Depth */}
-          {depth > 0 && (
-            <div className="flex items-stretch shrink-0" aria-hidden="true">
-              {ancestorContinuations.map((hasLine, idx) => (
-                <div key={idx} className="relative w-6 shrink-0">
-                  {hasLine && (
-                    <span
-                      className="absolute top-0 bottom-0 left-3 w-px"
-                      style={{ backgroundColor: "var(--spine-line)" }}
-                    />
-                  )}
-                </div>
-              ))}
-              <div className="relative w-6 shrink-0">
-                <span
-                  className="absolute top-0 left-3 w-3 h-1/2 border-l border-b rounded-bl-md"
-                  style={{ borderColor: "var(--spine-line)" }}
-                />
-                {!isLastSibling && (
-                  <span
-                    className="absolute top-1/2 bottom-0 left-3 w-px"
-                    style={{ backgroundColor: "var(--spine-line)" }}
-                  />
-                )}
-              </div>
-            </div>
-          )}
-
-          {/* Row Content */}
-          <div className="flex-1 min-w-0 py-2.5 flex items-center justify-between gap-3">
+          {/* Card Top Row: Icon + Title + Quiet Hover Actions */}
+          <div className="flex items-start justify-between gap-1.5 min-w-0">
             <div className="flex items-center gap-2 min-w-0 flex-1">
-              {onNestNotebook && (
-                <span
-                  aria-hidden="true"
-                  title="Drag to move inside another notebook"
-                  className="hidden sm:inline-flex items-center justify-center w-4 -ml-1 opacity-0 group-hover:opacity-45 shrink-0 cursor-grab active:cursor-grabbing"
-                  style={{ color: "var(--text-muted)" }}
-                >
-                  <GripVertical className="w-3.5 h-3.5" />
-                </span>
-              )}
-
-              {hasChildren ? (
-                <button
-                  type="button"
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    toggleExpanded(nb.id);
-                  }}
-                  title={
-                    isExpanded
-                      ? "Collapse sub-notebooks"
-                      : "Expand sub-notebooks"
-                  }
-                  aria-label={
-                    isExpanded ? `Collapse ${nb.name}` : `Expand ${nb.name}`
-                  }
-                  className="w-6 h-6 rounded-md flex items-center justify-center hover:bg-[var(--bg-surface-subtle)] cursor-pointer shrink-0 transition-colors"
-                  style={{ color: "var(--text-muted)" }}
-                >
-                  {isExpanded ? (
-                    <ChevronDown className="w-3.5 h-3.5" />
-                  ) : (
-                    <ChevronRight className="w-3.5 h-3.5" />
-                  )}
-                </button>
-              ) : (
-                <span
-                  className="w-6 h-6 flex items-center justify-center shrink-0"
-                  aria-hidden="true"
-                >
-                  <span
-                    className="w-1.5 h-1.5 rounded-full opacity-30"
-                    style={{ backgroundColor: "var(--text-muted)" }}
-                  />
-                </span>
-              )}
-
               <span
-                className="w-7 h-7 rounded-lg border flex items-center justify-center shrink-0"
+                className={`${
+                  isRoot ? "w-7 h-7" : "w-6 h-6"
+                } rounded-lg border flex items-center justify-center shrink-0`}
                 style={{
                   backgroundColor: "var(--bg-surface-subtle)",
                   borderColor: "var(--border-subtle)",
                   color: nb.color || "var(--accent)",
                 }}
               >
-                <DynamicIcon name={iconName} className="w-3.5 h-3.5" />
+                <DynamicIcon
+                  name={iconName}
+                  className={isRoot ? "w-3.5 h-3.5" : "w-3 h-3"}
+                />
               </span>
-
-              <div className="min-w-0 flex-1 flex flex-col sm:flex-row sm:items-center sm:gap-3">
-                <span
-                  className="font-display text-[13.5px] font-semibold truncate leading-snug"
-                  style={{ color: "var(--text-primary)" }}
-                >
-                  {nb.name}
-                </span>
-                <div
-                  className="flex items-center gap-1.5 text-[11px] font-mono tabular-nums shrink-0"
-                  style={{ color: "var(--text-muted)" }}
-                >
-                  {directNotes !== stats.totalNotes ? (
-                    <span title={`${directNotes} direct · ${stats.totalNotes} total`}>
-                      {directNotes} · {stats.totalNotes} total
-                    </span>
-                  ) : (
-                    <span>
-                      {stats.totalNotes}{" "}
-                      {stats.totalNotes === 1 ? "note" : "notes"}
-                    </span>
-                  )}
-                  {rawChildren.length > 0 && (
-                    <>
-                      <span aria-hidden="true">·</span>
-                      <span>
-                        {rawChildren.length}{" "}
-                        {rawChildren.length === 1 ? "sub" : "subs"}
-                      </span>
-                    </>
-                  )}
-                </div>
-              </div>
+              <span
+                className={`font-display truncate leading-snug ${
+                  isRoot
+                    ? "text-[13.5px] font-semibold"
+                    : "text-[12.5px] font-medium"
+                }`}
+                style={{ color: "var(--text-primary)" }}
+                title={nb.name}
+              >
+                {nb.name}
+              </span>
             </div>
 
-            {/* Right Metadata + Quiet Actions */}
-            <div className="flex items-center gap-2 shrink-0">
-              <div className="flex items-center gap-0.5 opacity-100 lg:opacity-0 lg:group-hover:opacity-100 lg:focus-within:opacity-100 transition-opacity">
-                <button
-                  type="button"
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    onCreateNotebook(nb.id);
-                  }}
-                  title="New sub-notebook"
-                  aria-label={`Add sub-notebook to ${nb.name}`}
-                  className="h-7 px-2 rounded-md text-[11px] font-medium inline-flex items-center gap-1 hover:bg-[var(--bg-surface-subtle)] cursor-pointer transition-colors"
-                  style={{ color: "var(--text-secondary)" }}
-                >
-                  <FolderPlus className="w-3.5 h-3.5" />
-                  <span className="hidden sm:inline">Sub</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    onEditNotebook(nb);
-                  }}
-                  title="Edit or move notebook"
-                  aria-label={`Edit ${nb.name}`}
-                  className="h-8 w-8 sm:h-7 sm:w-7 rounded-md inline-flex items-center justify-center hover:bg-[var(--bg-surface-subtle)] cursor-pointer transition-colors"
-                  style={{ color: "var(--text-muted)" }}
-                >
-                  <Pencil className="w-3.5 h-3.5" />
-                </button>
-                <button
-                  type="button"
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    onDeleteNotebook(nb);
-                  }}
-                  title="Delete notebook"
-                  aria-label={`Delete ${nb.name}`}
-                  className="h-8 w-8 sm:h-7 sm:w-7 rounded-md inline-flex items-center justify-center hover:bg-[var(--bg-surface-subtle)] cursor-pointer transition-colors"
-                  style={{ color: "var(--danger)" }}
-                >
-                  <Trash2 className="w-3.5 h-3.5" />
-                </button>
-              </div>
-              <span
-                className="hidden md:inline-block text-[11px] font-mono tabular-nums w-16 text-right"
+            <div className="flex items-center gap-0.5 shrink-0 opacity-100 lg:opacity-0 lg:group-hover:opacity-100 lg:focus-within:opacity-100 transition-opacity -mr-1 -mt-0.5">
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  onCreateNotebook(nb.id);
+                }}
+                title="New sub-notebook"
+                aria-label={`Add sub-notebook to ${nb.name}`}
+                className="w-6 h-6 rounded-md inline-flex items-center justify-center hover:bg-[var(--bg-surface-subtle)] cursor-pointer transition-colors"
+                style={{ color: "var(--text-secondary)" }}
+              >
+                <FolderPlus className="w-3 h-3" />
+              </button>
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  onEditNotebook(nb);
+                }}
+                title="Edit or move notebook"
+                aria-label={`Edit ${nb.name}`}
+                className="w-6 h-6 rounded-md inline-flex items-center justify-center hover:bg-[var(--bg-surface-subtle)] cursor-pointer transition-colors"
                 style={{ color: "var(--text-muted)" }}
               >
-                {updatedLabel}
-              </span>
-              <ArrowUpRight
-                className="hidden sm:block w-3.5 h-3.5 opacity-0 group-hover:opacity-70 transition-opacity shrink-0"
-                style={{ color: "var(--text-muted)" }}
-              />
+                <Pencil className="w-3 h-3" />
+              </button>
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  onDeleteNotebook(nb);
+                }}
+                title="Delete notebook"
+                aria-label={`Delete ${nb.name}`}
+                className="w-6 h-6 rounded-md inline-flex items-center justify-center hover:bg-[var(--bg-surface-subtle)] cursor-pointer transition-colors"
+                style={{ color: "var(--danger)" }}
+              >
+                <Trash2 className="w-3 h-3" />
+              </button>
             </div>
           </div>
+
+          {/* Card Footer Metadata */}
+          <div
+            className="mt-2 pt-1.5 border-t flex items-center justify-between gap-2 text-[10.5px] font-mono tabular-nums"
+            style={{
+              borderColor: "var(--border-subtle)",
+              color: "var(--text-muted)",
+            }}
+          >
+            <span
+              className="truncate"
+              title={
+                directNotes !== stats.totalNotes
+                  ? `${directNotes} direct · ${stats.totalNotes} total`
+                  : undefined
+              }
+            >
+              {directNotes !== stats.totalNotes
+                ? `${directNotes} · ${stats.totalNotes} notes`
+                : `${stats.totalNotes} ${stats.totalNotes === 1 ? "note" : "notes"}`}
+            </span>
+            <span className="shrink-0">{updatedLabel}</span>
+          </div>
+
+          {/* Compact Mindmap Expand / Collapse Pill on Right Edge */}
+          {hasChildren && (
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                toggleExpanded(nb.id);
+              }}
+              title={
+                isExpanded
+                  ? `Collapse ${visibleChildren.length} sub-notebooks`
+                  : `Expand ${visibleChildren.length} sub-notebooks`
+              }
+              aria-label={
+                isExpanded ? `Collapse ${nb.name}` : `Expand ${nb.name}`
+              }
+              className={`absolute -right-2.5 top-1/2 -translate-y-1/2 z-10 h-5 min-w-5 px-1 rounded-full border text-[10px] font-mono tabular-nums font-semibold inline-flex items-center justify-center cursor-pointer transition-colors ${
+                isExpanded
+                  ? "bg-[var(--bg-surface)] text-[var(--text-muted)] hover:text-[var(--accent)] hover:border-[var(--accent)]"
+                  : "bg-[var(--accent-soft)] text-[var(--accent)] border-[var(--accent)]/60 hover:border-[var(--accent)]"
+              }`}
+              style={{
+                borderColor: isExpanded ? "var(--spine-line)" : undefined,
+              }}
+            >
+              {isExpanded ? "−" : visibleChildren.length}
+            </button>
+          )}
         </div>
 
-        {/* Recursive Nested Sub-notebooks */}
-        {hasChildren && isExpanded && visibleChildren.length > 0 && (
-          <div>
-            {visibleChildren.map((child, idx) =>
-              renderHierarchyBranch(
-                child,
-                depth + 1,
-                depth > 0
-                  ? [...ancestorContinuations, !isLastSibling]
-                  : ancestorContinuations,
-                idx === visibleChildren.length - 1,
-                nextVisited,
-              ),
-            )}
+        {/* Horizontal Compact Connector + Child Mindmap Branches */}
+        {hasChildren && isExpanded && (
+          <div className="inline-flex items-center shrink-0">
+            {/* Short Horizontal Stem from Parent Edge (10px) */}
+            <span
+              aria-hidden="true"
+              className="w-3.5 h-px shrink-0"
+              style={{ backgroundColor: "var(--spine-line)" }}
+            />
+
+            {/* Vertical Column of Children with Compact Rounded Elbows (10px) */}
+            <div className="flex flex-col justify-center">
+              {visibleChildren.map((child, idx) => {
+                const isOnly = visibleChildren.length === 1;
+                const isFirst = idx === 0;
+                const isLast = idx === visibleChildren.length - 1;
+                return (
+                  <div
+                    key={child.id}
+                    className="relative flex items-center py-1.5"
+                  >
+                    {isOnly ? (
+                      <span
+                        aria-hidden="true"
+                        className="w-2.5 h-px shrink-0"
+                        style={{ backgroundColor: "var(--spine-line)" }}
+                      />
+                    ) : (
+                      <div
+                        className="relative self-stretch w-2.5 shrink-0"
+                        aria-hidden="true"
+                      >
+                        {isFirst && (
+                          <span
+                            className="absolute left-0 right-0 top-1/2 bottom-0 border-t border-l rounded-tl-md"
+                            style={{ borderColor: "var(--spine-line)" }}
+                          />
+                        )}
+                        {isLast && (
+                          <span
+                            className="absolute left-0 right-0 top-0 bottom-1/2 border-b border-l rounded-bl-md"
+                            style={{ borderColor: "var(--spine-line)" }}
+                          />
+                        )}
+                        {!isFirst && !isLast && (
+                          <>
+                            <span
+                              className="absolute left-0 top-0 bottom-0 w-px"
+                              style={{ backgroundColor: "var(--spine-line)" }}
+                            />
+                            <span
+                              className="absolute left-0 right-0 top-1/2 h-px"
+                              style={{ backgroundColor: "var(--spine-line)" }}
+                            />
+                          </>
+                        )}
+                      </div>
+                    )}
+                    {renderHierarchyBranch(child, depth + 1, nextVisited)}
+                  </div>
+                );
+              })}
+            </div>
           </div>
         )}
       </div>
@@ -1622,8 +1620,15 @@ export const NotebooksSmartCanvas: React.FC<NotebooksSmartCanvasProps> = ({
           </div>
         </div>
       ) : displayMode === "hierarchy" ? (
-        /* Mode 1: Full-Bleed Structured Hierarchy Ledger */
-        <div className="flex-1 min-h-0 overflow-y-auto pb-20">
+        /* Mode 1: Full-Bleed Horizontal Mindmap Chart */
+        <div
+          className="flex-1 min-h-0 overflow-auto pb-20"
+          style={{
+            backgroundImage:
+              "radial-gradient(color-mix(in srgb, var(--text-muted) 18%, transparent) 1px, transparent 1px)",
+            backgroundSize: "20px 20px",
+          }}
+        >
           {canDropToRoot && (
             <div
               onDragOver={(e) => handleRowDragOver(e, "__root__")}
@@ -1631,25 +1636,21 @@ export const NotebooksSmartCanvas: React.FC<NotebooksSmartCanvasProps> = ({
                 if (dropTargetId === "__root__") setDropTargetId(null);
               }}
               onDrop={(e) => handleRowDrop(e, "__root__")}
-              className={`px-5 py-2 border-b text-xs font-medium text-center transition-colors ${
+              className={`sticky top-0 left-0 z-20 px-5 py-2 border-b text-xs font-medium text-center transition-colors backdrop-blur-sm ${
                 dropTargetId === "__root__"
                   ? "bg-[var(--accent-soft)] text-[var(--accent)]"
-                  : "text-[var(--text-muted)]"
+                  : "bg-[var(--bg-canvas)]/85 text-[var(--text-muted)]"
               }`}
               style={{ borderColor: "var(--border-subtle)" }}
             >
               Drop here to move to top level
             </div>
           )}
-          {rootNotebooks.map((root, idx) =>
-            renderHierarchyBranch(
-              root,
-              0,
-              [],
-              idx === rootNotebooks.length - 1,
-              new Set<string>(),
-            ),
-          )}
+          <div className="p-5 sm:p-7 flex flex-col items-start gap-6 min-w-max">
+            {rootNotebooks.map((root) =>
+              renderHierarchyBranch(root, 0, new Set<string>()),
+            )}
+          </div>
         </div>
       ) : displayMode === "grid" ? (
         /* Mode 2: Full-Bleed Responsive Dashboard Grid */
