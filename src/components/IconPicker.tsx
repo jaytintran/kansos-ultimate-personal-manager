@@ -442,7 +442,7 @@ export const IconPickerPopover: React.FC<IconPickerPopoverProps> = ({
             role="dialog"
             aria-label={title}
             onClick={(e) => e.stopPropagation()}
-            className={`fixed z-[90] ${widthClass} rounded-xl border p-3`}
+            className={`fixed z-[250] ${widthClass} rounded-xl border p-3`}
             style={{
               top: `${coords.top}px`,
               left: `${coords.left}px`,
