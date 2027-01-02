@@ -50,7 +50,7 @@ export const GlobalToggleSwitch: React.FC<{
     role="switch"
     aria-checked={checked}
     onClick={() => onChange(!checked)}
-    className="w-full flex items-center justify-between gap-3 py-1.5 px-2 rounded-lg text-left transition-colors hover:bg-[var(--bg-surface-hover)] cursor-pointer"
+    className="w-full flex items-center justify-between gap-3 py-1.5 px-2 text-left cursor-pointer"
   >
     <div className="min-w-0">
       <div

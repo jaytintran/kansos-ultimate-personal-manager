@@ -3346,8 +3346,9 @@ html.kanso-android-backgrounded *::after {
   contain: layout style paint;
 }
 
-:root[data-ui-style] [role="switch"],
-:root[data-ui-style] [role="switch"] > span {
+:root[data-ui-style] [role="switch"].rounded-full,
+:root[data-ui-style] [role="switch"] > span.rounded-full,
+:root[data-ui-style] [role="switch"] > span > span.rounded-full {
   border-radius: 9999px !important;
 }
 
