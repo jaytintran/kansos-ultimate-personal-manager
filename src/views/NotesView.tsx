@@ -9138,7 +9138,7 @@ export const NotesView: React.FC<NotesViewProps> = ({
                 <UnifiedBulkBar
                   positionMode="absolute"
                   bottomClassName="bottom-3"
-                  maxWidthClassName="max-w-4xl"
+                  maxWidthClassName="max-w-6xl"
                   selectedCount={selectedNoteIds.size}
                   totalVisibleCount={filteredNotes.length}
                   itemLabel={selectedNoteIds.size === 1 ? "note" : "notes"}

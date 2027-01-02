@@ -53,7 +53,7 @@ export const StreamVaultBulkBar: React.FC<StreamVaultBulkBarProps> = ({
     <UnifiedBulkBar
       positionMode="fixed"
       bottomClassName="bottom-3 md:bottom-5"
-      maxWidthClassName="max-w-5xl"
+      maxWidthClassName="max-w-7xl"
       selectedCount={selectedCount}
       totalVisibleCount={totalVisibleCount}
       onSelectAll={onSelectAll}

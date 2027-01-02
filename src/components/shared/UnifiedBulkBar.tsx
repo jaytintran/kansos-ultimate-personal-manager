@@ -13,7 +13,7 @@ export interface UnifiedBulkBarProps {
   onClearSelection: () => void;
   onInvertSelection?: () => void;
   onExitMode?: () => void;
-  /** Primary & secondary actions (right cluster; wraps cleanly onto up to 2 rows) */
+  /** Primary & secondary actions (right cluster; kept on a single row) */
   actions: React.ReactNode;
   /** Optional anchored popover rendered cleanly above the dock (e.g. Tag editor popover) */
   popover?: React.ReactNode;
@@ -37,7 +37,7 @@ export const UnifiedBulkBar: React.FC<UnifiedBulkBarProps> = ({
   popover,
   positionMode = "absolute",
   bottomClassName = "bottom-3",
-  maxWidthClassName = "max-w-4xl",
+  maxWidthClassName = "max-w-6xl",
   ariaLabel = "Bulk selection actions",
   itemLabel,
 }) => {
@@ -61,17 +61,17 @@ export const UnifiedBulkBar: React.FC<UnifiedBulkBarProps> = ({
         <div
           role="region"
           aria-label={ariaLabel}
-          className="rounded-2xl border px-3.5 py-2.5 flex flex-col md:flex-row md:items-center md:justify-between gap-2.5 backdrop-blur-md"
+          className="rounded-2xl border px-3 py-2 flex items-center justify-between gap-2 backdrop-blur-md overflow-x-auto"
           style={{
             backgroundColor: "var(--bg-elevated)",
             borderColor: "var(--border-strong)",
             boxShadow: "var(--shadow-popover)",
           }}
         >
-          {/* Left cluster: selection state & quick toggles (wraps up to 2 rows gracefully) */}
-          <div className="flex flex-wrap items-center gap-1.5 min-w-0 md:max-w-[44%]">
+          {/* Left cluster: selection state & quick toggles (single row) */}
+          <div className="flex flex-nowrap items-center gap-1.5 shrink-0">
             <span
-              className="inline-flex items-center gap-1.5 h-7 px-2.5 rounded-lg font-mono tabular-nums text-xs font-semibold shrink-0"
+              className="inline-flex items-center gap-1.5 h-7 px-2.5 rounded-lg font-mono tabular-nums text-xs font-semibold shrink-0 whitespace-nowrap"
               style={{
                 backgroundColor: "var(--accent-soft)",
                 color: "var(--accent)",
@@ -89,14 +89,14 @@ export const UnifiedBulkBar: React.FC<UnifiedBulkBarProps> = ({
               <button
                 type="button"
                 onClick={allSelected ? onClearSelection : onSelectAll}
-                className="h-7 px-2.5 rounded-lg text-xs font-medium inline-flex items-center gap-1 transition-colors hover:bg-[var(--bg-surface-hover)] cursor-pointer whitespace-nowrap"
+                className="h-7 px-2.5 rounded-lg text-xs font-medium inline-flex items-center gap-1 transition-colors hover:bg-[var(--bg-surface-hover)] cursor-pointer whitespace-nowrap shrink-0"
                 style={{ color: "var(--text-secondary)" }}
               >
                 <CheckSquare className="w-3.5 h-3.5 shrink-0" />
                 <span>
                   {allSelected
-                    ? "Deselect all"
-                    : `Select all (${totalVisibleCount})`}
+                    ? "Deselect All"
+                    : `Select All (${totalVisibleCount})`}
                 </span>
               </button>
             )}
@@ -105,7 +105,7 @@ export const UnifiedBulkBar: React.FC<UnifiedBulkBarProps> = ({
               <button
                 type="button"
                 onClick={onInvertSelection}
-                className="h-7 px-2 rounded-lg text-xs font-medium transition-colors hover:bg-[var(--bg-surface-hover)] cursor-pointer whitespace-nowrap"
+                className="h-7 px-2 rounded-lg text-xs font-medium transition-colors hover:bg-[var(--bg-surface-hover)] cursor-pointer whitespace-nowrap shrink-0"
                 style={{ color: "var(--text-muted)" }}
               >
                 Invert
@@ -116,7 +116,7 @@ export const UnifiedBulkBar: React.FC<UnifiedBulkBarProps> = ({
               <button
                 type="button"
                 onClick={onClearSelection}
-                className="h-7 px-2 rounded-lg text-xs font-medium transition-colors hover:bg-[var(--bg-surface-hover)] cursor-pointer whitespace-nowrap"
+                className="h-7 px-2 rounded-lg text-xs font-medium transition-colors hover:bg-[var(--bg-surface-hover)] cursor-pointer whitespace-nowrap shrink-0"
                 style={{ color: "var(--text-muted)" }}
               >
                 Clear
@@ -129,7 +129,7 @@ export const UnifiedBulkBar: React.FC<UnifiedBulkBarProps> = ({
                 onClick={onExitMode}
                 aria-label="Exit bulk selection"
                 title="Exit bulk selection"
-                className="h-7 w-7 rounded-lg inline-flex items-center justify-center transition-colors hover:bg-[var(--bg-surface-hover)] cursor-pointer shrink-0 md:ml-0 ml-auto"
+                className="h-7 w-7 rounded-lg inline-flex items-center justify-center transition-colors hover:bg-[var(--bg-surface-hover)] cursor-pointer shrink-0"
                 style={{ color: "var(--text-muted)" }}
               >
                 <X className="w-3.5 h-3.5" />
@@ -137,8 +137,8 @@ export const UnifiedBulkBar: React.FC<UnifiedBulkBarProps> = ({
             )}
           </div>
 
-          {/* Right cluster: actions (wraps cleanly onto up to 2 rows instead of cramming) */}
-          <div className="flex flex-wrap items-center md:justify-end gap-1.5 min-w-0 flex-1">
+          {/* Right cluster: actions (single row) */}
+          <div className="flex flex-nowrap items-center justify-end gap-1.5 shrink-0">
             {actions}
           </div>
         </div>

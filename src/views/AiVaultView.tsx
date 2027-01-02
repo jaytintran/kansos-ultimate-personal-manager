@@ -6474,7 +6474,7 @@ export const AiVaultView: React.FC<AiVaultViewProps> = ({
                       <UnifiedBulkBar
                         positionMode="fixed"
                         bottomClassName="bottom-3 md:bottom-5"
-                        maxWidthClassName="max-w-5xl"
+                        maxWidthClassName="max-w-6xl"
                         selectedCount={selectedIds.size}
                         totalVisibleCount={orderedVisibleChats.length}
                         itemLabel={selectedIds.size === 1 ? "chat" : "chats"}

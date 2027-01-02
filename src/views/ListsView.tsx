@@ -10263,7 +10263,7 @@ export const ListsView: React.FC<ListsViewProps> = ({
                   <UnifiedBulkBar
                     positionMode="absolute"
                     bottomClassName="bottom-3"
-                    maxWidthClassName="max-w-4xl"
+                    maxWidthClassName="max-w-6xl"
                     selectedCount={selectedIds.size}
                     totalVisibleCount={filteredItems.length}
                     itemLabel={selectedIds.size === 1 ? "item" : "items"}
@@ -10301,7 +10301,7 @@ export const ListsView: React.FC<ListsViewProps> = ({
                           <ThemedSelect
                             value=""
                             disabled={selectedIds.size === 0}
-                            placeholder="Set status..."
+                            placeholder="Set Status"
                             onChange={(v) => {
                               if (v) {
                                 handleBulkStatus(v as ListItemStatus);
@@ -10320,7 +10320,7 @@ export const ListsView: React.FC<ListsViewProps> = ({
                           <ThemedSelect
                             value=""
                             disabled={selectedIds.size === 0}
-                            placeholder="Move to list..."
+                            placeholder="Move to List"
                             onChange={(v) => {
                               if (v) {
                                 handleBulkMoveList(v);
