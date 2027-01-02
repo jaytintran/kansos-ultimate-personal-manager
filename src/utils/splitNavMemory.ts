@@ -27,6 +27,7 @@ export interface ListsSplitNavSnapshot {
   lens?: string;
   rightLayout?: string;
   rightGroupBy?: string;
+  sublistGroupDepth?: "path" | "branch";
 }
 
 export interface AiVaultSplitNavSnapshot {

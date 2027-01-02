@@ -88,12 +88,15 @@ export type ListsSplitRightGroupBy =
   | "provider"
   | "platform"
   | "date";
+export type ListsSplitSublistGroupDepth = "path" | "branch";
 
 const SPLIT_WIDTH_STORAGE_KEY = "kanso_lists_split_pane_width_v2";
 const SPLIT_DENSITY_STORAGE_KEY = "kanso_lists_split_pane_density_v2";
 const SPLIT_LENS_STORAGE_KEY = "kanso_lists_split_lens_v2";
 const SPLIT_RIGHT_LAYOUT_KEY = "kanso_lists_split_right_layout_v2";
 const SPLIT_RIGHT_GROUP_KEY = "kanso_lists_split_right_group_v1";
+const SPLIT_RIGHT_SUBLIST_DEPTH_KEY =
+  "kanso_lists_split_right_sublist_depth_v1";
 
 const DEFAULT_SPLIT_WIDTH = 288;
 const MIN_SPLIT_WIDTH = 236;
@@ -219,6 +222,17 @@ function loadRightGroupBy(): ListsSplitRightGroupBy {
     return "auto";
   } catch {
     return "auto";
+  }
+}
+
+function loadRightSublistDepth(): ListsSplitSublistGroupDepth {
+  if (typeof localStorage === "undefined") return "path";
+  try {
+    return localStorage.getItem(SPLIT_RIGHT_SUBLIST_DEPTH_KEY) === "branch"
+      ? "branch"
+      : "path";
+  } catch {
+    return "path";
   }
 }
 
@@ -453,6 +467,13 @@ export const ListsSplitWorkspace: React.FC<ListsSplitWorkspaceProps> = ({
       return loadRightGroupBy();
     },
   );
+  const [sublistGroupDepth, setSublistGroupDepth] =
+    useState<ListsSplitSublistGroupDepth>(() => {
+      const saved = initSnap?.sublistGroupDepth;
+      return saved === "path" || saved === "branch"
+        ? saved
+        : loadRightSublistDepth();
+    });
   const [lensMenuOpen, setLensMenuOpen] = useState(false);
   const [groupMenuOpen, setGroupMenuOpen] = useState(false);
   const [inlineQuery, setInlineQuery] = useState("");
@@ -620,6 +641,14 @@ export const ListsSplitWorkspace: React.FC<ListsSplitWorkspaceProps> = ({
     }
   }, [rightGroupBy]);
 
+  useEffect(() => {
+    try {
+      localStorage.setItem(SPLIT_RIGHT_SUBLIST_DEPTH_KEY, sublistGroupDepth);
+    } catch {
+      // ignore
+    }
+  }, [sublistGroupDepth]);
+
   // Reset preview/editor to root on explicit top-level sidebar scope switch
   // while preserving restored state on initial mount (tab return, reload, view switch).
   useEffect(() => {
@@ -653,6 +682,12 @@ export const ListsSplitWorkspace: React.FC<ListsSplitWorkspaceProps> = ({
       saved?.rightGroupBy === "date"
     ) {
       setRightGroupBy(saved.rightGroupBy);
+    }
+    if (
+      saved?.sublistGroupDepth === "path" ||
+      saved?.sublistGroupDepth === "branch"
+    ) {
+      setSublistGroupDepth(saved.sublistGroupDepth);
     }
     setExpandedSublistIds(
       saved?.expandedSublistIds &&
@@ -688,6 +723,7 @@ export const ListsSplitWorkspace: React.FC<ListsSplitWorkspaceProps> = ({
         lens,
         rightLayout,
         rightGroupBy,
+        sublistGroupDepth,
       },
     );
   }, [
@@ -699,6 +735,7 @@ export const ListsSplitWorkspace: React.FC<ListsSplitWorkspaceProps> = ({
     lens,
     rightLayout,
     rightGroupBy,
+    sublistGroupDepth,
   ]);
 
   useEffect(() => {
@@ -1105,7 +1142,11 @@ export const ListsSplitWorkspace: React.FC<ListsSplitWorkspaceProps> = ({
   const rightPaneItems = useMemo<ListItem[]>(() => {
     let base: ListItem[];
     if (activePreviewSublist) {
-      base = getRawSubtreeItems(activePreviewSublist.id);
+      base = includeNested
+        ? getRawSubtreeItems(activePreviewSublist.id)
+        : subtreeItemsSource.filter(
+            (item) => item.listId === activePreviewSublist.id,
+          );
     } else if (previewBucketKey && !previewBucketKey.startsWith("sublist:")) {
       if (previewBucketKey.startsWith("status:")) {
         const st = previewBucketKey.slice("status:".length) as ListItemStatus;
@@ -1155,6 +1196,8 @@ export const ListsSplitWorkspace: React.FC<ListsSplitWorkspaceProps> = ({
     return base.filter((item) => matchesItemText(item, rightQueryNorm));
   }, [
     activePreviewSublist,
+    includeNested,
+    subtreeItemsSource,
     previewBucketKey,
     getRawSubtreeItems,
     rawLevelAllItems,
@@ -1172,6 +1215,8 @@ export const ListsSplitWorkspace: React.FC<ListsSplitWorkspaceProps> = ({
     type RightSection = {
       key: string;
       label: string;
+      pathParts?: string[];
+      hideHeader?: boolean;
       items: ListItem[];
       defaultCollapsed?: boolean;
       subGroups: RightSubGroup[];
@@ -1183,6 +1228,8 @@ export const ListsSplitWorkspace: React.FC<ListsSplitWorkspaceProps> = ({
         key: string;
         orderKey?: string;
         label: string;
+        pathParts?: string[];
+        hideHeader?: boolean;
         items: ListItem[];
         defaultCollapsed?: boolean;
       }>,
@@ -1361,6 +1408,8 @@ export const ListsSplitWorkspace: React.FC<ListsSplitWorkspaceProps> = ({
       primary: Array<{
         key: string;
         label: string;
+        pathParts?: string[];
+        hideHeader?: boolean;
         items: ListItem[];
         defaultCollapsed?: boolean;
       }>,
@@ -1469,28 +1518,196 @@ export const ListsSplitWorkspace: React.FC<ListsSplitWorkspaceProps> = ({
     }
 
     if (effectiveRightGroupBy === "sublist") {
-      const map = new Map<string, { label: string; items: ListItem[] }>();
+      // Direct scope: horizontal carousel already shows child sublists,
+      // so render only the direct items below without an extra group header.
+      if (!includeNested && !activePreviewBucket) {
+        return attachSubGroups([
+          {
+            key: "direct:flat",
+            label: "",
+            hideHeader: true,
+            items: rightPaneItems,
+            defaultCollapsed: false,
+          },
+        ]);
+      }
+
+      const scopeAnchorList =
+        activePreviewSublist ?? (activePreviewBucket ? null : currentDrillList);
+
+      // Branch Only mode: group strictly by immediate 1st-level branch under
+      // the active tab, rolling grandchildren into their parent's panel.
+      if (sublistGroupDepth === "branch" && scopeAnchorList) {
+        const anchorChildren = listTreeChildrenMap.get(scopeAnchorList.id) || [];
+        const byBranch = new Map<string, ListItem[]>();
+        const unlisted: ListItem[] = [];
+        for (const it of rightPaneItems) {
+          if (it.listId === scopeAnchorList.id) {
+            const arr = byBranch.get("__direct__") || [];
+            arr.push(it);
+            byBranch.set("__direct__", arr);
+            continue;
+          }
+          const branch = getDirectChildBranchId(
+            it.listId,
+            scopeAnchorList.id,
+            listTreeById,
+          );
+          if (branch) {
+            const arr = byBranch.get(branch) || [];
+            arr.push(it);
+            byBranch.set(branch, arr);
+          } else {
+            unlisted.push(it);
+          }
+        }
+        const rawGroups: Array<{
+          key: string;
+          orderKey: string;
+          label: string;
+          pathParts?: string[];
+          items: ListItem[];
+        }> = [];
+        const directArr = byBranch.get("__direct__") || [];
+        if (directArr.length > 0) {
+          rawGroups.push({
+            key: "branch:direct",
+            orderKey: `sublist:__direct__:${scopeAnchorList.id}`,
+            label: "Direct Items",
+            items: directArr,
+          });
+        }
+        for (const sub of anchorChildren) {
+          const arr = byBranch.get(sub.id) || [];
+          if (arr.length > 0) {
+            rawGroups.push({
+              key: `branch:${sub.id}`,
+              orderKey: `sublist:${sub.id}`,
+              label: sub.title,
+              items: arr,
+            });
+          }
+        }
+        if (unlisted.length > 0) {
+          rawGroups.push({
+            key: "sub:__none__",
+            orderKey: "sublist:__none__",
+            label: "Unlisted",
+            items: unlisted,
+          });
+        }
+        const groups = applyOrderAndHide(rawGroups, "sublist");
+        return attachSubGroups(
+          groups.length === 0
+            ? [
+                {
+                  key: "direct:flat",
+                  label: "",
+                  hideHeader: true,
+                  items: rightPaneItems,
+                  defaultCollapsed: false,
+                },
+              ]
+            : groups,
+        );
+      }
+
+      // Full Path mode (Option A): each panel holds ONLY items directly inside
+      // that list (zero duplication), ordered depth-first with relative breadcrumbs.
+      const itemsByListId = new Map<string, ListItem[]>();
       for (const it of rightPaneItems) {
         const listObj = listTreeById.get(it.listId);
         const key = listObj ? listObj.id : "__none__";
-        const label = listObj ? listObj.title : "Unlisted";
-        const curr = map.get(key) || { label, items: [] };
-        curr.items.push(it);
-        map.set(key, curr);
+        const arr = itemsByListId.get(key) || [];
+        arr.push(it);
+        itemsByListId.set(key, arr);
       }
-      return attachSubGroups(
-        applyOrderAndHide(
-          Array.from(map.entries())
-            .sort(([, a], [, b]) => a.label.localeCompare(b.label))
-            .map(([k, g]) => ({
-              key: `sub:${k}`,
-              orderKey: `sublist:${k}`,
-              label: g.label,
-              items: g.items,
-            })),
-          "sublist",
-        ),
-      );
+
+      const rawGroups: Array<{
+        key: string;
+        orderKey: string;
+        label: string;
+        pathParts?: string[];
+        items: ListItem[];
+      }> = [];
+      const visited = new Set<string>();
+
+      const buildRelativePath = (listId: string): string[] => {
+        const parts: string[] = [];
+        const guard = new Set<string>();
+        let curr = listTreeById.get(listId) ?? null;
+        while (curr && !guard.has(curr.id)) {
+          guard.add(curr.id);
+          if (scopeAnchorList && curr.id === scopeAnchorList.id) break;
+          parts.unshift(curr.title);
+          if (!curr.parentId) break;
+          curr = listTreeById.get(curr.parentId) ?? null;
+        }
+        return parts;
+      };
+
+      if (scopeAnchorList) {
+        const directArr = itemsByListId.get(scopeAnchorList.id) || [];
+        if (directArr.length > 0) {
+          visited.add(scopeAnchorList.id);
+          rawGroups.push({
+            key: `sub:${scopeAnchorList.id}`,
+            orderKey: `sublist:__direct__:${scopeAnchorList.id}`,
+            label: "Direct Items",
+            items: directArr,
+          });
+        }
+        const walkDescendants = (parentId: string, prefixParts: string[]) => {
+          const children = listTreeChildrenMap.get(parentId) || [];
+          for (const child of children) {
+            if (visited.has(child.id)) continue;
+            const nextParts = [...prefixParts, child.title];
+            const arr = itemsByListId.get(child.id) || [];
+            if (arr.length > 0) {
+              visited.add(child.id);
+              rawGroups.push({
+                key: `sub:${child.id}`,
+                orderKey: `sublist:${child.id}`,
+                label: nextParts.join(" › "),
+                pathParts: nextParts,
+                items: arr,
+              });
+            }
+            walkDescendants(child.id, nextParts);
+          }
+        };
+        walkDescendants(scopeAnchorList.id, []);
+      }
+
+      // Any remaining lists (e.g. non-anchored smart views or unlisted items)
+      const leftovers = Array.from(itemsByListId.entries())
+        .filter(([k]) => !visited.has(k))
+        .map(([k, arr]) => {
+          if (k === "__none__") {
+            return {
+              key: "sub:__none__",
+              orderKey: "sublist:__none__",
+              label: "Unlisted",
+              pathParts: undefined as string[] | undefined,
+              items: arr,
+            };
+          }
+          const parts = buildRelativePath(k);
+          const fallbackLabel = listTreeById.get(k)?.title ?? "Unlisted";
+          const label = parts.length > 0 ? parts.join(" › ") : fallbackLabel;
+          return {
+            key: `sub:${k}`,
+            orderKey: `sublist:${k}`,
+            label,
+            pathParts: parts.length > 0 ? parts : undefined,
+            items: arr,
+          };
+        })
+        .sort((a, b) => a.label.localeCompare(b.label));
+
+      rawGroups.push(...leftovers);
+
+      return attachSubGroups(applyOrderAndHide(rawGroups, "sublist"));
     }
 
     if (effectiveRightGroupBy === "tags_topics") {
@@ -1614,9 +1831,13 @@ export const ListsSplitWorkspace: React.FC<ListsSplitWorkspaceProps> = ({
     effectiveRightGroupBy,
     thenBy,
     rightPaneItems,
+    includeNested,
+    sublistGroupDepth,
     activePreviewSublist,
+    activePreviewBucket,
     currentDrillList,
     levelDirectSublists,
+    listTreeChildrenMap,
     isResourcesScope,
     statusOrder,
     statusMeta,
@@ -3037,7 +3258,7 @@ export const ListsSplitWorkspace: React.FC<ListsSplitWorkspaceProps> = ({
                   {groupMenuOpen && (
                     <div
                       role="menu"
-                      className="absolute right-0 top-[calc(100%+6px)] z-50 w-40 rounded-xl border p-1 space-y-0.5"
+                      className="absolute right-0 top-[calc(100%+6px)] z-50 w-52 rounded-xl border p-1 space-y-0.5"
                       style={{
                         backgroundColor: "var(--bg-elevated)",
                         borderColor: "var(--border-strong)",
@@ -3069,6 +3290,56 @@ export const ListsSplitWorkspace: React.FC<ListsSplitWorkspaceProps> = ({
                           </button>
                         );
                       })}
+                      {effectiveRightGroupBy === "sublist" && (
+                        <>
+                          <div
+                            className="my-1 border-t"
+                            style={{ borderColor: "var(--border-subtle)" }}
+                          />
+                          <div
+                            className="px-2 pt-0.5 pb-1 text-[10px] font-semibold uppercase tracking-wider"
+                            style={{ color: "var(--text-muted)" }}
+                          >
+                            Sublist Depth
+                          </div>
+                          <div
+                            role="group"
+                            aria-label="Sublist grouping depth"
+                            className="mx-1 mb-1 grid grid-cols-2 p-0.5 rounded-lg border gap-0.5"
+                            style={{
+                              backgroundColor: "var(--bg-surface)",
+                              borderColor: "var(--border-subtle)",
+                            }}
+                          >
+                            {(
+                              [
+                                { id: "path", label: "Full Path" },
+                                { id: "branch", label: "Branch Only" },
+                              ] as const
+                            ).map((mode) => {
+                              const active = sublistGroupDepth === mode.id;
+                              return (
+                                <button
+                                  key={mode.id}
+                                  type="button"
+                                  onClick={() => setSublistGroupDepth(mode.id)}
+                                  className="h-6 px-1.5 rounded-md text-[11px] font-medium transition-colors cursor-pointer whitespace-nowrap"
+                                  style={{
+                                    backgroundColor: active
+                                      ? "var(--accent-soft)"
+                                      : "transparent",
+                                    color: active
+                                      ? "var(--accent)"
+                                      : "var(--text-secondary)",
+                                  }}
+                                >
+                                  {mode.label}
+                                </button>
+                              );
+                            })}
+                          </div>
+                        </>
+                      )}
                       {effectiveRightGroupBy !== "none" && (
                         <>
                           <div
@@ -3266,7 +3537,9 @@ export const ListsSplitWorkspace: React.FC<ListsSplitWorkspaceProps> = ({
                     if (sec.key.startsWith("branch:")) {
                       const rawId = sec.key.slice("branch:".length);
                       const listId =
-                        rawId === "direct" ? currentDrillList?.id : rawId;
+                        rawId === "direct"
+                          ? (activePreviewSublist?.id ?? currentDrillList?.id)
+                          : rawId;
                       return listId ? { kind: "sublist" as const, listId } : null;
                     }
                     if (sec.key.startsWith("sub:")) {
@@ -3395,7 +3668,8 @@ export const ListsSplitWorkspace: React.FC<ListsSplitWorkspaceProps> = ({
                     setAddingSectionText("");
                     setAddingSectionKey(null);
                   };
-                  const showPanelBody = !collapsed || isAddingHere;
+                  const showPanelBody =
+                    Boolean(sec.hideHeader) || !collapsed || isAddingHere;
                   return (
                     <section
                       key={sec.key}
@@ -3424,74 +3698,98 @@ export const ListsSplitWorkspace: React.FC<ListsSplitWorkspaceProps> = ({
                           : "var(--border-strong)",
                       }}
                     >
-                      <div
-                        onDragOver={handleSecDragOver}
-                        onDrop={handleSecDrop}
-                        className={`flex items-center justify-between gap-2 px-3 py-2 transition-colors ${
-                          showPanelBody ? "border-b" : ""
-                        }`}
-                        style={{ borderColor: "var(--border-subtle)" }}
-                      >
-                        <button
-                          type="button"
-                          onClick={() =>
-                            setCollapsedRightSections((prev) => ({
-                              ...prev,
-                              [sec.key]: !(
-                                prev[sec.key] ?? sec.defaultCollapsed ?? false
-                              ),
-                            }))
-                          }
-                          aria-expanded={!collapsed}
-                          className="flex-1 min-w-0 flex items-center gap-2 text-left cursor-pointer hover:text-[var(--text-primary)]"
-                          style={{
-                            color: isSectionDropHover
-                              ? "var(--accent)"
-                              : "var(--text-primary)",
-                          }}
+                      {!sec.hideHeader && (
+                        <div
+                          onDragOver={handleSecDragOver}
+                          onDrop={handleSecDrop}
+                          className={`flex items-center justify-between gap-2 px-3 py-2 transition-colors ${
+                            showPanelBody ? "border-b" : ""
+                          }`}
+                          style={{ borderColor: "var(--border-subtle)" }}
                         >
-                          {collapsed ? (
-                            <ChevronRight
-                              className="w-3.5 h-3.5 shrink-0"
-                              style={{ color: "var(--text-muted)" }}
-                            />
-                          ) : (
-                            <ChevronDown
-                              className="w-3.5 h-3.5 shrink-0"
-                              style={{ color: "var(--text-muted)" }}
-                            />
-                          )}
-                          <span className="text-[13px] font-semibold tracking-tight truncate">
-                            {panelTitle}
-                          </span>
-                          <span
-                            className="text-[11px] font-mono tabular-nums shrink-0"
-                            style={{ color: "var(--text-muted)" }}
-                          >
-                            {sec.items.length}
-                          </span>
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => {
-                            if (collapsed) {
+                          <button
+                            type="button"
+                            onClick={() =>
                               setCollapsedRightSections((prev) => ({
                                 ...prev,
-                                [sec.key]: false,
-                              }));
+                                [sec.key]: !(
+                                  prev[sec.key] ?? sec.defaultCollapsed ?? false
+                                ),
+                              }))
                             }
-                            setAddingSectionKey((prev) =>
-                              prev === sec.key ? null : sec.key,
-                            );
-                            setAddingSectionText("");
-                          }}
-                          className="h-6 px-2 rounded-md text-[11px] font-medium inline-flex items-center gap-1 transition-colors hover:bg-[var(--bg-surface-subtle)] cursor-pointer whitespace-nowrap shrink-0"
-                          style={{ color: "var(--text-secondary)" }}
-                        >
-                          <Plus className="w-3 h-3" />
-                          <span>Add</span>
-                        </button>
-                      </div>
+                            aria-expanded={!collapsed}
+                            className="flex-1 min-w-0 flex items-center gap-2 text-left cursor-pointer hover:text-[var(--text-primary)]"
+                            style={{
+                              color: isSectionDropHover
+                                ? "var(--accent)"
+                                : "var(--text-primary)",
+                            }}
+                          >
+                            {collapsed ? (
+                              <ChevronRight
+                                className="w-3.5 h-3.5 shrink-0"
+                                style={{ color: "var(--text-muted)" }}
+                              />
+                            ) : (
+                              <ChevronDown
+                                className="w-3.5 h-3.5 shrink-0"
+                                style={{ color: "var(--text-muted)" }}
+                              />
+                            )}
+                            {sec.pathParts && sec.pathParts.length > 1 ? (
+                              <span className="min-w-0 flex items-center gap-1 truncate text-[13px] tracking-tight">
+                                {sec.pathParts.slice(0, -1).map((part, idx) => (
+                                  <React.Fragment key={`${sec.key}-p-${idx}`}>
+                                    <span
+                                      className="font-medium truncate"
+                                      style={{ color: "var(--text-muted)" }}
+                                    >
+                                      {part}
+                                    </span>
+                                    <ChevronRight
+                                      className="w-3 h-3 shrink-0 opacity-55"
+                                      style={{ color: "var(--text-muted)" }}
+                                    />
+                                  </React.Fragment>
+                                ))}
+                                <span className="font-semibold truncate">
+                                  {sec.pathParts[sec.pathParts.length - 1]}
+                                </span>
+                              </span>
+                            ) : (
+                              <span className="text-[13px] font-semibold tracking-tight truncate">
+                                {panelTitle}
+                              </span>
+                            )}
+                            <span
+                              className="text-[11px] font-mono tabular-nums shrink-0"
+                              style={{ color: "var(--text-muted)" }}
+                            >
+                              {sec.items.length}
+                            </span>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              if (collapsed) {
+                                setCollapsedRightSections((prev) => ({
+                                  ...prev,
+                                  [sec.key]: false,
+                                }));
+                              }
+                              setAddingSectionKey((prev) =>
+                                prev === sec.key ? null : sec.key,
+                              );
+                              setAddingSectionText("");
+                            }}
+                            className="h-6 px-2 rounded-md text-[11px] font-medium inline-flex items-center gap-1 transition-colors hover:bg-[var(--bg-surface-subtle)] cursor-pointer whitespace-nowrap shrink-0"
+                            style={{ color: "var(--text-secondary)" }}
+                          >
+                            <Plus className="w-3 h-3" />
+                            <span>Add</span>
+                          </button>
+                        </div>
+                      )}
 
                       {isAddingHere && (
                         <form
