@@ -25,6 +25,7 @@ import {
   Trash2,
   X,
 } from "lucide-react";
+import { TagChipEditor } from "../shared/TagChipEditor";
 import { useWorkspace } from "../../context/WorkspaceContext";
 import { useBodyDraftSync } from "../../hooks/useBodyDraftSync";
 import { useEntryContent } from "../../lib/bodyStore";
@@ -425,7 +426,6 @@ export const NoteTabEditor: React.FC<NoteTabEditorProps> = ({
   );
 
   const [tags, setTags] = useState<string[]>(() => note.tags ?? []);
-  const [tagInput, setTagInput] = useState("");
   const [pinned, setPinned] = useState(() => Boolean(note.pinned));
   const [listIds, setListIds] = useState<string[]>(() => note.listIds ?? []);
   const [syncToTimeline, setSyncToTimeline] = useState(() =>
@@ -1298,15 +1298,19 @@ export const NoteTabEditor: React.FC<NoteTabEditorProps> = ({
     });
   }, []);
 
-  const handleAddTag = (raw: string) => {
-    const clean = raw.trim().replace(/^#/, "").toLowerCase();
-    if (!clean || tags.includes(clean)) {
-      setTagInput("");
-      return;
+  const workspaceTags = useMemo(() => {
+    const counts = new Map<string, number>();
+    for (const n of allActiveNotes) {
+      for (const raw of n.tags ?? []) {
+        const clean = raw.trim().replace(/^#+/, "").toLowerCase();
+        if (!clean) continue;
+        counts.set(clean, (counts.get(clean) ?? 0) + 1);
+      }
     }
-    setTags((prev) => [...prev, clean]);
-    setTagInput("");
-  };
+    return Array.from(counts.entries())
+      .map(([value, count]) => ({ value, count }))
+      .sort((a, b) => b.count - a.count || a.value.localeCompare(b.value));
+  }, [allActiveNotes]);
 
   const handleNavigateToNote = (
     targetId: string,
@@ -2675,49 +2679,15 @@ export const NoteTabEditor: React.FC<NoteTabEditorProps> = ({
                   label="Tags"
                   alignTop
                 >
-                  <div className="flex flex-wrap items-center gap-1 -mx-1 px-1 py-0.5">
-                    {tags.map((tag) => (
-                      <button
-                        key={tag}
-                        type="button"
-                        onClick={() =>
-                          setTags((prev) => prev.filter((t) => t !== tag))
-                        }
-                        className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md text-xs font-mono transition-colors hover:bg-[var(--bg-surface-hover)] cursor-pointer"
-                        style={{
-                          backgroundColor: "var(--accent-soft)",
-                          color: "var(--accent)",
-                        }}
-                        title={`Remove #${tag}`}
-                      >
-                        <span>#{tag}</span>
-                        <X className="w-3 h-3 opacity-65" />
-                      </button>
-                    ))}
-                    <form
-                      onSubmit={(e) => {
-                        e.preventDefault();
-                        handleAddTag(tagInput);
-                      }}
-                      className="inline-flex items-center"
-                    >
-                      <input
-                        type="text"
-                        value={tagInput}
-                        onChange={(e) => setTagInput(e.target.value)}
-                        onBlur={() => {
-                          if (tagInput.trim()) handleAddTag(tagInput);
-                        }}
-                        placeholder="+ Add tag"
-                        className="w-28 h-7 rounded-lg border px-2 text-xs font-mono outline-none transition-colors hover:border-[var(--border-strong)] focus:border-[var(--accent)] placeholder:opacity-55"
-                        style={{
-                          backgroundColor: "var(--bg-surface-subtle)",
-                          borderColor: "var(--border-subtle)",
-                          color: "var(--text-primary)",
-                        }}
-                      />
-                    </form>
-                  </div>
+                  <TagChipEditor
+                    kind="tags"
+                    values={tags}
+                    onChange={setTags}
+                    suggestions={workspaceTags}
+                    placeholder="Add tags..."
+                    prefixHash
+                    compact
+                  />
                 </PropertyRow>
 
                 {/* Linked Lists */}

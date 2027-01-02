@@ -9,6 +9,7 @@ import {
   X,
 } from "lucide-react";
 import React, { useEffect, useMemo, useState } from "react";
+import { TagChipEditor } from "../shared/TagChipEditor";
 import {
   flattenFoldersHierarchy,
   getBookFolderIds,
@@ -632,22 +633,16 @@ export const MobileOrganizeSheet: React.FC<MobileOrganizeSheetProps> = ({
         <p className="text-xs font-medium text-[var(--text-secondary)] mb-2">
           {isSingle ? "Tags" : "Add Tags to Selected"}
         </p>
-        <form onSubmit={handleAddCustomTag} className="flex gap-2 mb-2.5">
-          <input
-            type="text"
-            value={newTagDraft}
-            onChange={(e) => setNewTagDraft(e.target.value)}
-            placeholder="Add new tag..."
-            className="flex-1 min-w-0 h-9 px-3 text-xs rounded-md border border-[var(--border-strong)] bg-[var(--bg-input)] text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:border-[var(--accent)] focus:outline-none"
+        <div className="mb-2.5">
+          <TagChipEditor
+            kind="tags"
+            values={Array.from(tagsToAdd)}
+            onChange={(next) => setTagsToAdd(new Set(next))}
+            suggestions={existingTags.map((value) => ({ value }))}
+            placeholder="Add or search tags..."
+            compact
           />
-          <button
-            type="submit"
-            className="h-9 px-3 rounded-md border border-[var(--border-strong)] bg-[var(--bg-surface)] text-xs font-medium text-[var(--text-primary)] hover:bg-[var(--bg-surface-hover)] inline-flex items-center gap-1 cursor-pointer whitespace-nowrap shrink-0"
-          >
-            <Plus className="w-3.5 h-3.5" />
-            <span>Add</span>
-          </button>
-        </form>
+        </div>
 
         {allDisplayTags.length > 0 && (
           <div className="flex flex-wrap gap-1.5">

@@ -59,6 +59,19 @@ import {
   XCircle,
 } from "lucide-react";
 import {
+  applyBulkTagUpdate,
+  TagChipEditor,
+  type TagChipMode,
+} from "../components/shared/TagChipEditor";
+import {
+  BulkBarButton,
+  BulkEditFieldRow,
+  UnifiedBulkBar,
+  UnifiedBulkEditModal,
+  UnifiedBulkTagPopover,
+} from "../components/shared/UnifiedBulkBar";
+import { ListProviderInput } from "../components/lists/ListTaxonomyPicker";
+import {
   DynamicIcon,
   ListIcon as CollectionIcon,
 } from "../components/IconLibrary";
@@ -891,8 +904,43 @@ export const ListsView: React.FC<ListsViewProps> = ({
   const [selectedIds, setSelectedIds] = useState<Set<string>>(
     () => new Set(),
   );
-  const [bulkTagInput, setBulkTagInput] = useState("");
   const [bulkTagOpen, setBulkTagOpen] = useState(false);
+  const [bulkEditOpen, setBulkEditOpen] = useState(false);
+  const [bulkEditState, setBulkEditState] = useState<{
+    applyStatus: boolean;
+    status: ListItemStatus;
+    applyList: boolean;
+    listId: string;
+    applyTags: boolean;
+    tags: string[];
+    tagsMode: TagChipMode;
+    applyTopics: boolean;
+    topics: string[];
+    topicsMode: TagChipMode;
+    applyProvider: boolean;
+    provider: string;
+    applyPlatform: boolean;
+    platform: string;
+    applyRating: boolean;
+    rating: number;
+  }>({
+    applyStatus: false,
+    status: "inbox",
+    applyList: false,
+    listId: "",
+    applyTags: false,
+    tags: [],
+    tagsMode: "add",
+    applyTopics: false,
+    topics: [],
+    topicsMode: "add",
+    applyProvider: false,
+    provider: "",
+    applyPlatform: false,
+    platform: "",
+    applyRating: false,
+    rating: 0,
+  });
 
   // Modals: Safe delete, Attach linked entries, List Create/Edit, Space Create/Edit
   const [deleteTargetList, setDeleteTargetList] =
@@ -3996,21 +4044,93 @@ export const ListsView: React.FC<ListsViewProps> = ({
     setSelectionMode(false);
   };
 
-  const handleBulkAddTag = (e: React.FormEvent) => {
-    e.preventDefault();
-    const clean = bulkTagInput.trim().replace(/^#/, "").toLowerCase();
-    if (!clean || selectedIds.size === 0) return;
+  const handleBulkApplyTags = (nextTags: string[], mode: TagChipMode) => {
+    if (selectedIds.size === 0) return;
+    if (mode !== "replace" && nextTags.length === 0) return;
     selectedIds.forEach((id) => {
       const item = workspace.listItems.find((i) => i.id === id);
       if (!item) return;
-      const existing = item.tags || [];
-      if (!existing.includes(clean)) {
-        updateListItem(id, { tags: [...existing, clean] });
+      const updated = applyBulkTagUpdate(item.tags, nextTags, mode, false);
+      updateListItem(id, { tags: updated });
+    });
+    const label =
+      mode === "add"
+        ? `Added ${nextTags.length} tag${nextTags.length === 1 ? "" : "s"}`
+        : mode === "remove"
+          ? `Removed ${nextTags.length} tag${nextTags.length === 1 ? "" : "s"}`
+          : nextTags.length === 0
+            ? "Cleared tags"
+            : "Replaced tags";
+    pushToast(`${label} on ${selectedIds.size} items`, "success");
+    setBulkTagOpen(false);
+  };
+
+  const openBulkEditModal = () => {
+    setBulkTagOpen(false);
+    setBulkEditState({
+      applyStatus: false,
+      status: "inbox",
+      applyList: false,
+      listId: currentList?.id || flattenedLists[0]?.list.id || "",
+      applyTags: false,
+      tags: [],
+      tagsMode: "add",
+      applyTopics: false,
+      topics: [],
+      topicsMode: "add",
+      applyProvider: false,
+      provider: "",
+      applyPlatform: false,
+      platform: "",
+      applyRating: false,
+      rating: 0,
+    });
+    setBulkEditOpen(true);
+  };
+
+  const handleApplyBulkEdit = () => {
+    if (selectedIds.size === 0) return;
+    selectedIds.forEach((id) => {
+      const item = workspace.listItems.find((i) => i.id === id);
+      if (!item) return;
+      const patch: Partial<ListItem> = {};
+      if (bulkEditState.applyStatus && !isResourcesScope) {
+        patch.status = bulkEditState.status;
+      }
+      if (bulkEditState.applyList && bulkEditState.listId) {
+        patch.listId = bulkEditState.listId;
+      }
+      if (bulkEditState.applyTags) {
+        patch.tags = applyBulkTagUpdate(
+          item.tags,
+          bulkEditState.tags,
+          bulkEditState.tagsMode,
+        );
+      }
+      if (bulkEditState.applyTopics) {
+        patch.topics = applyBulkTagUpdate(
+          item.topics,
+          bulkEditState.topics,
+          bulkEditState.topicsMode,
+        );
+      }
+      if (bulkEditState.applyProvider) {
+        patch.provider = bulkEditState.provider.trim();
+      }
+      if (bulkEditState.applyPlatform) {
+        patch.platform = bulkEditState.platform.trim();
+      }
+      if (bulkEditState.applyRating) {
+        patch.rating = bulkEditState.rating > 0 ? bulkEditState.rating : undefined;
+      }
+      if (Object.keys(patch).length > 0) {
+        updateListItem(id, patch);
       }
     });
-    pushToast(`Added #${clean} to ${selectedIds.size} items`, "success");
-    setBulkTagInput("");
-    setBulkTagOpen(false);
+    pushToast(`Updated ${selectedIds.size} items`, "success");
+    setBulkEditOpen(false);
+    setSelectedIds(new Set());
+    setSelectionMode(false);
   };
 
   const commitBulkDelete = (
@@ -10111,165 +10231,343 @@ export const ListsView: React.FC<ListsViewProps> = ({
               </section>
             )}
 
-            {/* Floating Bottom Bulk Action Dock */}
-            {(selectionMode || selectedIds.size > 0) && (
-              <div className="pointer-events-none absolute inset-x-0 bottom-3 z-30 flex justify-center px-3">
-                <div
-                  className="pointer-events-auto rounded-2xl border px-3 py-2 flex flex-wrap items-center justify-between gap-2 w-full max-w-3xl"
-                  style={{
-                    backgroundColor: "var(--bg-elevated)",
-                    borderColor: "var(--accent)",
-                    boxShadow: "var(--shadow-popover)",
-                  }}
-                >
-                  <div className="flex items-center gap-2 text-xs">
-                    <span
-                      className="font-semibold font-mono tabular-nums"
-                      style={{ color: "var(--accent)" }}
-                    >
-                      {selectedIds.size} selected
-                    </span>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        if (
-                          selectedIds.size === filteredItems.length &&
-                          filteredItems.length > 0
-                        ) {
-                          setSelectedIds(new Set());
-                        } else {
-                          setSelectedIds(
-                            new Set(filteredItems.map((i) => i.id)),
-                          );
-                        }
-                      }}
-                      className="px-2 py-1 rounded-md hover:bg-[var(--bg-surface-subtle)] font-medium cursor-pointer"
-                      style={{ color: "var(--text-secondary)" }}
-                    >
-                      {selectedIds.size === filteredItems.length &&
-                      filteredItems.length > 0
-                        ? "Clear"
-                        : `Select all (${filteredItems.length})`}
-                    </button>
-                  </div>
+            {/* Unified Floating Bottom Bulk Action Dock */}
+            {(selectionMode || selectedIds.size > 0) && (() => {
+              const selectedCommonTags = (() => {
+                const counts = new Map<string, { label: string; count: number }>();
+                selectedIds.forEach((id) => {
+                  const item = workspace.listItems.find((i) => i.id === id);
+                  if (!item) return;
+                  for (const t of getListItemTags(item)) {
+                    const k = t.toLowerCase();
+                    const prev = counts.get(k);
+                    if (prev) prev.count += 1;
+                    else counts.set(k, { label: t, count: 1 });
+                  }
+                });
+                return Array.from(counts.entries())
+                  .map(([key, v]) => ({ key, label: v.label, count: v.count }))
+                  .sort((a, b) => b.count - a.count || a.label.localeCompare(b.label));
+              })();
+              const bulkEditChangeCount =
+                (bulkEditState.applyStatus && !isResourcesScope ? 1 : 0) +
+                (bulkEditState.applyList ? 1 : 0) +
+                (bulkEditState.applyTags ? 1 : 0) +
+                (bulkEditState.applyTopics ? 1 : 0) +
+                (bulkEditState.applyProvider ? 1 : 0) +
+                (bulkEditState.applyPlatform ? 1 : 0) +
+                (bulkEditState.applyRating ? 1 : 0);
 
-                  <div className="flex flex-wrap items-center gap-1.5">
+              return (
+                <>
+                  <UnifiedBulkBar
+                    positionMode="absolute"
+                    bottomClassName="bottom-3"
+                    maxWidthClassName="max-w-4xl"
+                    selectedCount={selectedIds.size}
+                    totalVisibleCount={filteredItems.length}
+                    itemLabel={selectedIds.size === 1 ? "item" : "items"}
+                    onSelectAll={() =>
+                      setSelectedIds(new Set(filteredItems.map((i) => i.id)))
+                    }
+                    onClearSelection={() => setSelectedIds(new Set())}
+                    onInvertSelection={() => {
+                      const next = new Set<string>();
+                      for (const it of filteredItems) {
+                        if (!selectedIds.has(it.id)) next.add(it.id);
+                      }
+                      setSelectedIds(next);
+                    }}
+                    onExitMode={() => {
+                      setSelectionMode(false);
+                      setSelectedIds(new Set());
+                      setBulkTagOpen(false);
+                      setBulkEditOpen(false);
+                    }}
+                    popover={
+                      bulkTagOpen ? (
+                        <UnifiedBulkTagPopover
+                          selectedCount={selectedIds.size}
+                          suggestions={tagsDirectory}
+                          quickSuggestions={selectedCommonTags}
+                          onApply={handleBulkApplyTags}
+                          onClose={() => setBulkTagOpen(false)}
+                        />
+                      ) : undefined
+                    }
+                    actions={
+                      <>
+                        {!isResourcesScope && (
+                          <ThemedSelect
+                            value=""
+                            disabled={selectedIds.size === 0}
+                            placeholder="Set status..."
+                            onChange={(v) => {
+                              if (v) {
+                                handleBulkStatus(v as ListItemStatus);
+                              }
+                            }}
+                            options={STATUS_ORDER.map((st) => ({
+                              value: st,
+                              label: STATUS_META[st].label,
+                            }))}
+                            ariaLabel="Bulk set status"
+                            menuTitle="Set Status"
+                          />
+                        )}
+
+                        {activeLists.length > 1 && (
+                          <ThemedSelect
+                            value=""
+                            disabled={selectedIds.size === 0}
+                            placeholder="Move to list..."
+                            onChange={(v) => {
+                              if (v) {
+                                handleBulkMoveList(v);
+                              }
+                            }}
+                            options={flattenedLists.map((node) => ({
+                              value: node.list.id,
+                              label: formatIndentedListOptionLabel(node),
+                            }))}
+                            ariaLabel="Bulk move to list"
+                            menuTitle="Move to List"
+                          />
+                        )}
+
+                        <BulkBarButton
+                          variant={bulkTagOpen ? "active" : "default"}
+                          disabled={selectedIds.size === 0}
+                          icon={<Tag className="w-3.5 h-3.5" />}
+                          onClick={() => setBulkTagOpen((v) => !v)}
+                        >
+                          Tags
+                        </BulkBarButton>
+
+                        <BulkBarButton
+                          disabled={selectedIds.size === 0}
+                          icon={<SlidersHorizontal className="w-3.5 h-3.5" />}
+                          onClick={openBulkEditModal}
+                        >
+                          Edit All
+                        </BulkBarButton>
+
+                        <BulkBarButton
+                          variant="danger"
+                          disabled={selectedIds.size === 0}
+                          icon={<Trash2 className="w-3.5 h-3.5" />}
+                          onClick={handleBulkDelete}
+                        >
+                          Delete
+                        </BulkBarButton>
+                      </>
+                    }
+                  />
+
+                  <UnifiedBulkEditModal
+                    open={bulkEditOpen}
+                    title="Bulk Edit List Items"
+                    selectedCount={selectedIds.size}
+                    changeCount={bulkEditChangeCount}
+                    onClose={() => setBulkEditOpen(false)}
+                    onApply={handleApplyBulkEdit}
+                  >
                     {!isResourcesScope && (
-                      <ThemedSelect
-                        value=""
-                        disabled={selectedIds.size === 0}
-                        placeholder="Set status..."
-                        onChange={(v) => {
-                          if (v) {
-                            handleBulkStatus(v as ListItemStatus);
+                      <BulkEditFieldRow
+                        label="Status"
+                        enabled={bulkEditState.applyStatus}
+                        onToggle={(v) =>
+                          setBulkEditState((s) => ({ ...s, applyStatus: v }))
+                        }
+                      >
+                        <select
+                          value={bulkEditState.status}
+                          onChange={(e) =>
+                            setBulkEditState((s) => ({
+                              ...s,
+                              status: e.target.value as ListItemStatus,
+                            }))
                           }
-                        }}
-                        options={STATUS_ORDER.map((st) => ({
-                          value: st,
-                          label: STATUS_META[st].label,
-                        }))}
-                        ariaLabel="Bulk set status"
-                        menuTitle="Set Status"
-                      />
+                          className="w-full h-8 px-2.5 rounded-lg border text-xs outline-none cursor-pointer"
+                          style={{
+                            backgroundColor: "var(--bg-surface-subtle)",
+                            borderColor: "var(--border-subtle)",
+                            color: "var(--text-primary)",
+                          }}
+                        >
+                          {STATUS_ORDER.map((st) => (
+                            <option key={st} value={st}>
+                              {STATUS_META[st].label}
+                            </option>
+                          ))}
+                        </select>
+                      </BulkEditFieldRow>
                     )}
 
                     {activeLists.length > 1 && (
-                      <ThemedSelect
-                        value=""
-                        disabled={selectedIds.size === 0}
-                        placeholder="Move to list..."
-                        onChange={(v) => {
-                          if (v) {
-                            handleBulkMoveList(v);
-                          }
-                        }}
-                        options={flattenedLists.map((node) => ({
-                          value: node.list.id,
-                          label: formatIndentedListOptionLabel(node),
-                        }))}
-                        ariaLabel="Bulk move to list"
-                        menuTitle="Move to List"
-                      />
-                    )}
-
-                    {bulkTagOpen ? (
-                      <form
-                        onSubmit={handleBulkAddTag}
-                        className="inline-flex items-center gap-1"
+                      <BulkEditFieldRow
+                        label="Move to List"
+                        enabled={bulkEditState.applyList}
+                        onToggle={(v) =>
+                          setBulkEditState((s) => ({ ...s, applyList: v }))
+                        }
                       >
-                        <input
-                          type="text"
-                          value={bulkTagInput}
-                          onChange={(e) => setBulkTagInput(e.target.value)}
-                          placeholder="tag"
-                          autoFocus
-                          className="h-8 w-24 px-2 rounded-lg border text-xs font-mono outline-none"
+                        <select
+                          value={bulkEditState.listId}
+                          onChange={(e) =>
+                            setBulkEditState((s) => ({
+                              ...s,
+                              listId: e.target.value,
+                            }))
+                          }
+                          className="w-full h-8 px-2.5 rounded-lg border text-xs outline-none cursor-pointer"
                           style={{
-                            backgroundColor: "var(--bg-surface)",
-                            borderColor: "var(--accent)",
+                            backgroundColor: "var(--bg-surface-subtle)",
+                            borderColor: "var(--border-subtle)",
                             color: "var(--text-primary)",
                           }}
-                        />
-                        <button
-                          type="submit"
-                          className="h-8 px-2.5 rounded-lg text-xs font-semibold cursor-pointer"
-                          style={{
-                            backgroundColor: "var(--accent)",
-                            color: "var(--accent-fg)",
-                          }}
                         >
-                          Add
-                        </button>
-                      </form>
-                    ) : (
-                      <button
-                        type="button"
-                        disabled={selectedIds.size === 0}
-                        onClick={() => setBulkTagOpen(true)}
-                        className="h-8 px-2.5 rounded-lg border text-xs font-medium inline-flex items-center gap-1 disabled:opacity-45 cursor-pointer"
-                        style={{
-                          backgroundColor: "var(--bg-surface)",
-                          borderColor: "var(--border-subtle)",
-                          color: "var(--text-secondary)",
-                        }}
-                      >
-                        <Tag className="w-3 h-3" />
-                        <span>Tag</span>
-                      </button>
+                          {flattenedLists.map((node) => (
+                            <option key={node.list.id} value={node.list.id}>
+                              {formatIndentedListOptionLabel(node)}
+                            </option>
+                          ))}
+                        </select>
+                      </BulkEditFieldRow>
                     )}
 
-                    <button
-                      type="button"
-                      disabled={selectedIds.size === 0}
-                      onClick={handleBulkDelete}
-                      className="h-8 px-2.5 rounded-lg border text-xs font-medium inline-flex items-center gap-1 disabled:opacity-45 cursor-pointer"
-                      style={{
-                        backgroundColor: "var(--bg-surface)",
-                        borderColor: "var(--border-subtle)",
-                        color: "var(--danger)",
-                      }}
+                    <BulkEditFieldRow
+                      label="Tags"
+                      enabled={bulkEditState.applyTags}
+                      onToggle={(v) =>
+                        setBulkEditState((s) => ({ ...s, applyTags: v }))
+                      }
                     >
-                      <Trash2 className="w-3 h-3" />
-                      <span>Delete</span>
-                    </button>
+                      <TagChipEditor
+                        kind="tags"
+                        values={bulkEditState.tags}
+                        onChange={(tags) =>
+                          setBulkEditState((s) => ({ ...s, tags }))
+                        }
+                        suggestions={tagsDirectory}
+                        quickSuggestions={selectedCommonTags}
+                        quickSuggestionsLabel="On selected items"
+                        bulkMode={bulkEditState.tagsMode}
+                        onBulkModeChange={(tagsMode) =>
+                          setBulkEditState((s) => ({ ...s, tagsMode }))
+                        }
+                        compact
+                      />
+                    </BulkEditFieldRow>
 
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setSelectionMode(false);
-                        setSelectedIds(new Set());
-                        setBulkTagOpen(false);
-                      }}
-                      className="h-8 w-8 flex items-center justify-center rounded-lg hover:bg-[var(--bg-surface-subtle)] cursor-pointer"
-                      style={{ color: "var(--text-muted)" }}
-                      aria-label="Exit selection mode"
+                    <BulkEditFieldRow
+                      label="Topics"
+                      enabled={bulkEditState.applyTopics}
+                      onToggle={(v) =>
+                        setBulkEditState((s) => ({ ...s, applyTopics: v }))
+                      }
                     >
-                      <X className="w-3.5 h-3.5" />
-                    </button>
-                  </div>
-                </div>
-              </div>
-            )}
+                      <TagChipEditor
+                        kind="topics"
+                        values={bulkEditState.topics}
+                        onChange={(topics) =>
+                          setBulkEditState((s) => ({ ...s, topics }))
+                        }
+                        suggestions={topicsDirectory}
+                        bulkMode={bulkEditState.topicsMode}
+                        onBulkModeChange={(topicsMode) =>
+                          setBulkEditState((s) => ({ ...s, topicsMode }))
+                        }
+                        compact
+                      />
+                    </BulkEditFieldRow>
+
+                    <BulkEditFieldRow
+                      label="Provider"
+                      enabled={bulkEditState.applyProvider}
+                      onToggle={(v) =>
+                        setBulkEditState((s) => ({ ...s, applyProvider: v }))
+                      }
+                    >
+                      <ListProviderInput
+                        value={bulkEditState.provider}
+                        onChange={(provider) =>
+                          setBulkEditState((s) => ({ ...s, provider }))
+                        }
+                        suggestions={providerDirectory}
+                        placeholder="Set provider (leave empty to clear)"
+                      />
+                    </BulkEditFieldRow>
+
+                    <BulkEditFieldRow
+                      label="Platform"
+                      enabled={bulkEditState.applyPlatform}
+                      onToggle={(v) =>
+                        setBulkEditState((s) => ({ ...s, applyPlatform: v }))
+                      }
+                    >
+                      <ListProviderInput
+                        value={bulkEditState.platform}
+                        onChange={(platform) =>
+                          setBulkEditState((s) => ({ ...s, platform }))
+                        }
+                        suggestions={platformDirectory}
+                        icon={Monitor}
+                        placeholder="Set platform (leave empty to clear)"
+                        ariaLabel="Clear platform"
+                      />
+                    </BulkEditFieldRow>
+
+                    <BulkEditFieldRow
+                      label="Rating"
+                      enabled={bulkEditState.applyRating}
+                      onToggle={(v) =>
+                        setBulkEditState((s) => ({ ...s, applyRating: v }))
+                      }
+                    >
+                      <div className="flex items-center gap-1">
+                        {[1, 2, 3, 4, 5].map((n) => (
+                          <button
+                            key={n}
+                            type="button"
+                            onClick={() =>
+                              setBulkEditState((s) => ({
+                                ...s,
+                                rating: s.rating === n ? 0 : n,
+                              }))
+                            }
+                            className="p-1 rounded-md hover:bg-[var(--bg-surface-hover)] cursor-pointer"
+                            aria-label={`${n} stars`}
+                          >
+                            <Star
+                              className="w-4 h-4"
+                              style={{
+                                color:
+                                  n <= bulkEditState.rating
+                                    ? "var(--warning)"
+                                    : "var(--text-muted)",
+                                fill:
+                                  n <= bulkEditState.rating
+                                    ? "var(--warning)"
+                                    : "transparent",
+                              }}
+                            />
+                          </button>
+                        ))}
+                        {bulkEditState.rating === 0 && (
+                          <span
+                            className="text-[11px] ml-1"
+                            style={{ color: "var(--text-muted)" }}
+                          >
+                            Clear rating
+                          </span>
+                        )}
+                      </div>
+                    </BulkEditFieldRow>
+                  </UnifiedBulkEditModal>
+                </>
+              );
+            })()}
 
             </div>
           )}

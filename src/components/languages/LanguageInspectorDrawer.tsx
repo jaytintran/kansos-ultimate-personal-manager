@@ -9,6 +9,7 @@ import {
   Volume2,
   X,
 } from "lucide-react";
+import { TagChipEditor } from "../shared/TagChipEditor";
 import {
   LANGUAGE_CEFR_LEVELS,
   LANGUAGE_ITEM_TYPE_META,
@@ -467,19 +468,17 @@ export const LanguageInspectorDrawer: React.FC<LanguageInspectorDrawerProps> = (
                   className="block text-[11px] font-semibold uppercase tracking-wider mb-1"
                   style={{ color: "var(--text-muted)" }}
                 >
-                  Tags (comma-separated)
+                  Tags
                 </label>
-                <input
-                  type="text"
-                  value={tagsInput}
-                  onChange={(e) => setTagsInput(e.target.value)}
-                  placeholder="travel, formal"
-                  className="w-full px-3 py-1.5 rounded-lg border text-xs"
-                  style={{
-                    backgroundColor: "var(--bg-canvas)",
-                    borderColor: "var(--border-subtle)",
-                    color: "var(--text-primary)",
-                  }}
+                <TagChipEditor
+                  kind="tags"
+                  values={tagsInput
+                    .split(",")
+                    .map((t) => t.trim())
+                    .filter(Boolean)}
+                  onChange={(next) => setTagsInput(next.join(", "))}
+                  placeholder="Add tag..."
+                  compact
                 />
               </div>
             </div>

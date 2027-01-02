@@ -18,6 +18,7 @@ import {
   X,
   Zap,
 } from "lucide-react";
+import { TagChipEditor } from "../shared/TagChipEditor";
 import { useWorkspace } from "../../context/WorkspaceContext";
 import {
   DESKTOP_NEW_EVENT_OPTIONS,
@@ -857,67 +858,18 @@ export const NewEventComposer: React.FC<NewEventComposerProps> = ({
             <Hash className="w-3.5 h-3.5 opacity-75" />
             <span>Tags</span>
           </div>
-          <div className="flex flex-wrap items-center gap-1.5">
-            {tags.map((tag) => (
-              <button
-                key={tag}
-                type="button"
-                onClick={() =>
-                  setTags((prev) => prev.filter((t) => t !== tag))
-                }
-                className={`${
-                  isDesktop ? "h-7" : "h-8"
-                } px-2 rounded-md text-xs font-mono inline-flex items-center gap-1 cursor-pointer`}
-                style={{
-                  backgroundColor: "var(--accent-soft)",
-                  color: "var(--accent)",
-                }}
-              >
-                <span>#{tag}</span>
-                <X className="w-3 h-3 opacity-70" />
-              </button>
-            ))}
-            <input
-              type="text"
-              value={tagInput}
-              onChange={(e) => setTagInput(e.target.value)}
-              onKeyDown={(e) => {
-                if (e.key === "Enter" || e.key === ",") {
-                  e.preventDefault();
-                  handleAddTag(tagInput);
-                }
-              }}
-              onBlur={() => {
-                if (tagInput.trim()) handleAddTag(tagInput);
-              }}
-              placeholder="+ Add tag"
-              className={`${
-                isDesktop ? "h-7" : "h-8"
-              } w-28 px-2 rounded-md border bg-transparent text-xs font-mono outline-none focus:border-[var(--accent)] placeholder:opacity-55`}
-              style={{
-                borderColor: "var(--border-subtle)",
-                color: "var(--text-primary)",
-              }}
-            />
-          </div>
-          {allEventTags.length > 0 && (
-            <div className="flex flex-wrap items-center gap-2 pt-0.5">
-              {allEventTags
-                .filter((t) => !tags.includes(t))
-                .slice(0, 6)
-                .map((t) => (
-                  <button
-                    key={t}
-                    type="button"
-                    onClick={() => handleAddTag(t)}
-                    className="text-[11px] font-mono hover:underline cursor-pointer"
-                    style={{ color: "var(--text-muted)" }}
-                  >
-                    +#{t}
-                  </button>
-                ))}
-            </div>
-          )}
+          <TagChipEditor
+            kind="tags"
+            values={tags}
+            onChange={setTags}
+            suggestions={allEventTags.map((value) => ({ value }))}
+            quickSuggestions={allEventTags
+              .filter((t) => !tags.includes(t))
+              .slice(0, 6)}
+            placeholder="Add tag..."
+            prefixHash
+            compact={isDesktop}
+          />
         </div>
 
         {/* Notes */}

@@ -47,6 +47,18 @@ import {
   Upload,
   X,
 } from "lucide-react";
+import {
+  applyBulkTagUpdate,
+  TagChipEditor,
+  type TagChipMode,
+} from "../components/shared/TagChipEditor";
+import {
+  BulkBarButton,
+  BulkEditFieldRow,
+  UnifiedBulkBar,
+  UnifiedBulkEditModal,
+  UnifiedBulkTagPopover,
+} from "../components/shared/UnifiedBulkBar";
 import { useWorkspace } from "../context/WorkspaceContext";
 import { aiVaultDb, AI_VAULT_BODY_CHANGE_EVENT } from "../lib/db";
 import { emitSyncBodyDirty } from "../lib/bodyStore";
@@ -805,7 +817,20 @@ export const AiVaultView: React.FC<AiVaultViewProps> = ({
   const [selectedIds, setSelectedIds] = useState<Set<string>>(() => new Set());
   const lastSelectedIdRef = useRef<string | null>(null);
   const [bulkAddTagOpen, setBulkAddTagOpen] = useState(false);
-  const [bulkTagDraft, setBulkTagDraft] = useState("");
+  const [bulkEditOpen, setBulkEditOpen] = useState(false);
+  const [bulkEditState, setBulkEditState] = useState<{
+    applyTags: boolean;
+    tags: string[];
+    tagsMode: TagChipMode;
+    applyFavorite: boolean;
+    favorite: boolean;
+  }>({
+    applyTags: false,
+    tags: [],
+    tagsMode: "add",
+    applyFavorite: false,
+    favorite: true,
+  });
 
   // Move modal, mobile action sheet & global display modal
   const [moveModalChatIds, setMoveModalChatIds] = useState<string[] | null>(null);
@@ -3261,24 +3286,53 @@ export const AiVaultView: React.FC<AiVaultViewProps> = ({
     [updatePrefs],
   );
 
-  const handleBulkAddTag = useCallback(
-    (e: React.FormEvent) => {
-      e.preventDefault();
-      const clean = bulkTagDraft.trim().replace(/^#/, "");
-      if (!clean || selectedIds.size === 0) return;
+  const handleBulkApplyTags = useCallback(
+    (nextTags: string[], mode: TagChipMode) => {
+      if (selectedIds.size === 0) return;
+      if (mode !== "replace" && nextTags.length === 0) return;
       selectedIds.forEach((id) => {
         const chat = chatById.get(id);
         if (!chat) return;
-        if (!(chat.tags || []).includes(clean)) {
-          updateAiChat(id, { tags: [...(chat.tags || []), clean] });
-        }
+        const updated = applyBulkTagUpdate(chat.tags, nextTags, mode);
+        updateAiChat(id, { tags: updated });
       });
-      pushToast(`Added #${clean} to ${selectedIds.size} chats`, "success");
-      setBulkTagDraft("");
+      const verb =
+        mode === "add"
+          ? `Added ${nextTags.length} tag${nextTags.length === 1 ? "" : "s"}`
+          : mode === "remove"
+            ? `Removed ${nextTags.length} tag${nextTags.length === 1 ? "" : "s"}`
+            : nextTags.length === 0
+              ? "Cleared tags"
+              : "Replaced tags";
+      pushToast(`${verb} on ${selectedIds.size} chats`, "success");
       setBulkAddTagOpen(false);
     },
-    [bulkTagDraft, selectedIds, chatById, updateAiChat, pushToast],
+    [selectedIds, chatById, updateAiChat, pushToast],
   );
+
+  const handleApplyBulkEdit = useCallback(() => {
+    if (selectedIds.size === 0) return;
+    selectedIds.forEach((id) => {
+      const chat = chatById.get(id);
+      if (!chat) return;
+      const patch: Partial<{ tags: string[]; favorite: boolean }> = {};
+      if (bulkEditState.applyTags) {
+        patch.tags = applyBulkTagUpdate(
+          chat.tags,
+          bulkEditState.tags,
+          bulkEditState.tagsMode,
+        );
+      }
+      if (bulkEditState.applyFavorite) {
+        patch.favorite = bulkEditState.favorite;
+      }
+      if (Object.keys(patch).length > 0) {
+        updateAiChat(id, patch);
+      }
+    });
+    pushToast(`Updated ${selectedIds.size} chats`, "success");
+    setBulkEditOpen(false);
+  }, [selectedIds, chatById, bulkEditState, updateAiChat, pushToast]);
 
   const handleBulkSendToNote = useCallback(async () => {
     const ids = Array.from(selectedIds);
@@ -6377,211 +6431,267 @@ export const AiVaultView: React.FC<AiVaultViewProps> = ({
                   </div>
                 )}
 
-                {/* Floating Sticky Bottom Bulk Action Bar */}
-                {isMultiSelectActive && (
-                  <div
-                    data-no-preview-promote="true"
-                    className="sticky bottom-3 z-30 mx-auto max-w-4xl rounded-xl border px-3 py-2 flex flex-wrap items-center justify-between gap-2 text-xs"
-                    style={{
-                      backgroundColor: "var(--bg-elevated)",
-                      borderColor: "var(--border-strong)",
-                      boxShadow: "var(--shadow-popover)",
-                    }}
-                  >
-                    <div className="flex items-center gap-2.5">
-                      <span className="font-semibold tabular-nums">
-                        {selectedIds.size} selected
-                      </span>
-                      <button
-                        type="button"
-                        onClick={() =>
+                {/* Unified Floating Bottom Bulk Action Bar */}
+                {isMultiSelectActive && (() => {
+                  const chatTagDirectory = (() => {
+                    const map = new Map<string, { label: string; count: number }>();
+                    chatById.forEach((c) => {
+                      for (const t of c.tags || []) {
+                        const k = t.trim().toLowerCase();
+                        if (!k) continue;
+                        const prev = map.get(k);
+                        if (prev) prev.count += 1;
+                        else map.set(k, { label: t.trim(), count: 1 });
+                      }
+                    });
+                    return Array.from(map.entries())
+                      .map(([key, v]) => ({ key, label: v.label, count: v.count }))
+                      .sort((a, b) => b.count - a.count || a.label.localeCompare(b.label));
+                  })();
+                  const selectedChatTags = (() => {
+                    const map = new Map<string, { label: string; count: number }>();
+                    selectedIds.forEach((id) => {
+                      const c = chatById.get(id);
+                      if (!c) return;
+                      for (const t of c.tags || []) {
+                        const k = t.trim().toLowerCase();
+                        if (!k) continue;
+                        const prev = map.get(k);
+                        if (prev) prev.count += 1;
+                        else map.set(k, { label: t.trim(), count: 1 });
+                      }
+                    });
+                    return Array.from(map.entries())
+                      .map(([key, v]) => ({ key, label: v.label, count: v.count }))
+                      .sort((a, b) => b.count - a.count || a.label.localeCompare(b.label));
+                  })();
+                  const editChangeCount =
+                    (bulkEditState.applyTags ? 1 : 0) +
+                    (bulkEditState.applyFavorite ? 1 : 0);
+
+                  return (
+                    <div data-no-preview-promote="true">
+                      <UnifiedBulkBar
+                        positionMode="fixed"
+                        bottomClassName="bottom-3 md:bottom-5"
+                        maxWidthClassName="max-w-5xl"
+                        selectedCount={selectedIds.size}
+                        totalVisibleCount={orderedVisibleChats.length}
+                        itemLabel={selectedIds.size === 1 ? "chat" : "chats"}
+                        onSelectAll={() =>
                           setSelectedIds(
                             new Set(orderedVisibleChats.map((c) => c.id)),
                           )
                         }
-                        className="text-[11px] font-medium hover:underline cursor-pointer"
-                        style={{ color: "var(--accent)" }}
-                      >
-                        Select all ({orderedVisibleChats.length})
-                      </button>
-                      {selectedIds.size > 0 && (
-                        <button
-                          type="button"
-                          onClick={() => setSelectedIds(new Set())}
-                          className="text-[11px] hover:underline cursor-pointer"
-                          style={{ color: "var(--text-muted)" }}
-                        >
-                          Clear
-                        </button>
-                      )}
-                    </div>
-
-                    <div className="flex flex-wrap items-center gap-1.5">
-                      {bulkAddTagOpen ? (
-                        <form
-                          onSubmit={handleBulkAddTag}
-                          className="inline-flex items-center gap-1"
-                        >
-                          <input
-                            type="text"
-                            value={bulkTagDraft}
-                            onChange={(e) => setBulkTagDraft(e.target.value)}
-                            placeholder="tag name..."
-                            autoFocus
-                            className="h-7 w-28 px-2 rounded-lg border text-[11px] outline-none focus:border-[var(--accent)]"
-                            style={{
-                              backgroundColor: "var(--bg-canvas)",
-                              borderColor: "var(--border-subtle)",
-                            }}
-                          />
-                          <button
-                            type="submit"
-                            disabled={!bulkTagDraft.trim() || selectedIds.size === 0}
-                            className="h-7 px-2 rounded-lg text-[11px] font-semibold disabled:opacity-40 cursor-pointer"
-                            style={{
-                              backgroundColor: "var(--accent)",
-                              color: "var(--accent-fg)",
-                            }}
-                          >
-                            Add
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setBulkAddTagOpen(false);
-                              setBulkTagDraft("");
-                            }}
-                            className="h-7 w-6 flex items-center justify-center rounded-lg hover:bg-[var(--bg-surface-hover)] cursor-pointer"
-                            style={{ color: "var(--text-muted)" }}
-                          >
-                            <X className="w-3 h-3" />
-                          </button>
-                        </form>
-                      ) : (
-                        <button
-                          type="button"
-                          disabled={selectedIds.size === 0}
-                          onClick={() => setBulkAddTagOpen(true)}
-                          className="h-7 px-2.5 rounded-lg border text-[11px] font-medium inline-flex items-center gap-1 hover:bg-[var(--bg-surface-hover)] disabled:opacity-40 cursor-pointer"
-                          style={{
-                            backgroundColor: "var(--bg-canvas)",
-                            borderColor: "var(--border-subtle)",
-                          }}
-                        >
-                          <Tag className="w-3 h-3" />
-                          <span>+ Tag</span>
-                        </button>
-                      )}
-
-                      <button
-                        type="button"
-                        disabled={selectedIds.size === 0}
-                        onClick={() => void handleBulkSendToNote()}
-                        className="h-7 px-2.5 rounded-lg border text-[11px] font-medium inline-flex items-center gap-1 hover:bg-[var(--bg-surface-hover)] disabled:opacity-40 cursor-pointer"
-                        style={{
-                          backgroundColor: "var(--bg-canvas)",
-                          borderColor: "var(--border-subtle)",
+                        onClearSelection={() => setSelectedIds(new Set())}
+                        onInvertSelection={() => {
+                          const next = new Set<string>();
+                          for (const c of orderedVisibleChats) {
+                            if (!selectedIds.has(c.id)) next.add(c.id);
+                          }
+                          setSelectedIds(next);
                         }}
-                      >
-                        <FileText className="w-3 h-3" />
-                        <span>Send to Note</span>
-                      </button>
-
-                      <button
-                        type="button"
-                        disabled={selectedIds.size === 0}
-                        onClick={() => {
-                          const nextFav = !allSelectedStarred;
-                          bulkUpdateAiChats(Array.from(selectedIds), {
-                            favorite: nextFav,
-                          });
-                          pushToast(
-                            nextFav
-                              ? `Starred ${selectedIds.size} threads`
-                              : `Unstarred ${selectedIds.size} threads`,
-                            "success",
-                          );
-                        }}
-                        className="h-7 px-2.5 rounded-lg border text-[11px] font-medium inline-flex items-center gap-1 hover:bg-[var(--bg-surface-hover)] disabled:opacity-40 cursor-pointer"
-                        style={{
-                          backgroundColor: "var(--bg-canvas)",
-                          borderColor: "var(--border-subtle)",
-                        }}
-                      >
-                        <Star
-                          className={`w-3 h-3 ${
-                            allSelectedStarred ? "fill-amber-400 text-amber-400" : ""
-                          }`}
-                        />
-                        <span>{allSelectedStarred ? "Unstar" : "Star"}</span>
-                      </button>
-
-                      <button
-                        type="button"
-                        disabled={selectedIds.size === 0}
-                        onClick={() => setMoveModalChatIds(Array.from(selectedIds))}
-                        className="h-7 px-2.5 rounded-lg border text-[11px] font-medium inline-flex items-center gap-1 hover:bg-[var(--bg-surface-hover)] disabled:opacity-40 cursor-pointer"
-                        style={{
-                          backgroundColor: "var(--bg-canvas)",
-                          borderColor: "var(--border-subtle)",
-                        }}
-                      >
-                        <FolderInput className="w-3 h-3" style={{ color: "var(--accent)" }} />
-                        <span>Move</span>
-                      </button>
-
-                      <button
-                        type="button"
-                        disabled={selectedIds.size === 0}
-                        onClick={() => void handleBulkExportMarkdown()}
-                        className="h-7 px-2.5 rounded-lg border text-[11px] font-medium inline-flex items-center gap-1 hover:bg-[var(--bg-surface-hover)] disabled:opacity-40 cursor-pointer"
-                        style={{
-                          backgroundColor: "var(--bg-canvas)",
-                          borderColor: "var(--border-subtle)",
-                        }}
-                      >
-                        <Download className="w-3 h-3" />
-                        <span>Export .md</span>
-                      </button>
-
-                      <button
-                        type="button"
-                        disabled={selectedIds.size === 0}
-                        onClick={() =>
-                          setConfirmDelete({
-                            kind: "bulk_chats",
-                            chatIds: Array.from(selectedIds),
-                          })
-                        }
-                        className="h-7 px-2.5 rounded-lg border text-[11px] font-medium inline-flex items-center gap-1 hover:bg-[var(--bg-surface-hover)] disabled:opacity-40 cursor-pointer"
-                        style={{
-                          backgroundColor: "var(--bg-canvas)",
-                          borderColor: "var(--border-subtle)",
-                          color: "var(--danger)",
-                        }}
-                      >
-                        <Trash2 className="w-3 h-3" />
-                        <span>Delete</span>
-                      </button>
-
-                      <button
-                        type="button"
-                        onClick={() => {
+                        onExitMode={() => {
                           setSelectionMode(false);
                           setSelectedIds(new Set());
                           lastSelectedIdRef.current = null;
                           setBulkAddTagOpen(false);
-                          setBulkTagDraft("");
+                          setBulkEditOpen(false);
                         }}
-                        aria-label="Exit selection mode"
-                        className="h-7 w-7 flex items-center justify-center rounded-lg hover:bg-[var(--bg-surface-hover)] cursor-pointer"
-                        style={{ color: "var(--text-muted)" }}
+                        popover={
+                          bulkAddTagOpen ? (
+                            <UnifiedBulkTagPopover
+                              selectedCount={selectedIds.size}
+                              suggestions={chatTagDirectory}
+                              quickSuggestions={selectedChatTags}
+                              onApply={handleBulkApplyTags}
+                              onClose={() => setBulkAddTagOpen(false)}
+                            />
+                          ) : undefined
+                        }
+                        actions={
+                          <>
+                            <BulkBarButton
+                              variant={bulkAddTagOpen ? "active" : "default"}
+                              disabled={selectedIds.size === 0}
+                              icon={<Tag className="w-3.5 h-3.5" />}
+                              onClick={() => setBulkAddTagOpen((v) => !v)}
+                            >
+                              Tags
+                            </BulkBarButton>
+
+                            <BulkBarButton
+                              disabled={selectedIds.size === 0}
+                              icon={<SlidersHorizontal className="w-3.5 h-3.5" />}
+                              onClick={() => {
+                                setBulkAddTagOpen(false);
+                                setBulkEditState({
+                                  applyTags: false,
+                                  tags: [],
+                                  tagsMode: "add",
+                                  applyFavorite: false,
+                                  favorite: true,
+                                });
+                                setBulkEditOpen(true);
+                              }}
+                            >
+                              Edit All
+                            </BulkBarButton>
+
+                            <BulkBarButton
+                              disabled={selectedIds.size === 0}
+                              icon={<FileText className="w-3.5 h-3.5" />}
+                              onClick={() => void handleBulkSendToNote()}
+                            >
+                              Send to Note
+                            </BulkBarButton>
+
+                            <BulkBarButton
+                              variant={allSelectedStarred ? "active" : "default"}
+                              disabled={selectedIds.size === 0}
+                              icon={
+                                <Star
+                                  className={`w-3.5 h-3.5 ${
+                                    allSelectedStarred
+                                      ? "fill-amber-400 text-amber-400"
+                                      : ""
+                                  }`}
+                                />
+                              }
+                              onClick={() => {
+                                const nextFav = !allSelectedStarred;
+                                bulkUpdateAiChats(Array.from(selectedIds), {
+                                  favorite: nextFav,
+                                });
+                                pushToast(
+                                  nextFav
+                                    ? `Starred ${selectedIds.size} threads`
+                                    : `Unstarred ${selectedIds.size} threads`,
+                                  "success",
+                                );
+                              }}
+                            >
+                              {allSelectedStarred ? "Unstar" : "Star"}
+                            </BulkBarButton>
+
+                            <BulkBarButton
+                              disabled={selectedIds.size === 0}
+                              icon={
+                                <FolderInput
+                                  className="w-3.5 h-3.5"
+                                  style={{ color: "var(--accent)" }}
+                                />
+                              }
+                              onClick={() =>
+                                setMoveModalChatIds(Array.from(selectedIds))
+                              }
+                            >
+                              Move
+                            </BulkBarButton>
+
+                            <BulkBarButton
+                              disabled={selectedIds.size === 0}
+                              icon={<Download className="w-3.5 h-3.5" />}
+                              onClick={() => void handleBulkExportMarkdown()}
+                            >
+                              Export .md
+                            </BulkBarButton>
+
+                            <BulkBarButton
+                              variant="danger"
+                              disabled={selectedIds.size === 0}
+                              icon={<Trash2 className="w-3.5 h-3.5" />}
+                              onClick={() =>
+                                setConfirmDelete({
+                                  kind: "bulk_chats",
+                                  chatIds: Array.from(selectedIds),
+                                })
+                              }
+                            >
+                              Delete
+                            </BulkBarButton>
+                          </>
+                        }
+                      />
+
+                      <UnifiedBulkEditModal
+                        open={bulkEditOpen}
+                        title="Bulk Edit AI Vault Chats"
+                        selectedCount={selectedIds.size}
+                        changeCount={editChangeCount}
+                        onClose={() => setBulkEditOpen(false)}
+                        onApply={handleApplyBulkEdit}
                       >
-                        <X className="w-3.5 h-3.5" />
-                      </button>
+                        <BulkEditFieldRow
+                          label="Tags"
+                          enabled={bulkEditState.applyTags}
+                          onToggle={(v) =>
+                            setBulkEditState((s) => ({ ...s, applyTags: v }))
+                          }
+                        >
+                          <TagChipEditor
+                            kind="tags"
+                            values={bulkEditState.tags}
+                            onChange={(tags) =>
+                              setBulkEditState((s) => ({ ...s, tags }))
+                            }
+                            suggestions={chatTagDirectory}
+                            quickSuggestions={selectedChatTags}
+                            quickSuggestionsLabel="On selected chats"
+                            bulkMode={bulkEditState.tagsMode}
+                            onBulkModeChange={(tagsMode) =>
+                              setBulkEditState((s) => ({ ...s, tagsMode }))
+                            }
+                            compact
+                          />
+                        </BulkEditFieldRow>
+
+                        <BulkEditFieldRow
+                          label="Starred"
+                          enabled={bulkEditState.applyFavorite}
+                          onToggle={(v) =>
+                            setBulkEditState((s) => ({ ...s, applyFavorite: v }))
+                          }
+                        >
+                          <div className="inline-flex gap-1.5">
+                            {[
+                              { val: true, label: "Star chats" },
+                              { val: false, label: "Unstar chats" },
+                            ].map((opt) => (
+                              <button
+                                key={String(opt.val)}
+                                type="button"
+                                onClick={() =>
+                                  setBulkEditState((s) => ({
+                                    ...s,
+                                    favorite: opt.val,
+                                  }))
+                                }
+                                className="h-7 px-3 rounded-lg border text-xs font-medium cursor-pointer"
+                                style={{
+                                  backgroundColor:
+                                    bulkEditState.favorite === opt.val
+                                      ? "var(--accent-soft)"
+                                      : "var(--bg-surface-subtle)",
+                                  borderColor:
+                                    bulkEditState.favorite === opt.val
+                                      ? "var(--accent)"
+                                      : "var(--border-subtle)",
+                                  color:
+                                    bulkEditState.favorite === opt.val
+                                      ? "var(--accent)"
+                                      : "var(--text-secondary)",
+                                }}
+                              >
+                                {opt.label}
+                              </button>
+                            ))}
+                          </div>
+                        </BulkEditFieldRow>
+                      </UnifiedBulkEditModal>
                     </div>
-                  </div>
-                )}
+                  );
+                })()}
               </div>
             )}
             </div>

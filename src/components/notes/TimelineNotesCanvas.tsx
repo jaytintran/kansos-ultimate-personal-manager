@@ -20,6 +20,7 @@ import {
 } from "../../utils/date";
 import { getNoteEffectiveMeta } from "../../lib/notePreviewCache";
 import { NotePageIcon } from "../IconLibrary";
+import { TagChipEditor } from "../shared/TagChipEditor";
 
 const TIMELINE_BATCH_SIZE = 48;
 
@@ -66,6 +67,7 @@ interface TimelineNoteItemProps {
   onAddTag: (note: Entry, rawTag: string) => void;
   onToggleTagOnNote: (note: Entry, tag: string) => void;
   onRemoveTagFromNote: (note: Entry, tag: string) => void;
+  onUpdateNoteTags: (noteId: string, tags: string[]) => void;
   onSelectTag: (tag: string) => void;
   normalizeTag: (raw: string) => string;
 }
@@ -90,6 +92,7 @@ const TimelineNoteItem = React.memo<TimelineNoteItemProps>(
     onAddTag,
     onToggleTagOnNote,
     onRemoveTagFromNote,
+    onUpdateNoteTags,
     onSelectTag,
     normalizeTag,
   }) => {
@@ -234,7 +237,7 @@ const TimelineNoteItem = React.memo<TimelineNoteItemProps>(
                       className="text-[11px] font-semibold uppercase tracking-[0.06em]"
                       style={{ color: "var(--text-muted)" }}
                     >
-                      Add Tag
+                      Tags
                     </span>
                     <button
                       type="button"
@@ -246,78 +249,16 @@ const TimelineNoteItem = React.memo<TimelineNoteItemProps>(
                     </button>
                   </div>
 
-                  <form
-                    onSubmit={(e) => {
-                      e.preventDefault();
-                      onAddTag(note, newTagInput);
-                    }}
-                    className="flex items-center gap-1.5"
-                  >
-                    <input
-                      ref={tagInputRef}
-                      type="text"
-                      value={newTagInput}
-                      onChange={(e) => onNewTagInputChange(e.target.value)}
-                      placeholder="Type tag name..."
-                      className="flex-1 min-w-0 h-7 px-2 rounded-lg border text-xs outline-none"
-                      style={{
-                        backgroundColor: "var(--bg-surface)",
-                        borderColor: "var(--border-subtle)",
-                        color: "var(--text-primary)",
-                      }}
-                    />
-                    <button
-                      type="submit"
-                      disabled={!normalizeTag(newTagInput)}
-                      className="h-7 px-2 rounded-lg text-[11px] font-semibold disabled:opacity-40 cursor-pointer"
-                      style={{
-                        backgroundColor: "var(--accent)",
-                        color: "var(--accent-fg)",
-                      }}
-                    >
-                      Add
-                    </button>
-                  </form>
-
-                  {allWorkspaceTags.length > 0 && (
-                    <div className="space-y-1">
-                      <span
-                        className="text-[10.5px] font-medium block"
-                        style={{ color: "var(--text-muted)" }}
-                      >
-                        Existing tags
-                      </span>
-                      <div className="flex flex-wrap gap-1 max-h-32 overflow-y-auto">
-                        {allWorkspaceTags.map((tag) => {
-                          const active = (note.tags || []).some(
-                            (t) => t.toLowerCase() === tag.toLowerCase(),
-                          );
-                          return (
-                            <button
-                              key={tag}
-                              type="button"
-                              onClick={() => onToggleTagOnNote(note, tag)}
-                              className="h-6 px-2 rounded-md border text-[11px] inline-flex items-center gap-1 transition-colors cursor-pointer"
-                              style={{
-                                backgroundColor: active
-                                  ? "var(--accent-soft)"
-                                  : "var(--bg-surface)",
-                                borderColor: active
-                                  ? "var(--accent)"
-                                  : "var(--border-subtle)",
-                                color: active
-                                  ? "var(--accent)"
-                                  : "var(--text-secondary)",
-                              }}
-                            >
-                              {active && <Check className="w-2.5 h-2.5" />}
-                              <span>#{tag}</span>
-                            </button>
-                          );
-                        })}
-                      </div>
-                    </div>
-                  )}
+                  <TagChipEditor
+                    kind="tags"
+                    values={note.tags || []}
+                    onChange={(next) => onUpdateNoteTags(note.id, next)}
+                    suggestions={allWorkspaceTags.map((value) => ({ value }))}
+                    quickSuggestions={allWorkspaceTags.slice(0, 8)}
+                    placeholder="Add or edit tags..."
+                    prefixHash
+                    compact
+                  />
                 </div>
               )}
             </div>
@@ -821,6 +762,7 @@ export const TimelineNotesCanvas: React.FC<TimelineNotesCanvasProps> = ({
                         onAddTag={handleAddTagToNote}
                         onToggleTagOnNote={handleToggleTagOnNote}
                         onRemoveTagFromNote={handleRemoveTagFromNote}
+                        onUpdateNoteTags={onUpdateNoteTags}
                         onSelectTag={onSelectTag}
                         normalizeTag={normalizeTag}
                       />

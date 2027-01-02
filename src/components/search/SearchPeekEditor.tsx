@@ -30,6 +30,7 @@ import {
   UserRound,
   X,
 } from "lucide-react";
+import { TagChipEditor } from "../shared/TagChipEditor";
 import {
   computeContactBioDerivedFields,
   computeEntryDerivedFields,
@@ -590,28 +591,7 @@ export const SearchPeekEditor: React.FC<SearchPeekEditorProps> = ({
     card.entityKind === "entry" ||
     card.entityKind === "contact";
 
-  const addTag = (raw: string) => {
-    const clean = raw.trim().replace(/^#/, "");
-    if (!clean) return;
-    if (card.tags.some((t) => t.toLowerCase() === clean.toLowerCase())) {
-      setTagInput("");
-      return;
-    }
-    const next = [...card.tags, clean];
-    if (card.entityKind === "note" && card.note) {
-      onUpdateEntry(card.note.id, { tags: next });
-    } else if (card.entityKind === "list_item" && card.listItem) {
-      onUpdateListItem(card.listItem.id, { tags: next });
-    } else if (card.entityKind === "entry" && card.entry) {
-      onUpdateEntry(card.entry.id, { tags: next });
-    } else if (card.entityKind === "contact" && card.contact) {
-      onUpdateContact(card.contact.id, { tags: next });
-    }
-    setTagInput("");
-  };
-
-  const removeTag = (tagToRemove: string) => {
-    const next = card.tags.filter((t) => t !== tagToRemove);
+  const setCardTags = (next: string[]) => {
     if (card.entityKind === "note" && card.note) {
       onUpdateEntry(card.note.id, { tags: next });
     } else if (card.entityKind === "list_item" && card.listItem) {
@@ -1927,25 +1907,18 @@ export const SearchPeekEditor: React.FC<SearchPeekEditorProps> = ({
             >
               <PaneSectionLabel>Organization</PaneSectionLabel>
               <RailRow icon={<Hash className="w-3.5 h-3.5" />} label="Tags" alignTop>
-                <div className="flex flex-wrap items-center gap-1.5">
-                  {card.tags.map((tag) =>
-                    canEditTags ? (
-                      <button
-                        key={tag}
-                        type="button"
-                        onClick={() => removeTag(tag)}
-                        title={`Remove #${tag}`}
-                        className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full border text-[11px] font-medium cursor-pointer transition-colors hover:bg-[var(--bg-surface-hover)]"
-                        style={{
-                          borderColor: "var(--border-subtle)",
-                          backgroundColor: "var(--bg-canvas)",
-                          color: "var(--text-secondary)",
-                        }}
-                      >
-                        <span>#{tag}</span>
-                        <X className="w-2.5 h-2.5 opacity-60" />
-                      </button>
-                    ) : (
+                {canEditTags ? (
+                  <TagChipEditor
+                    kind="tags"
+                    values={card.tags}
+                    onChange={setCardTags}
+                    placeholder="Add tag..."
+                    prefixHash
+                    compact
+                  />
+                ) : (
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    {card.tags.map((tag) => (
                       <span
                         key={tag}
                         className="inline-flex items-center px-2 py-0.5 rounded-full border text-[11px] font-medium"
@@ -1957,43 +1930,9 @@ export const SearchPeekEditor: React.FC<SearchPeekEditorProps> = ({
                       >
                         #{tag}
                       </span>
-                    ),
-                  )}
-                  {canEditTags && (
-                    <form
-                      onSubmit={(e) => {
-                        e.preventDefault();
-                        addTag(tagInput);
-                      }}
-                      className="inline-flex items-center"
-                    >
-                      <input
-                        type="text"
-                        value={tagInput}
-                        onChange={(e) => setTagInput(e.target.value)}
-                        placeholder="+ Add tag"
-                        className="w-24 h-6 px-2 rounded-full border text-[11px] bg-transparent focus:outline-none focus:border-[var(--accent)]"
-                        style={{
-                          borderColor: "var(--border-subtle)",
-                          color: "var(--text-primary)",
-                        }}
-                      />
-                      {tagInput.trim() && (
-                        <button
-                          type="submit"
-                          aria-label="Add tag"
-                          className="ml-1 h-6 w-6 rounded-full border flex items-center justify-center cursor-pointer hover:bg-[var(--bg-surface-hover)]"
-                          style={{
-                            borderColor: "var(--border-subtle)",
-                            color: "var(--text-secondary)",
-                          }}
-                        >
-                          <Plus className="w-3 h-3" />
-                        </button>
-                      )}
-                    </form>
-                  )}
-                </div>
+                    ))}
+                  </div>
+                )}
               </RailRow>
             </section>
           )}

@@ -29,6 +29,11 @@ import { normalizeExternalUrl } from "../../utils/listBookLinks";
 import { extractUrlFromListInput } from "../../utils/nlp";
 import { BookLinkPicker } from "../library/BookLinkPicker";
 import { isBookTrackingListTitle } from "./ImportLibraryBooksModal";
+import { TagChipEditor, deduplicateTags } from "../shared/TagChipEditor";
+import {
+  buildTagsDirectory,
+  buildTopicsDirectory,
+} from "../../utils/listTaxonomy";
 
 export type ListItemComposerDisplayMode =
   | "quick-bar"
@@ -85,17 +90,6 @@ function normalizeUrlForDup(raw: string): string {
   return safe.replace(/\/$/, "").toLowerCase();
 }
 
-function parseChipInput(raw: string): string[] {
-  return Array.from(
-    new Set(
-      raw
-        .split(/[,]+/)
-        .map((t) => t.trim().replace(/^#+/, ""))
-        .filter(Boolean),
-    ),
-  );
-}
-
 function parseHashtagsFromQuickText(raw: string): {
   cleaned: string;
   tags: string[];
@@ -135,8 +129,8 @@ export const ListItemComposer: React.FC<ListItemComposerProps> = ({
   const [urlInput, setUrlInput] = useState("");
   const [quickInput, setQuickInput] = useState("");
   const [provider, setProvider] = useState("");
-  const [tagsInput, setTagsInput] = useState("");
-  const [topicsInput, setTopicsInput] = useState("");
+  const [tags, setTags] = useState<string[]>([]);
+  const [topics, setTopics] = useState<string[]>([]);
   const [dueDate, setDueDate] = useState("");
   const [content, setContent] = useState("");
   const [linkedBook, setLinkedBook] = useState<BookRecord | null>(null);
@@ -166,8 +160,8 @@ export const ListItemComposer: React.FC<ListItemComposerProps> = ({
     setUrlInput("");
     setQuickInput("");
     setProvider("");
-    setTagsInput("");
-    setTopicsInput("");
+    setTags([]);
+    setTopics([]);
     setDueDate("");
     setContent("");
     setLinkedBook(null);
@@ -227,6 +221,15 @@ export const ListItemComposer: React.FC<ListItemComposerProps> = ({
       ) || null
     );
   }, [activeNormalizedUrl, existingItems]);
+
+  const tagSuggestions = useMemo(
+    () => buildTagsDirectory(existingItems),
+    [existingItems],
+  );
+  const topicSuggestions = useMemo(
+    () => buildTopicsDirectory(existingItems),
+    [existingItems],
+  );
 
   // Debounced URL metadata auto-fetch
   useEffect(() => {
@@ -320,8 +323,8 @@ export const ListItemComposer: React.FC<ListItemComposerProps> = ({
     if (!providerManuallyEdited && book.author?.trim()) {
       setProvider(book.author.trim());
     }
-    if (!tagsInput.trim() && book.tags?.length) {
-      setTagsInput(book.tags.join(", "));
+    if (tags.length === 0 && book.tags?.length) {
+      setTags(deduplicateTags(book.tags));
     }
   };
 
@@ -406,8 +409,8 @@ export const ListItemComposer: React.FC<ListItemComposerProps> = ({
           undefined,
         faviconUrl:
           fetchedMeta?.faviconDataUrl || fetchedMeta?.faviconUrl || undefined,
-        tags: parseChipInput(tagsInput),
-        topics: parseChipInput(topicsInput),
+        tags: deduplicateTags(tags),
+        topics: deduplicateTags(topics),
         dueDate: dueDate || undefined,
         content: content.trim() || undefined,
         linkedBook,
@@ -872,17 +875,13 @@ export const ListItemComposer: React.FC<ListItemComposerProps> = ({
             <Hash className="w-3 h-3" />
             <span>Tags</span>
           </label>
-          <input
-            type="text"
-            value={tagsInput}
-            onChange={(e) => setTagsInput(e.target.value)}
+          <TagChipEditor
+            kind="tags"
+            values={tags}
+            onChange={setTags}
+            suggestions={tagSuggestions}
             placeholder="reading, design, reference"
-            className="w-full h-9 px-2.5 rounded-lg border text-xs focus:outline-none focus:border-[var(--accent)]"
-            style={{
-              backgroundColor: "var(--bg-surface)",
-              borderColor: "var(--border-subtle)",
-              color: "var(--text-primary)",
-            }}
+            compact
           />
         </div>
 
@@ -894,17 +893,13 @@ export const ListItemComposer: React.FC<ListItemComposerProps> = ({
             <Layers className="w-3 h-3" />
             <span>Topics</span>
           </label>
-          <input
-            type="text"
-            value={topicsInput}
-            onChange={(e) => setTopicsInput(e.target.value)}
+          <TagChipEditor
+            kind="topics"
+            values={topics}
+            onChange={setTopics}
+            suggestions={topicSuggestions}
             placeholder="productivity, systems"
-            className="w-full h-9 px-2.5 rounded-lg border text-xs focus:outline-none focus:border-[var(--accent)]"
-            style={{
-              backgroundColor: "var(--bg-surface)",
-              borderColor: "var(--border-subtle)",
-              color: "var(--text-primary)",
-            }}
+            compact
           />
         </div>
       </div>

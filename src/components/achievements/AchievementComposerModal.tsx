@@ -13,6 +13,7 @@ import {
   Trophy,
   X,
 } from "lucide-react";
+import { TagChipEditor } from "../shared/TagChipEditor";
 import { NlpTypeOption } from "../NlpInputBar";
 import { EntryType } from "../../types";
 import {
@@ -706,73 +707,16 @@ export const AchievementComposerModal: React.FC<
               <span>Tags</span>
             </div>
 
-            {allTagOptions.length > 0 && (
-              <div className="flex flex-wrap gap-1.5 max-h-24 overflow-y-auto">
-                {allTagOptions.map((tag) => {
-                  const active = selectedTags.some(
-                    (t) => t.toLowerCase() === tag.toLowerCase(),
-                  );
-                  return (
-                    <button
-                      key={tag}
-                      type="button"
-                      onClick={() => toggleTag(tag)}
-                      aria-pressed={active}
-                      className="h-6.5 px-2 rounded-md border text-[11px] font-medium inline-flex items-center gap-1 transition-colors cursor-pointer"
-                      style={{
-                        backgroundColor: active
-                          ? "var(--accent-soft)"
-                          : "var(--bg-surface)",
-                        borderColor: active
-                          ? "var(--accent)"
-                          : "var(--border-subtle)",
-                        color: active
-                          ? "var(--accent)"
-                          : "var(--text-secondary)",
-                      }}
-                    >
-                      <span>#{tag}</span>
-                    </button>
-                  );
-                })}
-              </div>
-            )}
-
-            <div className="flex items-center gap-1.5">
-              <input
-                type="text"
-                value={customTagInput}
-                onChange={(e) => setCustomTagInput(e.target.value)}
-                onKeyDown={(e) => {
-                  if (e.key === "Enter") {
-                    e.preventDefault();
-                    handleAddTag();
-                  }
-                }}
-                placeholder="Add tag (e.g. career, health)..."
-                aria-label="Add tag"
-                className="flex-1 min-w-0 h-8 px-2.5 rounded-lg border text-xs outline-none focus:border-[var(--accent)]"
-                style={{
-                  backgroundColor: "var(--bg-surface)",
-                  borderColor: "var(--border-subtle)",
-                  color: "var(--text-primary)",
-                }}
-              />
-              <button
-                type="button"
-                disabled={!customTagInput.trim()}
-                onClick={handleAddTag}
-                className="h-8 px-2.5 rounded-lg border text-xs font-medium inline-flex items-center gap-1 shrink-0 disabled:opacity-40 cursor-pointer hover:bg-[var(--bg-surface-hover)]"
-                style={{
-                  backgroundColor: "var(--bg-surface)",
-                  borderColor: "var(--border-subtle)",
-                  color: "var(--text-primary)",
-                }}
-              >
-                <Plus className="w-3 h-3" />
-                <span>Add</span>
-              </button>
-            </div>
+            <TagChipEditor
+              kind="tags"
+              values={selectedTags}
+              onChange={setSelectedTags}
+              suggestions={allTagOptions.map((value) => ({ value }))}
+              quickSuggestions={allTagOptions.slice(0, 8)}
+              placeholder="Add tag (e.g. career, health)..."
+              prefixHash
+              compact
+            />
           </div>
         </div>
 

@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { Check, Folder, Heart, Star, Trash2, X } from 'lucide-react';
 import { StreamFolder } from '../../types';
+import { TagChipEditor } from '../shared/TagChipEditor';
 
 export type BulkModalType =
   | 'channel'
@@ -450,47 +451,17 @@ export const StreamVaultBulkModal: React.FC<StreamVaultBulkModalProps> = ({
                   )}
                 </div>
                 {applyTagsFlag && (
-                  <div className="space-y-1.5 pl-5">
-                    <input
-                      type="text"
-                      value={editTags}
-                      onChange={(e) => setEditTags(e.target.value)}
-                      placeholder="comma-separated tags"
-                      className="w-full h-8 px-2.5 rounded-lg border text-xs outline-none"
-                      style={{
-                        backgroundColor: 'var(--bg-surface)',
-                        borderColor: 'var(--border-subtle)',
-                        color: 'var(--text-primary)',
-                      }}
+                  <div className="pl-5">
+                    <TagChipEditor
+                      kind="tags"
+                      values={editTags.split(',').map((t) => t.trim()).filter(Boolean)}
+                      onChange={(next) => setEditTags(next.join(', '))}
+                      suggestions={existingTags}
+                      placeholder="Add tags..."
+                      lowercase
+                      prefixHash
+                      compact
                     />
-                    {existingTags.length > 0 && (
-                      <div className="flex flex-wrap gap-1 max-h-20 overflow-y-auto">
-                        {existingTags.map((tag) => {
-                          const current = editTags.split(',').map((t) => t.trim().toLowerCase());
-                          const active = current.includes(tag);
-                          return (
-                            <button
-                              key={tag}
-                              type="button"
-                              onClick={() => {
-                                const set = new Set(current.filter(Boolean));
-                                if (set.has(tag)) set.delete(tag);
-                                else set.add(tag);
-                                setEditTags(Array.from(set).join(', '));
-                              }}
-                              className="h-6 px-2 rounded-md border text-[11px] font-medium cursor-pointer"
-                              style={{
-                                backgroundColor: active ? 'var(--accent-soft)' : 'var(--bg-surface)',
-                                borderColor: active ? 'var(--accent)' : 'var(--border-subtle)',
-                                color: active ? 'var(--accent)' : 'var(--text-secondary)',
-                              }}
-                            >
-                              #{tag}
-                            </button>
-                          );
-                        })}
-                      </div>
-                    )}
                   </div>
                 )}
               </div>
@@ -781,58 +752,21 @@ export const StreamVaultBulkModal: React.FC<StreamVaultBulkModalProps> = ({
         {/* TAGS MODAL */}
         {type === 'tags' && (
           <div className="space-y-3">
-            <div className="space-y-1">
+            <div className="space-y-1.5">
               <label className="text-xs font-medium block" style={{ color: 'var(--text-secondary)' }}>
-                Tags (comma-separated)
+                Tags
               </label>
-              <input
-                type="text"
-                value={tagsInput}
-                onChange={(e) => setTagsInput(e.target.value)}
+              <TagChipEditor
+                kind="tags"
+                values={tagsInput.split(',').map((t) => t.trim()).filter(Boolean)}
+                onChange={(next) => setTagsInput(next.join(', '))}
+                suggestions={existingTags}
                 placeholder="528hz, binaural, focus, ambient"
+                lowercase
+                prefixHash
                 autoFocus
-                className="w-full h-9 px-3 rounded-lg border text-xs outline-none"
-                style={{
-                  backgroundColor: 'var(--bg-surface)',
-                  borderColor: 'var(--border-subtle)',
-                  color: 'var(--text-primary)',
-                }}
               />
             </div>
-
-            {existingTags.length > 0 && (
-              <div className="space-y-1.5">
-                <span className="text-[11px] block" style={{ color: 'var(--text-muted)' }}>
-                  Suggestions:
-                </span>
-                <div className="flex flex-wrap gap-1 max-h-24 overflow-y-auto">
-                  {existingTags.map((tag) => {
-                    const currentTags = tagsInput.split(',').map((t) => t.trim().toLowerCase());
-                    const active = currentTags.includes(tag);
-                    return (
-                      <button
-                        key={tag}
-                        type="button"
-                        onClick={() => {
-                          const set = new Set(currentTags.filter(Boolean));
-                          if (set.has(tag)) set.delete(tag);
-                          else set.add(tag);
-                          setTagsInput(Array.from(set).join(', '));
-                        }}
-                        className="h-6 px-2 rounded-md border text-[11px] font-medium transition-colors cursor-pointer"
-                        style={{
-                          backgroundColor: active ? 'var(--accent-soft)' : 'var(--bg-surface)',
-                          borderColor: active ? 'var(--accent)' : 'var(--border-subtle)',
-                          color: active ? 'var(--accent)' : 'var(--text-secondary)',
-                        }}
-                      >
-                        #{tag}
-                      </button>
-                    );
-                  })}
-                </div>
-              </div>
-            )}
 
             <div className="space-y-1.5 pt-1">
               <span className="text-xs font-medium block" style={{ color: 'var(--text-secondary)' }}>

@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from "react";
 import { ArrowLeft, ArrowRight, Check, FileText, Sparkles, Star, X } from "lucide-react";
+import { TagChipEditor } from "../shared/TagChipEditor";
 import type {
   DossierBio,
   DossierResume,
@@ -304,22 +305,21 @@ export const ResumeCreateModal: React.FC<ResumeCreateModalProps> = ({
                 </label>
               </div>
 
-              <label className="space-y-1.5 block">
-                <span className="text-xs font-medium" style={{ color: "var(--text-secondary)" }}>
-                  Tags (optional, comma-separated — first tag is used for tag grouping)
+              <div className="space-y-1.5 block">
+                <span className="text-xs font-medium block" style={{ color: "var(--text-secondary)" }}>
+                  Tags (optional — first tag is used for tag grouping)
                 </span>
-                <input
-                  type="text"
-                  value={tagsText}
-                  onChange={(e) => setTagsText(e.target.value)}
+                <TagChipEditor
+                  kind="tags"
+                  values={tagsText
+                    .split(",")
+                    .map((t) => t.trim())
+                    .filter(Boolean)}
+                  onChange={(next) => setTagsText(next.join(", "))}
                   placeholder="e.g. Frontend, Systems, Remote"
-                  className="w-full px-3 py-2 rounded-lg border text-sm focus:outline-none"
-                  style={{
-                    backgroundColor: "var(--bg-canvas)",
-                    borderColor: "var(--border-subtle)",
-                  }}
+                  compact
                 />
-              </label>
+              </div>
 
               <div className="space-y-2">
                 <div className="text-xs font-medium" style={{ color: "var(--text-secondary)" }}>

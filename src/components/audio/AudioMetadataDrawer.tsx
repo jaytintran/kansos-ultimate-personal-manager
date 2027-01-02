@@ -12,6 +12,7 @@ import {
   Trash2,
   X,
 } from "lucide-react";
+import { TagChipEditor } from "../shared/TagChipEditor";
 import React, { useMemo, useRef, useState } from "react";
 import {
   AUDIO_ACCEPT_STRING,
@@ -771,61 +772,15 @@ export const AudioMetadataDrawer: React.FC<AudioMetadataDrawerProps> = ({
             <label className="block text-xs font-medium text-[var(--text-secondary)] mb-1.5">
               Tags
             </label>
-            <div className="flex gap-2">
-              <input
-                type="text"
-                value={tagInput}
-                onChange={(e) => setTagInput(e.target.value)}
-                onKeyDown={(e) => {
-                  if (e.key === "Enter" || e.key === ",") {
-                    e.preventDefault();
-                    addTagsFromString(tagInput);
-                  }
-                }}
-                placeholder="Type a tag and press Enter..."
-                className="flex-1 min-w-0 h-8 px-2.5 text-xs rounded-lg border border-[var(--border-subtle)] hover:border-[var(--border-strong)] bg-[var(--bg-surface-subtle)] text-[var(--text-primary)] transition-colors outline-none focus:border-[var(--accent)]"
-              />
-              <button
-                type="button"
-                onClick={() => addTagsFromString(tagInput)}
-                className="inline-flex items-center gap-1 h-8 px-3 text-xs font-medium rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface-subtle)] hover:border-[var(--border-strong)] text-[var(--text-primary)] transition-colors cursor-pointer"
-              >
-                <Plus className="w-3.5 h-3.5" />
-                Add
-              </button>
-            </div>
-            {tags.length > 0 && (
-              <div className="mt-2.5 flex flex-wrap gap-2">
-                {tags.map((t) => (
-                  <button
-                    key={t}
-                    type="button"
-                    onClick={() =>
-                      setTags((prev) => prev.filter((item) => item !== t))
-                    }
-                    className="inline-flex items-center gap-1.5 px-2.5 py-1 text-xs rounded border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-primary)] hover:border-[var(--danger)] hover:text-[var(--danger)] cursor-pointer"
-                  >
-                    <span>{t}</span>
-                    <X className="w-3 h-3" />
-                  </button>
-                ))}
-              </div>
-            )}
-            {suggestedTags.length > 0 && (
-              <div className="mt-2 flex flex-wrap items-center gap-x-2 gap-y-1 text-[11px] text-[var(--text-muted)]">
-                <span>Suggestions:</span>
-                {suggestedTags.slice(0, 6).map((s) => (
-                  <button
-                    key={s}
-                    type="button"
-                    onClick={() => addTagsFromString(s)}
-                    className="text-[var(--text-secondary)] hover:text-[var(--accent)] underline cursor-pointer"
-                  >
-                    {s}
-                  </button>
-                ))}
-              </div>
-            )}
+            <TagChipEditor
+              kind="tags"
+              values={tags}
+              onChange={setTags}
+              suggestions={existingTags.map((value) => ({ value }))}
+              quickSuggestions={suggestedTags.slice(0, 6)}
+              placeholder="Add or search tags..."
+              compact
+            />
           </div>
 
           {/* Notes */}

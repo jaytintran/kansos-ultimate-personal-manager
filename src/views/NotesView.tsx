@@ -58,6 +58,18 @@ import {
   WrapText,
   X,
 } from "lucide-react";
+import {
+  applyBulkTagUpdate,
+  TagChipEditor,
+  type TagChipMode,
+} from "../components/shared/TagChipEditor";
+import {
+  BulkBarButton,
+  BulkEditFieldRow,
+  UnifiedBulkBar,
+  UnifiedBulkEditModal,
+  UnifiedBulkTagPopover,
+} from "../components/shared/UnifiedBulkBar";
 import { DynamicIcon, NotePageIcon } from "../components/IconLibrary";
 import { IconPicker, IconPickerPopover } from "../components/IconPicker";
 import { TruncatedNoteTitle } from "../components/notes/TruncatedNoteTitle";
@@ -858,7 +870,25 @@ export const NotesView: React.FC<NotesViewProps> = ({
   const [selectedNoteIds, setSelectedNoteIds] = useState<Set<string>>(
     () => new Set(),
   );
-  const [bulkTagInput, setBulkTagInput] = useState("");
+  const [bulkTagOpen, setBulkTagOpen] = useState(false);
+  const [bulkEditOpen, setBulkEditOpen] = useState(false);
+  const [bulkEditState, setBulkEditState] = useState<{
+    applyTags: boolean;
+    tags: string[];
+    tagsMode: TagChipMode;
+    applyPin: boolean;
+    pinned: boolean;
+    applyArchive: boolean;
+    archive: boolean;
+  }>({
+    applyTags: false,
+    tags: [],
+    tagsMode: "add",
+    applyPin: false,
+    pinned: true,
+    applyArchive: false,
+    archive: true,
+  });
   const [focusedRowIndex, setFocusedRowIndex] = useState(-1);
   const [notebookCardMenu, setNotebookCardMenu] = useState<{
     notebook: NoteNotebook;
@@ -2927,7 +2957,7 @@ export const NotesView: React.FC<NotesViewProps> = ({
   const clearSelection = useCallback(() => {
     setSelectedNoteIds(new Set());
     setSelectionMode(false);
-    setBulkTagInput("");
+    setBulkTagOpen(false);
   }, []);
 
   useEffect(() => {
@@ -2982,23 +3012,79 @@ export const NotesView: React.FC<NotesViewProps> = ({
     [selectedNoteIds, updateEntry, pushToast],
   );
 
-  const handleBulkAddTag = useCallback(
-    (rawTag: string) => {
-      const clean = rawTag.trim().replace(/^#/, "");
-      if (!clean) return;
+  const handleBulkApplyTags = useCallback(
+    (nextTags: string[], mode: TagChipMode) => {
       const ids = Array.from(selectedNoteIds);
       if (ids.length === 0) return;
+      if (mode !== "replace" && nextTags.length === 0) return;
       ids.forEach((id) => {
         const note = anyNoteById.get(id);
         if (!note) return;
-        const nextTags = Array.from(new Set([...(note.tags || []), clean]));
-        updateEntry(id, { tags: nextTags });
+        const updated = applyBulkTagUpdate(note.tags, nextTags, mode);
+        updateEntry(id, { tags: updated });
       });
-      pushToast(`Added #${clean} to ${ids.length} notes`, "success");
-      setBulkTagInput("");
+      const verb =
+        mode === "add"
+          ? `Added ${nextTags.length} tag${nextTags.length === 1 ? "" : "s"}`
+          : mode === "remove"
+            ? `Removed ${nextTags.length} tag${nextTags.length === 1 ? "" : "s"}`
+            : nextTags.length === 0
+              ? "Cleared tags"
+              : "Replaced tags";
+      pushToast(`${verb} on ${ids.length} notes`, "success");
+      setBulkTagOpen(false);
     },
     [selectedNoteIds, anyNoteById, updateEntry, pushToast],
   );
+
+  const handleBulkTogglePin = useCallback(() => {
+    const ids = Array.from(selectedNoteIds);
+    if (ids.length === 0) return;
+    const allPinned = ids.every((id) => Boolean(anyNoteById.get(id)?.pinned));
+    const nextPinned = !allPinned;
+    ids.forEach((id) => updateEntry(id, { pinned: nextPinned }));
+    pushToast(
+      `${nextPinned ? "Pinned" : "Unpinned"} ${ids.length} notes`,
+      "success",
+    );
+  }, [selectedNoteIds, anyNoteById, updateEntry, pushToast]);
+
+  const handleApplyBulkEdit = useCallback(() => {
+    const ids = Array.from(selectedNoteIds);
+    if (ids.length === 0) return;
+    ids.forEach((id) => {
+      const note = anyNoteById.get(id);
+      if (!note) return;
+      const patch: Partial<{ tags: string[]; pinned: boolean }> = {};
+      if (bulkEditState.applyTags) {
+        patch.tags = applyBulkTagUpdate(
+          note.tags,
+          bulkEditState.tags,
+          bulkEditState.tagsMode,
+        );
+      }
+      if (bulkEditState.applyPin) {
+        patch.pinned = bulkEditState.pinned;
+      }
+      if (Object.keys(patch).length > 0) {
+        updateEntry(id, patch);
+      }
+      if (bulkEditState.applyArchive) {
+        archiveNotePage(id, bulkEditState.archive, "promote");
+      }
+    });
+    pushToast(`Updated ${ids.length} notes`, "success");
+    setBulkEditOpen(false);
+    clearSelection();
+  }, [
+    selectedNoteIds,
+    anyNoteById,
+    bulkEditState,
+    updateEntry,
+    archiveNotePage,
+    pushToast,
+    clearSelection,
+  ]);
 
   const handleBulkArchive = useCallback(() => {
     const ids = Array.from(selectedNoteIds);
@@ -9005,128 +9091,269 @@ export const NotesView: React.FC<NotesViewProps> = ({
           })()}
           </div>
 
-          {/* Floating Multi-Select Bulk Actions Bar */}
-          {selectedNoteIds.size > 0 && (
-            <div
-              className="sticky bottom-3 z-30 mx-4 sm:mx-6 lg:mx-8 mb-3 rounded-xl border px-3 py-2 flex flex-wrap items-center justify-between gap-2 shadow-lg"
-              style={{
-                backgroundColor: "var(--bg-elevated)",
-                borderColor: "var(--border-strong)",
-                boxShadow: "var(--shadow-popover)",
-              }}
-            >
-              <div className="flex items-center gap-2 text-xs">
-                <span className="font-semibold font-mono tabular-nums">
-                  {selectedNoteIds.size} selected
-                </span>
-                <button
-                  type="button"
-                  onClick={() =>
+          {/* Unified Floating Multi-Select Bulk Actions Bar */}
+          {selectedNoteIds.size > 0 && (() => {
+            const noteTagDirectory = (() => {
+              const map = new Map<string, { label: string; count: number }>();
+              for (const n of allNotes) {
+                for (const t of n.tags || []) {
+                  const k = t.trim().toLowerCase();
+                  if (!k) continue;
+                  const prev = map.get(k);
+                  if (prev) prev.count += 1;
+                  else map.set(k, { label: t.trim(), count: 1 });
+                }
+              }
+              return Array.from(map.entries())
+                .map(([key, v]) => ({ key, label: v.label, count: v.count }))
+                .sort((a, b) => b.count - a.count || a.label.localeCompare(b.label));
+            })();
+            const selectedNoteTags = (() => {
+              const map = new Map<string, { label: string; count: number }>();
+              selectedNoteIds.forEach((id) => {
+                const n = anyNoteById.get(id);
+                if (!n) return;
+                for (const t of n.tags || []) {
+                  const k = t.trim().toLowerCase();
+                  if (!k) continue;
+                  const prev = map.get(k);
+                  if (prev) prev.count += 1;
+                  else map.set(k, { label: t.trim(), count: 1 });
+                }
+              });
+              return Array.from(map.entries())
+                .map(([key, v]) => ({ key, label: v.label, count: v.count }))
+                .sort((a, b) => b.count - a.count || a.label.localeCompare(b.label));
+            })();
+            const allPinned = Array.from(selectedNoteIds).every((id) =>
+              Boolean(anyNoteById.get(id)?.pinned),
+            );
+            const editChangeCount =
+              (bulkEditState.applyTags ? 1 : 0) +
+              (bulkEditState.applyPin ? 1 : 0) +
+              (bulkEditState.applyArchive ? 1 : 0);
+
+            return (
+              <>
+                <UnifiedBulkBar
+                  positionMode="absolute"
+                  bottomClassName="bottom-3"
+                  maxWidthClassName="max-w-4xl"
+                  selectedCount={selectedNoteIds.size}
+                  totalVisibleCount={filteredNotes.length}
+                  itemLabel={selectedNoteIds.size === 1 ? "note" : "notes"}
+                  onSelectAll={() =>
                     setSelectedNoteIds(new Set(filteredNotes.map((n) => n.id)))
                   }
-                  className="text-[11px] font-medium hover:underline cursor-pointer"
-                  style={{ color: "var(--accent)" }}
-                >
-                  Select all ({filteredNotes.length})
-                </button>
-                <button
-                  type="button"
-                  onClick={clearSelection}
-                  className="text-[11px] hover:underline cursor-pointer"
-                  style={{ color: "var(--text-muted)" }}
-                >
-                  Clear
-                </button>
-              </div>
-
-              <div className="flex flex-wrap items-center gap-1.5">
-                <button
-                  type="button"
-                  onClick={() =>
-                    setMoveModalNoteIds(Array.from(selectedNoteIds))
+                  onClearSelection={() => setSelectedNoteIds(new Set())}
+                  onInvertSelection={() => {
+                    const next = new Set<string>();
+                    for (const n of filteredNotes) {
+                      if (!selectedNoteIds.has(n.id)) next.add(n.id);
+                    }
+                    setSelectedNoteIds(next);
+                  }}
+                  onExitMode={() => {
+                    setBulkTagOpen(false);
+                    setBulkEditOpen(false);
+                    clearSelection();
+                  }}
+                  popover={
+                    bulkTagOpen ? (
+                      <UnifiedBulkTagPopover
+                        selectedCount={selectedNoteIds.size}
+                        suggestions={noteTagDirectory}
+                        quickSuggestions={selectedNoteTags}
+                        onApply={handleBulkApplyTags}
+                        onClose={() => setBulkTagOpen(false)}
+                      />
+                    ) : undefined
                   }
-                  aria-label="Move selected notes to notebook"
-                  className="h-7 px-2.5 rounded-md border text-xs font-medium inline-flex items-center gap-1.5 hover:bg-[var(--bg-surface-subtle)] cursor-pointer"
-                  style={{
-                    backgroundColor: "var(--bg-surface)",
-                    borderColor: "var(--border-subtle)",
-                    color: "var(--text-primary)",
-                  }}
-                >
-                  <FolderInput
-                    className="w-3.5 h-3.5"
-                    style={{ color: "var(--accent)" }}
-                  />
-                  <span>Move</span>
-                </button>
+                  actions={
+                    <>
+                      <BulkBarButton
+                        icon={
+                          <FolderInput
+                            className="w-3.5 h-3.5"
+                            style={{ color: "var(--accent)" }}
+                          />
+                        }
+                        onClick={() =>
+                          setMoveModalNoteIds(Array.from(selectedNoteIds))
+                        }
+                        aria-label="Move selected notes to notebook"
+                      >
+                        Move
+                      </BulkBarButton>
 
-                <form
-                  onSubmit={(e) => {
-                    e.preventDefault();
-                    handleBulkAddTag(bulkTagInput);
-                  }}
-                  className="inline-flex items-center h-7 rounded-md border overflow-hidden"
-                  style={{
-                    backgroundColor: "var(--bg-surface)",
-                    borderColor: "var(--border-subtle)",
-                  }}
-                >
-                  <Tag
-                    className="w-3 h-3 ml-2 shrink-0"
-                    style={{ color: "var(--text-muted)" }}
-                  />
-                  <input
-                    type="text"
-                    value={bulkTagInput}
-                    onChange={(e) => setBulkTagInput(e.target.value)}
-                    placeholder="Add tag..."
-                    className="w-24 px-1.5 bg-transparent text-xs outline-none"
-                    style={{ color: "var(--text-primary)" }}
-                  />
-                  {bulkTagInput.trim() && (
-                    <button
-                      type="submit"
-                      className="h-full px-2 text-[11px] font-medium cursor-pointer"
-                      style={{
-                        backgroundColor: "var(--accent-soft)",
-                        color: "var(--accent)",
-                      }}
-                    >
-                      Add
-                    </button>
-                  )}
-                </form>
+                      <BulkBarButton
+                        variant={bulkTagOpen ? "active" : "default"}
+                        icon={<Tag className="w-3.5 h-3.5" />}
+                        onClick={() => setBulkTagOpen((v) => !v)}
+                      >
+                        Tags
+                      </BulkBarButton>
 
-                <button
-                  type="button"
-                  onClick={handleBulkArchive}
-                  className="h-7 px-2.5 rounded-md border text-xs font-medium inline-flex items-center gap-1 hover:bg-[var(--bg-surface-subtle)] cursor-pointer"
-                  style={{
-                    backgroundColor: "var(--bg-surface)",
-                    borderColor: "var(--border-subtle)",
-                    color: "var(--text-secondary)",
-                  }}
-                >
-                  <Archive className="w-3 h-3" />
-                  <span>Archive</span>
-                </button>
+                      <BulkBarButton
+                        variant={allPinned ? "active" : "default"}
+                        icon={<Pin className="w-3.5 h-3.5" />}
+                        onClick={handleBulkTogglePin}
+                      >
+                        {allPinned ? "Unpin" : "Pin"}
+                      </BulkBarButton>
 
-                <button
-                  type="button"
-                  onClick={handleBulkDelete}
-                  className="h-7 px-2.5 rounded-md border text-xs font-medium inline-flex items-center gap-1 hover:bg-[var(--bg-surface-subtle)] cursor-pointer"
-                  style={{
-                    backgroundColor: "var(--bg-surface)",
-                    borderColor: "var(--border-subtle)",
-                    color: "var(--danger)",
-                  }}
+                      <BulkBarButton
+                        icon={<SlidersHorizontal className="w-3.5 h-3.5" />}
+                        onClick={() => {
+                          setBulkTagOpen(false);
+                          setBulkEditState({
+                            applyTags: false,
+                            tags: [],
+                            tagsMode: "add",
+                            applyPin: false,
+                            pinned: true,
+                            applyArchive: false,
+                            archive: true,
+                          });
+                          setBulkEditOpen(true);
+                        }}
+                      >
+                        Edit All
+                      </BulkBarButton>
+
+                      <BulkBarButton
+                        icon={<Archive className="w-3.5 h-3.5" />}
+                        onClick={handleBulkArchive}
+                      >
+                        Archive
+                      </BulkBarButton>
+
+                      <BulkBarButton
+                        variant="danger"
+                        icon={<Trash2 className="w-3.5 h-3.5" />}
+                        onClick={handleBulkDelete}
+                      >
+                        Delete
+                      </BulkBarButton>
+                    </>
+                  }
+                />
+
+                <UnifiedBulkEditModal
+                  open={bulkEditOpen}
+                  title="Bulk Edit Notes"
+                  selectedCount={selectedNoteIds.size}
+                  changeCount={editChangeCount}
+                  onClose={() => setBulkEditOpen(false)}
+                  onApply={handleApplyBulkEdit}
                 >
-                  <Trash2 className="w-3 h-3" />
-                  <span>Delete</span>
-                </button>
-              </div>
-            </div>
-          )}
+                  <BulkEditFieldRow
+                    label="Tags"
+                    enabled={bulkEditState.applyTags}
+                    onToggle={(v) =>
+                      setBulkEditState((s) => ({ ...s, applyTags: v }))
+                    }
+                  >
+                    <TagChipEditor
+                      kind="tags"
+                      values={bulkEditState.tags}
+                      onChange={(tags) =>
+                        setBulkEditState((s) => ({ ...s, tags }))
+                      }
+                      suggestions={noteTagDirectory}
+                      quickSuggestions={selectedNoteTags}
+                      quickSuggestionsLabel="On selected notes"
+                      bulkMode={bulkEditState.tagsMode}
+                      onBulkModeChange={(tagsMode) =>
+                        setBulkEditState((s) => ({ ...s, tagsMode }))
+                      }
+                      compact
+                    />
+                  </BulkEditFieldRow>
+
+                  <BulkEditFieldRow
+                    label="Pinned"
+                    enabled={bulkEditState.applyPin}
+                    onToggle={(v) =>
+                      setBulkEditState((s) => ({ ...s, applyPin: v }))
+                    }
+                  >
+                    <div className="inline-flex gap-1.5">
+                      {[
+                        { val: true, label: "Pin notes" },
+                        { val: false, label: "Unpin notes" },
+                      ].map((opt) => (
+                        <button
+                          key={String(opt.val)}
+                          type="button"
+                          onClick={() =>
+                            setBulkEditState((s) => ({ ...s, pinned: opt.val }))
+                          }
+                          className="h-7 px-3 rounded-lg border text-xs font-medium cursor-pointer"
+                          style={{
+                            backgroundColor:
+                              bulkEditState.pinned === opt.val
+                                ? "var(--accent-soft)"
+                                : "var(--bg-surface-subtle)",
+                            borderColor:
+                              bulkEditState.pinned === opt.val
+                                ? "var(--accent)"
+                                : "var(--border-subtle)",
+                            color:
+                              bulkEditState.pinned === opt.val
+                                ? "var(--accent)"
+                                : "var(--text-secondary)",
+                          }}
+                        >
+                          {opt.label}
+                        </button>
+                      ))}
+                    </div>
+                  </BulkEditFieldRow>
+
+                  <BulkEditFieldRow
+                    label="Archive Status"
+                    enabled={bulkEditState.applyArchive}
+                    onToggle={(v) =>
+                      setBulkEditState((s) => ({ ...s, applyArchive: v }))
+                    }
+                  >
+                    <div className="inline-flex gap-1.5">
+                      {[
+                        { val: true, label: "Archive notes" },
+                        { val: false, label: "Unarchive notes" },
+                      ].map((opt) => (
+                        <button
+                          key={String(opt.val)}
+                          type="button"
+                          onClick={() =>
+                            setBulkEditState((s) => ({ ...s, archive: opt.val }))
+                          }
+                          className="h-7 px-3 rounded-lg border text-xs font-medium cursor-pointer"
+                          style={{
+                            backgroundColor:
+                              bulkEditState.archive === opt.val
+                                ? "var(--accent-soft)"
+                                : "var(--bg-surface-subtle)",
+                            borderColor:
+                              bulkEditState.archive === opt.val
+                                ? "var(--accent)"
+                                : "var(--border-subtle)",
+                            color:
+                              bulkEditState.archive === opt.val
+                                ? "var(--accent)"
+                                : "var(--text-secondary)",
+                          }}
+                        >
+                          {opt.label}
+                        </button>
+                      ))}
+                    </div>
+                  </BulkEditFieldRow>
+                </UnifiedBulkEditModal>
+              </>
+            );
+          })()}
         </div>
         )}
       </div>

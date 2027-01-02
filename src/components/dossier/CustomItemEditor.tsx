@@ -1,5 +1,6 @@
 import React, { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { ArrowLeft, ArrowRight, Plus, X } from "lucide-react";
+import { TagChipEditor } from "../shared/TagChipEditor";
 import type { BioCustomStructure, ResumeBulletItem } from "../../types/dossier";
 import type { CustomPresetFieldLabels } from "../../lib/dossierCustomPresets";
 import { dossierUid } from "../../lib/dossierUtils";
@@ -294,93 +295,15 @@ export const CustomItemEditor: React.FC<CustomItemEditorProps> = ({
             />
           </div>
 
-          <div className="p-2.5 space-y-2">
-            <div className="flex flex-wrap items-center gap-1.5">
-              {tags.map((tag, idx) => (
-                <span
-                  key={`${tag}-${idx}`}
-                  className="inline-flex items-center gap-1 h-7 pl-2 pr-1 rounded-md border text-xs"
-                  style={{
-                    backgroundColor: "var(--bg-surface)",
-                    borderColor: "var(--border-subtle)",
-                  }}
-                >
-                  <span>{tag}</span>
-                  {tags.length > 1 && (
-                    <span className="inline-flex items-center">
-                      <button
-                        type="button"
-                        disabled={idx === 0}
-                        onClick={() => moveTag(idx, -1)}
-                        className="p-0.5 rounded hover:bg-[var(--bg-surface-hover)] disabled:opacity-30 cursor-pointer"
-                        title="Move left"
-                        aria-label={`Move ${tag} left`}
-                      >
-                        <ArrowLeft className="w-2.5 h-2.5" />
-                      </button>
-                      <button
-                        type="button"
-                        disabled={idx === tags.length - 1}
-                        onClick={() => moveTag(idx, 1)}
-                        className="p-0.5 rounded hover:bg-[var(--bg-surface-hover)] disabled:opacity-30 cursor-pointer"
-                        title="Move right"
-                        aria-label={`Move ${tag} right`}
-                      >
-                        <ArrowRight className="w-2.5 h-2.5" />
-                      </button>
-                    </span>
-                  )}
-                  <button
-                    type="button"
-                    onClick={() =>
-                      onChange({ tagNames: tags.filter((_, i) => i !== idx) })
-                    }
-                    className="p-0.5 rounded hover:bg-[var(--bg-surface-hover)] cursor-pointer"
-                    style={{ color: "var(--text-muted)" }}
-                    title="Remove chip"
-                    aria-label={`Remove ${tag}`}
-                  >
-                    <X className="w-3 h-3" />
-                  </button>
-                </span>
-              ))}
-
-              <div className="inline-flex items-center gap-1 flex-1 min-w-[170px]">
-                <input
-                  type="text"
-                  value={tagDraft}
-                  onChange={(e) => setTagDraft(e.target.value)}
-                  onKeyDown={(e) => {
-                    if (e.key === "Enter" || e.key === ",") {
-                      e.preventDefault();
-                      commitTagDraft(tagDraft);
-                    }
-                  }}
-                  onBlur={() => {
-                    if (tagDraft.trim()) commitTagDraft(tagDraft);
-                  }}
-                  placeholder="+ Add chip (Enter or comma)..."
-                  className="flex-1 h-7 px-2.5 rounded-md border text-xs bg-transparent focus:outline-none focus:border-[var(--accent)]"
-                  style={{
-                    backgroundColor: "var(--bg-surface)",
-                    borderColor: "var(--border-subtle)",
-                  }}
-                />
-                {tagDraft.trim() && (
-                  <button
-                    type="button"
-                    onClick={() => commitTagDraft(tagDraft)}
-                    className="h-7 px-2 rounded-md text-[11px] font-medium cursor-pointer shrink-0"
-                    style={{
-                      backgroundColor: "var(--accent)",
-                      color: "var(--accent-fg)",
-                    }}
-                  >
-                    Add
-                  </button>
-                )}
-              </div>
-            </div>
+          <div className="p-2.5">
+            <TagChipEditor
+              kind="tags"
+              values={tags}
+              onChange={(next) => onChange({ tagNames: next })}
+              placeholder="Add chip (Enter or comma)..."
+              lowercase={false}
+              compact
+            />
           </div>
         </div>
       </div>

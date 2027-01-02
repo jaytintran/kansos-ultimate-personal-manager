@@ -25,6 +25,7 @@ import {
   Users,
   X,
 } from "lucide-react";
+import { TagChipEditor } from "../shared/TagChipEditor";
 import { useWorkspace } from "../../context/WorkspaceContext";
 import { useBodyDraftSync } from "../../hooks/useBodyDraftSync";
 import {
@@ -1471,68 +1472,18 @@ export const TimelineInspector: React.FC<TimelineInspectorProps> = ({
             label="Tags"
             alignTop
           >
-            <div className="space-y-1 -mx-1 px-1 py-0.5">
-              <div className="flex flex-wrap items-center gap-1">
-                {tags.map((tag) => (
-                  <button
-                    key={tag}
-                    type="button"
-                    onClick={() =>
-                      setTags((prev) => prev.filter((t) => t !== tag))
-                    }
-                    className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md text-[11px] font-mono cursor-pointer"
-                    style={{
-                      backgroundColor: "var(--accent-soft)",
-                      color: "var(--accent)",
-                    }}
-                  >
-                    <span>#{tag}</span>
-                    <X className="w-2.5 h-2.5 opacity-65" />
-                  </button>
-                ))}
-                <form
-                  onSubmit={(e) => {
-                    e.preventDefault();
-                    handleAddTag(tagInput);
-                  }}
-                  className="inline-flex items-center"
-                >
-                  <input
-                    type="text"
-                    value={tagInput}
-                    onChange={(e) => setTagInput(e.target.value)}
-                    onBlur={() => {
-                      if (tagInput.trim()) handleAddTag(tagInput);
-                    }}
-                    placeholder="+ Add tag"
-                    className="w-28 h-7 rounded-lg border px-2 text-[11px] font-mono outline-none transition-colors hover:border-[var(--border-strong)] focus:border-[var(--accent)] placeholder:opacity-55"
-                    style={{
-                      backgroundColor: "var(--bg-surface-subtle)",
-                      borderColor: "var(--border-subtle)",
-                      color: "var(--text-primary)",
-                    }}
-                  />
-                </form>
-              </div>
-              {allTags.length > 0 && (
-                <div className="flex flex-wrap items-center gap-2 pt-0.5">
-                  {allTags
-                    .filter((t) => !tags.includes(t))
-                    .slice(0, 6)
-                    .map((t) => (
-                      <button
-                        key={t}
-                        type="button"
-                        onClick={() => handleAddTag(t)}
-                        className="text-[11px] font-mono hover:underline cursor-pointer"
-                        style={{ color: "var(--text-muted)" }}
-                      >
-                        +#{t}
-                      </button>
-                    ))}
-                </div>
-              )}
-            </div>
+            <TagChipEditor
+              kind="tags"
+              values={tags}
+              onChange={setTags}
+              suggestions={allTags.map((value) => ({ value }))}
+              quickSuggestions={allTags
+                .filter((t) => !tags.includes(t))
+                .slice(0, 6)}
+              placeholder="Add tag..."
+              prefixHash
+              compact
+            />
           </InspectorRow>
 
           {/* Linked Lists (Notes & Events or entries with linked lists) */}

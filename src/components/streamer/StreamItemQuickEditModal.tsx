@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { TagChipEditor } from '../shared/TagChipEditor';
 import { createPortal } from 'react-dom';
 import {
   AlertTriangle,
@@ -1313,48 +1314,16 @@ export const StreamItemQuickEditModal: React.FC<StreamItemQuickEditModalProps> =
               </RailRow>
 
               <RailRow icon={<Hash className="w-3.5 h-3.5" />} label="Tags" alignTop>
-                <div className="space-y-1.5">
-                  <input
-                    type="text"
-                    value={tagsText}
-                    onChange={(e) => setTagsText(e.target.value)}
-                    placeholder="528hz, silent, overnight..."
-                    className="w-full h-8 px-2.5 rounded-lg border text-xs outline-none transition-colors hover:border-[var(--border-strong)] focus:border-[var(--accent)]"
-                    style={{
-                      backgroundColor: 'var(--bg-surface-subtle)',
-                      borderColor: 'var(--border-subtle)',
-                      color: 'var(--text-primary)',
-                    }}
-                  />
-                  {existingTags.length > 0 && (
-                    <div className="flex flex-wrap gap-1">
-                      {existingTags.map((tag) => {
-                        const active = currentTagList.includes(tag);
-                        return (
-                          <button
-                            key={tag}
-                            type="button"
-                            onClick={() => handleToggleTagSuggestion(tag)}
-                            className="h-6 px-2 rounded-md border text-[10.5px] font-medium transition-colors cursor-pointer"
-                            style={{
-                              backgroundColor: active
-                                ? 'var(--accent-soft)'
-                                : 'var(--bg-canvas)',
-                              borderColor: active
-                                ? 'var(--accent)'
-                                : 'var(--border-subtle)',
-                              color: active
-                                ? 'var(--accent)'
-                                : 'var(--text-muted)',
-                            }}
-                          >
-                            #{tag}
-                          </button>
-                        );
-                      })}
-                    </div>
-                  )}
-                </div>
+                <TagChipEditor
+                  kind="tags"
+                  values={currentTagList}
+                  onChange={(next) => setTagsText(next.join(', '))}
+                  suggestions={existingTags}
+                  placeholder="528hz, silent, overnight..."
+                  lowercase
+                  prefixHash
+                  compact
+                />
               </RailRow>
 
               {/* Folders & Listening Stacks */}

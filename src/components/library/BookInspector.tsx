@@ -22,6 +22,7 @@ import {
   Trash2,
   X,
 } from "lucide-react";
+import { TagChipEditor } from "../shared/TagChipEditor";
 import React, {
   useCallback,
   useEffect,
@@ -1347,86 +1348,15 @@ export const BookInspector: React.FC<BookInspectorProps> = ({
             )}
           </div>
 
-          {/* Unified Tag Input Box */}
-          <div
-            onClick={() => tagInputRef.current?.focus()}
-            className="rounded-lg border border-[var(--border-subtle)] hover:border-[var(--border-strong)] focus-within:border-[var(--accent)] bg-[var(--bg-surface-subtle)] px-2.5 py-2 flex flex-wrap items-center gap-1.5 min-h-[42px] transition-colors cursor-text"
-          >
-            {tags.map((t) => (
-              <span
-                key={t}
-                className="inline-flex items-center gap-1 pl-2.5 pr-1 py-0.5 text-xs font-medium rounded-full bg-[var(--accent-soft)] text-[var(--accent)] border border-[var(--accent)]/20"
-              >
-                <span>{t}</span>
-                <button
-                  type="button"
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    removeTag(t);
-                  }}
-                  aria-label={`Remove tag ${t}`}
-                  className="p-0.5 rounded-full hover:bg-[var(--accent)]/15 transition-colors cursor-pointer"
-                >
-                  <X className="w-3 h-3" />
-                </button>
-              </span>
-            ))}
-
-            <input
-              ref={tagInputRef}
-              type="text"
-              value={tagInput}
-              onChange={(e) => setTagInput(e.target.value)}
-              onKeyDown={(e) => {
-                if (e.key === "Enter" || e.key === ",") {
-                  e.preventDefault();
-                  addTagsFromString(tagInput);
-                } else if (
-                  e.key === "Backspace" &&
-                  tagInput === "" &&
-                  tags.length > 0
-                ) {
-                  e.preventDefault();
-                  setTags((prev) => prev.slice(0, -1));
-                }
-              }}
-              placeholder={
-                tags.length === 0
-                  ? "Type to filter or create a tag…"
-                  : "Add tag…"
-              }
-              aria-label="Add or filter tags"
-              className="flex-1 min-w-[130px] bg-transparent py-0.5 text-xs text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none"
-            />
-          </div>
-
-          {/* Always-Visible Compact Muted Chips (Filtered Live While Typing; Create Option When None Match) */}
-          {(filteredTagSuggestions.length > 0 || canCreateNewTagFromInput) && (
-            <div className="flex flex-wrap items-center gap-1.5">
-              {filteredTagSuggestions.map((s) => (
-                <button
-                  key={s}
-                  type="button"
-                  onClick={() => addTagsFromString(s)}
-                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-secondary)] hover:border-[var(--accent)] hover:text-[var(--accent)] transition-colors cursor-pointer"
-                >
-                  <Plus className="w-3 h-3 opacity-70" />
-                  <span>{s}</span>
-                </button>
-              ))}
-
-              {canCreateNewTagFromInput && (
-                <button
-                  type="button"
-                  onClick={() => addTagsFromString(trimmedTagQuery)}
-                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-medium border border-[var(--accent)]/40 bg-[var(--accent-soft)] text-[var(--accent)] hover:border-[var(--accent)] transition-colors cursor-pointer"
-                >
-                  <Plus className="w-3 h-3" />
-                  <span>Create &ldquo;{trimmedTagQuery}&rdquo;</span>
-                </button>
-              )}
-            </div>
-          )}
+          <TagChipEditor
+            kind="tags"
+            values={tags}
+            onChange={setTags}
+            suggestions={existingTags.map((value) => ({ value }))}
+            quickSuggestions={availableUnusedTags.slice(0, 8)}
+            placeholder="Type to filter or create a tag..."
+            compact
+          />
         </section>
 
         {/* 6. SYNOPSIS & NOTES (Full Auto-Same-Sized Rich Preview -> Same-Sized Click-to-Edit) */}

@@ -12,6 +12,7 @@ import {
 } from "lucide-react";
 import React, { useEffect, useMemo, useState } from "react";
 import { getAudioFolderIds, getTrackBadgeTint } from "../../lib/audioFormatters";
+import { TagChipEditor } from "../shared/TagChipEditor";
 import { flattenFoldersHierarchy, getFolderColorHex } from "../../lib/formatters";
 import type {
   AudioFolderRecord,
@@ -509,28 +510,37 @@ export const AudioBulkEditModal: React.FC<AudioBulkEditModalProps> = ({
               <h3 className="text-xs font-semibold text-[var(--text-primary)]">
                 Tags
               </h3>
-              <div className="flex gap-1.5">
-                <input
-                  type="text"
-                  value={newTagInput}
-                  onChange={(e) => setNewTagInput(e.target.value)}
-                  onKeyDown={(e) => {
-                    if (e.key === "Enter" || e.key === ",") {
-                      e.preventDefault();
-                      handleAddTagDraft(newTagInput);
+              <TagChipEditor
+                kind="tags"
+                values={allTagEntries
+                  .filter(({ lower }) => tagOverrides[lower] === "add")
+                  .map(({ label }) => label)}
+                onChange={(next) => {
+                  const nextLower = new Map(
+                    next.map((t) => [t.toLowerCase(), t]),
+                  );
+                  setTagOverrides((prev) => {
+                    const updated = { ...prev };
+                    for (const [k, v] of Object.entries(updated)) {
+                      if (v === "add" && !nextLower.has(k)) {
+                        updated[k] = "unchanged";
+                      }
                     }
-                  }}
-                  placeholder="Type a tag and press Enter…"
-                  className="flex-1 h-8 px-2.5 text-xs rounded-lg border border-[var(--border-subtle)] hover:border-[var(--border-strong)] bg-[var(--bg-surface-subtle)] text-[var(--text-primary)] transition-colors outline-none focus:border-[var(--accent)]"
-                />
-                <button
-                  type="button"
-                  onClick={() => handleAddTagDraft(newTagInput)}
-                  className="h-8 px-2.5 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-xs font-medium cursor-pointer"
-                >
-                  Add
-                </button>
-              </div>
+                    for (const [lower] of nextLower) {
+                      updated[lower] = "add";
+                    }
+                    return updated;
+                  });
+                  for (const [lower, label] of nextLower) {
+                    if (!allTagEntries.some((e) => e.lower === lower)) {
+                      handleAddTagDraft(label);
+                    }
+                  }
+                }}
+                suggestions={allTagEntries.map(({ label }) => ({ value: label }))}
+                placeholder="Add or search tags..."
+                compact
+              />
               {allTagEntries.length > 0 && (
                 <div className="max-h-32 overflow-y-auto flex flex-wrap gap-1.5 pt-1">
                   {allTagEntries.map(({ lower, label, initial }) => {

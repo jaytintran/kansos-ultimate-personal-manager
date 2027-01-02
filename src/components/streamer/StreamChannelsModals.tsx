@@ -3,6 +3,7 @@ import { AlertTriangle, Check, GitMerge, Tag, Trash2, Tv, X } from 'lucide-react
 import type { StreamChannelMeta } from '../../types';
 import { DynamicIcon } from '../IconLibrary';
 import { IconPicker } from '../IconPicker';
+import { TagChipEditor } from '../shared/TagChipEditor';
 
 export const CHANNEL_ACCENT_SWATCHES = [
   { label: 'Theme Accent', value: '' },
@@ -617,7 +618,7 @@ export const ChannelBatchEditModal: React.FC<ChannelBatchEditModalProps> = ({
   const [applyTopic, setApplyTopic] = useState(true);
   const [topicInput, setTopicInput] = useState('');
   const [applyTags, setApplyTags] = useState(false);
-  const [tagsInput, setTagsInput] = useState('');
+  const [tagsList, setTagsList] = useState<string[]>([]);
   const [tagsMode, setTagsMode] = useState<'append' | 'replace'>('append');
 
   useEffect(() => {
@@ -625,7 +626,7 @@ export const ChannelBatchEditModal: React.FC<ChannelBatchEditModalProps> = ({
     setApplyTopic(true);
     setTopicInput('');
     setApplyTags(false);
-    setTagsInput('');
+    setTagsList([]);
     setTagsMode('append');
   }, [channelNames]);
 
@@ -645,18 +646,14 @@ export const ChannelBatchEditModal: React.FC<ChannelBatchEditModalProps> = ({
 
   const canSave =
     (applyTopic && topicInput.trim().length > 0) ||
-    (applyTags && (tagsMode === 'replace' || tagsInput.trim().length > 0));
+    (applyTags && (tagsMode === 'replace' || tagsList.length > 0));
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     if (!canSave) return;
-    const parsedTags = tagsInput
-      .split(',')
-      .map((t) => t.trim().toLowerCase())
-      .filter(Boolean);
     onApply(channelNames, {
       topic: applyTopic && topicInput.trim() ? topicInput.trim() : undefined,
-      tags: applyTags ? parsedTags : undefined,
+      tags: applyTags ? tagsList : undefined,
       tagsMode: applyTags ? tagsMode : undefined,
     });
     onClose();
@@ -781,64 +778,20 @@ export const ChannelBatchEditModal: React.FC<ChannelBatchEditModalProps> = ({
 
             {applyTags && (
               <div className="space-y-2 pl-5">
-                <div className="flex items-center gap-1.5">
-                  {(['append', 'replace'] as const).map((m) => (
-                    <button
-                      key={m}
-                      type="button"
-                      onClick={() => setTagsMode(m)}
-                      className="h-7 px-2.5 rounded-lg border text-[11px] font-medium cursor-pointer"
-                      style={{
-                        backgroundColor:
-                          tagsMode === m ? 'var(--accent-soft)' : 'var(--bg-surface)',
-                        borderColor:
-                          tagsMode === m ? 'var(--accent)' : 'var(--border-subtle)',
-                        color: tagsMode === m ? 'var(--accent)' : 'var(--text-secondary)',
-                      }}
-                    >
-                      {m === 'append' ? 'Append tags' : 'Replace all tags'}
-                    </button>
-                  ))}
-                </div>
-                <input
-                  type="text"
-                  value={tagsInput}
-                  onChange={(e) => setTagsInput(e.target.value)}
-                  placeholder="Comma-separated tags (e.g. rain, theta, 432hz)"
-                  className="w-full h-9 px-3 rounded-lg border text-xs outline-none focus:border-[var(--accent)]"
-                  style={{
-                    backgroundColor: 'var(--bg-surface)',
-                    borderColor: 'var(--border-subtle)',
-                    color: 'var(--text-primary)',
-                  }}
+                <TagChipEditor
+                  kind="tags"
+                  values={tagsList}
+                  onChange={setTagsList}
+                  suggestions={existingTags.map((value) => ({ value }))}
+                  quickSuggestions={existingTags.slice(0, 10)}
+                  bulkMode={tagsMode === 'append' ? 'add' : 'replace'}
+                  onBulkModeChange={(mode) =>
+                    setTagsMode(mode === 'replace' ? 'replace' : 'append')
+                  }
+                  placeholder="Add tags..."
+                  prefixHash
+                  compact
                 />
-                {existingTags.length > 0 && (
-                  <div className="flex flex-wrap gap-1 max-h-24 overflow-y-auto">
-                    {existingTags.slice(0, 16).map((t) => (
-                      <button
-                        key={t}
-                        type="button"
-                        onClick={() => {
-                          const current = tagsInput
-                            .split(',')
-                            .map((x) => x.trim().toLowerCase())
-                            .filter(Boolean);
-                          if (!current.includes(t)) {
-                            setTagsInput([...current, t].join(', '));
-                          }
-                        }}
-                        className="h-6 px-2 rounded-md border text-[11px] cursor-pointer"
-                        style={{
-                          backgroundColor: 'var(--bg-surface)',
-                          borderColor: 'var(--border-subtle)',
-                          color: 'var(--text-secondary)',
-                        }}
-                      >
-                        #{t}
-                      </button>
-                    ))}
-                  </div>
-                )}
               </div>
             )}
           </div>

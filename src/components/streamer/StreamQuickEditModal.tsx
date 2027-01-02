@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useState } from "react";
 import { ArrowUpRight, MonitorPlay, Star, X } from "lucide-react";
 import { StreamItem } from "../../types";
+import { TagChipEditor } from "../shared/TagChipEditor";
 
 interface StreamQuickEditModalProps {
   stream: StreamItem;
@@ -90,13 +91,6 @@ export const StreamQuickEditModal: React.FC<StreamQuickEditModalProps> = ({
         .filter(Boolean),
     [tagsText],
   );
-
-  const handleToggleTagSuggestion = (tag: string) => {
-    const set = new Set(currentTagList);
-    if (set.has(tag)) set.delete(tag);
-    else set.add(tag);
-    setTagsText(Array.from(set).join(", "));
-  };
 
   const buildPatch = (): Partial<StreamItem> => {
     const cleanedTags = Array.from(
@@ -367,46 +361,18 @@ export const StreamQuickEditModal: React.FC<StreamQuickEditModalProps> = ({
               className="text-xs font-medium block"
               style={{ color: "var(--text-secondary)" }}
             >
-              Tags (comma-separated)
+              Tags
             </label>
-            <input
-              type="text"
-              value={tagsText}
-              onChange={(e) => setTagsText(e.target.value)}
-              placeholder="528hz, silent, overnight, booster"
-              className="w-full h-8 px-2.5 rounded-lg border text-xs outline-none transition-colors hover:border-[var(--border-strong)] focus:border-[var(--accent)]"
-              style={{
-                backgroundColor: "var(--bg-surface-subtle)",
-                borderColor: "var(--border-subtle)",
-                color: "var(--text-primary)",
-              }}
+            <TagChipEditor
+              kind="tags"
+              values={currentTagList}
+              onChange={(next) => setTagsText(next.join(", "))}
+              suggestions={existingTags.map((value) => ({ value }))}
+              quickSuggestions={existingTags.slice(0, 8)}
+              placeholder="Add tag..."
+              prefixHash
+              compact
             />
-            {existingTags.length > 0 && (
-              <div className="flex flex-wrap gap-1 pt-0.5">
-                {existingTags.map((tag) => {
-                  const active = currentTagList.includes(tag);
-                  return (
-                    <button
-                      key={tag}
-                      type="button"
-                      onClick={() => handleToggleTagSuggestion(tag)}
-                      className="h-6 px-2 rounded-md border text-[11px] font-medium transition-colors cursor-pointer"
-                      style={{
-                        backgroundColor: active
-                          ? "var(--accent-soft)"
-                          : "var(--bg-surface)",
-                        borderColor: active
-                          ? "var(--accent)"
-                          : "var(--border-subtle)",
-                        color: active ? "var(--accent)" : "var(--text-muted)",
-                      }}
-                    >
-                      #{tag}
-                    </button>
-                  );
-                })}
-              </div>
-            )}
           </div>
 
           {/* Rating & Favorite row */}

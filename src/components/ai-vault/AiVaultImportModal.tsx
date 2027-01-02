@@ -16,6 +16,7 @@ import {
   Upload,
   X,
 } from "lucide-react";
+import { TagChipEditor } from "../shared/TagChipEditor";
 import {
   parseConversationTranscript,
   parseVendorJsonExport,
@@ -849,20 +850,17 @@ export const AiVaultImportModal: React.FC<AiVaultImportModalProps> = ({
                       borderColor: "var(--border-subtle)",
                     }}
                   />
-                  <input
-                    type="text"
-                    value={tagsInput}
-                    onChange={(e) => setTagsInput(e.target.value)}
+                  <TagChipEditor
+                    kind="tags"
+                    values={parseTags(tagsInput)}
+                    onChange={(next) => setTagsInput(next.join(", "))}
+                    suggestions={parsedPaste?.suggestedTags || []}
                     placeholder={
                       parsedPaste?.suggestedTags?.length
                         ? parsedPaste.suggestedTags.join(", ")
-                        : "Tags (comma-separated)"
+                        : "Add tags..."
                     }
-                    className="h-8 px-2.5 rounded-lg border text-xs outline-none focus:border-[var(--accent)]"
-                    style={{
-                      backgroundColor: "var(--bg-canvas)",
-                      borderColor: "var(--border-subtle)",
-                    }}
+                    compact
                   />
                   <input
                     type="url"

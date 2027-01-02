@@ -12,6 +12,7 @@ import {
   X,
 } from "lucide-react";
 import React, { useEffect, useMemo, useState } from "react";
+import { TagChipEditor } from "../shared/TagChipEditor";
 import {
   flattenFoldersHierarchy,
   getBookFolderIds,
@@ -983,29 +984,37 @@ export const BulkEditModal: React.FC<BulkEditModalProps> = ({
                 )}
               </div>
 
-              <div className="flex gap-1.5">
-                <input
-                  type="text"
-                  value={newTagInput}
-                  onChange={(e) => setNewTagInput(e.target.value)}
-                  onKeyDown={(e) => {
-                    if (e.key === "Enter" || e.key === ",") {
-                      e.preventDefault();
-                      handleAddTagDraft(newTagInput);
+              <TagChipEditor
+                kind="tags"
+                values={allTagEntries
+                  .filter(({ lower }) => tagOverrides[lower] === "add")
+                  .map(({ label }) => label)}
+                onChange={(next) => {
+                  const nextLower = new Map(
+                    next.map((t) => [t.toLowerCase(), t]),
+                  );
+                  setTagOverrides((prev) => {
+                    const updated = { ...prev };
+                    for (const [k, v] of Object.entries(updated)) {
+                      if (v === "add" && !nextLower.has(k)) {
+                        updated[k] = "unchanged";
+                      }
                     }
-                  }}
-                  placeholder="Type a new tag and press Enter..."
-                  className="flex-1 min-w-0 h-8 px-2.5 text-xs rounded-lg border border-[var(--border-subtle)] hover:border-[var(--border-strong)] bg-[var(--bg-surface-subtle)] text-[var(--text-primary)] placeholder:text-[var(--text-muted)] transition-colors outline-none focus:border-[var(--accent)]"
-                />
-                <button
-                  type="button"
-                  onClick={() => handleAddTagDraft(newTagInput)}
-                  className="inline-flex items-center gap-1 px-3 py-1.5 text-xs font-medium rounded-md border border-[var(--border-strong)] bg-[var(--bg-surface)] text-[var(--text-primary)] hover:bg-[var(--bg-surface-hover)] cursor-pointer whitespace-nowrap"
-                >
-                  <Plus className="w-3.5 h-3.5" />
-                  <span>Add</span>
-                </button>
-              </div>
+                    for (const [lower] of nextLower) {
+                      updated[lower] = "add";
+                    }
+                    return updated;
+                  });
+                  for (const [lower, label] of nextLower) {
+                    if (!allTagEntries.some((e) => e.lower === lower)) {
+                      handleAddTagDraft(label);
+                    }
+                  }
+                }}
+                suggestions={allTagEntries.map(({ label }) => ({ value: label }))}
+                placeholder="Add or search tags..."
+                compact
+              />
 
               {allTagEntries.length === 0 ? (
                 <p className="text-xs text-[var(--text-muted)]">

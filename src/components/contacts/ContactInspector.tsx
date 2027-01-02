@@ -34,6 +34,7 @@ import {
   UserPlus,
   X,
 } from "lucide-react";
+import { TagChipEditor } from "../shared/TagChipEditor";
 import {
   buildAddressMapsUrl,
   buildMailtoHref,
@@ -2782,52 +2783,19 @@ export const ContactInspector: React.FC<ContactInspectorProps> = ({
                   </div>
 
                   <div
-                    className="pt-2.5 border-t space-y-2"
+                    className="pt-2.5 border-t"
                     style={{ borderColor: "var(--border-subtle)" }}
                   >
-                    <div className="flex flex-wrap items-center gap-1.5">
-                      {contact.tags.map((t) => (
-                        <span
-                          key={t}
-                          className="h-6 pl-2 pr-1 rounded-md border text-[11px] font-medium inline-flex items-center gap-1"
-                          style={{
-                            backgroundColor: "var(--bg-surface-subtle)",
-                            borderColor: "var(--border-subtle)",
-                            color: "var(--text-secondary)",
-                          }}
-                        >
-                          <span>#{t}</span>
-                          <button
-                            type="button"
-                            onClick={() =>
-                              onUpdate(contact.id, {
-                                tags: contact.tags.filter((x) => x !== t),
-                              })
-                            }
-                            className="p-0.5 rounded hover:bg-[var(--bg-surface)] cursor-pointer"
-                            aria-label={`Remove tag ${t}`}
-                          >
-                            <X className="w-2.5 h-2.5" />
-                          </button>
-                        </span>
-                      ))}
-                      <form
-                        onSubmit={handleAddTag}
-                        className="inline-flex items-center gap-1"
-                      >
-                        <Tag
-                          className="w-3 h-3"
-                          style={{ color: "var(--text-muted)" }}
-                        />
-                        <input
-                          type="text"
-                          value={tagDraft}
-                          onChange={(e) => setTagDraft(e.target.value)}
-                          placeholder="+ tag"
-                          className="h-6 w-24 px-1.5 rounded bg-transparent text-xs outline-none focus:bg-[var(--bg-surface-subtle)]"
-                        />
-                      </form>
-                    </div>
+                    <TagChipEditor
+                      kind="tags"
+                      values={contact.tags}
+                      onChange={(next) =>
+                        onUpdate(contact.id, { tags: next })
+                      }
+                      placeholder="Add tag..."
+                      prefixHash
+                      compact
+                    />
                   </div>
                 </div>
               </section>
