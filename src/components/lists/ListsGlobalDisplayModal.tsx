@@ -37,6 +37,7 @@ export interface ListsGlobalDisplayModalProps {
   cardStyle: ListsCardStyle;
   colorCardsByStatus: boolean;
   defaultGroupBy: ListsGroupBy;
+  defaultThenBy: ListsGroupBy;
   defaultSortBy: ListsSortMode;
   includeNestedDefault: boolean;
   itemVisibility: ListsItemVisibility;
@@ -45,6 +46,7 @@ export interface ListsGlobalDisplayModalProps {
   onChangeCardStyle: (style: ListsCardStyle) => void;
   onChangeColorCardsByStatus: (enabled: boolean) => void;
   onChangeDefaultGroupBy: (groupBy: ListsGroupBy) => void;
+  onChangeDefaultThenBy: (thenBy: ListsGroupBy) => void;
   onChangeDefaultSortBy: (sortBy: ListsSortMode) => void;
   onChangeIncludeNestedDefault: (enabled: boolean) => void;
   onToggleItemVisibility: (key: ListsItemBooleanVisibilityKey) => void;
@@ -63,6 +65,7 @@ const GROUP_OPTIONS: Array<{ value: ListsGroupBy; label: string }> = [
   { value: "topic", label: "Topic" },
   { value: "date", label: "Date" },
   { value: "provider", label: "Provider" },
+  { value: "platform", label: "Platform" },
 ];
 
 const SORT_OPTIONS: Array<{ value: ListsSortMode; label: string }> = [
@@ -87,6 +90,7 @@ export const ListsGlobalDisplayModal: React.FC<
   cardStyle,
   colorCardsByStatus,
   defaultGroupBy,
+  defaultThenBy,
   defaultSortBy,
   includeNestedDefault,
   itemVisibility,
@@ -95,6 +99,7 @@ export const ListsGlobalDisplayModal: React.FC<
   onChangeCardStyle,
   onChangeColorCardsByStatus,
   onChangeDefaultGroupBy,
+  onChangeDefaultThenBy,
   onChangeDefaultSortBy,
   onChangeIncludeNestedDefault,
   onToggleItemVisibility,
@@ -202,9 +207,16 @@ export const ListsGlobalDisplayModal: React.FC<
             </span>
             <select
               value={defaultGroupBy}
-              onChange={(e) =>
-                onChangeDefaultGroupBy(e.target.value as ListsGroupBy)
-              }
+              onChange={(e) => {
+                const nextGroup = e.target.value as ListsGroupBy;
+                onChangeDefaultGroupBy(nextGroup);
+                if (
+                  nextGroup === "none" ||
+                  (defaultThenBy === nextGroup && nextGroup !== "sublist")
+                ) {
+                  onChangeDefaultThenBy("none");
+                }
+              }}
               className="w-full h-8 px-2 rounded-lg border text-[11.5px] outline-none cursor-pointer"
               style={{
                 backgroundColor: "var(--bg-surface-subtle)",
@@ -225,21 +237,27 @@ export const ListsGlobalDisplayModal: React.FC<
               className="text-[11px] font-medium block"
               style={{ color: "var(--text-secondary)" }}
             >
-              Default Sort By
+              Default Then By
             </span>
             <select
-              value={defaultSortBy}
+              value={defaultGroupBy === "none" ? "none" : defaultThenBy}
+              disabled={defaultGroupBy === "none"}
               onChange={(e) =>
-                onChangeDefaultSortBy(e.target.value as ListsSortMode)
+                onChangeDefaultThenBy(e.target.value as ListsGroupBy)
               }
-              className="w-full h-8 px-2 rounded-lg border text-[11.5px] outline-none cursor-pointer"
+              className="w-full h-8 px-2 rounded-lg border text-[11.5px] outline-none cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
               style={{
                 backgroundColor: "var(--bg-surface-subtle)",
                 borderColor: "var(--border-subtle)",
                 color: "var(--text-primary)",
               }}
             >
-              {SORT_OPTIONS.map((opt) => (
+              {GROUP_OPTIONS.filter(
+                (opt) =>
+                  opt.value === "none" ||
+                  opt.value === "sublist" ||
+                  opt.value !== defaultGroupBy,
+              ).map((opt) => (
                 <option key={opt.value} value={opt.value}>
                   {opt.label}
                 </option>
@@ -247,6 +265,33 @@ export const ListsGlobalDisplayModal: React.FC<
             </select>
           </label>
         </div>
+
+        <label className="space-y-1 block">
+          <span
+            className="text-[11px] font-medium block"
+            style={{ color: "var(--text-secondary)" }}
+          >
+            Default Sort By
+          </span>
+          <select
+            value={defaultSortBy}
+            onChange={(e) =>
+              onChangeDefaultSortBy(e.target.value as ListsSortMode)
+            }
+            className="w-full h-8 px-2 rounded-lg border text-[11.5px] outline-none cursor-pointer"
+            style={{
+              backgroundColor: "var(--bg-surface-subtle)",
+              borderColor: "var(--border-subtle)",
+              color: "var(--text-primary)",
+            }}
+          >
+            {SORT_OPTIONS.map((opt) => (
+              <option key={opt.value} value={opt.value}>
+                {opt.label}
+              </option>
+            ))}
+          </select>
+        </label>
 
         <GlobalToggleSwitch
           checked={includeNestedDefault}

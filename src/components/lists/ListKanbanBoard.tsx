@@ -23,6 +23,7 @@ export interface KanbanColumnDef {
   tag?: string;
   topic?: string;
   provider?: string;
+  platform?: string;
   dateKey?: string;
   collapsible?: boolean;
   items: ListItem[];
@@ -794,6 +795,49 @@ export function buildKanbanColumnsForProviders(
       label: cols.length === 0 ? "Items" : "No Provider",
       color: fallbackColor,
       provider: "",
+      items: empty,
+    });
+  }
+
+  return cols;
+}
+
+export function buildKanbanColumnsForPlatforms(
+  items: ListItem[],
+  getPlatform: (item: ListItem) => string,
+  fallbackColor = "#06b6d4",
+): KanbanColumnDef[] {
+  const buckets = new Map<string, { label: string; items: ListItem[] }>();
+  const empty: ListItem[] = [];
+
+  for (const item of items) {
+    const platform = getPlatform(item).trim();
+    if (!platform) {
+      empty.push(item);
+    } else {
+      const key = platform.toLowerCase();
+      const entry = buckets.get(key) || { label: platform, items: [] };
+      entry.items.push(item);
+      buckets.set(key, entry);
+    }
+  }
+
+  const cols: KanbanColumnDef[] = Array.from(buckets.entries())
+    .sort(([, a], [, b]) => a.label.localeCompare(b.label))
+    .map(([key, entry]) => ({
+      id: `platform:${key}`,
+      label: entry.label,
+      color: fallbackColor,
+      platform: entry.label,
+      items: entry.items,
+    }));
+
+  if (empty.length > 0 || cols.length === 0) {
+    cols.push({
+      id: "platform:__none__",
+      label: cols.length === 0 ? "Items" : "No Platform",
+      color: fallbackColor,
+      platform: "",
       items: empty,
     });
   }

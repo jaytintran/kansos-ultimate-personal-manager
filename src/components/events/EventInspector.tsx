@@ -4,6 +4,7 @@ import {
   ArrowLeft,
   Calendar,
   Check,
+  ChevronDown,
   Clock,
   FolderKanban,
   Hash,
@@ -557,18 +558,18 @@ export const EventInspector: React.FC<EventInspectorProps> = ({
 
         {/* Event Properties */}
         <div
-          className="border-y py-2 space-y-1"
+          className="border-y py-2.5 space-y-1.5"
           style={{ borderColor: "var(--border-subtle)" }}
         >
           <InspectorRow icon={<Calendar className="w-3.5 h-3.5" />} label="Date">
-            <div className="flex flex-wrap items-center gap-1 -mx-1 px-1">
+            <div className="flex flex-wrap items-center gap-1.5">
               <input
                 type="date"
                 value={activeDateKey}
                 onChange={(e) => handleDateChange(e.target.value)}
-                className="h-7 px-2 rounded-md border text-[11px] font-mono outline-none transition-colors hover:border-[var(--border-strong)] focus:border-[var(--accent)]"
+                className="h-8 px-2.5 rounded-lg border text-xs font-mono outline-none transition-colors hover:border-[var(--border-strong)] focus:border-[var(--accent)]"
                 style={{
-                  backgroundColor: "var(--bg-surface)",
+                  backgroundColor: "var(--bg-surface-subtle)",
                   borderColor: "var(--border-subtle)",
                   color: "var(--text-primary)",
                 }}
@@ -580,12 +581,15 @@ export const EventInspector: React.FC<EventInspectorProps> = ({
                     key={opt.label}
                     type="button"
                     onClick={() => handleDateChange(opt.key)}
-                    className="h-7 px-2 rounded-md text-[11px] font-medium transition-colors hover:bg-[var(--bg-surface-hover)] cursor-pointer"
+                    className="h-8 px-2.5 rounded-lg border text-[11px] font-medium transition-colors hover:border-[var(--border-strong)] cursor-pointer"
                     style={{
                       backgroundColor: active
                         ? "var(--accent-soft)"
-                        : "transparent",
-                      color: active ? "var(--accent)" : "var(--text-muted)",
+                        : "var(--bg-surface-subtle)",
+                      borderColor: active
+                        ? "var(--accent)"
+                        : "var(--border-subtle)",
+                      color: active ? "var(--accent)" : "var(--text-secondary)",
                     }}
                   >
                     {opt.label}
@@ -596,21 +600,21 @@ export const EventInspector: React.FC<EventInspectorProps> = ({
           </InspectorRow>
 
           <InspectorRow icon={<Clock className="w-3.5 h-3.5" />} label="Time">
-            <div className="flex flex-wrap items-center gap-1.5 -mx-1 px-1">
+            <div className="flex flex-wrap items-center gap-1.5">
               <input
                 type="time"
                 value={startTimeVal}
                 onChange={(e) => handleStartTimeChange(e.target.value)}
                 aria-label="Start time"
-                className="h-7 px-2 rounded-md border text-[11px] font-mono outline-none transition-colors hover:border-[var(--border-strong)] focus:border-[var(--accent)]"
+                className="h-8 px-2.5 rounded-lg border text-xs font-mono outline-none transition-colors hover:border-[var(--border-strong)] focus:border-[var(--accent)]"
                 style={{
-                  backgroundColor: "var(--bg-surface)",
+                  backgroundColor: "var(--bg-surface-subtle)",
                   borderColor: "var(--border-subtle)",
                   color: "var(--text-primary)",
                 }}
               />
               <span
-                className="text-[11px]"
+                className="text-xs"
                 style={{ color: "var(--text-muted)" }}
               >
                 –
@@ -622,9 +626,9 @@ export const EventInspector: React.FC<EventInspectorProps> = ({
                     value={endTimeVal}
                     onChange={(e) => handleEndTimeChange(e.target.value)}
                     aria-label="End time"
-                    className="h-7 px-2 rounded-md border text-[11px] font-mono outline-none transition-colors hover:border-[var(--border-strong)] focus:border-[var(--accent)]"
+                    className="h-8 px-2.5 rounded-lg border text-xs font-mono outline-none transition-colors hover:border-[var(--border-strong)] focus:border-[var(--accent)]"
                     style={{
-                      backgroundColor: "var(--bg-surface)",
+                      backgroundColor: "var(--bg-surface-subtle)",
                       borderColor: "var(--border-subtle)",
                       color: "var(--text-primary)",
                     }}
@@ -634,7 +638,7 @@ export const EventInspector: React.FC<EventInspectorProps> = ({
                     onClick={() => setEndAt(null)}
                     title="Clear end time"
                     aria-label="Clear end time"
-                    className="h-6 w-6 flex items-center justify-center rounded hover:bg-[var(--bg-surface-hover)] cursor-pointer"
+                    className="h-6 w-6 flex items-center justify-center rounded-md hover:bg-[var(--bg-surface-hover)] cursor-pointer"
                     style={{ color: "var(--text-muted)" }}
                   >
                     <X className="w-3 h-3" />
@@ -650,8 +654,12 @@ export const EventInspector: React.FC<EventInspectorProps> = ({
                     const nextM = String(mm || 0).padStart(2, "0");
                     handleEndTimeChange(`${nextH}:${nextM}`);
                   }}
-                  className="h-7 px-2 rounded-md text-[11px] transition-colors hover:bg-[var(--bg-surface-hover)] cursor-pointer"
-                  style={{ color: "var(--text-muted)" }}
+                  className="h-8 px-2.5 rounded-lg border text-[11px] font-medium transition-colors hover:border-[var(--border-strong)] cursor-pointer"
+                  style={{
+                    backgroundColor: "var(--bg-surface-subtle)",
+                    borderColor: "var(--border-subtle)",
+                    color: "var(--text-muted)",
+                  }}
                 >
                   + End time
                 </button>
@@ -660,73 +668,74 @@ export const EventInspector: React.FC<EventInspectorProps> = ({
           </InspectorRow>
 
           <InspectorRow icon={<Tag className="w-3.5 h-3.5" />} label="Category">
-            <div className="flex items-center gap-1 -mx-1">
-              {(["personal", "official"] as EventCategory[]).map((cat) => {
-                const active = eventCategory === cat;
-                return (
-                  <button
-                    key={cat}
-                    type="button"
-                    onClick={() => setEventCategory(cat)}
-                    className="px-2 py-1 rounded-md text-xs font-medium capitalize transition-colors cursor-pointer"
-                    style={{
-                      backgroundColor: active
-                        ? "var(--accent-soft)"
-                        : "transparent",
-                      color: active
-                        ? "var(--accent)"
-                        : "var(--text-secondary)",
-                    }}
-                  >
-                    {cat}
-                  </button>
-                );
-              })}
+            <div className="relative inline-flex items-center max-w-full">
+              <select
+                value={eventCategory}
+                onChange={(e) => setEventCategory(e.target.value as EventCategory)}
+                aria-label="Event category"
+                className="h-8 pl-2.5 pr-7 rounded-lg border text-xs font-medium capitalize outline-none cursor-pointer transition-colors hover:border-[var(--border-strong)] focus:border-[var(--accent)] appearance-none"
+                style={{
+                  backgroundColor: "var(--bg-surface-subtle)",
+                  borderColor: "var(--border-subtle)",
+                  color: "var(--text-primary)",
+                }}
+              >
+                <option value="personal" style={{ backgroundColor: "var(--bg-elevated)", color: "var(--text-primary)" }}>
+                  Personal
+                </option>
+                <option value="official" style={{ backgroundColor: "var(--bg-elevated)", color: "var(--text-primary)" }}>
+                  Official
+                </option>
+              </select>
+              <ChevronDown
+                aria-hidden="true"
+                className="w-3.5 h-3.5 pointer-events-none absolute right-2 opacity-50"
+              />
             </div>
           </InspectorRow>
 
           <InspectorRow
             icon={<Users className="w-3.5 h-3.5" />}
             label="Attendance"
-            alignTop
           >
-            <div className="flex flex-wrap items-center gap-1 -mx-1">
-              {(
-                [
-                  { id: null, label: "Pending" },
-                  { id: "attended", label: "Attended" },
-                  { id: "missed", label: "Missed" },
-                  { id: "universal", label: "Universal" },
-                ] as { id: EventAttendance; label: string }[]
-              ).map((opt) => {
-                const active = attendance === opt.id;
-                return (
-                  <button
-                    key={String(opt.id)}
-                    type="button"
-                    onClick={() => {
-                      setAttendance(opt.id);
-                      setEventAttendance(event.id, opt.id);
-                    }}
-                    className="px-2 py-1 rounded-md text-xs font-medium transition-colors cursor-pointer"
-                    style={{
-                      backgroundColor: active
-                        ? "var(--accent-soft)"
-                        : "transparent",
-                      color:
-                        active && opt.id === "attended"
-                          ? "var(--success)"
-                          : active && opt.id === "missed"
-                            ? "var(--danger)"
-                            : active
-                              ? "var(--accent)"
-                              : "var(--text-secondary)",
-                    }}
-                  >
-                    {opt.label}
-                  </button>
-                );
-              })}
+            <div className="relative inline-flex items-center max-w-full">
+              <select
+                value={attendance ?? ""}
+                onChange={(e) => {
+                  const next = (e.target.value || null) as EventAttendance;
+                  setAttendance(next);
+                  setEventAttendance(event.id, next);
+                }}
+                aria-label="Event attendance"
+                className="h-8 pl-2.5 pr-7 rounded-lg border text-xs font-medium outline-none cursor-pointer transition-colors hover:border-[var(--border-strong)] focus:border-[var(--accent)] appearance-none"
+                style={{
+                  backgroundColor: "var(--bg-surface-subtle)",
+                  borderColor: "var(--border-subtle)",
+                  color:
+                    attendance === "attended"
+                      ? "var(--success)"
+                      : attendance === "missed"
+                        ? "var(--danger)"
+                        : "var(--text-primary)",
+                }}
+              >
+                <option value="" style={{ backgroundColor: "var(--bg-elevated)", color: "var(--text-primary)" }}>
+                  Pending
+                </option>
+                <option value="attended" style={{ backgroundColor: "var(--bg-elevated)", color: "var(--text-primary)" }}>
+                  Attended
+                </option>
+                <option value="missed" style={{ backgroundColor: "var(--bg-elevated)", color: "var(--text-primary)" }}>
+                  Missed
+                </option>
+                <option value="universal" style={{ backgroundColor: "var(--bg-elevated)", color: "var(--text-primary)" }}>
+                  Universal
+                </option>
+              </select>
+              <ChevronDown
+                aria-hidden="true"
+                className="w-3.5 h-3.5 pointer-events-none absolute right-2 opacity-50"
+              />
             </div>
           </InspectorRow>
 
@@ -739,8 +748,12 @@ export const EventInspector: React.FC<EventInspectorProps> = ({
               value={location}
               onChange={(e) => setLocation(e.target.value)}
               placeholder="Add location..."
-              className="w-full bg-transparent rounded-md px-2 py-1 -mx-1 text-xs outline-none transition-colors hover:bg-[var(--bg-surface-hover)] focus:bg-[var(--bg-surface-hover)] placeholder:opacity-50"
-              style={{ color: "var(--text-primary)" }}
+              className="w-full max-w-[210px] h-8 px-2.5 rounded-lg border text-xs outline-none transition-colors hover:border-[var(--border-strong)] focus:border-[var(--accent)] placeholder:opacity-50"
+              style={{
+                backgroundColor: "var(--bg-surface-subtle)",
+                borderColor: "var(--border-subtle)",
+                color: "var(--text-primary)",
+              }}
             />
           </InspectorRow>
 
@@ -751,11 +764,14 @@ export const EventInspector: React.FC<EventInspectorProps> = ({
             <button
               type="button"
               onClick={() => setIsAchievement((v) => !v)}
-              className="px-2 py-1 -mx-1 rounded-md text-xs font-medium inline-flex items-center gap-1.5 transition-colors hover:bg-[var(--bg-surface-hover)] cursor-pointer"
+              className="h-8 px-2.5 rounded-lg border text-xs font-medium inline-flex items-center gap-1.5 transition-colors hover:border-[var(--border-strong)] cursor-pointer"
               style={{
                 backgroundColor: isAchievement
                   ? "color-mix(in srgb, var(--warning) 14%, transparent)"
-                  : "transparent",
+                  : "var(--bg-surface-subtle)",
+                borderColor: isAchievement
+                  ? "var(--warning)"
+                  : "var(--border-subtle)",
                 color: isAchievement ? "var(--warning)" : "var(--text-muted)",
               }}
             >
@@ -824,8 +840,12 @@ export const EventInspector: React.FC<EventInspectorProps> = ({
                       if (tagInput.trim()) handleAddTag(tagInput);
                     }}
                     placeholder="+ Add tag"
-                    className="w-24 bg-transparent rounded-md px-1.5 py-0.5 text-[11px] font-mono outline-none transition-colors hover:bg-[var(--bg-surface-hover)] focus:bg-[var(--bg-surface-hover)] placeholder:opacity-55"
-                    style={{ color: "var(--text-primary)" }}
+                    className="w-28 h-7 px-2 rounded-lg border text-[11px] font-mono outline-none transition-colors hover:border-[var(--border-strong)] focus:border-[var(--accent)] placeholder:opacity-55"
+                    style={{
+                      backgroundColor: "var(--bg-surface-subtle)",
+                      borderColor: "var(--border-subtle)",
+                      color: "var(--text-primary)",
+                    }}
                   />
                 </form>
               </div>

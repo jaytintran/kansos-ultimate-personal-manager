@@ -2171,7 +2171,7 @@ interface WorkspaceContextValue {
   ) => ListItem | null;
   updateListItem: (id: string, patch: Partial<ListItem>) => void;
   batchMutateListTaxonomy: (
-    kind: "tags" | "topics" | "provider",
+    kind: "tags" | "topics" | "provider" | "platform",
     action: "rename" | "merge" | "remove",
     sourceValue: string,
     targetValue?: string,
@@ -8773,7 +8773,7 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
 
   const batchMutateListTaxonomy = useCallback(
     (
-      kind: "tags" | "topics" | "provider",
+      kind: "tags" | "topics" | "provider" | "platform",
       action: "rename" | "merge" | "remove",
       sourceValue: string,
       targetValue?: string,
@@ -8797,6 +8797,16 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
               ...item,
               provider: isAssignAction ? nextClean : "",
               subtitle: undefined,
+              updatedAt: nowIso,
+            };
+          }
+          if (kind === "platform") {
+            const current = (item.platform ?? "").trim();
+            if (current.toLowerCase() !== sourceLower) return item;
+            touched += 1;
+            return {
+              ...item,
+              platform: isAssignAction ? nextClean : "",
               updatedAt: nowIso,
             };
           }

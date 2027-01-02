@@ -2360,15 +2360,23 @@ export const NoteTabEditor: React.FC<NoteTabEditorProps> = ({
                     <button
                       type="button"
                       onClick={() => onOpenTimestamps(note.id, "date")}
-                      className="w-full text-left rounded-md px-2 py-1 -mx-1 font-mono tabular-nums transition-colors hover:bg-[var(--bg-surface-hover)] cursor-pointer"
-                      style={{ color: "var(--text-primary)" }}
+                      className="inline-flex items-center h-8 rounded-lg border px-2.5 font-mono tabular-nums transition-colors hover:border-[var(--border-strong)] cursor-pointer"
+                      style={{
+                        backgroundColor: "var(--bg-surface-subtle)",
+                        borderColor: "var(--border-subtle)",
+                        color: "var(--text-primary)",
+                      }}
                     >
                       {formatCompactDayHeading(getEntryDayKey(note))}
                     </button>
                   ) : (
                     <span
-                      className="block px-2 py-1 -mx-1 font-mono tabular-nums"
-                      style={{ color: "var(--text-primary)" }}
+                      className="inline-flex items-center h-8 px-2.5 rounded-lg border font-mono tabular-nums"
+                      style={{
+                        backgroundColor: "var(--bg-surface-subtle)",
+                        borderColor: "var(--border-subtle)",
+                        color: "var(--text-primary)",
+                      }}
                     >
                       {formatCompactDayHeading(getEntryDayKey(note))}
                     </span>
@@ -2384,15 +2392,23 @@ export const NoteTabEditor: React.FC<NoteTabEditorProps> = ({
                     <button
                       type="button"
                       onClick={() => onOpenTimestamps(note.id, "created")}
-                      className="w-full text-left rounded-md px-2 py-1 -mx-1 font-mono tabular-nums transition-colors hover:bg-[var(--bg-surface-hover)] cursor-pointer"
-                      style={{ color: "var(--text-secondary)" }}
+                      className="inline-flex items-center h-8 rounded-lg border px-2.5 font-mono tabular-nums transition-colors hover:border-[var(--border-strong)] cursor-pointer"
+                      style={{
+                        backgroundColor: "var(--bg-surface-subtle)",
+                        borderColor: "var(--border-subtle)",
+                        color: "var(--text-secondary)",
+                      }}
                     >
                       {formatTime(note.createdAt, timeFormat)}
                     </button>
                   ) : (
                     <span
-                      className="block px-2 py-1 -mx-1 font-mono tabular-nums"
-                      style={{ color: "var(--text-secondary)" }}
+                      className="inline-flex items-center h-8 px-2.5 rounded-lg border font-mono tabular-nums"
+                      style={{
+                        backgroundColor: "var(--bg-surface-subtle)",
+                        borderColor: "var(--border-subtle)",
+                        color: "var(--text-secondary)",
+                      }}
                     >
                       {formatTime(note.createdAt, timeFormat)}
                     </span>
@@ -2541,8 +2557,9 @@ export const NoteTabEditor: React.FC<NoteTabEditorProps> = ({
                                   : bookLink.locationLabel,
                               });
                             }}
-                            className="w-14 h-7 px-1.5 rounded-md border bg-transparent text-xs font-mono tabular-nums outline-none focus:border-[var(--accent)]"
+                            className="w-16 h-8 px-2 rounded-lg border text-xs font-mono tabular-nums outline-none transition-colors hover:border-[var(--border-strong)] focus:border-[var(--accent)]"
                             style={{
+                              backgroundColor: "var(--bg-surface-subtle)",
                               borderColor: "var(--border-subtle)",
                               color: "var(--text-primary)",
                             }}
@@ -2557,8 +2574,9 @@ export const NoteTabEditor: React.FC<NoteTabEditorProps> = ({
                               })
                             }
                             placeholder="Location label"
-                            className="flex-1 min-w-0 h-7 px-2 rounded-md border bg-transparent text-xs outline-none focus:border-[var(--accent)]"
+                            className="flex-1 min-w-0 max-w-[200px] h-8 px-2.5 rounded-lg border text-xs outline-none transition-colors hover:border-[var(--border-strong)] focus:border-[var(--accent)]"
                             style={{
+                              backgroundColor: "var(--bg-surface-subtle)",
                               borderColor: "var(--border-subtle)",
                               color: "var(--text-primary)",
                             }}
@@ -2691,8 +2709,12 @@ export const NoteTabEditor: React.FC<NoteTabEditorProps> = ({
                           if (tagInput.trim()) handleAddTag(tagInput);
                         }}
                         placeholder="+ Add tag"
-                        className="w-24 bg-transparent rounded-md px-1.5 py-0.5 text-xs font-mono outline-none transition-colors hover:bg-[var(--bg-surface-hover)] focus:bg-[var(--bg-surface-hover)] placeholder:opacity-55"
-                        style={{ color: "var(--text-primary)" }}
+                        className="w-28 h-7 rounded-lg border px-2 text-xs font-mono outline-none transition-colors hover:border-[var(--border-strong)] focus:border-[var(--accent)] placeholder:opacity-55"
+                        style={{
+                          backgroundColor: "var(--bg-surface-subtle)",
+                          borderColor: "var(--border-subtle)",
+                          color: "var(--text-primary)",
+                        }}
                       />
                     </form>
                   </div>

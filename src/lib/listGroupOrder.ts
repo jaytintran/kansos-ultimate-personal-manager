@@ -7,7 +7,8 @@ export function isGroupOrderKind(value: string): value is ListsGroupOrderKind {
     value === "tag" ||
     value === "topic" ||
     value === "date" ||
-    value === "provider"
+    value === "provider" ||
+    value === "platform"
   );
 }
 

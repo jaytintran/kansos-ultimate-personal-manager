@@ -6,6 +6,7 @@ import {
   CalendarClock,
   Check,
   CheckCircle2,
+  ChevronDown,
   Circle,
   Clock,
   Eye,
@@ -620,26 +621,36 @@ export const TimelineInspector: React.FC<TimelineInspectorProps> = ({
                         : "var(--accent)",
             }}
           />
-          <select
-            value={entry.type}
-            onChange={(e) => handleChangeEntryType(e.target.value as EntryType)}
-            aria-label="Entry type"
-            className="bg-transparent text-xs font-semibold outline-none cursor-pointer rounded px-1 py-0.5 hover:bg-[var(--bg-surface-hover)]"
-            style={{ color: "var(--text-primary)" }}
-          >
-            {ENTRY_TYPE_OPTIONS.map((opt) => (
-              <option
-                key={opt.id}
-                value={opt.id}
-                style={{
-                  backgroundColor: "var(--bg-elevated)",
-                  color: "var(--text-primary)",
-                }}
-              >
-                {opt.label}
-              </option>
-            ))}
-          </select>
+          <div className="relative inline-flex items-center max-w-full">
+            <select
+              value={entry.type}
+              onChange={(e) => handleChangeEntryType(e.target.value as EntryType)}
+              aria-label="Entry type"
+              className="appearance-none h-8 pl-2.5 pr-7 rounded-lg border text-xs font-semibold outline-none cursor-pointer transition-colors hover:border-[var(--border-strong)] focus:border-[var(--accent)]"
+              style={{
+                backgroundColor: "var(--bg-surface-subtle)",
+                borderColor: "var(--border-subtle)",
+                color: "var(--text-primary)",
+              }}
+            >
+              {ENTRY_TYPE_OPTIONS.map((opt) => (
+                <option
+                  key={opt.id}
+                  value={opt.id}
+                  style={{
+                    backgroundColor: "var(--bg-elevated)",
+                    color: "var(--text-primary)",
+                  }}
+                >
+                  {opt.label}
+                </option>
+              ))}
+            </select>
+            <ChevronDown
+              aria-hidden="true"
+              className="w-3.5 h-3.5 pointer-events-none absolute right-2 opacity-50"
+            />
+          </div>
         </div>
 
         <div className="flex items-center gap-1 shrink-0">
@@ -928,8 +939,12 @@ export const TimelineInspector: React.FC<TimelineInspectorProps> = ({
                 value={dayKey}
                 onChange={(e) => handleDateChange(e.target.value)}
                 aria-label="Entry date"
-                className="bg-transparent rounded-md px-1.5 py-0.5 text-xs font-mono tabular-nums outline-none hover:bg-[var(--bg-surface-hover)] focus:bg-[var(--bg-surface-hover)]"
-                style={{ color: "var(--text-primary)" }}
+                className="h-8 rounded-lg border px-2.5 text-xs font-mono tabular-nums outline-none transition-colors hover:border-[var(--border-strong)] focus:border-[var(--accent)]"
+                style={{
+                  backgroundColor: "var(--bg-surface-subtle)",
+                  borderColor: "var(--border-subtle)",
+                  color: "var(--text-primary)",
+                }}
               />
               <button
                 type="button"
@@ -955,8 +970,12 @@ export const TimelineInspector: React.FC<TimelineInspectorProps> = ({
                 if (e.target.value) handleCreatedTimeChange(e.target.value);
               }}
               aria-label="Created time"
-              className="bg-transparent rounded-md px-1.5 py-0.5 -mx-1 text-xs font-mono tabular-nums outline-none hover:bg-[var(--bg-surface-hover)] focus:bg-[var(--bg-surface-hover)]"
-              style={{ color: "var(--text-secondary)" }}
+              className="h-8 rounded-lg border px-2.5 text-xs font-mono tabular-nums outline-none transition-colors hover:border-[var(--border-strong)] focus:border-[var(--accent)]"
+              style={{
+                backgroundColor: "var(--bg-surface-subtle)",
+                borderColor: "var(--border-subtle)",
+                color: "var(--text-secondary)",
+              }}
             />
           </InspectorRow>
 
@@ -977,8 +996,10 @@ export const TimelineInspector: React.FC<TimelineInspectorProps> = ({
                     value={scheduledTimeStr}
                     onChange={(e) => handleScheduledTimeChange(e.target.value)}
                     aria-label="Scheduled time"
-                    className="bg-transparent rounded-md px-1.5 py-0.5 text-xs font-mono tabular-nums outline-none hover:bg-[var(--bg-surface-hover)] focus:bg-[var(--bg-surface-hover)]"
+                    className="h-8 rounded-lg border px-2.5 text-xs font-mono tabular-nums outline-none transition-colors hover:border-[var(--border-strong)] focus:border-[var(--accent)]"
                     style={{
+                      backgroundColor: "var(--bg-surface-subtle)",
+                      borderColor: "var(--border-subtle)",
                       color: entry.scheduledAt
                         ? "var(--color-entity-blue)"
                         : "var(--text-muted)",
@@ -1013,8 +1034,10 @@ export const TimelineInspector: React.FC<TimelineInspectorProps> = ({
                   value={endTimeStr}
                   onChange={(e) => handleEndTimeChange(e.target.value)}
                   aria-label="End time"
-                  className="bg-transparent rounded-md px-1.5 py-0.5 text-xs font-mono tabular-nums outline-none hover:bg-[var(--bg-surface-hover)] focus:bg-[var(--bg-surface-hover)]"
+                  className="h-8 rounded-lg border px-2.5 text-xs font-mono tabular-nums outline-none transition-colors hover:border-[var(--border-strong)] focus:border-[var(--accent)]"
                   style={{
+                    backgroundColor: "var(--bg-surface-subtle)",
+                    borderColor: "var(--border-subtle)",
                     color: entry.endAt
                       ? "var(--text-primary)"
                       : "var(--text-muted)",
@@ -1050,8 +1073,10 @@ export const TimelineInspector: React.FC<TimelineInspectorProps> = ({
                     value={completedTimeStr}
                     onChange={(e) => handleCompletedTimeChange(e.target.value)}
                     aria-label="Completed time"
-                    className="bg-transparent rounded-md px-1.5 py-0.5 text-xs font-mono tabular-nums outline-none hover:bg-[var(--bg-surface-hover)] focus:bg-[var(--bg-surface-hover)]"
+                    className="h-8 rounded-lg border px-2.5 text-xs font-mono tabular-nums outline-none transition-colors hover:border-[var(--border-strong)] focus:border-[var(--accent)]"
                     style={{
+                      backgroundColor: "var(--bg-surface-subtle)",
+                      borderColor: "var(--border-subtle)",
                       color: entry.completedAt
                         ? "var(--success)"
                         : "var(--text-muted)",
@@ -1143,8 +1168,9 @@ export const TimelineInspector: React.FC<TimelineInspectorProps> = ({
                         }}
                         placeholder="Custom (45m)"
                         aria-label="Custom task duration"
-                        className="w-24 bg-transparent rounded-md px-1.5 py-0.5 text-[11px] font-mono tabular-nums outline-none border hover:bg-[var(--bg-surface-hover)] focus:bg-[var(--bg-surface-hover)]"
+                        className="w-28 h-8 rounded-lg border px-2.5 text-[11px] font-mono tabular-nums outline-none transition-colors hover:border-[var(--border-strong)] focus:border-[var(--accent)]"
                         style={{
+                          backgroundColor: "var(--bg-surface-subtle)",
                           borderColor: "var(--border-subtle)",
                           color: "var(--text-primary)",
                         }}
@@ -1182,28 +1208,43 @@ export const TimelineInspector: React.FC<TimelineInspectorProps> = ({
                 icon={<Tag className="w-3.5 h-3.5" />}
                 label="Category"
               >
-                <div className="flex items-center gap-1 -mx-1">
-                  {(["official", "personal"] as EventCategory[]).map((cat) => {
-                    const active = eventCategory === cat;
-                    return (
-                      <button
-                        key={cat}
-                        type="button"
-                        onClick={() => setEventCategory(cat)}
-                        className="px-2 py-0.5 rounded-md text-xs font-medium capitalize transition-colors cursor-pointer"
-                        style={{
-                          backgroundColor: active
-                            ? "var(--accent-soft)"
-                            : "transparent",
-                          color: active
-                            ? "var(--accent)"
-                            : "var(--text-secondary)",
-                        }}
-                      >
-                        {cat}
-                      </button>
-                    );
-                  })}
+                <div className="relative inline-flex items-center max-w-full">
+                  <select
+                    value={eventCategory}
+                    onChange={(e) =>
+                      setEventCategory(e.target.value as EventCategory)
+                    }
+                    aria-label="Event category"
+                    className="appearance-none h-8 pl-2.5 pr-7 rounded-lg border text-xs font-medium capitalize outline-none cursor-pointer transition-colors hover:border-[var(--border-strong)] focus:border-[var(--accent)]"
+                    style={{
+                      backgroundColor: "var(--bg-surface-subtle)",
+                      borderColor: "var(--border-subtle)",
+                      color: "var(--text-primary)",
+                    }}
+                  >
+                    <option
+                      value="official"
+                      style={{
+                        backgroundColor: "var(--bg-elevated)",
+                        color: "var(--text-primary)",
+                      }}
+                    >
+                      Official
+                    </option>
+                    <option
+                      value="personal"
+                      style={{
+                        backgroundColor: "var(--bg-elevated)",
+                        color: "var(--text-primary)",
+                      }}
+                    >
+                      Personal
+                    </option>
+                  </select>
+                  <ChevronDown
+                    aria-hidden="true"
+                    className="w-3.5 h-3.5 pointer-events-none absolute right-2 opacity-50"
+                  />
                 </div>
               </InspectorRow>
 
@@ -1211,43 +1252,68 @@ export const TimelineInspector: React.FC<TimelineInspectorProps> = ({
                 icon={<Users className="w-3.5 h-3.5" />}
                 label="Attendance"
               >
-                <div className="flex items-center gap-1 -mx-1 flex-wrap">
-                  {(
-                    [
-                      { id: null, label: "Pending" },
-                      { id: "attended", label: "Attended" },
-                      { id: "missed", label: "Missed" },
-                      { id: "universal", label: "Universal" },
-                    ] as { id: EventAttendance; label: string }[]
-                  ).map((opt) => {
-                    const active = attendance === opt.id;
-                    return (
-                      <button
-                        key={String(opt.id)}
-                        type="button"
-                        onClick={() => {
-                          setAttendance(opt.id);
-                          setEventAttendance(entry.id, opt.id);
-                        }}
-                        className="px-2 py-0.5 rounded-md text-[11px] font-medium transition-colors cursor-pointer"
-                        style={{
-                          backgroundColor: active
-                            ? "var(--accent-soft)"
-                            : "transparent",
-                          color:
-                            active && opt.id === "attended"
-                              ? "var(--success)"
-                              : active && opt.id === "missed"
-                                ? "var(--danger)"
-                                : active
-                                  ? "var(--accent)"
-                                  : "var(--text-secondary)",
-                        }}
-                      >
-                        {opt.label}
-                      </button>
-                    );
-                  })}
+                <div className="relative inline-flex items-center max-w-full">
+                  <select
+                    value={attendance ?? ""}
+                    onChange={(e) => {
+                      const nextVal = (e.target.value || null) as EventAttendance;
+                      setAttendance(nextVal);
+                      setEventAttendance(entry.id, nextVal);
+                    }}
+                    aria-label="Event attendance"
+                    className="appearance-none h-8 pl-2.5 pr-7 rounded-lg border text-xs font-medium outline-none cursor-pointer transition-colors hover:border-[var(--border-strong)] focus:border-[var(--accent)]"
+                    style={{
+                      backgroundColor: "var(--bg-surface-subtle)",
+                      borderColor: "var(--border-subtle)",
+                      color:
+                        attendance === "attended"
+                          ? "var(--success)"
+                          : attendance === "missed"
+                            ? "var(--danger)"
+                            : "var(--text-primary)",
+                    }}
+                  >
+                    <option
+                      value=""
+                      style={{
+                        backgroundColor: "var(--bg-elevated)",
+                        color: "var(--text-primary)",
+                      }}
+                    >
+                      Pending
+                    </option>
+                    <option
+                      value="attended"
+                      style={{
+                        backgroundColor: "var(--bg-elevated)",
+                        color: "var(--text-primary)",
+                      }}
+                    >
+                      Attended
+                    </option>
+                    <option
+                      value="missed"
+                      style={{
+                        backgroundColor: "var(--bg-elevated)",
+                        color: "var(--text-primary)",
+                      }}
+                    >
+                      Missed
+                    </option>
+                    <option
+                      value="universal"
+                      style={{
+                        backgroundColor: "var(--bg-elevated)",
+                        color: "var(--text-primary)",
+                      }}
+                    >
+                      Universal
+                    </option>
+                  </select>
+                  <ChevronDown
+                    aria-hidden="true"
+                    className="w-3.5 h-3.5 pointer-events-none absolute right-2 opacity-50"
+                  />
                 </div>
               </InspectorRow>
 
@@ -1260,8 +1326,12 @@ export const TimelineInspector: React.FC<TimelineInspectorProps> = ({
                   value={location}
                   onChange={(e) => setLocation(e.target.value)}
                   placeholder="Empty"
-                  className="w-full bg-transparent rounded-md px-2 py-1 -mx-1 text-xs outline-none transition-colors hover:bg-[var(--bg-surface-hover)] focus:bg-[var(--bg-surface-hover)] placeholder:opacity-50"
-                  style={{ color: "var(--text-primary)" }}
+                  className="w-full max-w-[210px] h-8 rounded-lg border px-2.5 text-xs outline-none transition-colors hover:border-[var(--border-strong)] focus:border-[var(--accent)] placeholder:opacity-50"
+                  style={{
+                    backgroundColor: "var(--bg-surface-subtle)",
+                    borderColor: "var(--border-subtle)",
+                    color: "var(--text-primary)",
+                  }}
                 />
               </InspectorRow>
             </>
@@ -1435,8 +1505,12 @@ export const TimelineInspector: React.FC<TimelineInspectorProps> = ({
                       if (tagInput.trim()) handleAddTag(tagInput);
                     }}
                     placeholder="+ Add tag"
-                    className="w-24 bg-transparent rounded-md px-1.5 py-0.5 text-[11px] font-mono outline-none transition-colors hover:bg-[var(--bg-surface-hover)] focus:bg-[var(--bg-surface-hover)] placeholder:opacity-55"
-                    style={{ color: "var(--text-primary)" }}
+                    className="w-28 h-7 rounded-lg border px-2 text-[11px] font-mono outline-none transition-colors hover:border-[var(--border-strong)] focus:border-[var(--accent)] placeholder:opacity-55"
+                    style={{
+                      backgroundColor: "var(--bg-surface-subtle)",
+                      borderColor: "var(--border-subtle)",
+                      color: "var(--text-primary)",
+                    }}
                   />
                 </form>
               </div>

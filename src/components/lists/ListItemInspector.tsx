@@ -5,6 +5,7 @@ import {
   Bookmark,
   BookOpen,
   Calendar,
+  ChevronDown,
   ExternalLink,
   FolderKanban,
   Hash,
@@ -14,6 +15,7 @@ import {
   ListChecks,
   Loader2,
   Maximize2,
+  Monitor,
   Play,
   RefreshCw,
   Trash2,
@@ -54,13 +56,16 @@ import { BookLinkPicker, buildBookNoteLink } from "../library/BookLinkPicker";
 import { flattenListTree, formatIndentedListOptionLabel } from "../../lib/listTree";
 import { isReferenceList, normalizeListCollectionType } from "../../lib/listSpaceUtils";
 import {
+  buildPlatformDirectory,
   buildProviderDirectory,
   buildTagsDirectory,
   buildTopicsDirectory,
+  getListItemPlatform,
   getListItemProvider,
   getListItemTags,
   getListItemTopics,
 } from "../../utils/listTaxonomy";
+import { CourseYouTubePlayer } from "./CourseYouTubePlayer";
 import { ListProviderInput, ListTaxonomyMultiPicker } from "./ListTaxonomyPicker";
 
 const STATUS_OPTIONS: { id: ListItemStatus; label: string }[] = [
@@ -77,8 +82,8 @@ const ITEM_META: Record<
   { subtitleLabel: string; subtitlePlaceholder: string; dueLabel: string }
 > = {
   checklist: {
-    subtitleLabel: "Subtitle",
-    subtitlePlaceholder: "Short context, author, or scope...",
+    subtitleLabel: "Provider",
+    subtitlePlaceholder: "e.g. MDN, Martin Kleppmann, MIT...",
     dueLabel: "Due Date",
   },
   reference: {
@@ -143,6 +148,7 @@ interface ListItemInspectorProps {
 function buildMetaSnapshot(src: {
   title: string;
   provider: string;
+  platform: string;
   resourceType: string;
   status: ListItemStatus;
   listId: string;
@@ -173,6 +179,7 @@ export const ListItemInspector: React.FC<ListItemInspectorProps> = ({
 
   const [title, setTitle] = useState(() => item.title ?? "");
   const [provider, setProvider] = useState(() => getListItemProvider(item));
+  const [platform, setPlatform] = useState(() => getListItemPlatform(item));
   const [resourceType, setResourceType] = useState(
     () => item.resourceType ?? "",
   );
@@ -221,6 +228,7 @@ export const ListItemInspector: React.FC<ListItemInspectorProps> = ({
   );
   const [saveState, setSaveState] = useState<"saved" | "saving">("saved");
   const [fetchingYt, setFetchingYt] = useState(false);
+  const [videoActive, setVideoActive] = useState(false);
   const [editorInstance, setEditorInstance] = useState<Editor | null>(null);
 
   const titleRef = useRef<HTMLTextAreaElement | null>(null);
@@ -233,6 +241,7 @@ export const ListItemInspector: React.FC<ListItemInspectorProps> = ({
     buildMetaSnapshot({
       title: item.title ?? "",
       provider: getListItemProvider(item),
+      platform: getListItemPlatform(item),
       resourceType: item.resourceType ?? "",
       status: item.status ?? "inbox",
       listId: item.listId,
@@ -248,6 +257,7 @@ export const ListItemInspector: React.FC<ListItemInspectorProps> = ({
     itemId: item.id,
     title,
     provider,
+    platform,
     resourceType,
     status,
     listId,
@@ -262,6 +272,7 @@ export const ListItemInspector: React.FC<ListItemInspectorProps> = ({
     itemId: item.id,
     title,
     provider,
+    platform,
     resourceType,
     status,
     listId,
@@ -289,6 +300,7 @@ export const ListItemInspector: React.FC<ListItemInspectorProps> = ({
     const incomingSnap = buildMetaSnapshot({
       title: item.title ?? "",
       provider: getListItemProvider(item),
+      platform: getListItemPlatform(item),
       resourceType: item.resourceType ?? "",
       status: item.status ?? "inbox",
       listId: item.listId,
@@ -304,6 +316,7 @@ export const ListItemInspector: React.FC<ListItemInspectorProps> = ({
     const currentLocalSnap = buildMetaSnapshot({
       title: latestDraftRef.current.title,
       provider: latestDraftRef.current.provider,
+      platform: latestDraftRef.current.platform,
       resourceType: latestDraftRef.current.resourceType,
       status: latestDraftRef.current.status,
       listId: latestDraftRef.current.listId,
@@ -317,6 +330,7 @@ export const ListItemInspector: React.FC<ListItemInspectorProps> = ({
     if (currentLocalSnap === lastSavedSnapRef.current) {
       setTitle(item.title ?? "");
       setProvider(getListItemProvider(item));
+      setPlatform(getListItemPlatform(item));
       setResourceType(item.resourceType ?? "");
       setStatus(item.status ?? "inbox");
       setListId(item.listId);
@@ -332,6 +346,7 @@ export const ListItemInspector: React.FC<ListItemInspectorProps> = ({
     item.title,
     item.provider,
     item.subtitle,
+    item.platform,
     item.resourceType,
     item.status,
     item.listId,
@@ -355,6 +370,7 @@ export const ListItemInspector: React.FC<ListItemInspectorProps> = ({
     const snap = buildMetaSnapshot({
       title: draft.title,
       provider: draft.provider,
+      platform: draft.platform,
       resourceType: draft.resourceType,
       status: draft.status,
       listId: draft.listId,
@@ -384,6 +400,7 @@ export const ListItemInspector: React.FC<ListItemInspectorProps> = ({
     updateListItem(draft.itemId, {
       title: draft.title.trim() || "Untitled Item",
       provider: draft.provider.trim(),
+      platform: draft.platform.trim() || undefined,
       subtitle: undefined,
       resourceType: draft.resourceType.trim() || undefined,
       status: draft.status,
@@ -403,6 +420,7 @@ export const ListItemInspector: React.FC<ListItemInspectorProps> = ({
     const currentSnap = buildMetaSnapshot({
       title,
       provider,
+      platform,
       resourceType,
       status,
       listId,
@@ -428,6 +446,7 @@ export const ListItemInspector: React.FC<ListItemInspectorProps> = ({
   }, [
     title,
     provider,
+    platform,
     resourceType,
     status,
     listId,
@@ -470,6 +489,10 @@ export const ListItemInspector: React.FC<ListItemInspectorProps> = ({
     () => buildProviderDirectory(workspace.listItems),
     [workspace.listItems],
   );
+  const platformSuggestions = useMemo(
+    () => buildPlatformDirectory(workspace.listItems),
+    [workspace.listItems],
+  );
   const topicSuggestions = useMemo(
     () => buildTopicsDirectory(workspace.listItems),
     [workspace.listItems],
@@ -498,6 +521,16 @@ export const ListItemInspector: React.FC<ListItemInspectorProps> = ({
     loading: coverLoading,
     refresh: refreshCover,
   } = useListItemCover(coverSourceItem);
+
+  useEffect(() => {
+    setVideoActive(false);
+  }, [item.id]);
+
+  useEffect(() => {
+    if (!ytCourseInfo && videoActive) setVideoActive(false);
+  }, [ytCourseInfo, videoActive]);
+
+  void onPlayYouTubeItem;
 
   const handleFetchYouTubeInfo = useCallback(
     async (forceOverwrite = false) => {
@@ -576,22 +609,16 @@ export const ListItemInspector: React.FC<ListItemInspectorProps> = ({
         </span>
 
         <div className="flex items-center gap-1">
-          {ytCourseInfo && onPlayYouTubeItem && (
+          {ytCourseInfo && videoActive && (
             <button
               type="button"
-              onClick={() => {
-                flushSave();
-                onPlayYouTubeItem(item.id);
-              }}
-              title="Play course video"
-              className="h-7 px-2 rounded-md text-[11px] font-semibold inline-flex items-center gap-1 transition-opacity hover:opacity-90 cursor-pointer"
-              style={{
-                backgroundColor: "var(--accent)",
-                color: "var(--accent-fg)",
-              }}
+              onClick={() => setVideoActive(false)}
+              title="Close video and show thumbnail"
+              aria-label="Close video and show thumbnail"
+              className="h-7 w-7 flex items-center justify-center rounded-md transition-colors hover:bg-[var(--bg-surface-hover)] cursor-pointer"
+              style={{ color: "var(--text-muted)" }}
             >
-              <Play className="w-3 h-3" />
-              <span>Play</span>
+              <ImageIcon className="w-3.5 h-3.5" />
             </button>
           )}
           <button
@@ -643,8 +670,33 @@ export const ListItemInspector: React.FC<ListItemInspectorProps> = ({
 
       {/* Scrollable Inspector Body */}
       <div className="flex-1 min-h-0 overflow-y-auto overscroll-none px-4 py-4 space-y-4">
-        {/* Device-local 16:9 Cover Image Banner (hidden cleanly when unavailable) */}
-        {coverSrc && coverImgErrorSrc !== coverSrc && (
+        {/* Inline YouTube Player OR 16:9 Cover Image Thumbnail with Play overlay */}
+        {ytCourseInfo && videoActive ? (
+          <CourseYouTubePlayer
+            item={{
+              ...item,
+              title: title.trim() || item.title,
+              provider: provider.trim(),
+              subtitle: undefined,
+              status,
+              url: validOpenUrl || url,
+            }}
+            mode="theater"
+            autoplay
+            maxHeightClass="max-h-[260px]"
+            hideHeader
+            hideControlsBar
+            onClose={() => setVideoActive(false)}
+            onOpenStudyTab={() => {
+              flushSave();
+              onOpenAsTab(item.id);
+            }}
+            onMarkCompleted={() => {
+              setStatus("done");
+              pushToast("Video marked completed", "success");
+            }}
+          />
+        ) : coverSrc && coverImgErrorSrc !== coverSrc ? (
           <div
             className="relative aspect-video w-full rounded-xl overflow-hidden border"
             style={{
@@ -661,8 +713,46 @@ export const ListItemInspector: React.FC<ListItemInspectorProps> = ({
                 status === "done" ? "opacity-60 grayscale-[60%]" : ""
               }`}
             />
+            {ytCourseInfo && (
+              <button
+                type="button"
+                onClick={() => setVideoActive(true)}
+                className="absolute bottom-2.5 left-2.5 h-8 px-3 rounded-lg text-xs font-semibold inline-flex items-center gap-1.5 shadow-lg cursor-pointer transition-opacity hover:opacity-95"
+                style={{
+                  backgroundColor: "var(--accent)",
+                  color: "var(--accent-fg)",
+                }}
+              >
+                <Play className="w-3.5 h-3.5 fill-current" />
+                <span>Play</span>
+              </button>
+            )}
           </div>
-        )}
+        ) : ytCourseInfo ? (
+          <div
+            className="flex items-center justify-between gap-2 px-3 py-2 rounded-xl border"
+            style={{
+              backgroundColor: "var(--bg-surface-subtle)",
+              borderColor: "var(--border-subtle)",
+            }}
+          >
+            <span className="inline-flex items-center gap-1.5 text-xs font-medium min-w-0 truncate">
+              <Play className="w-3.5 h-3.5 shrink-0" style={{ color: "var(--accent)" }} />
+              <span className="truncate">YouTube Video</span>
+            </span>
+            <button
+              type="button"
+              onClick={() => setVideoActive(true)}
+              className="h-7 px-2.5 rounded-lg text-[11px] font-semibold shrink-0 cursor-pointer"
+              style={{
+                backgroundColor: "var(--accent)",
+                color: "var(--accent-fg)",
+              }}
+            >
+              Play
+            </button>
+          </div>
+        ) : null}
 
         {/* Title */}
         <textarea
@@ -683,18 +773,34 @@ export const ListItemInspector: React.FC<ListItemInspectorProps> = ({
 
         {/* Properties */}
         <div
-          className="border-y py-2 space-y-0.5"
+          className="border-y py-2.5 space-y-1"
           style={{ borderColor: "var(--border-subtle)" }}
         >
           <InspectorRow
             icon={<UserRound className="w-3.5 h-3.5" />}
-            label="Provider"
+            label={itemMeta.subtitleLabel}
           >
             <ListProviderInput
               value={provider}
               onChange={setProvider}
               suggestions={providerSuggestions}
-              placeholder="e.g. MDN, Martin Kleppmann, MIT..."
+              placeholder={itemMeta.subtitlePlaceholder}
+              className="w-full max-w-[220px]"
+            />
+          </InspectorRow>
+
+          <InspectorRow
+            icon={<Monitor className="w-3.5 h-3.5" />}
+            label="Platform"
+          >
+            <ListProviderInput
+              value={platform}
+              onChange={setPlatform}
+              suggestions={platformSuggestions}
+              placeholder="e.g. YouTube, Udemy, Kindle..."
+              ariaLabel="Clear platform"
+              icon={Monitor}
+              className="w-full max-w-[190px]"
             />
           </InspectorRow>
 
@@ -710,8 +816,12 @@ export const ListItemInspector: React.FC<ListItemInspectorProps> = ({
                   value={resourceType}
                   onChange={(e) => setResourceType(e.target.value)}
                   placeholder="e.g. Article, Docs, Video, Tool"
-                  className="w-full bg-transparent rounded-md px-2 py-1 -mx-1 text-xs outline-none transition-colors hover:bg-[var(--bg-surface-hover)] focus:bg-[var(--bg-surface-hover)] placeholder:opacity-50"
-                  style={{ color: "var(--text-primary)" }}
+                  className="w-full max-w-[190px] h-8 px-2.5 rounded-lg border text-xs outline-none transition-colors hover:border-[var(--border-strong)] focus:border-[var(--accent)] placeholder:opacity-50"
+                  style={{
+                    backgroundColor: "var(--bg-surface-subtle)",
+                    borderColor: "var(--border-subtle)",
+                    color: "var(--text-primary)",
+                  }}
                 />
                 <datalist id="kanso-inspector-resource-types">
                   {RESOURCE_TYPE_SUGGESTIONS.map((rt) => (
@@ -727,25 +837,35 @@ export const ListItemInspector: React.FC<ListItemInspectorProps> = ({
               icon={<ListChecks className="w-3.5 h-3.5" />}
               label="Status"
             >
-              <select
-                value={status}
-                onChange={(e) => setStatus(e.target.value as ListItemStatus)}
-                className="w-full bg-transparent rounded-md px-2 py-1 -mx-1 text-xs font-medium outline-none cursor-pointer transition-colors hover:bg-[var(--bg-surface-hover)]"
-                style={{ color: "var(--text-primary)" }}
-              >
-                {STATUS_OPTIONS.map((opt) => (
-                  <option
-                    key={opt.id}
-                    value={opt.id}
-                    style={{
-                      backgroundColor: "var(--bg-elevated)",
-                      color: "var(--text-primary)",
-                    }}
-                  >
-                    {opt.label}
-                  </option>
-                ))}
-              </select>
+              <div className="relative inline-flex items-center max-w-full">
+                <select
+                  value={status}
+                  onChange={(e) => setStatus(e.target.value as ListItemStatus)}
+                  className="h-8 pl-2.5 pr-7 rounded-lg border text-xs font-medium outline-none cursor-pointer transition-colors hover:border-[var(--border-strong)] focus:border-[var(--accent)] appearance-none"
+                  style={{
+                    backgroundColor: "var(--bg-surface-subtle)",
+                    borderColor: "var(--border-subtle)",
+                    color: "var(--text-primary)",
+                  }}
+                >
+                  {STATUS_OPTIONS.map((opt) => (
+                    <option
+                      key={opt.id}
+                      value={opt.id}
+                      style={{
+                        backgroundColor: "var(--bg-elevated)",
+                        color: "var(--text-primary)",
+                      }}
+                    >
+                      {opt.label}
+                    </option>
+                  ))}
+                </select>
+                <ChevronDown
+                  aria-hidden="true"
+                  className="w-3.5 h-3.5 pointer-events-none absolute right-2 opacity-50"
+                />
+              </div>
             </InspectorRow>
           )}
 
@@ -753,31 +873,41 @@ export const ListItemInspector: React.FC<ListItemInspectorProps> = ({
             icon={<FolderKanban className="w-3.5 h-3.5" />}
             label="List"
           >
-            <select
-              value={listId}
-              onChange={(e) => {
-                const nextListId = e.target.value;
-                setListId(nextListId);
-                if (isReferenceList(lists.find((l) => l.id === nextListId))) {
-                  setStatus("evergreen");
-                }
-              }}
-              className="w-full bg-transparent rounded-md px-2 py-1 -mx-1 text-xs font-medium outline-none cursor-pointer transition-colors hover:bg-[var(--bg-surface-hover)]"
-              style={{ color: "var(--text-primary)" }}
-            >
-              {flattenedLists.map((node) => (
-                <option
-                  key={node.list.id}
-                  value={node.list.id}
-                  style={{
-                    backgroundColor: "var(--bg-elevated)",
-                    color: "var(--text-primary)",
-                  }}
-                >
-                  {formatIndentedListOptionLabel(node)}
-                </option>
-              ))}
-            </select>
+            <div className="relative inline-flex items-center max-w-full">
+              <select
+                value={listId}
+                onChange={(e) => {
+                  const nextListId = e.target.value;
+                  setListId(nextListId);
+                  if (isReferenceList(lists.find((l) => l.id === nextListId))) {
+                    setStatus("evergreen");
+                  }
+                }}
+                className="h-8 pl-2.5 pr-7 rounded-lg border text-xs font-medium outline-none cursor-pointer transition-colors hover:border-[var(--border-strong)] focus:border-[var(--accent)] appearance-none max-w-[210px] truncate"
+                style={{
+                  backgroundColor: "var(--bg-surface-subtle)",
+                  borderColor: "var(--border-subtle)",
+                  color: "var(--text-primary)",
+                }}
+              >
+                {flattenedLists.map((node) => (
+                  <option
+                    key={node.list.id}
+                    value={node.list.id}
+                    style={{
+                      backgroundColor: "var(--bg-elevated)",
+                      color: "var(--text-primary)",
+                    }}
+                  >
+                    {formatIndentedListOptionLabel(node)}
+                  </option>
+                ))}
+              </select>
+              <ChevronDown
+                aria-hidden="true"
+                className="w-3.5 h-3.5 pointer-events-none absolute right-2 opacity-50"
+              />
+            </div>
           </InspectorRow>
 
           <InspectorRow
@@ -788,6 +918,11 @@ export const ListItemInspector: React.FC<ListItemInspectorProps> = ({
               value={dueDate}
               onChange={setDueDate}
               placeholder="Set due date"
+              triggerClassName="h-8 px-2.5 rounded-lg border hover:border-[var(--border-strong)]"
+              triggerStyle={{
+                backgroundColor: "var(--bg-surface-subtle)",
+                borderColor: "var(--border-subtle)",
+              }}
             />
           </InspectorRow>
 
@@ -795,13 +930,19 @@ export const ListItemInspector: React.FC<ListItemInspectorProps> = ({
             icon={<Link2 className="w-3.5 h-3.5" />}
             label={isResourcesList ? "URL / Link" : "URL"}
           >
-            <div className="flex items-center gap-1 -mx-1">
+            <div
+              className="flex items-center h-8 pl-2.5 pr-1 rounded-lg border hover:border-[var(--border-strong)] focus-within:border-[var(--accent)] transition-colors"
+              style={{
+                backgroundColor: "var(--bg-surface-subtle)",
+                borderColor: "var(--border-subtle)",
+              }}
+            >
               <input
                 type="url"
                 value={url}
                 onChange={(e) => setUrl(e.target.value)}
                 placeholder="https://..."
-                className="flex-1 min-w-0 bg-transparent rounded-md px-2 py-1 text-xs outline-none transition-colors hover:bg-[var(--bg-surface-hover)] focus:bg-[var(--bg-surface-hover)] placeholder:opacity-50"
+                className="flex-1 min-w-0 bg-transparent text-xs outline-none placeholder:opacity-50"
                 style={{ color: "var(--text-primary)" }}
               />
               {ytCourseInfo && (
@@ -810,9 +951,9 @@ export const ListItemInspector: React.FC<ListItemInspectorProps> = ({
                   disabled={fetchingYt}
                   onClick={() => void handleFetchYouTubeInfo(true)}
                   title="Fetch YouTube title and channel"
-                  className="h-6 px-1.5 rounded-md border text-[11px] font-medium inline-flex items-center gap-1 transition-colors hover:bg-[var(--bg-surface-hover)] disabled:opacity-50 shrink-0 cursor-pointer"
+                  className="h-6 px-1.5 rounded-md border text-[11px] font-medium inline-flex items-center gap-1 transition-colors hover:bg-[var(--bg-surface-hover)] disabled:opacity-50 shrink-0 cursor-pointer ml-1"
                   style={{
-                    backgroundColor: "var(--bg-surface-subtle)",
+                    backgroundColor: "var(--bg-surface)",
                     borderColor: "var(--border-subtle)",
                     color: "var(--text-secondary)",
                   }}
@@ -844,7 +985,13 @@ export const ListItemInspector: React.FC<ListItemInspectorProps> = ({
             icon={<ImageIcon className="w-3.5 h-3.5" />}
             label="Cover URL"
           >
-            <div className="flex items-center gap-1 -mx-1">
+            <div
+              className="flex items-center h-8 pl-2.5 pr-1 rounded-lg border hover:border-[var(--border-strong)] focus-within:border-[var(--accent)] transition-colors"
+              style={{
+                backgroundColor: "var(--bg-surface-subtle)",
+                borderColor: "var(--border-subtle)",
+              }}
+            >
               <input
                 type="url"
                 value={coverUrl}
@@ -853,7 +1000,7 @@ export const ListItemInspector: React.FC<ListItemInspectorProps> = ({
                   setCoverUrl(e.target.value);
                 }}
                 placeholder="Image URL or auto from URL..."
-                className="flex-1 min-w-0 bg-transparent rounded-md px-2 py-1 text-xs outline-none transition-colors hover:bg-[var(--bg-surface-hover)] focus:bg-[var(--bg-surface-hover)] placeholder:opacity-50"
+                className="flex-1 min-w-0 bg-transparent text-xs outline-none placeholder:opacity-50"
                 style={{ color: "var(--text-primary)" }}
               />
               {hasCoverSource && (

@@ -6,6 +6,7 @@ import {
   Bookmark,
   BookOpen,
   Calendar,
+  ChevronDown,
   ChevronRight,
   Clock,
   Columns2,
@@ -19,6 +20,7 @@ import {
   Link2,
   ListChecks,
   Loader2,
+  Monitor,
   MoreHorizontal,
   PanelRight,
   PanelTop,
@@ -69,9 +71,11 @@ import { ListIcon as CollectionIcon } from "../IconLibrary";
 import { TiptapEditor } from "../TiptapEditor";
 import { KansoDatePopover } from "../ui/KansoDatePicker";
 import {
+  buildPlatformDirectory,
   buildProviderDirectory,
   buildTagsDirectory,
   buildTopicsDirectory,
+  getListItemPlatform,
   getListItemProvider,
   getListItemTags,
   getListItemTopics,
@@ -112,8 +116,8 @@ const ITEM_META: Record<
   { subtitleLabel: string; subtitlePlaceholder: string; dueLabel: string }
 > = {
   checklist: {
-    subtitleLabel: "Subtitle",
-    subtitlePlaceholder: "Short context, author, or scope...",
+    subtitleLabel: "Provider",
+    subtitlePlaceholder: "e.g. MDN, Martin Kleppmann, MIT...",
     dueLabel: "Due Date",
   },
   reference: {
@@ -180,6 +184,7 @@ function loadStudyLayoutMode(): StudyLayoutMode {
 function buildMetaSnapshot(src: {
   title: string;
   provider: string;
+  platform: string;
   resourceType: string;
   status: ListItemStatus;
   listId: string;
@@ -270,6 +275,7 @@ export const ListItemTabEditor: React.FC<ListItemTabEditorProps> = ({
 
   const [title, setTitle] = useState(() => item.title ?? "");
   const [provider, setProvider] = useState(() => getListItemProvider(item));
+  const [platform, setPlatform] = useState(() => getListItemPlatform(item));
   const [resourceType, setResourceType] = useState(
     () => item.resourceType ?? "",
   );
@@ -337,11 +343,9 @@ export const ListItemTabEditor: React.FC<ListItemTabEditorProps> = ({
   const [studyLayout, setStudyLayout] = useState<StudyLayoutMode>(
     loadStudyLayoutMode,
   );
-  const initialPlayMatch = Boolean(
-    playLaunchRequest && playLaunchRequest.itemId === item.id,
-  );
-  const [studyPlayerVisible, setStudyPlayerVisible] = useState(initialPlayMatch);
-  const [studyPlayerAutoplay, setStudyPlayerAutoplay] = useState(initialPlayMatch);
+  // Always show cover thumbnail by default; user clicks Play to switch to inline player.
+  const [studyPlayerVisible, setStudyPlayerVisible] = useState(false);
+  const [studyPlayerAutoplay, setStudyPlayerAutoplay] = useState(false);
   const [mobilePlayerCollapsed, setMobilePlayerCollapsed] = useState(false);
   const [editorInstance, setEditorInstance] = useState<Editor | null>(null);
 
@@ -353,13 +357,16 @@ export const ListItemTabEditor: React.FC<ListItemTabEditorProps> = ({
   const lastAutoFetchedUrlRef = useRef<string>(item.url ?? "");
   const prevItemIdRef = useRef<string>(item.id);
   const lastConsumedPlayNonceRef = useRef<number | null>(
-    initialPlayMatch && playLaunchRequest ? playLaunchRequest.nonce : null,
+    playLaunchRequest && playLaunchRequest.itemId === item.id
+      ? playLaunchRequest.nonce
+      : null,
   );
 
   const lastSavedSnapRef = useRef<string>(
     buildMetaSnapshot({
       title: item.title ?? "",
       provider: getListItemProvider(item),
+      platform: getListItemPlatform(item),
       resourceType: item.resourceType ?? "",
       status: item.status ?? "inbox",
       listId: item.listId,
@@ -375,6 +382,7 @@ export const ListItemTabEditor: React.FC<ListItemTabEditorProps> = ({
     itemId: item.id,
     title,
     provider,
+    platform,
     resourceType,
     status,
     listId,
@@ -389,6 +397,7 @@ export const ListItemTabEditor: React.FC<ListItemTabEditorProps> = ({
     itemId: item.id,
     title,
     provider,
+    platform,
     resourceType,
     status,
     listId,
@@ -433,6 +442,7 @@ export const ListItemTabEditor: React.FC<ListItemTabEditorProps> = ({
     const incomingSnap = buildMetaSnapshot({
       title: item.title ?? "",
       provider: getListItemProvider(item),
+      platform: getListItemPlatform(item),
       resourceType: item.resourceType ?? "",
       status: item.status ?? "inbox",
       listId: item.listId,
@@ -448,6 +458,7 @@ export const ListItemTabEditor: React.FC<ListItemTabEditorProps> = ({
     const currentLocalSnap = buildMetaSnapshot({
       title: latestDraftRef.current.title,
       provider: latestDraftRef.current.provider,
+      platform: latestDraftRef.current.platform,
       resourceType: latestDraftRef.current.resourceType,
       status: latestDraftRef.current.status,
       listId: latestDraftRef.current.listId,
@@ -461,6 +472,7 @@ export const ListItemTabEditor: React.FC<ListItemTabEditorProps> = ({
     if (currentLocalSnap === lastSavedSnapRef.current) {
       setTitle(item.title ?? "");
       setProvider(getListItemProvider(item));
+      setPlatform(getListItemPlatform(item));
       setResourceType(item.resourceType ?? "");
       setStatus(item.status ?? "inbox");
       setListId(item.listId);
@@ -476,6 +488,7 @@ export const ListItemTabEditor: React.FC<ListItemTabEditorProps> = ({
     item.title,
     item.provider,
     item.subtitle,
+    item.platform,
     item.resourceType,
     item.status,
     item.listId,
@@ -534,6 +547,7 @@ export const ListItemTabEditor: React.FC<ListItemTabEditorProps> = ({
     const snap = buildMetaSnapshot({
       title: draft.title,
       provider: draft.provider,
+      platform: draft.platform,
       resourceType: draft.resourceType,
       status: draft.status,
       listId: draft.listId,
@@ -563,6 +577,7 @@ export const ListItemTabEditor: React.FC<ListItemTabEditorProps> = ({
     updateListItem(draft.itemId, {
       title: draft.title.trim() || "Untitled Item",
       provider: draft.provider.trim(),
+      platform: draft.platform.trim() || undefined,
       subtitle: undefined,
       resourceType: draft.resourceType.trim() || undefined,
       status: draft.status,
@@ -582,6 +597,7 @@ export const ListItemTabEditor: React.FC<ListItemTabEditorProps> = ({
     const currentSnap = buildMetaSnapshot({
       title,
       provider,
+      platform,
       resourceType,
       status,
       listId,
@@ -607,6 +623,7 @@ export const ListItemTabEditor: React.FC<ListItemTabEditorProps> = ({
   }, [
     title,
     provider,
+    platform,
     resourceType,
     status,
     listId,
@@ -655,6 +672,10 @@ export const ListItemTabEditor: React.FC<ListItemTabEditorProps> = ({
 
   const providerSuggestions = useMemo(
     () => buildProviderDirectory(workspace.listItems),
+    [workspace.listItems],
+  );
+  const platformSuggestions = useMemo(
+    () => buildPlatformDirectory(workspace.listItems),
     [workspace.listItems],
   );
   const topicSuggestions = useMemo(
@@ -1207,7 +1228,7 @@ export const ListItemTabEditor: React.FC<ListItemTabEditorProps> = ({
           }`}
         >
           <div className="w-full space-y-5">
-          {/* Device-local 16:9 Cover Image Header (hidden cleanly when empty or while video player is open) */}
+          {/* Device-local 16:9 Cover Image Header (always default for YouTube; click Play to switch to inline player) */}
           {coverSrc &&
             coverImgErrorSrc !== coverSrc &&
             !(ytCourseInfo && studyPlayerVisible) && (
@@ -1227,6 +1248,58 @@ export const ListItemTabEditor: React.FC<ListItemTabEditorProps> = ({
                     status === "done" ? "opacity-60 grayscale-[60%]" : ""
                   }`}
                 />
+                {ytCourseInfo && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setStudyPlayerVisible(true);
+                      setStudyPlayerAutoplay(true);
+                      setMobilePlayerCollapsed(false);
+                    }}
+                    className="absolute bottom-3 left-3 h-8 px-3.5 rounded-lg text-xs font-semibold inline-flex items-center gap-1.5 shadow-lg cursor-pointer transition-opacity hover:opacity-95"
+                    style={{
+                      backgroundColor: "var(--accent)",
+                      color: "var(--accent-fg)",
+                    }}
+                  >
+                    <Play className="w-3.5 h-3.5 fill-current" />
+                    <span>Play</span>
+                  </button>
+                )}
+              </div>
+            )}
+
+          {ytCourseInfo &&
+            !studyPlayerVisible &&
+            !(coverSrc && coverImgErrorSrc !== coverSrc) && (
+              <div
+                className="flex items-center justify-between gap-3 px-3.5 py-2.5 max-w-2xl rounded-xl border"
+                style={{
+                  backgroundColor: "var(--bg-surface-subtle)",
+                  borderColor: "var(--border-subtle)",
+                }}
+              >
+                <div className="flex items-center gap-2 min-w-0">
+                  <Play className="w-4 h-4 shrink-0" style={{ color: "var(--accent)" }} />
+                  <span className="text-xs font-medium truncate">
+                    YouTube Video / Course
+                  </span>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setStudyPlayerVisible(true);
+                    setStudyPlayerAutoplay(true);
+                    setMobilePlayerCollapsed(false);
+                  }}
+                  className="h-7 px-3 rounded-lg text-xs font-semibold shrink-0 cursor-pointer"
+                  style={{
+                    backgroundColor: "var(--accent)",
+                    color: "var(--accent-fg)",
+                  }}
+                >
+                  Play
+                </button>
               </div>
             )}
 
@@ -1293,8 +1366,12 @@ export const ListItemTabEditor: React.FC<ListItemTabEditorProps> = ({
                     value={resourceType}
                     onChange={(e) => setResourceType(e.target.value)}
                     placeholder="e.g. Article, Docs, Video, Tool"
-                    className="w-full bg-transparent rounded-md px-2 py-1 -mx-1 text-xs outline-none transition-colors hover:bg-[var(--bg-surface-hover)] focus:bg-[var(--bg-surface-hover)] placeholder:opacity-50"
-                    style={{ color: "var(--text-primary)" }}
+                    className="w-full max-w-[200px] h-8 px-2.5 rounded-lg border text-xs outline-none transition-colors hover:border-[var(--border-strong)] focus:border-[var(--accent)] placeholder:opacity-50"
+                    style={{
+                      backgroundColor: "var(--bg-surface-subtle)",
+                      borderColor: "var(--border-subtle)",
+                      color: "var(--text-primary)",
+                    }}
                   />
                   <datalist id="kanso-tab-resource-types">
                     {RESOURCE_TYPE_SUGGESTIONS.map((rt) => (
@@ -1310,25 +1387,35 @@ export const ListItemTabEditor: React.FC<ListItemTabEditorProps> = ({
                 icon={<ListChecks className="w-3.5 h-3.5" />}
                 label="Status"
               >
-                <select
-                  value={status}
-                  onChange={(e) => setStatus(e.target.value as ListItemStatus)}
-                  className="w-full bg-transparent rounded-md px-2 py-1 -mx-1 text-xs font-medium outline-none cursor-pointer transition-colors hover:bg-[var(--bg-surface-hover)]"
-                  style={{ color: "var(--text-primary)" }}
-                >
-                  {STATUS_OPTIONS.map((opt) => (
-                    <option
-                      key={opt.id}
-                      value={opt.id}
-                      style={{
-                        backgroundColor: "var(--bg-elevated)",
-                        color: "var(--text-primary)",
-                      }}
-                    >
-                      {opt.label}
-                    </option>
-                  ))}
-                </select>
+                <div className="relative inline-flex items-center max-w-full">
+                  <select
+                    value={status}
+                    onChange={(e) => setStatus(e.target.value as ListItemStatus)}
+                    className="h-8 pl-2.5 pr-7 rounded-lg border text-xs font-medium outline-none cursor-pointer transition-colors hover:border-[var(--border-strong)] focus:border-[var(--accent)] appearance-none"
+                    style={{
+                      backgroundColor: "var(--bg-surface-subtle)",
+                      borderColor: "var(--border-subtle)",
+                      color: "var(--text-primary)",
+                    }}
+                  >
+                    {STATUS_OPTIONS.map((opt) => (
+                      <option
+                        key={opt.id}
+                        value={opt.id}
+                        style={{
+                          backgroundColor: "var(--bg-elevated)",
+                          color: "var(--text-primary)",
+                        }}
+                      >
+                        {opt.label}
+                      </option>
+                    ))}
+                  </select>
+                  <ChevronDown
+                    aria-hidden="true"
+                    className="w-3.5 h-3.5 pointer-events-none absolute right-2 opacity-50"
+                  />
+                </div>
               </PropertyRow>
             )}
 
@@ -1336,31 +1423,41 @@ export const ListItemTabEditor: React.FC<ListItemTabEditorProps> = ({
               icon={<FolderKanban className="w-3.5 h-3.5" />}
               label="List"
             >
-              <select
-                value={listId}
-                onChange={(e) => {
-                  const nextListId = e.target.value;
-                  setListId(nextListId);
-                  if (isReferenceList(lists.find((l) => l.id === nextListId))) {
-                    setStatus("evergreen");
-                  }
-                }}
-                className="w-full bg-transparent rounded-md px-2 py-1 -mx-1 text-xs font-medium outline-none cursor-pointer transition-colors hover:bg-[var(--bg-surface-hover)]"
-                style={{ color: "var(--text-primary)" }}
-              >
-                {flattenedLists.map((node) => (
-                  <option
-                    key={node.list.id}
-                    value={node.list.id}
-                    style={{
-                      backgroundColor: "var(--bg-elevated)",
-                      color: "var(--text-primary)",
-                    }}
-                  >
-                    {formatIndentedListOptionLabel(node)}
-                  </option>
-                ))}
-              </select>
+              <div className="relative inline-flex items-center max-w-full">
+                <select
+                  value={listId}
+                  onChange={(e) => {
+                    const nextListId = e.target.value;
+                    setListId(nextListId);
+                    if (isReferenceList(lists.find((l) => l.id === nextListId))) {
+                      setStatus("evergreen");
+                    }
+                  }}
+                  className="h-8 pl-2.5 pr-7 rounded-lg border text-xs font-medium outline-none cursor-pointer transition-colors hover:border-[var(--border-strong)] focus:border-[var(--accent)] appearance-none max-w-[230px] truncate"
+                  style={{
+                    backgroundColor: "var(--bg-surface-subtle)",
+                    borderColor: "var(--border-subtle)",
+                    color: "var(--text-primary)",
+                  }}
+                >
+                  {flattenedLists.map((node) => (
+                    <option
+                      key={node.list.id}
+                      value={node.list.id}
+                      style={{
+                        backgroundColor: "var(--bg-elevated)",
+                        color: "var(--text-primary)",
+                      }}
+                    >
+                      {formatIndentedListOptionLabel(node)}
+                    </option>
+                  ))}
+                </select>
+                <ChevronDown
+                  aria-hidden="true"
+                  className="w-3.5 h-3.5 pointer-events-none absolute right-2 opacity-50"
+                />
+              </div>
             </PropertyRow>
 
             <PropertyRow
@@ -1371,6 +1468,26 @@ export const ListItemTabEditor: React.FC<ListItemTabEditorProps> = ({
                 value={dueDate}
                 onChange={setDueDate}
                 placeholder="Set due date"
+                triggerClassName="h-8 px-2.5 rounded-lg border hover:border-[var(--border-strong)]"
+                triggerStyle={{
+                  backgroundColor: "var(--bg-surface-subtle)",
+                  borderColor: "var(--border-subtle)",
+                }}
+              />
+            </PropertyRow>
+
+            <PropertyRow
+              icon={<Monitor className="w-3.5 h-3.5" />}
+              label="Platform"
+            >
+              <ListProviderInput
+                value={platform}
+                onChange={setPlatform}
+                suggestions={platformSuggestions}
+                placeholder="e.g. YouTube, Udemy, Kindle..."
+                ariaLabel="Clear platform"
+                icon={Monitor}
+                className="w-full max-w-[200px]"
               />
             </PropertyRow>
 
@@ -1378,13 +1495,19 @@ export const ListItemTabEditor: React.FC<ListItemTabEditorProps> = ({
               icon={<Link2 className="w-3.5 h-3.5" />}
               label={isResourcesList ? "URL / Link" : "URL"}
             >
-              <div className="flex items-center gap-1 -mx-1">
+              <div
+                className="flex items-center h-8 pl-2.5 pr-1 rounded-lg border hover:border-[var(--border-strong)] focus-within:border-[var(--accent)] transition-colors"
+                style={{
+                  backgroundColor: "var(--bg-surface-subtle)",
+                  borderColor: "var(--border-subtle)",
+                }}
+              >
                 <input
                   type="url"
                   value={url}
                   onChange={(e) => setUrl(e.target.value)}
                   placeholder="https://..."
-                  className="flex-1 min-w-0 bg-transparent rounded-md px-2 py-1 text-xs outline-none transition-colors hover:bg-[var(--bg-surface-hover)] focus:bg-[var(--bg-surface-hover)] placeholder:opacity-50"
+                  className="flex-1 min-w-0 bg-transparent text-xs outline-none placeholder:opacity-50"
                   style={{ color: "var(--text-primary)" }}
                 />
                 {ytCourseInfo && (
@@ -1393,9 +1516,9 @@ export const ListItemTabEditor: React.FC<ListItemTabEditorProps> = ({
                     disabled={fetchingYt}
                     onClick={() => void handleFetchYouTubeInfo(true)}
                     title="Fetch YouTube title and channel"
-                    className="h-6 px-2 rounded-md border text-[11px] font-medium inline-flex items-center gap-1 transition-colors hover:bg-[var(--bg-surface-hover)] disabled:opacity-50 shrink-0 cursor-pointer"
+                    className="h-6 px-2 rounded-md border text-[11px] font-medium inline-flex items-center gap-1 transition-colors hover:bg-[var(--bg-surface-hover)] disabled:opacity-50 shrink-0 cursor-pointer ml-1"
                     style={{
-                      backgroundColor: "var(--bg-surface-subtle)",
+                      backgroundColor: "var(--bg-surface)",
                       borderColor: "var(--border-subtle)",
                       color: "var(--text-secondary)",
                     }}
@@ -1414,7 +1537,7 @@ export const ListItemTabEditor: React.FC<ListItemTabEditorProps> = ({
                     onClick={() => openExternalUrlSafely(url)}
                     title="Open URL in new tab"
                     aria-label="Open URL in new tab"
-                    className="h-8 w-8 sm:h-6 sm:w-6 flex items-center justify-center rounded-md transition-colors hover:bg-[var(--bg-surface-hover)] shrink-0 cursor-pointer"
+                    className="h-6 w-6 flex items-center justify-center rounded-md transition-colors hover:bg-[var(--bg-surface-hover)] shrink-0 cursor-pointer"
                     style={{ color: "var(--accent)" }}
                   >
                     <ExternalLink className="w-3.5 h-3.5" />
@@ -1427,7 +1550,13 @@ export const ListItemTabEditor: React.FC<ListItemTabEditorProps> = ({
               icon={<ImageIcon className="w-3.5 h-3.5" />}
               label="Cover URL"
             >
-              <div className="flex items-center gap-1 -mx-1">
+              <div
+                className="flex items-center h-8 pl-2.5 pr-1 rounded-lg border hover:border-[var(--border-strong)] focus-within:border-[var(--accent)] transition-colors"
+                style={{
+                  backgroundColor: "var(--bg-surface-subtle)",
+                  borderColor: "var(--border-subtle)",
+                }}
+              >
                 <input
                   type="url"
                   value={coverUrl}
@@ -1436,7 +1565,7 @@ export const ListItemTabEditor: React.FC<ListItemTabEditorProps> = ({
                     setCoverUrl(e.target.value);
                   }}
                   placeholder="Image URL or auto from URL..."
-                  className="flex-1 min-w-0 bg-transparent rounded-md px-2 py-1 text-xs outline-none transition-colors hover:bg-[var(--bg-surface-hover)] focus:bg-[var(--bg-surface-hover)] placeholder:opacity-50"
+                  className="flex-1 min-w-0 bg-transparent text-xs outline-none placeholder:opacity-50"
                   style={{ color: "var(--text-primary)" }}
                 />
                 {hasCoverSource && (
@@ -1449,11 +1578,11 @@ export const ListItemTabEditor: React.FC<ListItemTabEditorProps> = ({
                     }}
                     title="Refresh local cover cache"
                     aria-label="Refresh cover image"
-                    className="h-8 w-8 sm:h-6 sm:w-6 flex items-center justify-center rounded-md transition-colors hover:bg-[var(--bg-surface-hover)] disabled:opacity-50 shrink-0 cursor-pointer"
+                    className="h-6 w-6 flex items-center justify-center rounded-md transition-colors hover:bg-[var(--bg-surface-hover)] disabled:opacity-50 shrink-0 cursor-pointer"
                     style={{ color: "var(--text-secondary)" }}
                   >
                     <RefreshCw
-                      className={`w-3.5 h-3.5 sm:w-3 sm:h-3 ${coverLoading ? "animate-spin" : ""}`}
+                      className={`w-3 h-3 ${coverLoading ? "animate-spin" : ""}`}
                     />
                   </button>
                 )}
@@ -1463,10 +1592,10 @@ export const ListItemTabEditor: React.FC<ListItemTabEditorProps> = ({
                     onClick={() => setCoverUrl("")}
                     title="Clear custom cover URL"
                     aria-label="Clear custom cover URL"
-                    className="h-8 w-8 sm:h-6 sm:w-6 flex items-center justify-center rounded-md transition-colors hover:bg-[var(--bg-surface-hover)] shrink-0 cursor-pointer"
+                    className="h-6 w-6 flex items-center justify-center rounded-md transition-colors hover:bg-[var(--bg-surface-hover)] shrink-0 cursor-pointer"
                     style={{ color: "var(--text-muted)" }}
                   >
-                    <X className="w-3.5 h-3.5 sm:w-3 sm:h-3" />
+                    <X className="w-3 h-3" />
                   </button>
                 )}
               </div>

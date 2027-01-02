@@ -22,6 +22,7 @@ import {
   Loader2,
   Maximize2,
   Minimize2,
+  Monitor,
   MoreHorizontal,
   Play,
   Plus,
@@ -64,9 +65,11 @@ import {
 } from "../../utils/listItemCovers";
 import { countLinkedNotesForListItems } from "../../utils/listItemLinks";
 import {
+  buildPlatformDirectory,
   buildProviderDirectory,
   buildTagsDirectory,
   buildTopicsDirectory,
+  getListItemPlatform,
   getListItemProvider,
   getListItemTags,
   getListItemTopics,
@@ -123,8 +126,8 @@ const ITEM_META: Record<
   { subtitleLabel: string; subtitlePlaceholder: string; dueLabel: string }
 > = {
   checklist: {
-    subtitleLabel: "Subtitle",
-    subtitlePlaceholder: "Short context, author, or scope...",
+    subtitleLabel: "Provider",
+    subtitlePlaceholder: "e.g. MDN, Martin Kleppmann, MIT...",
     dueLabel: "Due Date",
   },
   reference: {
@@ -187,6 +190,7 @@ const RailRow: React.FC<{
 function buildMetaSnapshot(src: {
   title: string;
   provider: string;
+  platform: string;
   resourceType: string;
   status: ListItemStatus;
   listId: string;
@@ -239,6 +243,7 @@ export const ListItemQuickEditModal: React.FC<ListItemQuickEditModalProps> = ({
 
   const [title, setTitle] = useState(() => item.title ?? "");
   const [provider, setProvider] = useState(() => getListItemProvider(item));
+  const [platform, setPlatform] = useState(() => getListItemPlatform(item));
   const [resourceType, setResourceType] = useState(() => item.resourceType ?? "");
   const [status, setStatus] = useState<ListItemStatus>(() => item.status ?? "inbox");
   const [listId, setListId] = useState(() => item.listId);
@@ -276,11 +281,10 @@ export const ListItemQuickEditModal: React.FC<ListItemQuickEditModalProps> = ({
     loadListsQuickEditLayoutPrefs,
   );
   const [typoOpen, setTypoOpen] = useState(false);
-  const initialCanAutoPlay = Boolean(
-    autoPlayVideo && parseYouTubeCourseUrl(item.url ?? ""),
-  );
-  const [videoActive, setVideoActive] = useState(initialCanAutoPlay);
-  const [videoAutoplay, setVideoAutoplay] = useState(initialCanAutoPlay);
+  // Always show cover thumbnail by default; user clicks Play to switch inline player on.
+  void autoPlayVideo;
+  const [videoActive, setVideoActive] = useState(false);
+  const [videoAutoplay, setVideoAutoplay] = useState(false);
   const [cinemaMode, setCinemaMode] = useState(false);
 
   const titleRef = useRef<HTMLTextAreaElement | null>(null);
@@ -365,6 +369,7 @@ export const ListItemQuickEditModal: React.FC<ListItemQuickEditModalProps> = ({
   const initialSnap = buildMetaSnapshot({
     title: item.title ?? "",
     provider: getListItemProvider(item),
+    platform: getListItemPlatform(item),
     resourceType: item.resourceType ?? "",
     status: item.status ?? "inbox",
     listId: item.listId,
@@ -383,6 +388,7 @@ export const ListItemQuickEditModal: React.FC<ListItemQuickEditModalProps> = ({
     itemId: item.id,
     title,
     provider,
+    platform,
     resourceType,
     status,
     listId,
@@ -399,6 +405,7 @@ export const ListItemQuickEditModal: React.FC<ListItemQuickEditModalProps> = ({
     itemId: item.id,
     title,
     provider,
+    platform,
     resourceType,
     status,
     listId,
@@ -428,6 +435,7 @@ export const ListItemQuickEditModal: React.FC<ListItemQuickEditModalProps> = ({
     const incomingSnap = buildMetaSnapshot({
       title: item.title ?? "",
       provider: getListItemProvider(item),
+      platform: getListItemPlatform(item),
       resourceType: item.resourceType ?? "",
       status: item.status ?? "inbox",
       listId: item.listId,
@@ -444,6 +452,7 @@ export const ListItemQuickEditModal: React.FC<ListItemQuickEditModalProps> = ({
     const localSnap = buildMetaSnapshot({
       title: latestDraftRef.current.title,
       provider: latestDraftRef.current.provider,
+      platform: latestDraftRef.current.platform,
       resourceType: latestDraftRef.current.resourceType,
       status: latestDraftRef.current.status,
       listId: latestDraftRef.current.listId,
@@ -459,6 +468,7 @@ export const ListItemQuickEditModal: React.FC<ListItemQuickEditModalProps> = ({
     if (localSnap === lastSavedSnapRef.current) {
       setTitle(item.title ?? "");
       setProvider(getListItemProvider(item));
+      setPlatform(getListItemPlatform(item));
       setResourceType(item.resourceType ?? "");
       setStatus(item.status ?? "inbox");
       setListId(item.listId);
@@ -477,6 +487,7 @@ export const ListItemQuickEditModal: React.FC<ListItemQuickEditModalProps> = ({
     item.title,
     item.provider,
     item.subtitle,
+    item.platform,
     item.resourceType,
     item.status,
     item.listId,
@@ -504,6 +515,7 @@ export const ListItemQuickEditModal: React.FC<ListItemQuickEditModalProps> = ({
     const snap = buildMetaSnapshot({
       title: draft.title,
       provider: draft.provider,
+      platform: draft.platform,
       resourceType: draft.resourceType,
       status: draft.status,
       listId: draft.listId,
@@ -536,6 +548,7 @@ export const ListItemQuickEditModal: React.FC<ListItemQuickEditModalProps> = ({
     updateListItem(draft.itemId, {
       title: draft.title.trim() || "Untitled Item",
       provider: draft.provider.trim(),
+      platform: draft.platform.trim() || undefined,
       subtitle: undefined,
       resourceType: draft.resourceType.trim() || undefined,
       status: draft.status,
@@ -558,6 +571,7 @@ export const ListItemQuickEditModal: React.FC<ListItemQuickEditModalProps> = ({
     const currentSnap = buildMetaSnapshot({
       title,
       provider,
+      platform,
       resourceType,
       status,
       listId,
@@ -584,6 +598,7 @@ export const ListItemQuickEditModal: React.FC<ListItemQuickEditModalProps> = ({
   }, [
     title,
     provider,
+    platform,
     resourceType,
     status,
     listId,
@@ -688,6 +703,10 @@ export const ListItemQuickEditModal: React.FC<ListItemQuickEditModalProps> = ({
     () => buildProviderDirectory(workspace.listItems),
     [workspace.listItems],
   );
+  const platformSuggestions = useMemo(
+    () => buildPlatformDirectory(workspace.listItems),
+    [workspace.listItems],
+  );
   const topicSuggestions = useMemo(
     () => buildTopicsDirectory(workspace.listItems),
     [workspace.listItems],
@@ -711,6 +730,13 @@ export const ListItemQuickEditModal: React.FC<ListItemQuickEditModalProps> = ({
       ytCourseInfo ? formatCourseResumeLabel(courseProgress, status) : null,
     [ytCourseInfo, courseProgress, status],
   );
+
+  // Reset inline player to thumbnail default when switching items
+  useEffect(() => {
+    setVideoActive(false);
+    setVideoAutoplay(false);
+    setCinemaMode(false);
+  }, [item.id]);
 
   // Stop inline video cleanly if the URL is changed away from YouTube
   useEffect(() => {
@@ -1376,6 +1402,7 @@ export const ListItemQuickEditModal: React.FC<ListItemQuickEditModalProps> = ({
                           ...item,
                           title: title.trim() || item.title,
                           provider: provider.trim(),
+                          platform: platform.trim() || undefined,
                           resourceType: resourceType.trim() || undefined,
                           status,
                           listId,
@@ -1578,7 +1605,7 @@ export const ListItemQuickEditModal: React.FC<ListItemQuickEditModalProps> = ({
                   }`}
                 />
 
-                {/* YouTube Play / Resume overlay (plays inline inside cover slot) */}
+                {/* YouTube Play / Resume overlay (switches cover to inline player) */}
                 {ytCourseInfo && (
                   <button
                     type="button"
@@ -1590,7 +1617,7 @@ export const ListItemQuickEditModal: React.FC<ListItemQuickEditModalProps> = ({
                     }}
                   >
                     <Play className="w-3.5 h-3.5 fill-current" />
-                    <span>{resumeLabel ? `Resume · ${resumeLabel}` : "Play Video"}</span>
+                    <span>{resumeLabel ? `Play · ${resumeLabel}` : "Play"}</span>
                   </button>
                 )}
 
@@ -1778,7 +1805,7 @@ export const ListItemQuickEditModal: React.FC<ListItemQuickEditModalProps> = ({
               </div>
             )}
 
-            {/* GROUP 1: PROPERTIES (Linear-style compact pills) */}
+            {/* GROUP 1: PROPERTIES */}
             <section className="px-5 py-4 space-y-1" style={{ borderColor: "var(--border-subtle)" }}>
               <PaneSectionLabel>Properties</PaneSectionLabel>
 
@@ -1797,22 +1824,29 @@ export const ListItemQuickEditModal: React.FC<ListItemQuickEditModalProps> = ({
                     <select
                       value={status}
                       onChange={(e) => setStatus(e.target.value as ListItemStatus)}
-                      className="h-7 pl-6 pr-6 rounded-full border text-[11.5px] font-medium outline-none cursor-pointer transition-colors hover:bg-[var(--bg-surface-hover)] appearance-none max-w-full truncate"
+                      className="h-8 pl-6 pr-7 rounded-lg border text-xs font-medium outline-none cursor-pointer transition-colors hover:border-[var(--border-strong)] focus:border-[var(--accent)] appearance-none max-w-full truncate"
                       style={{
-                        backgroundColor: "var(--bg-canvas)",
+                        backgroundColor: "var(--bg-surface-subtle)",
                         borderColor: "var(--border-subtle)",
                         color: "var(--text-primary)",
                       }}
                     >
                       {STATUS_OPTIONS.map((opt) => (
-                        <option key={opt.id} value={opt.id}>
+                        <option
+                          key={opt.id}
+                          value={opt.id}
+                          style={{
+                            backgroundColor: "var(--bg-elevated)",
+                            color: "var(--text-primary)",
+                          }}
+                        >
                           {opt.label}
                         </option>
                       ))}
                     </select>
                     <ChevronDown
                       aria-hidden="true"
-                      className="w-3 h-3 pointer-events-none absolute right-2 opacity-50"
+                      className="w-3.5 h-3.5 pointer-events-none absolute right-2 opacity-50"
                     />
                   </div>
                 </RailRow>
@@ -1824,22 +1858,29 @@ export const ListItemQuickEditModal: React.FC<ListItemQuickEditModalProps> = ({
                   <select
                     value={listId}
                     onChange={(e) => setListId(e.target.value)}
-                    className="h-7 pl-2.5 pr-6 rounded-full border text-[11.5px] font-medium outline-none cursor-pointer transition-colors hover:bg-[var(--bg-surface-hover)] appearance-none max-w-[210px] truncate"
+                    className="h-8 pl-2.5 pr-7 rounded-lg border text-xs font-medium outline-none cursor-pointer transition-colors hover:border-[var(--border-strong)] focus:border-[var(--accent)] appearance-none max-w-[205px] truncate"
                     style={{
-                      backgroundColor: "var(--bg-canvas)",
+                      backgroundColor: "var(--bg-surface-subtle)",
                       borderColor: "var(--border-subtle)",
                       color: "var(--text-primary)",
                     }}
                   >
                     {flattenedLists.map((node) => (
-                      <option key={node.list.id} value={node.list.id}>
+                      <option
+                        key={node.list.id}
+                        value={node.list.id}
+                        style={{
+                          backgroundColor: "var(--bg-elevated)",
+                          color: "var(--text-primary)",
+                        }}
+                      >
                         {formatIndentedListOptionLabel(node)}
                       </option>
                     ))}
                   </select>
                   <ChevronDown
                     aria-hidden="true"
-                    className="w-3 h-3 pointer-events-none absolute right-2 opacity-50"
+                    className="w-3.5 h-3.5 pointer-events-none absolute right-2 opacity-50"
                   />
                 </div>
               </RailRow>
@@ -1850,10 +1891,15 @@ export const ListItemQuickEditModal: React.FC<ListItemQuickEditModalProps> = ({
                   value={dueDate}
                   onChange={setDueDate}
                   placeholder="No date"
+                  triggerClassName="h-8 px-2.5 rounded-lg border hover:border-[var(--border-strong)]"
+                  triggerStyle={{
+                    backgroundColor: "var(--bg-surface-subtle)",
+                    borderColor: "var(--border-subtle)",
+                  }}
                 />
               </RailRow>
 
-              {/* Priority (Linear-style compact dot pill dropdown) */}
+              {/* Priority */}
               <RailRow icon={<Flag className="w-3.5 h-3.5" />} label="Priority">
                 <div className="relative inline-flex items-center max-w-full">
                   <span
@@ -1872,29 +1918,36 @@ export const ListItemQuickEditModal: React.FC<ListItemQuickEditModalProps> = ({
                         e.target.value === "none" ? null : (e.target.value as ListItemPriority),
                       )
                     }
-                    className="h-7 pl-6 pr-6 rounded-full border text-[11.5px] font-medium outline-none cursor-pointer transition-colors hover:bg-[var(--bg-surface-hover)] appearance-none"
+                    className="h-8 pl-6 pr-7 rounded-lg border text-xs font-medium outline-none cursor-pointer transition-colors hover:border-[var(--border-strong)] focus:border-[var(--accent)] appearance-none"
                     style={{
-                      backgroundColor: "var(--bg-canvas)",
+                      backgroundColor: "var(--bg-surface-subtle)",
                       borderColor: "var(--border-subtle)",
                       color: "var(--text-primary)",
                     }}
                   >
                     {PRIORITY_OPTIONS.map((opt) => (
-                      <option key={opt.id} value={opt.id}>
+                      <option
+                        key={opt.id}
+                        value={opt.id}
+                        style={{
+                          backgroundColor: "var(--bg-elevated)",
+                          color: "var(--text-primary)",
+                        }}
+                      >
                         {opt.label}
                       </option>
                     ))}
                   </select>
                   <ChevronDown
                     aria-hidden="true"
-                    className="w-3 h-3 pointer-events-none absolute right-2 opacity-50"
+                    className="w-3.5 h-3.5 pointer-events-none absolute right-2 opacity-50"
                   />
                 </div>
               </RailRow>
 
-              {/* Rating */}
+              {/* Rating (borderless & transparent background) */}
               <RailRow icon={<Star className="w-3.5 h-3.5" />} label="Rating">
-                <div className="inline-flex items-center gap-0.5 rounded-full px-1 py-0.5" style={{ backgroundColor: "var(--bg-canvas)" }}>
+                <div className="inline-flex items-center gap-0.5 py-0.5">
                   {[1, 2, 3, 4, 5].map((star) => {
                     const filled = (rating ?? 0) >= star;
                     return (
@@ -1904,7 +1957,7 @@ export const ListItemQuickEditModal: React.FC<ListItemQuickEditModalProps> = ({
                         onClick={() => setRating((prev) => (prev === star ? null : star))}
                         title={rating === star ? "Clear rating" : `Rate ${star} of 5`}
                         aria-label={`Rate ${star} of 5`}
-                        className="h-6 w-6 rounded-full flex items-center justify-center hover:bg-[var(--bg-surface-hover)] cursor-pointer transition-colors"
+                        className="h-6 w-6 rounded-md flex items-center justify-center hover:opacity-80 cursor-pointer transition-opacity"
                         style={{ color: filled ? "#fbbf24" : "var(--text-muted)" }}
                       >
                         <Star className={`w-3.5 h-3.5 ${filled ? "fill-current" : ""}`} />
@@ -1922,9 +1975,9 @@ export const ListItemQuickEditModal: React.FC<ListItemQuickEditModalProps> = ({
               {/* URL with compact icon buttons inside the row */}
               <RailRow icon={<Link2 className="w-3.5 h-3.5" />} label="URL">
                 <div
-                  className="flex items-center h-8 pl-2.5 pr-1 rounded-lg border focus-within:border-[var(--accent)] transition-colors"
+                  className="flex items-center h-8 pl-2.5 pr-1 rounded-lg border hover:border-[var(--border-strong)] focus-within:border-[var(--accent)] transition-colors"
                   style={{
-                    backgroundColor: "var(--bg-canvas)",
+                    backgroundColor: "var(--bg-surface-subtle)",
                     borderColor: "var(--border-subtle)",
                   }}
                 >
@@ -1980,7 +2033,7 @@ export const ListItemQuickEditModal: React.FC<ListItemQuickEditModalProps> = ({
                 </div>
               </RailRow>
 
-              {/* Provider / Source */}
+              {/* Provider */}
               <RailRow
                 icon={<UserRound className="w-3.5 h-3.5" />}
                 label={itemMeta.subtitleLabel}
@@ -1990,6 +2043,20 @@ export const ListItemQuickEditModal: React.FC<ListItemQuickEditModalProps> = ({
                   onChange={setProvider}
                   suggestions={providerSuggestions}
                   placeholder={itemMeta.subtitlePlaceholder}
+                  className="w-full max-w-[210px]"
+                />
+              </RailRow>
+
+              {/* Platform */}
+              <RailRow icon={<Monitor className="w-3.5 h-3.5" />} label="Platform">
+                <ListProviderInput
+                  value={platform}
+                  onChange={setPlatform}
+                  suggestions={platformSuggestions}
+                  placeholder="e.g. YouTube, Udemy, Kindle..."
+                  ariaLabel="Clear platform"
+                  icon={Monitor}
+                  className="w-full max-w-[190px]"
                 />
               </RailRow>
 
@@ -2001,9 +2068,9 @@ export const ListItemQuickEditModal: React.FC<ListItemQuickEditModalProps> = ({
                   value={resourceType}
                   onChange={(e) => setResourceType(e.target.value)}
                   placeholder="Article, Tool, Video..."
-                  className="w-full h-8 px-2.5 rounded-lg border text-xs outline-none focus:border-[var(--accent)] transition-colors"
+                  className="w-full max-w-[190px] h-8 px-2.5 rounded-lg border text-xs outline-none hover:border-[var(--border-strong)] focus:border-[var(--accent)] transition-colors placeholder:opacity-50"
                   style={{
-                    backgroundColor: "var(--bg-canvas)",
+                    backgroundColor: "var(--bg-surface-subtle)",
                     borderColor: "var(--border-subtle)",
                     color: "var(--text-primary)",
                   }}
@@ -2019,9 +2086,9 @@ export const ListItemQuickEditModal: React.FC<ListItemQuickEditModalProps> = ({
               {(showCoverInput || validCoverUrl) && (
                 <RailRow icon={<ImageIcon className="w-3.5 h-3.5" />} label="Cover">
                   <div
-                    className="flex items-center h-8 pl-2.5 pr-1 rounded-lg border focus-within:border-[var(--accent)] transition-colors"
+                    className="flex items-center h-8 pl-2.5 pr-1 rounded-lg border hover:border-[var(--border-strong)] focus-within:border-[var(--accent)] transition-colors"
                     style={{
-                      backgroundColor: "var(--bg-canvas)",
+                      backgroundColor: "var(--bg-surface-subtle)",
                       borderColor: "var(--border-subtle)",
                     }}
                   >

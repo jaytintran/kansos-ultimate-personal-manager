@@ -16,6 +16,7 @@ export type SmartViewRuleField =
   | "pinned"
   | "url"
   | "provider"
+  | "platform"
   | "model";
 
 export type SmartViewRuleOperator =
@@ -72,7 +73,7 @@ export const SMART_VIEW_TARGET_META: Record<
     containerLabel: "List / sub-list name",
     itemLabel: "list items",
     defaultIcon: "ListChecks",
-    fields: ["title", "container_name", "tag", "topic", "status", "favorite", "url", "provider"],
+    fields: ["title", "container_name", "tag", "topic", "status", "favorite", "url", "provider", "platform"],
   },
   ai_vault: {
     label: "AI Vault",
@@ -100,6 +101,7 @@ export const SMART_VIEW_FIELD_META: Record<
   pinned: { label: "Pinned", kind: "boolean", placeholder: "" },
   url: { label: "URL / Domain", kind: "text", placeholder: "e.g. youtube.com" },
   provider: { label: "Provider", kind: "text", placeholder: "e.g. Coursera, Author" },
+  platform: { label: "Platform", kind: "text", placeholder: "e.g. YouTube, Udemy, Kindle" },
   model: { label: "AI Model / Platform", kind: "text", placeholder: "e.g. gemini, claude, gpt" },
 };
 
@@ -426,10 +428,63 @@ function collectAncestorNames<T extends { id: string; parentId?: string | null }
   return names;
 }
 
-export type CustomSmartViewTabMode = "root_lists" | "lists" | "rules";
+export type CustomSmartViewPropertyTabMode =
+  | "status"
+  | "topic"
+  | "tag"
+  | "provider"
+  | "platform"
+  | "date"
+  | "rating";
+
+export type CustomSmartViewTabMode =
+  | "root_lists"
+  | "lists"
+  | "rules"
+  | CustomSmartViewPropertyTabMode;
+
+export const CUSTOM_SMART_VIEW_PROPERTY_TAB_MODES: Array<{
+  id: CustomSmartViewPropertyTabMode;
+  label: string;
+  desc: string;
+}> = [
+  { id: "status", label: "Status", desc: "Group by item status" },
+  { id: "topic", label: "Topics", desc: "Group by assigned topics" },
+  { id: "tag", label: "Tags", desc: "Group by item tags" },
+  { id: "provider", label: "Provider", desc: "Group by provider / author" },
+  { id: "platform", label: "Platform", desc: "Group by platform / channel" },
+  { id: "date", label: "Date", desc: "Group by due / updated date" },
+  { id: "rating", label: "Rating", desc: "Group by star rating" },
+];
+
+const VALID_CUSTOM_SMART_VIEW_TAB_MODES = new Set<string>([
+  "root_lists",
+  "lists",
+  "rules",
+  "status",
+  "topic",
+  "tag",
+  "provider",
+  "platform",
+  "date",
+  "rating",
+]);
+
+const VALID_PROPERTY_TAB_MODES = new Set<string>([
+  "status",
+  "topic",
+  "tag",
+  "provider",
+  "platform",
+  "date",
+  "rating",
+]);
 
 const CUSTOM_SMART_VIEW_TAB_MODE_STORAGE_KEY =
   "kanso_custom_smart_view_tab_mode_v1";
+
+const CUSTOM_SMART_VIEW_ADDED_TAB_MODES_STORAGE_KEY =
+  "kanso_custom_smart_view_added_tab_modes_v1";
 
 export function loadCustomSmartViewTabMode(
   viewId: string,
@@ -442,8 +497,8 @@ export function loadCustomSmartViewTabMode(
     if (!raw) return "root_lists";
     const parsed = JSON.parse(raw) as Record<string, unknown>;
     const saved = parsed?.[viewId];
-    if (saved === "lists" || saved === "rules" || saved === "root_lists") {
-      return saved;
+    if (typeof saved === "string" && VALID_CUSTOM_SMART_VIEW_TAB_MODES.has(saved)) {
+      return saved as CustomSmartViewTabMode;
     }
     return "root_lists";
   } catch {
@@ -465,6 +520,50 @@ export function saveCustomSmartViewTabMode(
     window.localStorage.setItem(
       CUSTOM_SMART_VIEW_TAB_MODE_STORAGE_KEY,
       JSON.stringify(next),
+    );
+  } catch {
+    // Ignore storage quota errors
+  }
+}
+
+export function loadCustomSmartViewAddedTabModes(): CustomSmartViewPropertyTabMode[] {
+  if (typeof window === "undefined") return [];
+  try {
+    const raw = window.localStorage.getItem(
+      CUSTOM_SMART_VIEW_ADDED_TAB_MODES_STORAGE_KEY,
+    );
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    const seen = new Set<string>();
+    const out: CustomSmartViewPropertyTabMode[] = [];
+    for (const v of parsed) {
+      if (
+        typeof v === "string" &&
+        VALID_PROPERTY_TAB_MODES.has(v) &&
+        !seen.has(v)
+      ) {
+        seen.add(v);
+        out.push(v as CustomSmartViewPropertyTabMode);
+      }
+    }
+    return out;
+  } catch {
+    return [];
+  }
+}
+
+export function saveCustomSmartViewAddedTabModes(
+  modes: CustomSmartViewPropertyTabMode[],
+): void {
+  if (typeof window === "undefined") return;
+  try {
+    const unique = Array.from(
+      new Set(modes.filter((m) => VALID_PROPERTY_TAB_MODES.has(m))),
+    );
+    window.localStorage.setItem(
+      CUSTOM_SMART_VIEW_ADDED_TAB_MODES_STORAGE_KEY,
+      JSON.stringify(unique),
     );
   } catch {
     // Ignore storage quota errors
@@ -536,6 +635,8 @@ export function evaluateCustomSmartViewListItemRule(
         rule.operator,
         rule.value,
       );
+    case "platform":
+      return matchTextValue([item.platform || ""], rule.operator, rule.value);
     default:
       return false;
   }

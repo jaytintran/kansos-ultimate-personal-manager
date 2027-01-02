@@ -1,5 +1,6 @@
 import {
   Check,
+  ChevronDown,
   Folder,
   FolderPlus,
   Minus,
@@ -744,7 +745,7 @@ export const BulkEditModal: React.FC<BulkEditModalProps> = ({
                     value={folderQuery}
                     onChange={(e) => setFolderQuery(e.target.value)}
                     placeholder="Filter folders & collections..."
-                    className="w-full pl-8 pr-7 py-1.5 text-xs rounded-md border border-[var(--border-subtle)] bg-[var(--bg-input)] text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:border-[var(--accent)]"
+                    className="w-full h-8 pl-8 pr-7 text-xs rounded-lg border border-[var(--border-subtle)] hover:border-[var(--border-strong)] bg-[var(--bg-surface-subtle)] text-[var(--text-primary)] placeholder:text-[var(--text-muted)] transition-colors outline-none focus:border-[var(--accent)]"
                   />
                   {folderQuery && (
                     <button
@@ -789,7 +790,7 @@ export const BulkEditModal: React.FC<BulkEditModalProps> = ({
                         }
                       }}
                       placeholder={`New folder in ${activeViewLabel}...`}
-                      className="flex-1 min-w-0 px-2.5 py-1.5 text-xs rounded-md border border-[var(--accent)] bg-[var(--bg-input)] text-[var(--text-primary)]"
+                      className="flex-1 min-w-0 h-8 px-2.5 text-xs rounded-lg border border-[var(--accent)] bg-[var(--bg-surface-subtle)] text-[var(--text-primary)] outline-none"
                     />
                     <button
                       type="button"
@@ -879,7 +880,7 @@ export const BulkEditModal: React.FC<BulkEditModalProps> = ({
                         }
                       }}
                       placeholder="New collection..."
-                      className="flex-1 min-w-0 px-2.5 py-1.5 text-xs rounded-md border border-[var(--accent)] bg-[var(--bg-input)] text-[var(--text-primary)]"
+                      className="flex-1 min-w-0 h-8 px-2.5 text-xs rounded-lg border border-[var(--accent)] bg-[var(--bg-surface-subtle)] text-[var(--text-primary)] outline-none"
                     />
                     <button
                       type="button"
@@ -994,7 +995,7 @@ export const BulkEditModal: React.FC<BulkEditModalProps> = ({
                     }
                   }}
                   placeholder="Type a new tag and press Enter..."
-                  className="flex-1 min-w-0 px-3 py-1.5 text-xs rounded-md border border-[var(--border-strong)] bg-[var(--bg-input)] text-[var(--text-primary)] placeholder:text-[var(--text-muted)]"
+                  className="flex-1 min-w-0 h-8 px-2.5 text-xs rounded-lg border border-[var(--border-subtle)] hover:border-[var(--border-strong)] bg-[var(--bg-surface-subtle)] text-[var(--text-primary)] placeholder:text-[var(--text-muted)] transition-colors outline-none focus:border-[var(--accent)]"
                 />
                 <button
                   type="button"
@@ -1131,10 +1132,10 @@ export const BulkEditModal: React.FC<BulkEditModalProps> = ({
                         : subtitleMeta.shared ||
                           "No subtitle (leave empty to keep)"
                     }
-                    className={`w-full px-3 py-2 text-xs rounded-md border bg-[var(--bg-input)] text-[var(--text-primary)] placeholder:text-[var(--text-muted)] ${
+                    className={`w-full h-8 px-2.5 text-xs rounded-lg border bg-[var(--bg-surface-subtle)] text-[var(--text-primary)] placeholder:text-[var(--text-muted)] transition-colors outline-none focus:border-[var(--accent)] ${
                       subtitleDirty
                         ? "border-[var(--accent)]"
-                        : "border-[var(--border-strong)]"
+                        : "border-[var(--border-subtle)] hover:border-[var(--border-strong)]"
                     }`}
                   />
                 </div>
@@ -1170,10 +1171,10 @@ export const BulkEditModal: React.FC<BulkEditModalProps> = ({
                         ? "Mixed authors (keep existing)"
                         : authorMeta.shared || "Keep existing"
                     }
-                    className={`w-full px-3 py-2 text-xs rounded-md border bg-[var(--bg-input)] text-[var(--text-primary)] placeholder:text-[var(--text-muted)] ${
+                    className={`w-full h-8 px-2.5 text-xs rounded-lg border bg-[var(--bg-surface-subtle)] text-[var(--text-primary)] placeholder:text-[var(--text-muted)] transition-colors outline-none focus:border-[var(--accent)] ${
                       authorDirty
                         ? "border-[var(--accent)]"
-                        : "border-[var(--border-strong)]"
+                        : "border-[var(--border-subtle)] hover:border-[var(--border-strong)]"
                     }`}
                   />
                 </div>
@@ -1209,10 +1210,10 @@ export const BulkEditModal: React.FC<BulkEditModalProps> = ({
                         ? "Mixed series (keep existing)"
                         : seriesMeta.shared || "No series (leave empty to keep)"
                     }
-                    className={`w-full px-3 py-2 text-xs rounded-md border bg-[var(--bg-input)] text-[var(--text-primary)] placeholder:text-[var(--text-muted)] ${
+                    className={`w-full h-8 px-2.5 text-xs rounded-lg border bg-[var(--bg-surface-subtle)] text-[var(--text-primary)] placeholder:text-[var(--text-muted)] transition-colors outline-none focus:border-[var(--accent)] ${
                       seriesDirty
                         ? "border-[var(--accent)]"
-                        : "border-[var(--border-strong)]"
+                        : "border-[var(--border-subtle)] hover:border-[var(--border-strong)]"
                     }`}
                   />
                 </div>
@@ -1249,10 +1250,10 @@ export const BulkEditModal: React.FC<BulkEditModalProps> = ({
                           ? "Mixed publishers"
                           : publisherMeta.shared || "Keep existing"
                       }
-                      className={`w-full px-3 py-2 text-xs rounded-md border bg-[var(--bg-input)] text-[var(--text-primary)] placeholder:text-[var(--text-muted)] ${
+                      className={`w-full h-8 px-2.5 text-xs rounded-lg border bg-[var(--bg-surface-subtle)] text-[var(--text-primary)] placeholder:text-[var(--text-muted)] transition-colors outline-none focus:border-[var(--accent)] ${
                         publisherDirty
                           ? "border-[var(--accent)]"
-                          : "border-[var(--border-strong)]"
+                          : "border-[var(--border-subtle)] hover:border-[var(--border-strong)]"
                       }`}
                     />
                   </div>
@@ -1287,10 +1288,10 @@ export const BulkEditModal: React.FC<BulkEditModalProps> = ({
                           ? "Mixed"
                           : languageMeta.shared || "en"
                       }
-                      className={`w-full px-3 py-2 text-xs rounded-md border bg-[var(--bg-input)] text-[var(--text-primary)] placeholder:text-[var(--text-muted)] ${
+                      className={`w-full h-8 px-2.5 text-xs rounded-lg border bg-[var(--bg-surface-subtle)] text-[var(--text-primary)] placeholder:text-[var(--text-muted)] transition-colors outline-none focus:border-[var(--accent)] ${
                         languageDirty
                           ? "border-[var(--accent)]"
-                          : "border-[var(--border-strong)]"
+                          : "border-[var(--border-subtle)] hover:border-[var(--border-strong)]"
                       }`}
                     />
                   </div>
@@ -1301,25 +1302,31 @@ export const BulkEditModal: React.FC<BulkEditModalProps> = ({
                   <label className="block text-xs font-medium text-[var(--text-secondary)] mb-1">
                     Category
                   </label>
-                  <select
-                    value={categorySelect}
-                    onChange={(e) => setCategorySelect(e.target.value)}
-                    className={`w-full px-3 py-2 text-xs rounded-md border bg-[var(--bg-input)] text-[var(--text-primary)] ${
-                      categorySelect !== "__keep__"
-                        ? "border-[var(--accent)]"
-                        : "border-[var(--border-strong)]"
-                    }`}
-                  >
-                    <option value="__keep__">Keep existing categories</option>
-                    <option value="__clear__">
-                      Clear category (Uncategorized)
-                    </option>
-                    {categories.map((c) => (
-                      <option key={c.id} value={c.id}>
-                        Set to: {c.name}
+                  <div className="relative inline-flex items-center max-w-full">
+                    <select
+                      value={categorySelect}
+                      onChange={(e) => setCategorySelect(e.target.value)}
+                      className={`appearance-none h-8 pl-2.5 pr-7 text-xs rounded-lg border bg-[var(--bg-surface-subtle)] text-[var(--text-primary)] cursor-pointer transition-colors outline-none focus:border-[var(--accent)] ${
+                        categorySelect !== "__keep__"
+                          ? "border-[var(--accent)]"
+                          : "border-[var(--border-subtle)] hover:border-[var(--border-strong)]"
+                      }`}
+                    >
+                      <option value="__keep__">Keep existing categories</option>
+                      <option value="__clear__">
+                        Clear category (Uncategorized)
                       </option>
-                    ))}
-                  </select>
+                      {categories.map((c) => (
+                        <option key={c.id} value={c.id}>
+                          Set to: {c.name}
+                        </option>
+                      ))}
+                    </select>
+                    <ChevronDown
+                      aria-hidden="true"
+                      className="w-3.5 h-3.5 pointer-events-none absolute right-2 opacity-50"
+                    />
+                  </div>
                 </div>
               </div>
             </section>

@@ -192,9 +192,9 @@ export const StreamerItemEditModal: React.FC<StreamerItemEditModalProps> = ({
               onChange={(e) => setName(e.target.value)}
               placeholder={isFolder ? "Folder name..." : "Playlist name..."}
               autoFocus
-              className="w-full h-10 px-3 rounded-lg border text-sm outline-none focus:border-[var(--accent)]"
+              className="w-full h-9 px-2.5 rounded-lg border text-sm outline-none transition-colors hover:border-[var(--border-strong)] focus:border-[var(--accent)]"
               style={{
-                backgroundColor: "var(--bg-surface)",
+                backgroundColor: "var(--bg-surface-subtle)",
                 borderColor: "var(--border-subtle)",
                 color: "var(--text-primary)",
               }}

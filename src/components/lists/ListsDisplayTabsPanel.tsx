@@ -450,6 +450,7 @@ export const ListsDisplayTabsPanel: React.FC<ListsDisplayTabsPanelProps> = ({
                   { value: "topic", label: "Topic" },
                   { value: "date", label: "Date" },
                   { value: "provider", label: "Provider" },
+                  { value: "platform", label: "Platform" },
                 ]}
                 ariaLabel="Group by"
                 menuTitle="Group By"
@@ -487,6 +488,9 @@ export const ListsDisplayTabsPanel: React.FC<ListsDisplayTabsPanelProps> = ({
                       : []),
                     ...(groupBy !== "provider"
                       ? [{ value: "provider", label: "Provider" }]
+                      : []),
+                    ...(groupBy !== "platform"
+                      ? [{ value: "platform", label: "Platform" }]
                       : []),
                   ]}
                   ariaLabel="Then by"

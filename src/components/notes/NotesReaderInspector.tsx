@@ -509,16 +509,16 @@ export const NotesReaderInspector: React.FC<NotesReaderInspectorProps> = ({
                       }
                     }}
                     placeholder="Sub-page title..."
-                    className="flex-1 min-w-0 h-7 px-2.5 rounded-lg border text-xs outline-none focus:border-[var(--accent)]"
+                    className="flex-1 min-w-0 h-8 px-2.5 rounded-lg border text-xs outline-none transition-colors hover:border-[var(--border-strong)] focus:border-[var(--accent)] placeholder:opacity-50"
                     style={{
-                      backgroundColor: "var(--bg-canvas)",
+                      backgroundColor: "var(--bg-surface-subtle)",
                       borderColor: "var(--border-subtle)",
                       color: "var(--text-primary)",
                     }}
                   />
                   <button
                     type="submit"
-                    className="h-7 px-2.5 rounded-lg text-[11px] font-semibold cursor-pointer shrink-0"
+                    className="h-8 px-3 rounded-lg text-xs font-semibold cursor-pointer shrink-0"
                     style={{
                       backgroundColor: "var(--accent)",
                       color: "var(--accent-fg)",
@@ -532,14 +532,14 @@ export const NotesReaderInspector: React.FC<NotesReaderInspectorProps> = ({
               {nestingOpen && onNestExistingSubPage && (
                 <div className="space-y-1.5">
                   <div
-                    className="flex items-center gap-1.5 h-7 px-2 rounded-lg border"
+                    className="flex items-center gap-1.5 h-8 px-2.5 rounded-lg border transition-colors hover:border-[var(--border-strong)] focus-within:border-[var(--accent)]"
                     style={{
-                      backgroundColor: "var(--bg-canvas)",
+                      backgroundColor: "var(--bg-surface-subtle)",
                       borderColor: "var(--border-subtle)",
                     }}
                   >
                     <Search
-                      className="w-3 h-3 shrink-0"
+                      className="w-3.5 h-3.5 shrink-0"
                       style={{ color: "var(--text-muted)" }}
                     />
                     <input
@@ -554,15 +554,15 @@ export const NotesReaderInspector: React.FC<NotesReaderInspectorProps> = ({
                         }
                       }}
                       placeholder="Find page to nest here..."
-                      className="flex-1 min-w-0 bg-transparent text-xs outline-none"
+                      className="flex-1 min-w-0 bg-transparent text-xs outline-none placeholder:opacity-50"
                       style={{ color: "var(--text-primary)" }}
                     />
                   </div>
                   <div
                     className="max-h-44 overflow-y-auto rounded-lg border p-1 space-y-0.5"
                     style={{
-                      backgroundColor: "var(--bg-canvas)",
-                      borderColor: "var(--border-subtle)",
+                      backgroundColor: "var(--bg-elevated)",
+                      borderColor: "var(--border-strong)",
                     }}
                   >
                     {nestCandidates.length === 0 ? (

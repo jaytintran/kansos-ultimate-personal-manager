@@ -501,7 +501,7 @@ export const BookInspector: React.FC<BookInspectorProps> = ({
     !tagAlreadyAppliedExact;
 
   const inlineFieldClass =
-    "w-full rounded-md border border-transparent hover:border-[var(--border-subtle)] focus:border-[var(--accent)] focus:bg-[var(--bg-input)] bg-transparent transition-colors focus:outline-none";
+    "w-full h-8 px-2.5 rounded-lg border border-[var(--border-subtle)] hover:border-[var(--border-strong)] focus:border-[var(--accent)] bg-[var(--bg-surface-subtle)] transition-colors focus:outline-none";
 
   const panelBody = !book ? (
     <div className="flex flex-col h-full">
@@ -553,13 +553,13 @@ export const BookInspector: React.FC<BookInspectorProps> = ({
               onChange={(e) =>
                 handleStatusChange(e.target.value as ReadingStatus)
               }
-              className="appearance-none h-8 pl-2.5 pr-7 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-surface)] hover:border-[var(--border-strong)] focus:border-[var(--accent)] text-xs font-medium text-[var(--text-primary)] cursor-pointer focus:outline-none transition-colors"
+              className="appearance-none h-8 pl-2.5 pr-7 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface-subtle)] hover:border-[var(--border-strong)] focus:border-[var(--accent)] text-xs font-medium text-[var(--text-primary)] cursor-pointer focus:outline-none transition-colors"
             >
               <option value="unread">Unread</option>
               <option value="reading">Reading</option>
               <option value="finished">Finished</option>
             </select>
-            <ChevronDown className="w-3.5 h-3.5 text-[var(--text-muted)] pointer-events-none absolute right-2" />
+            <ChevronDown className="w-3.5 h-3.5 text-[var(--text-muted)] opacity-50 pointer-events-none absolute right-2" />
           </div>
 
           {/* Instant Favorite Toggle */}
@@ -677,7 +677,7 @@ export const BookInspector: React.FC<BookInspectorProps> = ({
                       }}
                       placeholder="Paste image or webpage URL…"
                       aria-label="Cover image or webpage URL"
-                      className="flex-1 min-w-0 h-8 px-2.5 text-xs rounded-md border border-[var(--border-strong)] bg-[var(--bg-input)] text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none focus:border-[var(--accent)]"
+                      className="flex-1 min-w-0 h-8 px-2.5 text-xs rounded-lg border border-[var(--border-subtle)] hover:border-[var(--border-strong)] bg-[var(--bg-surface-subtle)] text-[var(--text-primary)] placeholder:text-[var(--text-muted)] transition-colors focus:outline-none focus:border-[var(--accent)]"
                     />
                     <button
                       type="button"
@@ -723,7 +723,7 @@ export const BookInspector: React.FC<BookInspectorProps> = ({
                   value={title}
                   onChange={(e) => setTitle(e.target.value)}
                   placeholder="Book title"
-                  className={`${inlineFieldClass} px-2 -mx-2 py-0.5 font-display text-lg sm:text-xl font-semibold leading-snug text-[var(--text-primary)]`}
+                  className="w-full rounded-lg border border-transparent hover:border-[var(--border-subtle)] focus:border-[var(--accent)] focus:bg-[var(--bg-surface-subtle)] bg-transparent transition-colors focus:outline-none px-2 -mx-2 py-0.5 font-display text-lg sm:text-xl font-semibold leading-snug text-[var(--text-primary)]"
                 />
                 <input
                   type="text"
@@ -731,7 +731,7 @@ export const BookInspector: React.FC<BookInspectorProps> = ({
                   value={subtitle}
                   onChange={(e) => setSubtitle(e.target.value)}
                   placeholder="Add subtitle…"
-                  className={`${inlineFieldClass} px-2 -mx-2 py-0.5 text-xs sm:text-sm text-[var(--text-secondary)] placeholder:text-[var(--text-muted)]/60`}
+                  className="w-full rounded-lg border border-transparent hover:border-[var(--border-subtle)] focus:border-[var(--accent)] focus:bg-[var(--bg-surface-subtle)] bg-transparent transition-colors focus:outline-none px-2 -mx-2 py-0.5 text-xs sm:text-sm text-[var(--text-secondary)] placeholder:text-[var(--text-muted)]/60"
                 />
                 <input
                   type="text"
@@ -739,12 +739,12 @@ export const BookInspector: React.FC<BookInspectorProps> = ({
                   value={author}
                   onChange={(e) => setAuthor(e.target.value)}
                   placeholder="Author name"
-                  className={`${inlineFieldClass} px-2 -mx-2 py-0.5 text-xs sm:text-sm font-medium text-[var(--text-secondary)] placeholder:text-[var(--text-muted)]/60`}
+                  className="w-full rounded-lg border border-transparent hover:border-[var(--border-subtle)] focus:border-[var(--accent)] focus:bg-[var(--bg-surface-subtle)] bg-transparent transition-colors focus:outline-none px-2 -mx-2 py-0.5 text-xs sm:text-sm font-medium text-[var(--text-secondary)] placeholder:text-[var(--text-muted)]/60"
                 />
               </div>
 
               {/* Editable Monospace File Name Row */}
-              <div className="flex items-center gap-1.5 rounded-md border border-transparent hover:border-[var(--border-subtle)] focus-within:border-[var(--accent)] focus-within:bg-[var(--bg-input)] px-2 -mx-2 py-1 transition-colors">
+              <div className="flex items-center gap-1.5 rounded-lg border border-[var(--border-subtle)] hover:border-[var(--border-strong)] focus-within:border-[var(--accent)] bg-[var(--bg-surface-subtle)] h-8 px-2.5 transition-colors">
                 <FileText className="w-3.5 h-3.5 text-[var(--text-muted)] shrink-0" />
                 <input
                   id="inspector-file-base-name"
@@ -978,7 +978,7 @@ export const BookInspector: React.FC<BookInspectorProps> = ({
                 value={series}
                 onChange={(e) => setSeries(e.target.value)}
                 placeholder="Add series…"
-                className={`${inlineFieldClass} px-2 -mx-2 py-1.5 text-xs text-[var(--text-primary)] placeholder:text-[var(--text-muted)]/60`}
+                className={`${inlineFieldClass} text-xs text-[var(--text-primary)] placeholder:text-[var(--text-muted)]/60`}
               />
             </div>
 
@@ -995,7 +995,7 @@ export const BookInspector: React.FC<BookInspectorProps> = ({
                 value={publisher}
                 onChange={(e) => setPublisher(e.target.value)}
                 placeholder="Add publisher…"
-                className={`${inlineFieldClass} px-2 -mx-2 py-1.5 text-xs text-[var(--text-primary)] placeholder:text-[var(--text-muted)]/60`}
+                className={`${inlineFieldClass} text-xs text-[var(--text-primary)] placeholder:text-[var(--text-muted)]/60`}
               />
             </div>
 
@@ -1012,7 +1012,7 @@ export const BookInspector: React.FC<BookInspectorProps> = ({
                 value={year}
                 onChange={(e) => setYear(e.target.value)}
                 placeholder="2024"
-                className={`${inlineFieldClass} px-2 -mx-2 py-1.5 text-xs font-mono-tabular text-[var(--text-primary)] placeholder:text-[var(--text-muted)]/60`}
+                className={`${inlineFieldClass} max-w-[120px] text-xs font-mono-tabular text-[var(--text-primary)] placeholder:text-[var(--text-muted)]/60`}
               />
             </div>
 
@@ -1029,7 +1029,7 @@ export const BookInspector: React.FC<BookInspectorProps> = ({
                 value={language}
                 onChange={(e) => setLanguage(e.target.value)}
                 placeholder="en"
-                className={`${inlineFieldClass} px-2 -mx-2 py-1.5 text-xs text-[var(--text-primary)] placeholder:text-[var(--text-muted)]/60`}
+                className={`${inlineFieldClass} max-w-[120px] text-xs text-[var(--text-primary)] placeholder:text-[var(--text-muted)]/60`}
               />
             </div>
           </div>
@@ -1095,7 +1095,7 @@ export const BookInspector: React.FC<BookInspectorProps> = ({
                       }
                     }}
                     placeholder="New collection name…"
-                    className="flex-1 min-w-0 px-2.5 py-1.5 text-xs rounded-md border border-[var(--border-strong)] bg-[var(--bg-input)] text-[var(--text-primary)] focus:outline-none focus:border-[var(--accent)]"
+                    className="flex-1 min-w-0 h-8 px-2.5 text-xs rounded-lg border border-[var(--border-subtle)] hover:border-[var(--border-strong)] bg-[var(--bg-surface-subtle)] text-[var(--text-primary)] transition-colors focus:outline-none focus:border-[var(--accent)]"
                   />
                   <button
                     type="button"
@@ -1120,7 +1120,7 @@ export const BookInspector: React.FC<BookInspectorProps> = ({
               <div
                 role="group"
                 aria-label="Assign collections"
-                className="h-44 overflow-y-auto rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-input)] divide-y divide-[var(--border-subtle)]"
+                className="h-44 overflow-y-auto rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface-subtle)] divide-y divide-[var(--border-subtle)]"
               >
                 {flatFolders.length === 0 ? (
                   <div className="h-full flex items-center justify-center p-4 text-center text-xs text-[var(--text-muted)]">
@@ -1223,7 +1223,7 @@ export const BookInspector: React.FC<BookInspectorProps> = ({
                       }
                     }}
                     placeholder="New category name…"
-                    className="flex-1 min-w-0 px-2.5 py-1.5 text-xs rounded-md border border-[var(--border-strong)] bg-[var(--bg-input)] text-[var(--text-primary)] focus:outline-none focus:border-[var(--accent)]"
+                    className="flex-1 min-w-0 h-8 px-2.5 text-xs rounded-lg border border-[var(--border-subtle)] hover:border-[var(--border-strong)] bg-[var(--bg-surface-subtle)] text-[var(--text-primary)] transition-colors focus:outline-none focus:border-[var(--accent)]"
                   />
                   <button
                     type="button"
@@ -1246,7 +1246,7 @@ export const BookInspector: React.FC<BookInspectorProps> = ({
               <div
                 role="radiogroup"
                 aria-label="Select category"
-                className="h-44 overflow-y-auto rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-input)] divide-y divide-[var(--border-subtle)]"
+                className="h-44 overflow-y-auto rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface-subtle)] divide-y divide-[var(--border-subtle)]"
               >
                 <button
                   type="button"
@@ -1350,7 +1350,7 @@ export const BookInspector: React.FC<BookInspectorProps> = ({
           {/* Unified Tag Input Box */}
           <div
             onClick={() => tagInputRef.current?.focus()}
-            className="rounded-lg border border-[var(--border-subtle)] hover:border-[var(--border-strong)] focus-within:border-[var(--accent)] bg-[var(--bg-input)] px-2.5 py-2 flex flex-wrap items-center gap-1.5 min-h-[42px] transition-colors cursor-text"
+            className="rounded-lg border border-[var(--border-subtle)] hover:border-[var(--border-strong)] focus-within:border-[var(--accent)] bg-[var(--bg-surface-subtle)] px-2.5 py-2 flex flex-wrap items-center gap-1.5 min-h-[42px] transition-colors cursor-text"
           >
             {tags.map((t) => (
               <span

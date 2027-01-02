@@ -357,7 +357,7 @@ export const AudioBulkEditModal: React.FC<AudioBulkEditModalProps> = ({
                     }
                   }}
                   placeholder="Create folder…"
-                  className="flex-1 h-8 px-2.5 text-xs rounded-md border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-primary)]"
+                  className="flex-1 h-8 px-2.5 text-xs rounded-lg border border-[var(--border-subtle)] hover:border-[var(--border-strong)] bg-[var(--bg-surface-subtle)] text-[var(--text-primary)] transition-colors outline-none focus:border-[var(--accent)]"
                 />
                 <button
                   type="button"
@@ -444,7 +444,7 @@ export const AudioBulkEditModal: React.FC<AudioBulkEditModalProps> = ({
                     }
                   }}
                   placeholder="Create playlist…"
-                  className="flex-1 h-8 px-2.5 text-xs rounded-md border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-primary)]"
+                  className="flex-1 h-8 px-2.5 text-xs rounded-lg border border-[var(--border-subtle)] hover:border-[var(--border-strong)] bg-[var(--bg-surface-subtle)] text-[var(--text-primary)] transition-colors outline-none focus:border-[var(--accent)]"
                 />
                 <button
                   type="button"
@@ -521,7 +521,7 @@ export const AudioBulkEditModal: React.FC<AudioBulkEditModalProps> = ({
                     }
                   }}
                   placeholder="Type a tag and press Enter…"
-                  className="flex-1 h-8 px-2.5 text-xs rounded-md border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-primary)]"
+                  className="flex-1 h-8 px-2.5 text-xs rounded-lg border border-[var(--border-subtle)] hover:border-[var(--border-strong)] bg-[var(--bg-surface-subtle)] text-[var(--text-primary)] transition-colors outline-none focus:border-[var(--accent)]"
                 />
                 <button
                   type="button"
@@ -583,7 +583,7 @@ export const AudioBulkEditModal: React.FC<AudioBulkEditModalProps> = ({
                     setArtistValue(e.target.value);
                     setArtistDirty(true);
                   }}
-                  className="w-full h-9 px-3 text-xs rounded-md border border-[var(--border-strong)] bg-[var(--bg-surface)] text-[var(--text-primary)]"
+                  className="w-full h-8 px-2.5 text-xs rounded-lg border border-[var(--border-subtle)] hover:border-[var(--border-strong)] bg-[var(--bg-surface-subtle)] text-[var(--text-primary)] transition-colors outline-none focus:border-[var(--accent)]"
                 />
               </div>
 
@@ -599,12 +599,12 @@ export const AudioBulkEditModal: React.FC<AudioBulkEditModalProps> = ({
                     setAlbumValue(e.target.value);
                     setAlbumDirty(true);
                   }}
-                  className="w-full h-9 px-3 text-xs rounded-md border border-[var(--border-strong)] bg-[var(--bg-surface)] text-[var(--text-primary)]"
+                  className="w-full h-8 px-2.5 text-xs rounded-lg border border-[var(--border-subtle)] hover:border-[var(--border-strong)] bg-[var(--bg-surface-subtle)] text-[var(--text-primary)] transition-colors outline-none focus:border-[var(--accent)]"
                 />
               </div>
 
-              <div className="grid grid-cols-2 gap-3">
-                <div>
+              <div className="flex flex-wrap gap-3">
+                <div className="flex-1 min-w-[140px] max-w-[220px]">
                   <label className="block text-xs text-[var(--text-secondary)] mb-1">
                     Genre
                   </label>
@@ -616,10 +616,10 @@ export const AudioBulkEditModal: React.FC<AudioBulkEditModalProps> = ({
                       setGenreValue(e.target.value);
                       setGenreDirty(true);
                     }}
-                    className="w-full h-9 px-3 text-xs rounded-md border border-[var(--border-strong)] bg-[var(--bg-surface)] text-[var(--text-primary)]"
+                    className="w-full h-8 px-2.5 text-xs rounded-lg border border-[var(--border-subtle)] hover:border-[var(--border-strong)] bg-[var(--bg-surface-subtle)] text-[var(--text-primary)] transition-colors outline-none focus:border-[var(--accent)]"
                   />
                 </div>
-                <div>
+                <div className="w-32 shrink-0">
                   <label className="block text-xs text-[var(--text-secondary)] mb-1">
                     Year
                   </label>
@@ -631,7 +631,7 @@ export const AudioBulkEditModal: React.FC<AudioBulkEditModalProps> = ({
                       setYearValue(e.target.value);
                       setYearDirty(true);
                     }}
-                    className="w-full h-9 px-3 text-xs rounded-md border border-[var(--border-strong)] bg-[var(--bg-surface)] text-[var(--text-primary)]"
+                    className="w-full h-8 px-2.5 text-xs font-mono tabular-nums rounded-lg border border-[var(--border-subtle)] hover:border-[var(--border-strong)] bg-[var(--bg-surface-subtle)] text-[var(--text-primary)] transition-colors outline-none focus:border-[var(--accent)]"
                   />
                 </div>
               </div>

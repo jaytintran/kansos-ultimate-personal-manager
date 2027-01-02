@@ -281,16 +281,16 @@ export const AudioMetadataDrawer: React.FC<AudioMetadataDrawerProps> = ({
                   >
                     File Name
                   </label>
-                  <div className="flex items-stretch rounded-md border border-[var(--border-strong)] bg-[var(--bg-input)] focus-within:border-[var(--accent)] overflow-hidden">
+                  <div className="flex items-stretch h-8 rounded-lg border border-[var(--border-subtle)] hover:border-[var(--border-strong)] bg-[var(--bg-surface-subtle)] focus-within:border-[var(--accent)] transition-colors overflow-hidden">
                     <input
                       id="audio-file-base-name"
                       type="text"
                       required
                       value={fileBaseName}
                       onChange={(e) => setFileBaseName(e.target.value)}
-                      className="flex-1 min-w-0 px-2.5 py-1.5 text-xs bg-transparent text-[var(--text-primary)] focus:outline-none"
+                      className="flex-1 min-w-0 px-2.5 text-xs bg-transparent text-[var(--text-primary)] focus:outline-none"
                     />
-                    <span className="inline-flex items-center px-2 py-1.5 text-[11px] font-mono tabular-nums text-[var(--text-muted)] bg-[var(--bg-surface)] border-l border-[var(--border-subtle)] select-none shrink-0">
+                    <span className="inline-flex items-center px-2 text-[11px] font-mono tabular-nums text-[var(--text-muted)] bg-[var(--bg-surface)] border-l border-[var(--border-subtle)] select-none shrink-0">
                       {initialFileParts.extension}
                     </span>
                   </div>
@@ -417,7 +417,7 @@ export const AudioMetadataDrawer: React.FC<AudioMetadataDrawerProps> = ({
                 required
                 value={title}
                 onChange={(e) => setTitle(e.target.value)}
-                className="w-full px-3 py-2 text-sm rounded-md border border-[var(--border-strong)] bg-[var(--bg-input)] text-[var(--text-primary)]"
+                className="w-full h-8 px-2.5 text-xs rounded-lg border border-[var(--border-subtle)] hover:border-[var(--border-strong)] bg-[var(--bg-surface-subtle)] text-[var(--text-primary)] transition-colors outline-none focus:border-[var(--accent)]"
               />
             </div>
 
@@ -430,7 +430,7 @@ export const AudioMetadataDrawer: React.FC<AudioMetadataDrawerProps> = ({
                   type="text"
                   value={artist}
                   onChange={(e) => setArtist(e.target.value)}
-                  className="w-full px-3 py-2 text-sm rounded-md border border-[var(--border-strong)] bg-[var(--bg-input)] text-[var(--text-primary)]"
+                  className="w-full h-8 px-2.5 text-xs rounded-lg border border-[var(--border-subtle)] hover:border-[var(--border-strong)] bg-[var(--bg-surface-subtle)] text-[var(--text-primary)] transition-colors outline-none focus:border-[var(--accent)]"
                 />
               </div>
               <div>
@@ -442,13 +442,13 @@ export const AudioMetadataDrawer: React.FC<AudioMetadataDrawerProps> = ({
                   value={album}
                   onChange={(e) => setAlbum(e.target.value)}
                   placeholder="Optional"
-                  className="w-full px-3 py-2 text-sm rounded-md border border-[var(--border-strong)] bg-[var(--bg-input)] text-[var(--text-primary)]"
+                  className="w-full h-8 px-2.5 text-xs rounded-lg border border-[var(--border-subtle)] hover:border-[var(--border-strong)] bg-[var(--bg-surface-subtle)] text-[var(--text-primary)] transition-colors outline-none focus:border-[var(--accent)]"
                 />
               </div>
             </div>
 
-            <div className="grid grid-cols-3 gap-3">
-              <div>
+            <div className="flex flex-wrap items-end gap-3">
+              <div className="w-24 shrink-0">
                 <label className="block text-xs font-medium text-[var(--text-secondary)] mb-1.5">
                   Track #
                 </label>
@@ -458,10 +458,10 @@ export const AudioMetadataDrawer: React.FC<AudioMetadataDrawerProps> = ({
                   value={trackNumber}
                   onChange={(e) => setTrackNumber(e.target.value)}
                   placeholder="1"
-                  className="w-full px-3 py-2 text-sm font-mono tabular-nums rounded-md border border-[var(--border-strong)] bg-[var(--bg-input)] text-[var(--text-primary)]"
+                  className="w-full h-8 px-2.5 text-xs font-mono tabular-nums rounded-lg border border-[var(--border-subtle)] hover:border-[var(--border-strong)] bg-[var(--bg-surface-subtle)] text-[var(--text-primary)] transition-colors outline-none focus:border-[var(--accent)]"
                 />
               </div>
-              <div>
+              <div className="w-28 shrink-0">
                 <label className="block text-xs font-medium text-[var(--text-secondary)] mb-1.5">
                   Year
                 </label>
@@ -470,10 +470,10 @@ export const AudioMetadataDrawer: React.FC<AudioMetadataDrawerProps> = ({
                   value={year}
                   onChange={(e) => setYear(e.target.value)}
                   placeholder="2024"
-                  className="w-full px-3 py-2 text-sm font-mono tabular-nums rounded-md border border-[var(--border-strong)] bg-[var(--bg-input)] text-[var(--text-primary)]"
+                  className="w-full h-8 px-2.5 text-xs font-mono tabular-nums rounded-lg border border-[var(--border-subtle)] hover:border-[var(--border-strong)] bg-[var(--bg-surface-subtle)] text-[var(--text-primary)] transition-colors outline-none focus:border-[var(--accent)]"
                 />
               </div>
-              <div>
+              <div className="flex-1 min-w-[140px] max-w-[220px]">
                 <label className="block text-xs font-medium text-[var(--text-secondary)] mb-1.5">
                   Genre
                 </label>
@@ -482,7 +482,7 @@ export const AudioMetadataDrawer: React.FC<AudioMetadataDrawerProps> = ({
                   value={genre}
                   onChange={(e) => setGenre(e.target.value)}
                   placeholder="Ambient"
-                  className="w-full px-3 py-2 text-sm rounded-md border border-[var(--border-strong)] bg-[var(--bg-input)] text-[var(--text-primary)]"
+                  className="w-full h-8 px-2.5 text-xs rounded-lg border border-[var(--border-subtle)] hover:border-[var(--border-strong)] bg-[var(--bg-surface-subtle)] text-[var(--text-primary)] transition-colors outline-none focus:border-[var(--accent)]"
                 />
               </div>
             </div>
@@ -496,7 +496,7 @@ export const AudioMetadataDrawer: React.FC<AudioMetadataDrawerProps> = ({
               </label>
               <div className="flex items-center gap-2">
                 <div className="relative flex-1 min-w-0">
-                  <Link2 className="w-3.5 h-3.5 text-[var(--text-muted)] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                  <Link2 className="w-3.5 h-3.5 text-[var(--text-muted)] absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
                   <input
                     id="audio-source-url"
                     type="text"
@@ -506,7 +506,7 @@ export const AudioMetadataDrawer: React.FC<AudioMetadataDrawerProps> = ({
                       if (sourceUrlError) setSourceUrlError(null);
                     }}
                     placeholder="Optional — https://youtube.com/watch?v=... or reference link"
-                    className="w-full pl-8 pr-8 py-2 text-sm rounded-md border border-[var(--border-strong)] bg-[var(--bg-input)] text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none focus:border-[var(--accent)]"
+                    className="w-full h-8 pl-8 pr-8 text-xs rounded-lg border border-[var(--border-subtle)] hover:border-[var(--border-strong)] bg-[var(--bg-surface-subtle)] text-[var(--text-primary)] placeholder:text-[var(--text-muted)] transition-colors focus:outline-none focus:border-[var(--accent)]"
                   />
                   {sourceUrl && (
                     <button
@@ -602,7 +602,7 @@ export const AudioMetadataDrawer: React.FC<AudioMetadataDrawerProps> = ({
                     value={quickFolder}
                     onChange={(e) => setQuickFolder(e.target.value)}
                     placeholder="Folder name"
-                    className="flex-1 min-w-0 px-2.5 py-1.5 text-xs rounded-md border border-[var(--border-strong)] bg-[var(--bg-input)]"
+                    className="flex-1 min-w-0 h-8 px-2.5 text-xs rounded-lg border border-[var(--border-subtle)] hover:border-[var(--border-strong)] bg-[var(--bg-surface-subtle)] outline-none focus:border-[var(--accent)]"
                   />
                   <button
                     type="button"
@@ -623,7 +623,7 @@ export const AudioMetadataDrawer: React.FC<AudioMetadataDrawerProps> = ({
                   </button>
                 </div>
               )}
-              <div className="max-h-32 overflow-y-auto rounded-md border border-[var(--border-strong)] bg-[var(--bg-input)] divide-y divide-[var(--border-subtle)]">
+              <div className="max-h-32 overflow-y-auto rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface-subtle)] divide-y divide-[var(--border-subtle)]">
                 {flatFolders.length === 0 ? (
                   <p className="px-3 py-2 text-xs text-[var(--text-muted)]">
                     No folders yet
@@ -693,7 +693,7 @@ export const AudioMetadataDrawer: React.FC<AudioMetadataDrawerProps> = ({
                     value={quickPlaylist}
                     onChange={(e) => setQuickPlaylist(e.target.value)}
                     placeholder="Playlist name"
-                    className="flex-1 min-w-0 px-2.5 py-1.5 text-xs rounded-md border border-[var(--border-strong)] bg-[var(--bg-input)]"
+                    className="flex-1 min-w-0 h-8 px-2.5 text-xs rounded-lg border border-[var(--border-subtle)] hover:border-[var(--border-strong)] bg-[var(--bg-surface-subtle)] outline-none focus:border-[var(--accent)]"
                   />
                   <button
                     type="button"
@@ -714,7 +714,7 @@ export const AudioMetadataDrawer: React.FC<AudioMetadataDrawerProps> = ({
                   </button>
                 </div>
               )}
-              <div className="max-h-32 overflow-y-auto rounded-md border border-[var(--border-strong)] bg-[var(--bg-input)] divide-y divide-[var(--border-subtle)]">
+              <div className="max-h-32 overflow-y-auto rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface-subtle)] divide-y divide-[var(--border-subtle)]">
                 {playlists.length === 0 ? (
                   <p className="px-3 py-2 text-xs text-[var(--text-muted)]">
                     No playlists yet
@@ -783,12 +783,12 @@ export const AudioMetadataDrawer: React.FC<AudioMetadataDrawerProps> = ({
                   }
                 }}
                 placeholder="Type a tag and press Enter..."
-                className="flex-1 min-w-0 px-3 py-2 text-sm rounded-md border border-[var(--border-strong)] bg-[var(--bg-input)] text-[var(--text-primary)]"
+                className="flex-1 min-w-0 h-8 px-2.5 text-xs rounded-lg border border-[var(--border-subtle)] hover:border-[var(--border-strong)] bg-[var(--bg-surface-subtle)] text-[var(--text-primary)] transition-colors outline-none focus:border-[var(--accent)]"
               />
               <button
                 type="button"
                 onClick={() => addTagsFromString(tagInput)}
-                className="inline-flex items-center gap-1 px-3 py-2 text-xs font-medium rounded-md border border-[var(--border-strong)] bg-[var(--bg-surface)] text-[var(--text-primary)] cursor-pointer"
+                className="inline-flex items-center gap-1 h-8 px-3 text-xs font-medium rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface-subtle)] hover:border-[var(--border-strong)] text-[var(--text-primary)] transition-colors cursor-pointer"
               >
                 <Plus className="w-3.5 h-3.5" />
                 Add

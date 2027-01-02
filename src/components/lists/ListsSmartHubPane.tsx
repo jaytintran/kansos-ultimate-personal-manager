@@ -3,6 +3,7 @@ import { createPortal } from "react-dom";
 import {
   ArrowDownAZ,
   ArrowDownWideNarrow,
+  Calendar,
   Check,
   CheckCircle2,
   Filter,
@@ -12,17 +13,24 @@ import {
   Globe,
   Hash,
   Layers,
+  Monitor,
   MoreHorizontal,
   Pencil,
+  Plus,
   Search,
   SlidersHorizontal,
   Sparkles,
+  Star,
   Trash2,
   UserRound,
   X,
 } from "lucide-react";
 import type { ListItemStatus } from "../../types";
-import type { CustomSmartViewTabMode } from "../../lib/customSmartViews";
+import {
+  CUSTOM_SMART_VIEW_PROPERTY_TAB_MODES,
+  type CustomSmartViewPropertyTabMode,
+  type CustomSmartViewTabMode,
+} from "../../lib/customSmartViews";
 import { DynamicIcon } from "../IconLibrary";
 import type { ListsSmartHubKind } from "./ListsLeftSidebar";
 
@@ -46,6 +54,9 @@ export interface ListsSmartHubCustomConfig {
   tabMode: CustomSmartViewTabMode;
   matchMode: "all" | "any";
   ruleCount: number;
+  addedTabModes?: CustomSmartViewPropertyTabMode[];
+  onAddTabMode?: (mode: CustomSmartViewPropertyTabMode) => void;
+  onRemoveTabMode?: (mode: CustomSmartViewPropertyTabMode) => void;
   onChangeTabMode: (mode: CustomSmartViewTabMode) => void;
   onEditView?: () => void;
 }
@@ -61,7 +72,7 @@ interface ListsSmartHubPaneProps {
   onSelectEntry: (key: string | null) => void;
   onChangeItemStatus?: (itemId: string, status: ListItemStatus) => void;
   onMutateTaxonomy?: (
-    kind: "topics" | "tags" | "provider",
+    kind: "topics" | "tags" | "provider" | "platform",
     action: "rename" | "merge" | "remove",
     sourceValue: string,
     targetValue?: string,
@@ -118,6 +129,15 @@ const HUB_META: Record<
     emptyDesc: "Set a provider or author on any list item to group works here.",
     icon: UserRound,
   },
+  platform: {
+    title: "Platforms",
+    singular: "platform",
+    allLabel: "All Platforms",
+    placeholder: "Search platforms...",
+    emptyTitle: "No platforms yet",
+    emptyDesc: "Set a platform on any list item to browse items grouped here.",
+    icon: Monitor,
+  },
   domain: {
     title: "Weblinks",
     singular: "weblink",
@@ -144,6 +164,12 @@ export const ListsSmartHubPane: React.FC<ListsSmartHubPaneProps> = ({
   className = "",
 }) => {
   const isCustom = hubKind === "custom" && Boolean(customConfig);
+  const propMeta =
+    isCustom && customConfig
+      ? CUSTOM_SMART_VIEW_PROPERTY_TAB_MODES.find(
+          (m) => m.id === customConfig.tabMode,
+        )
+      : undefined;
   const meta =
     hubKind === "custom" && customConfig
       ? {
@@ -153,35 +179,53 @@ export const ListsSmartHubPane: React.FC<ListsSmartHubPaneProps> = ({
               ? "root list"
               : customConfig.tabMode === "lists"
                 ? "list"
-                : "rule",
+                : customConfig.tabMode === "rules"
+                  ? "rule"
+                  : (propMeta?.label.toLowerCase() ?? "group"),
           allLabel: `All ${customConfig.name}`,
           placeholder:
             customConfig.tabMode === "root_lists"
               ? "Search root lists..."
               : customConfig.tabMode === "lists"
                 ? "Search matched lists..."
-                : "Search rules...",
+                : customConfig.tabMode === "rules"
+                  ? "Search rules..."
+                  : `Search ${propMeta?.label.toLowerCase() ?? "groups"}...`,
           emptyTitle:
             customConfig.tabMode === "root_lists"
               ? "No matching root lists yet"
               : customConfig.tabMode === "lists"
                 ? "No matching lists yet"
-                : "No rules configured",
+                : customConfig.tabMode === "rules"
+                  ? "No rules configured"
+                  : `No ${propMeta?.label.toLowerCase() ?? "groups"} yet`,
           emptyDesc:
             customConfig.tabMode === "root_lists"
               ? "Items matching this Smart View's rules will roll up under their top-level parent list here."
               : customConfig.tabMode === "lists"
                 ? "Items matching this Smart View's rules will group by their source list here."
-                : "Edit this Smart View to add matching rules.",
+                : customConfig.tabMode === "rules"
+                  ? "Edit this Smart View to add matching rules."
+                  : `Matched items will group by ${(propMeta?.label ?? "property").toLowerCase()} here.`,
           icon: Sparkles,
         }
       : HUB_META[hubKind === "custom" ? "status" : hubKind];
   const HubIcon = meta.icon;
-  const isTaxonomy = hubKind === "topics" || hubKind === "tags" || hubKind === "provider";
-  const isSortable = hubKind !== "status" && !(isCustom && customConfig?.tabMode === "rules");
+  const isTaxonomy =
+    hubKind === "topics" ||
+    hubKind === "tags" ||
+    hubKind === "provider" ||
+    hubKind === "platform";
+  const isSortable =
+    hubKind !== "status" &&
+    !(isCustom && customConfig?.tabMode === "rules") &&
+    !(isCustom && customConfig?.tabMode === "status") &&
+    !(isCustom && customConfig?.tabMode === "date") &&
+    !(isCustom && customConfig?.tabMode === "rating");
 
   const [sortBy, setSortBy] = useState<"count" | "name">("count");
   const [modeMenuOpen, setModeMenuOpen] = useState(false);
+  const [addModePickerOpen, setAddModePickerOpen] = useState(false);
   const [modeMenuPos, setModeMenuPos] = useState<{
     top: number;
     left: number;
@@ -470,6 +514,168 @@ export const ListsSmartHubPane: React.FC<ListsSmartHubPaneProps> = ({
                           </button>
                         );
                       })}
+                      {(() => {
+                        const PROPERTY_ICONS: Record<
+                          CustomSmartViewPropertyTabMode,
+                          React.ComponentType<{ className?: string; style?: React.CSSProperties }>
+                        > = {
+                          status: CheckCircle2,
+                          topic: Layers,
+                          tag: Hash,
+                          provider: UserRound,
+                          platform: Monitor,
+                          date: Calendar,
+                          rating: Star,
+                        };
+                        const addedModes = customConfig.addedTabModes ?? [];
+                        const availableToAdd = CUSTOM_SMART_VIEW_PROPERTY_TAB_MODES.filter(
+                          (m) => !addedModes.includes(m.id),
+                        );
+                        return (
+                          <>
+                            {addedModes.map((modeId) => {
+                              const optMeta = CUSTOM_SMART_VIEW_PROPERTY_TAB_MODES.find(
+                                (m) => m.id === modeId,
+                              );
+                              if (!optMeta) return null;
+                              const OptIcon = PROPERTY_ICONS[modeId];
+                              const active = customConfig.tabMode === modeId;
+                              return (
+                                <div
+                                  key={modeId}
+                                  className="group/tabmode flex items-center gap-1 rounded-lg hover:bg-[var(--bg-surface-subtle)] transition-colors"
+                                  style={{
+                                    backgroundColor: active
+                                      ? "var(--accent-soft)"
+                                      : "transparent",
+                                  }}
+                                >
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      setModeMenuOpen(false);
+                                      setAddModePickerOpen(false);
+                                      if (customConfig.tabMode !== modeId) {
+                                        customConfig.onChangeTabMode(modeId);
+                                      }
+                                    }}
+                                    className="flex-1 min-w-0 px-2 py-1.5 text-left flex items-center justify-between gap-2 cursor-pointer"
+                                  >
+                                    <div className="flex items-start gap-2 min-w-0">
+                                      <OptIcon
+                                        className="w-3.5 h-3.5 mt-0.5 shrink-0"
+                                        style={{
+                                          color: active
+                                            ? "var(--accent)"
+                                            : "var(--text-muted)",
+                                        }}
+                                      />
+                                      <div className="min-w-0">
+                                        <div
+                                          className="text-[11.5px] font-medium truncate"
+                                          style={{
+                                            color: active
+                                              ? "var(--accent)"
+                                              : "var(--text-primary)",
+                                          }}
+                                        >
+                                          {optMeta.label}
+                                        </div>
+                                        <div
+                                          className="text-[10px] truncate"
+                                          style={{ color: "var(--text-muted)" }}
+                                        >
+                                          {optMeta.desc}
+                                        </div>
+                                      </div>
+                                    </div>
+                                    {active && (
+                                      <Check
+                                        className="w-3.5 h-3.5 shrink-0"
+                                        style={{ color: "var(--accent)" }}
+                                      />
+                                    )}
+                                  </button>
+                                  {customConfig.onRemoveTabMode && (
+                                    <button
+                                      type="button"
+                                      onClick={(e) => {
+                                        e.stopPropagation();
+                                        customConfig.onRemoveTabMode?.(modeId);
+                                      }}
+                                      title={`Remove ${optMeta.label}`}
+                                      aria-label={`Remove ${optMeta.label}`}
+                                      className="p-1 mr-1 rounded opacity-0 group-hover/tabmode:opacity-100 hover:bg-[var(--bg-surface-hover)] cursor-pointer transition-opacity shrink-0"
+                                      style={{ color: "var(--text-muted)" }}
+                                    >
+                                      <X className="w-3 h-3" />
+                                    </button>
+                                  )}
+                                </div>
+                              );
+                            })}
+                            {customConfig.onAddTabMode && availableToAdd.length > 0 && (
+                              <>
+                                <div
+                                  className="h-px my-1"
+                                  style={{ backgroundColor: "var(--border-subtle)" }}
+                                />
+                                {!addModePickerOpen ? (
+                                  <button
+                                    type="button"
+                                    onClick={() => setAddModePickerOpen(true)}
+                                    className="w-full px-2 py-1.5 rounded-lg text-left flex items-center gap-2 text-[11.5px] font-medium hover:bg-[var(--bg-surface-subtle)] cursor-pointer"
+                                    style={{ color: "var(--accent)" }}
+                                  >
+                                    <Plus className="w-3.5 h-3.5 shrink-0" />
+                                    <span>Add New</span>
+                                  </button>
+                                ) : (
+                                  <div className="space-y-0.5 pt-0.5">
+                                    <div
+                                      className="px-2 py-0.5 flex items-center justify-between text-[10px] font-mono uppercase tracking-wider"
+                                      style={{ color: "var(--text-muted)" }}
+                                    >
+                                      <span>Group tabs by</span>
+                                      <button
+                                        type="button"
+                                        onClick={() => setAddModePickerOpen(false)}
+                                        className="hover:text-[var(--text-primary)] cursor-pointer"
+                                        aria-label="Cancel add tab mode"
+                                      >
+                                        <X className="w-3 h-3" />
+                                      </button>
+                                    </div>
+                                    {availableToAdd.map((opt) => {
+                                      const PropIcon = PROPERTY_ICONS[opt.id];
+                                      return (
+                                        <button
+                                          key={opt.id}
+                                          type="button"
+                                          onClick={() => {
+                                            customConfig.onAddTabMode?.(opt.id);
+                                            customConfig.onChangeTabMode(opt.id);
+                                            setAddModePickerOpen(false);
+                                            setModeMenuOpen(false);
+                                          }}
+                                          className="w-full px-2 py-1.5 rounded-lg text-left flex items-center gap-2 text-[11.5px] hover:bg-[var(--bg-surface-subtle)] cursor-pointer"
+                                          style={{ color: "var(--text-primary)" }}
+                                        >
+                                          <PropIcon
+                                            className="w-3.5 h-3.5 shrink-0"
+                                            style={{ color: "var(--text-muted)" }}
+                                          />
+                                          <span className="truncate">{opt.label}</span>
+                                        </button>
+                                      );
+                                    })}
+                                  </div>
+                                )}
+                              </>
+                            )}
+                          </>
+                        );
+                      })()}
                       {customConfig.onEditView && (
                         <>
                           <div
@@ -480,6 +686,7 @@ export const ListsSmartHubPane: React.FC<ListsSmartHubPaneProps> = ({
                             type="button"
                             onClick={() => {
                               setModeMenuOpen(false);
+                              setAddModePickerOpen(false);
                               customConfig.onEditView?.();
                             }}
                             className="w-full px-2 py-1.5 rounded-lg text-left flex items-center gap-2 text-[11.5px] font-medium hover:bg-[var(--bg-surface-subtle)] cursor-pointer"

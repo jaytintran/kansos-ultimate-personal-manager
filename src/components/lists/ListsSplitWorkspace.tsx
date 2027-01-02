@@ -44,8 +44,10 @@ import {
   getCollapsedGroupSet,
   getHiddenGroupSet,
   getSavedGroupOrder,
+  isGroupOrderKind,
 } from "../../lib/listGroupOrder";
 import {
+  getListItemPlatform,
   getListItemProvider,
   getListItemTags,
   getListItemTopics,
@@ -84,6 +86,7 @@ export type ListsSplitRightGroupBy =
   | "sublist"
   | "tags_topics"
   | "provider"
+  | "platform"
   | "date";
 
 const SPLIT_WIDTH_STORAGE_KEY = "kanso_lists_split_pane_width_v2";
@@ -121,6 +124,21 @@ const RIGHT_GROUP_OPTIONS: ReadonlyArray<{
   { id: "sublist", label: "Sublist" },
   { id: "tags_topics", label: "Tags & Topics" },
   { id: "provider", label: "Provider" },
+  { id: "platform", label: "Platform" },
+  { id: "date", label: "Date" },
+];
+
+const RIGHT_THEN_BY_OPTIONS: ReadonlyArray<{
+  id: ListsGroupBy;
+  label: string;
+}> = [
+  { id: "none", label: "None" },
+  { id: "status", label: "Status" },
+  { id: "sublist", label: "Sublist" },
+  { id: "tag", label: "Tag" },
+  { id: "topic", label: "Topic" },
+  { id: "provider", label: "Provider" },
+  { id: "platform", label: "Platform" },
   { id: "date", label: "Date" },
 ];
 
@@ -193,6 +211,7 @@ function loadRightGroupBy(): ListsSplitRightGroupBy {
       raw === "sublist" ||
       raw === "tags_topics" ||
       raw === "provider" ||
+      raw === "platform" ||
       raw === "date"
     ) {
       return raw;
@@ -339,6 +358,7 @@ export const ListsSplitWorkspace: React.FC<ListsSplitWorkspaceProps> = ({
   items,
   allSubtreeItems,
   listItemBodiesMap,
+  thenBy,
   includeNested,
   isResourcesScope,
   statusOrder,
@@ -347,6 +367,7 @@ export const ListsSplitWorkspace: React.FC<ListsSplitWorkspaceProps> = ({
   activeDragItemIdRef,
   gridClassName,
   groupPrefs,
+  onChangeThenBy,
   onToggleIncludeNested,
   onNavigateToSublist,
   onOpenSublistInTab,
@@ -424,6 +445,7 @@ export const ListsSplitWorkspace: React.FC<ListsSplitWorkspaceProps> = ({
         saved === "sublist" ||
         saved === "tags_topics" ||
         saved === "provider" ||
+        saved === "platform" ||
         saved === "date"
       ) {
         return saved;
@@ -627,6 +649,7 @@ export const ListsSplitWorkspace: React.FC<ListsSplitWorkspaceProps> = ({
       saved?.rightGroupBy === "sublist" ||
       saved?.rightGroupBy === "tags_topics" ||
       saved?.rightGroupBy === "provider" ||
+      saved?.rightGroupBy === "platform" ||
       saved?.rightGroupBy === "date"
     ) {
       setRightGroupBy(saved.rightGroupBy);
@@ -1141,6 +1164,20 @@ export const ListsSplitWorkspace: React.FC<ListsSplitWorkspaceProps> = ({
 
   // Right Canvas collapsible grouping sections
   const rightSections = useMemo(() => {
+    type RightSubGroup = {
+      key: string;
+      label: string;
+      items: ListItem[];
+    };
+    type RightSection = {
+      key: string;
+      label: string;
+      items: ListItem[];
+      defaultCollapsed?: boolean;
+      subGroups: RightSubGroup[];
+      hasSubGroups: boolean;
+    };
+
     const applyOrderAndHide = (
       groups: Array<{
         key: string;
@@ -1149,7 +1186,7 @@ export const ListsSplitWorkspace: React.FC<ListsSplitWorkspaceProps> = ({
         items: ListItem[];
         defaultCollapsed?: boolean;
       }>,
-      kind: "status" | "sublist" | "tag" | "date" | "provider",
+      kind: "status" | "sublist" | "tag" | "date" | "provider" | "platform",
     ) => {
       const hidden = getHiddenGroupSet(groupPrefs, kind);
       const collapsedSet = getCollapsedGroupSet(groupPrefs, kind);
@@ -1169,14 +1206,189 @@ export const ListsSplitWorkspace: React.FC<ListsSplitWorkspaceProps> = ({
         }));
     };
 
+    const buildSubGroups = (
+      sectionItems: ListItem[],
+      by: ListsGroupBy,
+    ): RightSubGroup[] => {
+      if (by === "none" || by === "subtab") return [];
+      let raw: RightSubGroup[] = [];
+      if (by === "status") {
+        raw = statusOrder
+          .map((st) => ({
+            key: st,
+            label: statusMeta[st].label,
+            items: sectionItems.filter((it) => it.status === st),
+          }))
+          .filter((g) => g.items.length > 0);
+      } else if (by === "sublist") {
+        const map = new Map<string, { label: string; items: ListItem[] }>();
+        for (const it of sectionItems) {
+          const listObj = listTreeById.get(it.listId);
+          const key = listObj ? `sublist:${listObj.id}` : "sublist:__none__";
+          const label = listObj ? listObj.title : "Unlisted";
+          const curr = map.get(key) || { label, items: [] };
+          curr.items.push(it);
+          map.set(key, curr);
+        }
+        raw = Array.from(map.entries())
+          .sort(([, a], [, b]) => a.label.localeCompare(b.label))
+          .map(([key, g]) => ({ key, label: g.label, items: g.items }));
+      } else if (by === "tag") {
+        const map = new Map<string, ListItem[]>();
+        for (const it of sectionItems) {
+          const tags = getListItemTags(it);
+          const label = tags.length > 0 ? `#${tags[0]}` : "Untagged";
+          const arr = map.get(label) || [];
+          arr.push(it);
+          map.set(label, arr);
+        }
+        raw = Array.from(map.entries())
+          .sort(([a], [b]) =>
+            a === "Untagged" ? 1 : b === "Untagged" ? -1 : a.localeCompare(b),
+          )
+          .map(([label, arr]) => ({ key: label, label, items: arr }));
+      } else if (by === "topic") {
+        const map = new Map<string, { label: string; items: ListItem[] }>();
+        const empty: ListItem[] = [];
+        for (const it of sectionItems) {
+          const primary = getListItemTopics(it)[0]?.trim();
+          if (!primary) empty.push(it);
+          else {
+            const key = `topic:${primary.toLowerCase()}`;
+            const curr = map.get(key) || { label: primary, items: [] };
+            curr.items.push(it);
+            map.set(key, curr);
+          }
+        }
+        raw = Array.from(map.entries())
+          .sort(([, a], [, b]) => a.label.localeCompare(b.label))
+          .map(([key, g]) => ({ key, label: g.label, items: g.items }));
+        if (empty.length > 0) {
+          raw.push({ key: "topic:__none__", label: "No Topic", items: empty });
+        }
+      } else if (by === "provider") {
+        const map = new Map<string, { label: string; items: ListItem[] }>();
+        const empty: ListItem[] = [];
+        for (const it of sectionItems) {
+          const prov = getListItemProvider(it).trim();
+          if (!prov) empty.push(it);
+          else {
+            const key = `provider:${prov.toLowerCase()}`;
+            const curr = map.get(key) || { label: prov, items: [] };
+            curr.items.push(it);
+            map.set(key, curr);
+          }
+        }
+        raw = Array.from(map.entries())
+          .sort(([, a], [, b]) => a.label.localeCompare(b.label))
+          .map(([key, g]) => ({ key, label: g.label, items: g.items }));
+        if (empty.length > 0) {
+          raw.push({
+            key: "provider:__none__",
+            label: "No Provider",
+            items: empty,
+          });
+        }
+      } else if (by === "platform") {
+        const map = new Map<string, { label: string; items: ListItem[] }>();
+        const empty: ListItem[] = [];
+        for (const it of sectionItems) {
+          const plat = getListItemPlatform(it).trim();
+          if (!plat) empty.push(it);
+          else {
+            const key = `platform:${plat.toLowerCase()}`;
+            const curr = map.get(key) || { label: plat, items: [] };
+            curr.items.push(it);
+            map.set(key, curr);
+          }
+        }
+        raw = Array.from(map.entries())
+          .sort(([, a], [, b]) => a.label.localeCompare(b.label))
+          .map(([key, g]) => ({ key, label: g.label, items: g.items }));
+        if (empty.length > 0) {
+          raw.push({
+            key: "platform:__none__",
+            label: "No Platform",
+            items: empty,
+          });
+        }
+      } else if (by === "date") {
+        const tk = getTodayKey();
+        const yk = addDaysToKey(tk, -1);
+        const wk = addDaysToKey(tk, -7);
+        const mk = addDaysToKey(tk, -30);
+        const buckets: RightSubGroup[] = [
+          { key: "date:today", label: "Today", items: [] },
+          { key: "date:yesterday", label: "Yesterday", items: [] },
+          { key: "date:week", label: "Previous 7 Days", items: [] },
+          { key: "date:month", label: "Previous 30 Days", items: [] },
+          { key: "date:older", label: "Older", items: [] },
+        ];
+        for (const it of sectionItems) {
+          const key = toLocalDateKey(
+            it.updatedAt || it.scheduledAt || it.createdAt,
+          );
+          if (key >= tk) buckets[0].items.push(it);
+          else if (key >= yk) buckets[1].items.push(it);
+          else if (key >= wk) buckets[2].items.push(it);
+          else if (key >= mk) buckets[3].items.push(it);
+          else buckets[4].items.push(it);
+        }
+        raw = buckets.filter((b) => b.items.length > 0);
+      }
+      if (isGroupOrderKind(by)) {
+        return applyCustomGroupOrder(raw, getSavedGroupOrder(groupPrefs, by));
+      }
+      return raw;
+    };
+
+    const effectiveSubBy: ListsGroupBy =
+      effectiveRightGroupBy === "none" ||
+      thenBy === "none" ||
+      thenBy === "subtab" ||
+      (isResourcesScope && thenBy === "status") ||
+      (thenBy === "status" &&
+        (effectiveRightGroupBy === "status" ||
+          (effectiveRightGroupBy === "auto" &&
+            (Boolean(activePreviewSublist) ||
+              !currentDrillList ||
+              levelDirectSublists.length === 0)))) ||
+      (thenBy === effectiveRightGroupBy && thenBy !== "sublist")
+        ? "none"
+        : thenBy;
+
+    const attachSubGroups = (
+      primary: Array<{
+        key: string;
+        label: string;
+        items: ListItem[];
+        defaultCollapsed?: boolean;
+      }>,
+    ): RightSection[] =>
+      primary.map((sec) => {
+        if (effectiveSubBy === "none") {
+          return { ...sec, subGroups: [], hasSubGroups: false };
+        }
+        const subGroups = buildSubGroups(sec.items, effectiveSubBy);
+        return {
+          ...sec,
+          subGroups,
+          hasSubGroups: subGroups.length > 0,
+        };
+      });
+
     if (effectiveRightGroupBy === "none") {
-      return [{ key: "flat", label: "", items: rightPaneItems, defaultCollapsed: false }];
+      return attachSubGroups([
+        { key: "flat", label: "", items: rightPaneItems, defaultCollapsed: false },
+      ]);
     }
 
     if (effectiveRightGroupBy === "auto") {
       if (activePreviewSublist || !currentDrillList || levelDirectSublists.length === 0) {
         if (isResourcesScope) {
-          return [{ key: "flat", label: "", items: rightPaneItems, defaultCollapsed: false }];
+          return attachSubGroups([
+            { key: "flat", label: "", items: rightPaneItems, defaultCollapsed: false },
+          ]);
         }
         const groups = applyOrderAndHide(
           statusOrder
@@ -1189,9 +1401,11 @@ export const ListsSplitWorkspace: React.FC<ListsSplitWorkspaceProps> = ({
             .filter((g) => g.items.length > 0),
           "status",
         );
-        return groups.length === 0
-          ? [{ key: "flat", label: "", items: rightPaneItems, defaultCollapsed: false }]
-          : groups;
+        return attachSubGroups(
+          groups.length === 0
+            ? [{ key: "flat", label: "", items: rightPaneItems, defaultCollapsed: false }]
+            : groups,
+        );
       }
 
       // Root of current drilled list with sublists -> group by direct branch
@@ -1231,22 +1445,26 @@ export const ListsSplitWorkspace: React.FC<ListsSplitWorkspaceProps> = ({
         }
       }
       const groups = applyOrderAndHide(rawGroups, "sublist");
-      return groups.length === 0
-        ? [{ key: "flat", label: "", items: rightPaneItems, defaultCollapsed: false }]
-        : groups;
+      return attachSubGroups(
+        groups.length === 0
+          ? [{ key: "flat", label: "", items: rightPaneItems, defaultCollapsed: false }]
+          : groups,
+      );
     }
 
     if (effectiveRightGroupBy === "status") {
-      return applyOrderAndHide(
-        statusOrder
-          .map((st) => ({
-            key: `st:${st}`,
-            orderKey: st,
-            label: statusMeta[st].label,
-            items: rightPaneItems.filter((it) => it.status === st),
-          }))
-          .filter((g) => g.items.length > 0),
-        "status",
+      return attachSubGroups(
+        applyOrderAndHide(
+          statusOrder
+            .map((st) => ({
+              key: `st:${st}`,
+              orderKey: st,
+              label: statusMeta[st].label,
+              items: rightPaneItems.filter((it) => it.status === st),
+            }))
+            .filter((g) => g.items.length > 0),
+          "status",
+        ),
       );
     }
 
@@ -1260,16 +1478,18 @@ export const ListsSplitWorkspace: React.FC<ListsSplitWorkspaceProps> = ({
         curr.items.push(it);
         map.set(key, curr);
       }
-      return applyOrderAndHide(
-        Array.from(map.entries())
-          .sort(([, a], [, b]) => a.label.localeCompare(b.label))
-          .map(([k, g]) => ({
-            key: `sub:${k}`,
-            orderKey: `sublist:${k}`,
-            label: g.label,
-            items: g.items,
-          })),
-        "sublist",
+      return attachSubGroups(
+        applyOrderAndHide(
+          Array.from(map.entries())
+            .sort(([, a], [, b]) => a.label.localeCompare(b.label))
+            .map(([k, g]) => ({
+              key: `sub:${k}`,
+              orderKey: `sublist:${k}`,
+              label: g.label,
+              items: g.items,
+            })),
+          "sublist",
+        ),
       );
     }
 
@@ -1288,18 +1508,20 @@ export const ListsSplitWorkspace: React.FC<ListsSplitWorkspaceProps> = ({
         arr.push(it);
         map.set(label, arr);
       }
-      return applyOrderAndHide(
-        Array.from(map.entries())
-          .sort(([a], [b]) =>
-            a === "Untagged" ? 1 : b === "Untagged" ? -1 : a.localeCompare(b),
-          )
-          .map(([label, arr]) => ({
-            key: `tt:${label}`,
-            orderKey: label,
-            label,
-            items: arr,
-          })),
-        "tag",
+      return attachSubGroups(
+        applyOrderAndHide(
+          Array.from(map.entries())
+            .sort(([a], [b]) =>
+              a === "Untagged" ? 1 : b === "Untagged" ? -1 : a.localeCompare(b),
+            )
+            .map(([label, arr]) => ({
+              key: `tt:${label}`,
+              orderKey: label,
+              label,
+              items: arr,
+            })),
+          "tag",
+        ),
       );
     }
 
@@ -1312,22 +1534,54 @@ export const ListsSplitWorkspace: React.FC<ListsSplitWorkspaceProps> = ({
         arr.push(it);
         map.set(label, arr);
       }
-      return applyOrderAndHide(
-        Array.from(map.entries())
-          .sort(([a], [b]) =>
-            a === "No Provider / Author"
-              ? 1
-              : b === "No Provider / Author"
-                ? -1
-                : a.localeCompare(b),
-          )
-          .map(([label, arr]) => ({
-            key: `prov:${label}`,
-            orderKey: `provider:${label}`,
-            label,
-            items: arr,
-          })),
-        "provider",
+      return attachSubGroups(
+        applyOrderAndHide(
+          Array.from(map.entries())
+            .sort(([a], [b]) =>
+              a === "No Provider / Author"
+                ? 1
+                : b === "No Provider / Author"
+                  ? -1
+                  : a.localeCompare(b),
+            )
+            .map(([label, arr]) => ({
+              key: `prov:${label}`,
+              orderKey: `provider:${label}`,
+              label,
+              items: arr,
+            })),
+          "provider",
+        ),
+      );
+    }
+
+    if (effectiveRightGroupBy === "platform") {
+      const map = new Map<string, ListItem[]>();
+      for (const it of rightPaneItems) {
+        const raw = getListItemPlatform(it);
+        const label = raw && raw.trim() ? raw.trim() : "No Platform";
+        const arr = map.get(label) || [];
+        arr.push(it);
+        map.set(label, arr);
+      }
+      return attachSubGroups(
+        applyOrderAndHide(
+          Array.from(map.entries())
+            .sort(([a], [b]) =>
+              a === "No Platform"
+                ? 1
+                : b === "No Platform"
+                  ? -1
+                  : a.localeCompare(b),
+            )
+            .map(([label, arr]) => ({
+              key: `plat:${label}`,
+              orderKey: `platform:${label.toLowerCase()}`,
+              label,
+              items: arr,
+            })),
+          "platform",
+        ),
       );
     }
 
@@ -1350,12 +1604,15 @@ export const ListsSplitWorkspace: React.FC<ListsSplitWorkspaceProps> = ({
       else if (key >= monthAgoKey) groups[3].items.push(it);
       else groups[4].items.push(it);
     }
-    return applyOrderAndHide(
-      groups.filter((g) => g.items.length > 0),
-      "date",
+    return attachSubGroups(
+      applyOrderAndHide(
+        groups.filter((g) => g.items.length > 0),
+        "date",
+      ),
     );
   }, [
     effectiveRightGroupBy,
+    thenBy,
     rightPaneItems,
     activePreviewSublist,
     currentDrillList,
@@ -1656,8 +1913,17 @@ export const ListsSplitWorkspace: React.FC<ListsSplitWorkspaceProps> = ({
         showHeading &&
         Boolean(collapsedRightSections[sec.key] ?? sec.defaultCollapsed);
       if (collapsed) continue;
-      for (const it of sec.items) {
-        flatIds.push(it.id);
+      if (sec.hasSubGroups) {
+        for (const sub of sec.subGroups) {
+          if (collapsedRightSections[`${sec.key}::${sub.key}`]) continue;
+          for (const it of sub.items) {
+            flatIds.push(it.id);
+          }
+        }
+      } else {
+        for (const it of sec.items) {
+          flatIds.push(it.id);
+        }
       }
     }
     onRightItemOrderChange(flatIds);
@@ -2803,6 +3069,67 @@ export const ListsSplitWorkspace: React.FC<ListsSplitWorkspaceProps> = ({
                           </button>
                         );
                       })}
+                      {effectiveRightGroupBy !== "none" && (
+                        <>
+                          <div
+                            className="my-1 border-t"
+                            style={{ borderColor: "var(--border-subtle)" }}
+                          />
+                          <div
+                            className="px-2 pt-0.5 pb-1 text-[10px] font-semibold uppercase tracking-wider"
+                            style={{ color: "var(--text-muted)" }}
+                          >
+                            Then By
+                          </div>
+                          {RIGHT_THEN_BY_OPTIONS.filter((opt) => {
+                            if (isResourcesScope && opt.id === "status") {
+                              return false;
+                            }
+                            if (
+                              opt.id === "status" &&
+                              (effectiveRightGroupBy === "status" ||
+                                (effectiveRightGroupBy === "auto" &&
+                                  (Boolean(activePreviewSublist) ||
+                                    !currentDrillList ||
+                                    levelDirectSublists.length === 0)))
+                            ) {
+                              return false;
+                            }
+                            if (
+                              opt.id !== "none" &&
+                              opt.id !== "sublist" &&
+                              (opt.id as string) === effectiveRightGroupBy
+                            ) {
+                              return false;
+                            }
+                            return true;
+                          }).map((opt) => {
+                            const active = thenBy === opt.id;
+                            return (
+                              <button
+                                key={`then:${opt.id}`}
+                                type="button"
+                                onClick={() => {
+                                  onChangeThenBy(opt.id);
+                                  setGroupMenuOpen(false);
+                                }}
+                                className="w-full px-2 py-1.5 rounded-lg flex items-center justify-between text-xs cursor-pointer hover:bg-[var(--bg-surface-subtle)]"
+                                style={{
+                                  backgroundColor: active
+                                    ? "var(--accent-soft)"
+                                    : "transparent",
+                                  color: active
+                                    ? "var(--accent)"
+                                    : "var(--text-primary)",
+                                }}
+                              >
+                                <span>{opt.label}</span>
+                                {active && <Check className="w-3 h-3" />}
+                              </button>
+                            );
+                          })}
+                        </>
+                      )}
                     </div>
                   )}
                 </div>
@@ -3210,7 +3537,132 @@ export const ListsSplitWorkspace: React.FC<ListsSplitWorkspaceProps> = ({
                       )}
 
                       {!collapsed &&
-                        (rightLayout === "grid" ? (
+                        (sec.hasSubGroups ? (
+                          <div className="p-2 space-y-2">
+                            {sec.subGroups.map((sub) => {
+                              const subKey = `${sec.key}::${sub.key}`;
+                              const subCollapsed = Boolean(
+                                collapsedRightSections[subKey],
+                              );
+                              return (
+                                <div
+                                  key={subKey}
+                                  className="rounded-lg border overflow-hidden shadow-xs"
+                                  style={{
+                                    backgroundColor: "var(--bg-surface)",
+                                    borderColor: "var(--border-subtle)",
+                                  }}
+                                >
+                                  <button
+                                    type="button"
+                                    aria-expanded={!subCollapsed}
+                                    onClick={() =>
+                                      setCollapsedRightSections((prev) => ({
+                                        ...prev,
+                                        [subKey]: !prev[subKey],
+                                      }))
+                                    }
+                                    className={`w-full flex items-center gap-2 px-2.5 py-2 transition-colors hover:bg-[var(--bg-surface-hover)] cursor-pointer text-left ${
+                                      !subCollapsed ? "border-b" : ""
+                                    }`}
+                                    style={{
+                                      borderColor: "var(--border-subtle)",
+                                      backgroundColor: "var(--bg-surface)",
+                                    }}
+                                  >
+                                    {subCollapsed ? (
+                                      <ChevronRight
+                                        className="w-3.5 h-3.5 shrink-0"
+                                        style={{ color: "var(--text-muted)" }}
+                                      />
+                                    ) : (
+                                      <ChevronDown
+                                        className="w-3.5 h-3.5 shrink-0"
+                                        style={{ color: "var(--text-muted)" }}
+                                      />
+                                    )}
+                                    <span
+                                      className="text-[13px] font-semibold tracking-tight truncate"
+                                      style={{ color: "var(--text-primary)" }}
+                                    >
+                                      {sub.label}
+                                    </span>
+                                    <span
+                                      className="font-mono tabular-nums text-[11px] font-medium px-1.5 py-0.5 rounded shrink-0"
+                                      style={{
+                                        backgroundColor: "var(--bg-elevated)",
+                                        color: "var(--text-muted)",
+                                      }}
+                                    >
+                                      {sub.items.length}
+                                    </span>
+                                  </button>
+                                  {!subCollapsed &&
+                                    (rightLayout === "grid" ? (
+                                      <div className="p-3">
+                                        <div className={gridClassName}>
+                                          {sub.items.map((item) => (
+                                            <div
+                                              key={item.id}
+                                              className="relative group"
+                                              onClickCapture={(e) => {
+                                                if (!useInlineEditor) return;
+                                                if (
+                                                  (
+                                                    e.target as HTMLElement
+                                                  )?.closest(
+                                                    "button, a, input, [role='checkbox']",
+                                                  )
+                                                ) {
+                                                  return;
+                                                }
+                                                e.preventDefault();
+                                                e.stopPropagation();
+                                                handleOpenInlineEditor(item.id);
+                                              }}
+                                            >
+                                              {renderCard(item)}
+                                            </div>
+                                          ))}
+                                        </div>
+                                      </div>
+                                    ) : (
+                                      <div className="overflow-x-auto">
+                                        <div className="min-w-max w-full">
+                                          {renderTableHeader?.(`split:${subKey}`)}
+                                          <div className="divide-y divide-[var(--border-subtle)]">
+                                            {sub.items.map((item) => (
+                                              <div
+                                                key={item.id}
+                                                className="group hover:bg-[var(--bg-surface-subtle)] transition-colors cursor-pointer"
+                                                onClickCapture={(e) => {
+                                                  if (!useInlineEditor) return;
+                                                  if (
+                                                    (
+                                                      e.target as HTMLElement
+                                                    )?.closest(
+                                                      "button, a, input, [role='checkbox']",
+                                                    )
+                                                  ) {
+                                                    return;
+                                                  }
+                                                  e.preventDefault();
+                                                  e.stopPropagation();
+                                                  handleOpenInlineEditor(item.id);
+                                                }}
+                                              >
+                                                {renderTableRow(item)}
+                                              </div>
+                                            ))}
+                                          </div>
+                                        </div>
+                                      </div>
+                                    ))}
+                                </div>
+                              );
+                            })}
+                          </div>
+                        ) : rightLayout === "grid" ? (
                           <div className="p-3">
                             <div className={gridClassName}>
                               {sec.items.map((item) => (

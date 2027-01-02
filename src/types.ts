@@ -370,6 +370,7 @@ export interface ListItem {
   listId: string;
   title: string;
   provider?: string;
+  platform?: string;
   topics?: string[];
   /** @deprecated Migrated automatically into `provider`. */
   subtitle?: string;
@@ -1274,7 +1275,8 @@ export type ListsGroupOrderKind =
   | "tag"
   | "topic"
   | "date"
-  | "provider";
+  | "provider"
+  | "platform";
 
 export interface ListsScopeGroupPrefs {
   order?: Partial<Record<ListsGroupOrderKind, string[]>>;

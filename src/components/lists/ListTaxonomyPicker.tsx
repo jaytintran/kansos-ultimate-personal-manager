@@ -96,10 +96,10 @@ export const ListTaxonomyMultiPicker: React.FC<ListTaxonomyMultiPickerProps> = (
       <div
         onClick={() => inputRef.current?.focus()}
         className={`flex flex-wrap items-center gap-1 rounded-lg border px-1.5 ${
-          compact ? "py-1 min-h-[30px]" : "py-1.5 min-h-[34px]"
-        } cursor-text transition-colors`}
+          compact ? "py-1 min-h-[32px]" : "py-1.5 min-h-[34px]"
+        } cursor-text transition-colors hover:border-[var(--border-strong)]`}
         style={{
-          backgroundColor: "var(--bg-surface)",
+          backgroundColor: "var(--bg-surface-subtle)",
           borderColor: open ? "var(--accent)" : "var(--border-subtle)",
         }}
       >
@@ -241,6 +241,9 @@ interface ListProviderInputProps {
   onChange: (nextValue: string) => void;
   suggestions: TaxonomyDirectoryEntry[];
   placeholder?: string;
+  ariaLabel?: string;
+  icon?: React.ComponentType<{ className?: string; style?: React.CSSProperties }>;
+  className?: string;
 }
 
 export const ListProviderInput: React.FC<ListProviderInputProps> = ({
@@ -248,6 +251,9 @@ export const ListProviderInput: React.FC<ListProviderInputProps> = ({
   onChange,
   suggestions,
   placeholder = "e.g. MDN, Martin Kleppmann, MIT...",
+  ariaLabel = "Clear provider",
+  icon: SuggestionIcon = UserRound,
+  className = "w-full",
 }) => {
   const [open, setOpen] = useState(false);
   const inputRef = useRef<HTMLInputElement | null>(null);
@@ -259,12 +265,12 @@ export const ListProviderInput: React.FC<ListProviderInputProps> = ({
   }, [suggestions, q]);
 
   return (
-    <div className="relative min-w-0">
+    <div className={`relative min-w-0 ${className}`}>
       <div
-        className="flex items-center gap-1 rounded-md border px-2 py-1 -mx-1 transition-colors"
+        className="flex items-center gap-1.5 h-8 rounded-lg border px-2.5 transition-colors hover:border-[var(--border-strong)]"
         style={{
-          backgroundColor: open ? "var(--bg-surface)" : "transparent",
-          borderColor: open ? "var(--accent)" : "transparent",
+          backgroundColor: "var(--bg-surface-subtle)",
+          borderColor: open ? "var(--accent)" : "var(--border-subtle)",
         }}
       >
         <input
@@ -284,7 +290,7 @@ export const ListProviderInput: React.FC<ListProviderInputProps> = ({
             }
           }}
           placeholder={placeholder}
-          className="w-full bg-transparent text-xs outline-none placeholder:opacity-50"
+          className="w-full min-w-0 bg-transparent text-xs outline-none placeholder:opacity-50"
           style={{ color: "var(--text-primary)" }}
         />
         {value && (
@@ -294,7 +300,7 @@ export const ListProviderInput: React.FC<ListProviderInputProps> = ({
               onChange("");
               inputRef.current?.focus();
             }}
-            aria-label="Clear provider"
+            aria-label={ariaLabel}
             className="p-0.5 rounded hover:bg-[var(--bg-surface-hover)] cursor-pointer shrink-0"
             style={{ color: "var(--text-muted)" }}
           >
@@ -305,7 +311,7 @@ export const ListProviderInput: React.FC<ListProviderInputProps> = ({
 
       {open && filtered.length > 0 && (
         <div
-          className="absolute left-0 right-0 top-full mt-1 z-[60] max-h-44 overflow-y-auto rounded-xl border p-1 space-y-0.5"
+          className="absolute left-0 right-0 top-full mt-1 z-[60] max-h-44 overflow-y-auto rounded-lg border p-1 space-y-0.5"
           style={{
             backgroundColor: "var(--bg-elevated)",
             borderColor: "var(--border-strong)",
@@ -323,14 +329,14 @@ export const ListProviderInput: React.FC<ListProviderInputProps> = ({
                   onChange(entry.label);
                   setOpen(false);
                 }}
-                className="w-full px-2 py-1.5 rounded-lg text-left text-xs flex items-center justify-between gap-2 hover:bg-[var(--bg-surface-hover)] cursor-pointer"
+                className="w-full px-2 py-1.5 rounded-md text-left text-xs flex items-center justify-between gap-2 hover:bg-[var(--bg-surface-hover)] cursor-pointer"
                 style={{
                   backgroundColor: active ? "var(--accent-soft)" : "transparent",
                   color: active ? "var(--accent)" : "var(--text-primary)",
                 }}
               >
                 <span className="inline-flex items-center gap-1.5 min-w-0">
-                  <UserRound className="w-3 h-3 shrink-0 opacity-65" />
+                  <SuggestionIcon className="w-3 h-3 shrink-0 opacity-65" />
                   <span className="truncate">{entry.label}</span>
                 </span>
                 <span

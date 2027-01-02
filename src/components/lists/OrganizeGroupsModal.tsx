@@ -42,6 +42,7 @@ const KIND_LABELS: Record<ListsGroupOrderKind, string> = {
   topic: "Topic",
   date: "Date",
   provider: "Provider",
+  platform: "Platform",
 };
 
 export const OrganizeGroupsModal: React.FC<OrganizeGroupsModalProps> = ({

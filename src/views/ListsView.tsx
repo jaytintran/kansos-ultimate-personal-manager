@@ -38,6 +38,7 @@ import {
   List as ListIcon,
   ListFilter,
   Lock,
+  Monitor,
   MoreHorizontal,
   MoreVertical,
   Palette,
@@ -49,6 +50,7 @@ import {
   Search,
   SlidersHorizontal,
   Sparkles,
+  Star,
   Table2,
   Tag,
   Trash2,
@@ -118,6 +120,7 @@ import {
   buildKanbanColumnsForAll,
   buildKanbanColumnsForDates,
   buildKanbanColumnsForList,
+  buildKanbanColumnsForPlatforms,
   buildKanbanColumnsForProviders,
   buildKanbanColumnsForSmartTab,
   buildKanbanColumnsForSublists,
@@ -158,9 +161,11 @@ import {
   type ListsSmartHubEntry,
 } from "../components/lists/ListsSmartHubPane";
 import {
+  buildPlatformDirectory,
   buildProviderDirectory,
   buildTagsDirectory,
   buildTopicsDirectory,
+  getListItemPlatform,
   getListItemProvider,
   getListItemTags,
   getListItemTopics,
@@ -250,11 +255,14 @@ import {
 
 import { CustomSmartViewsModal } from "../components/workspace/CustomSmartViewsModal";
 import {
+  type CustomSmartViewPropertyTabMode,
   type CustomSmartViewTabMode,
   evaluateCustomSmartViewListItemRule,
   formatSmartViewRuleLabel,
+  loadCustomSmartViewAddedTabModes,
   loadCustomSmartViewTabMode,
   matchesCustomSmartViewListItem,
+  saveCustomSmartViewAddedTabModes,
   saveCustomSmartViewTabMode,
   useCustomSmartViews,
 } from "../lib/customSmartViews";
@@ -333,6 +341,7 @@ function resolveListsGridClassName(
 interface ListsWorkspaceState {
   statusFilter: ListItemStatus | "all";
   tagFilter: string;
+  platformFilter?: string;
   subTab: ListsSubTab;
   contextTab: ContextPaneTab;
   rightPaneMode: RightPaneMode;
@@ -419,6 +428,7 @@ const VALID_SMART_HUB_KINDS: ReadonlySet<ListsSmartHubKind> = new Set([
   "topics",
   "tags",
   "provider",
+  "platform",
   "domain",
 ]);
 
@@ -619,6 +629,7 @@ function loadLocalWorkspaceState(): ListsWorkspaceState {
   const defaults: ListsWorkspaceState = {
     statusFilter: "all",
     tagFilter: "all",
+    platformFilter: "all",
     subTab: "items",
     contextTab: "notes",
     rightPaneMode: "inspector",
@@ -666,6 +677,8 @@ function loadLocalWorkspaceState(): ListsWorkspaceState {
           : "all",
       tagFilter:
         typeof parsed.tagFilter === "string" ? parsed.tagFilter : "all",
+      platformFilter:
+        typeof parsed.platformFilter === "string" ? parsed.platformFilter : "all",
       subTab:
         parsed.subTab === "notes" || parsed.subTab === "events"
           ? parsed.subTab
@@ -1182,6 +1195,9 @@ export const ListsView: React.FC<ListsViewProps> = ({
   const [customSmartTabModes, setCustomSmartTabModes] = useState<
     Record<string, CustomSmartViewTabMode>
   >({});
+  const [addedCustomSmartTabModes, setAddedCustomSmartTabModes] = useState<
+    CustomSmartViewPropertyTabMode[]
+  >(() => loadCustomSmartViewAddedTabModes());
   const activeCustomSmartTabMode: CustomSmartViewTabMode = activeCustomSmartView
     ? (customSmartTabModes[activeCustomSmartView.id] ??
         loadCustomSmartViewTabMode(activeCustomSmartView.id))
@@ -1198,6 +1214,30 @@ export const ListsView: React.FC<ListsViewProps> = ({
     },
     [],
   );
+  const handleAddCustomSmartTabMode = useCallback(
+    (mode: CustomSmartViewPropertyTabMode) => {
+      setAddedCustomSmartTabModes((prev) => {
+        if (prev.includes(mode)) return prev;
+        const next = [...prev, mode];
+        saveCustomSmartViewAddedTabModes(next);
+        return next;
+      });
+    },
+    [],
+  );
+  const handleRemoveCustomSmartTabMode = useCallback(
+    (mode: CustomSmartViewPropertyTabMode) => {
+      setAddedCustomSmartTabModes((prev) => {
+        const next = prev.filter((m) => m !== mode);
+        saveCustomSmartViewAddedTabModes(next);
+        return next;
+      });
+      if (activeCustomSmartView && activeCustomSmartTabMode === mode) {
+        handleChangeCustomSmartTabMode(activeCustomSmartView.id, "root_lists");
+      }
+    },
+    [activeCustomSmartView, activeCustomSmartTabMode, handleChangeCustomSmartTabMode],
+  );
   const activeCustomSmartSelected: string | null =
     scope.kind === "custom_smart" ? scope.selected ?? null : null;
   const isSmartScope =
@@ -1212,6 +1252,10 @@ export const ListsView: React.FC<ListsViewProps> = ({
 
   const providerDirectory = useMemo(
     () => buildProviderDirectory(workspace.listItems),
+    [workspace.listItems],
+  );
+  const platformDirectory = useMemo(
+    () => buildPlatformDirectory(workspace.listItems),
     [workspace.listItems],
   );
   const topicsDirectory = useMemo(
@@ -1243,6 +1287,7 @@ export const ListsView: React.FC<ListsViewProps> = ({
       topics: topicsDirectory.length,
       tags: tagsDirectory.length,
       provider: providerDirectory.length,
+      platform: platformDirectory.length,
       domain: domainDirectory.length,
     }),
     [
@@ -1251,6 +1296,7 @@ export const ListsView: React.FC<ListsViewProps> = ({
       topicsDirectory.length,
       tagsDirectory.length,
       providerDirectory.length,
+      platformDirectory.length,
       domainDirectory.length,
     ],
   );
@@ -1370,7 +1416,9 @@ export const ListsView: React.FC<ListsViewProps> = ({
       gridColumns: normalizeListsGridColumns(prefs.gridColumns),
       colorCardsByStatus: Boolean(prefs.colorCardsByStatus),
       groupBy: saved.groupBy || defaultGroup,
-      thenBy: "none",
+      thenBy:
+        saved.thenBy ??
+        (isSmartScope || isResourcesScope ? "none" : prefs.thenBy),
       sortBy: saved.sortBy || "custom",
     };
   }, [
@@ -1461,7 +1509,7 @@ export const ListsView: React.FC<ListsViewProps> = ({
           ? isSmartAllSelected
             ? "subtab"
             : "none"
-          : hasSublists
+          : hasSublists && includeNested
             ? "sublist"
             : isResourcesScope
               ? "none"
@@ -1479,7 +1527,17 @@ export const ListsView: React.FC<ListsViewProps> = ({
         const nextViewMode = normalizeListsViewMode(
           patch.viewMode ?? current.viewMode,
         );
-        // Store only viewMode, groupBy, and sortBy per list
+        const nextGroupBy: ListsGroupBy = patch.groupBy ?? current.groupBy;
+        const candidateThenBy: ListsGroupBy =
+          patch.thenBy ??
+          current.thenBy ??
+          (isSmartScope || isResourcesScope ? "none" : prefs.thenBy);
+        const nextThenBy: ListsGroupBy =
+          nextGroupBy === "none"
+            ? "none"
+            : candidateThenBy === nextGroupBy && candidateThenBy !== "sublist"
+              ? "none"
+              : candidateThenBy;
         return {
           ...prev,
           perListLayout: {
@@ -1487,14 +1545,23 @@ export const ListsView: React.FC<ListsViewProps> = ({
             [scopeKey]: {
               viewMode:
                 isSmartScope && nextViewMode === "split" ? "grid" : nextViewMode,
-              groupBy: patch.groupBy ?? current.groupBy,
+              groupBy: nextGroupBy,
+              thenBy: nextThenBy,
               sortBy: patch.sortBy ?? current.sortBy,
             } as LayoutConfig,
           },
         };
       });
     },
-    [scopeKey, isSmartScope, isSmartAllSelected, isResourcesScope, hasSublists, prefs],
+    [
+      scopeKey,
+      isSmartScope,
+      isSmartAllSelected,
+      isResourcesScope,
+      hasSublists,
+      includeNested,
+      prefs,
+    ],
   );
 
   const toggleItemVisibility = useCallback(
@@ -1739,6 +1806,13 @@ export const ListsView: React.FC<ListsViewProps> = ({
           return prov.toLowerCase() === sel;
         });
       }
+      if (scope.hub === "platform") {
+        return workspace.listItems.filter((i) => {
+          const plat = getListItemPlatform(i);
+          if (!sel) return Boolean(plat);
+          return plat.toLowerCase() === sel;
+        });
+      }
       if (scope.hub === "domain") {
         return workspace.listItems.filter((i) => {
           const domain = getCleanUrlDomain(i.url);
@@ -1775,6 +1849,56 @@ export const ListsView: React.FC<ListsViewProps> = ({
             listById,
             includeNestedRule,
           ),
+        );
+      }
+      if (sel.startsWith("prop:status:")) {
+        const st = sel.slice("prop:status:".length);
+        return customSmartMatchedItems.filter((item) => item.status === st);
+      }
+      if (sel.startsWith("prop:topic:")) {
+        const key = sel.slice("prop:topic:".length).toLowerCase();
+        return customSmartMatchedItems.filter((item) =>
+          key === "__none__"
+            ? getListItemTopics(item).length === 0
+            : getListItemTopics(item).some((t) => t.toLowerCase() === key),
+        );
+      }
+      if (sel.startsWith("prop:tag:")) {
+        const key = sel.slice("prop:tag:".length).toLowerCase();
+        return customSmartMatchedItems.filter((item) =>
+          key === "__none__"
+            ? getListItemTags(item).length === 0
+            : getListItemTags(item).some((t) => t.toLowerCase() === key),
+        );
+      }
+      if (sel.startsWith("prop:provider:")) {
+        const key = sel.slice("prop:provider:".length).toLowerCase();
+        return customSmartMatchedItems.filter((item) => {
+          const v = getListItemProvider(item).toLowerCase();
+          return key === "__none__" ? !v : v === key;
+        });
+      }
+      if (sel.startsWith("prop:platform:")) {
+        const key = sel.slice("prop:platform:".length).toLowerCase();
+        return customSmartMatchedItems.filter((item) => {
+          const v = getListItemPlatform(item).toLowerCase();
+          return key === "__none__" ? !v : v === key;
+        });
+      }
+      if (sel.startsWith("prop:date:")) {
+        const dayKey = sel.slice("prop:date:".length);
+        return customSmartMatchedItems.filter(
+          (item) =>
+            toLocalDateKey(item.scheduledAt || item.updatedAt || item.createdAt) ===
+            dayKey,
+        );
+      }
+      if (sel.startsWith("prop:rating:")) {
+        const key = sel.slice("prop:rating:".length);
+        return customSmartMatchedItems.filter((item) =>
+          key === "__none__"
+            ? item.rating == null
+            : String(item.rating) === key,
         );
       }
       return customSmartMatchedItems;
@@ -1927,6 +2051,14 @@ export const ListsView: React.FC<ListsViewProps> = ({
           ) {
             return false;
           }
+          if (
+            localState.platformFilter &&
+            localState.platformFilter !== "all" &&
+            getListItemPlatform(item).toLowerCase() !==
+              localState.platformFilter.toLowerCase()
+          ) {
+            return false;
+          }
           if (!q) return true;
           const listTitle = listById.get(item.listId)?.title.toLowerCase() || "";
           const bodyHay =
@@ -1935,6 +2067,7 @@ export const ListsView: React.FC<ListsViewProps> = ({
           return (
             item.title.toLowerCase().includes(q) ||
             getListItemProvider(item).toLowerCase().includes(q) ||
+            getListItemPlatform(item).toLowerCase().includes(q) ||
             getListItemTopics(item).some((t) => t.toLowerCase().includes(q)) ||
             (item.url || "").toLowerCase().includes(q) ||
             bodyHay.toLowerCase().includes(q) ||
@@ -1997,6 +2130,7 @@ export const ListsView: React.FC<ListsViewProps> = ({
       isResourcesScope,
       localState.statusFilter,
       localState.tagFilter,
+      localState.platformFilter,
       search,
       listItemBodiesMap,
       listById,
@@ -2234,6 +2368,128 @@ export const ListsView: React.FC<ListsViewProps> = ({
                   a.label.localeCompare(b.label),
               );
           }
+          if (activeCustomSmartTabMode === "status") {
+            return STATUS_ORDER.map((st) => ({
+              key: `prop:status:${st}`,
+              label: STATUS_META[st].label,
+              items: items.filter((i) => i.status === st),
+            })).filter((g) => g.items.length > 0);
+          }
+          if (activeCustomSmartTabMode === "topic") {
+            const map = new Map<string, { label: string; items: ListItem[] }>();
+            const untagged: ListItem[] = [];
+            for (const item of items) {
+              const vals = getListItemTopics(item);
+              if (vals.length === 0) {
+                untagged.push(item);
+                continue;
+              }
+              for (const topic of vals) {
+                const key = topic.toLowerCase();
+                const curr = map.get(key) || { label: topic, items: [] };
+                curr.items.push(item);
+                map.set(key, curr);
+              }
+            }
+            const out = Array.from(map.entries())
+              .map(([k, v]) => ({ key: `prop:topic:${k}`, label: v.label, items: v.items }))
+              .sort((a, b) => b.items.length - a.items.length || a.label.localeCompare(b.label));
+            if (untagged.length > 0) out.push({ key: "prop:topic:__none__", label: "No Topic", items: untagged });
+            return out;
+          }
+          if (activeCustomSmartTabMode === "tag") {
+            const map = new Map<string, { label: string; items: ListItem[] }>();
+            const untagged: ListItem[] = [];
+            for (const item of items) {
+              const vals = getListItemTags(item);
+              if (vals.length === 0) {
+                untagged.push(item);
+                continue;
+              }
+              for (const tag of vals) {
+                const key = tag.toLowerCase();
+                const curr = map.get(key) || { label: tag, items: [] };
+                curr.items.push(item);
+                map.set(key, curr);
+              }
+            }
+            const out = Array.from(map.entries())
+              .map(([k, v]) => ({ key: `prop:tag:${k}`, label: `#${v.label}`, items: v.items }))
+              .sort((a, b) => b.items.length - a.items.length || a.label.localeCompare(b.label));
+            if (untagged.length > 0) out.push({ key: "prop:tag:__none__", label: "No Tag", items: untagged });
+            return out;
+          }
+          if (activeCustomSmartTabMode === "provider") {
+            const map = new Map<string, { label: string; items: ListItem[] }>();
+            const empty: ListItem[] = [];
+            for (const item of items) {
+              const p = getListItemProvider(item).trim();
+              if (!p) {
+                empty.push(item);
+                continue;
+              }
+              const key = p.toLowerCase();
+              const curr = map.get(key) || { label: p, items: [] };
+              curr.items.push(item);
+              map.set(key, curr);
+            }
+            const out = Array.from(map.entries())
+              .map(([k, v]) => ({ key: `prop:provider:${k}`, label: v.label, items: v.items }))
+              .sort((a, b) => b.items.length - a.items.length || a.label.localeCompare(b.label));
+            if (empty.length > 0) out.push({ key: "prop:provider:__none__", label: "No Provider", items: empty });
+            return out;
+          }
+          if (activeCustomSmartTabMode === "platform") {
+            const map = new Map<string, { label: string; items: ListItem[] }>();
+            const empty: ListItem[] = [];
+            for (const item of items) {
+              const p = getListItemPlatform(item).trim();
+              if (!p) {
+                empty.push(item);
+                continue;
+              }
+              const key = p.toLowerCase();
+              const curr = map.get(key) || { label: p, items: [] };
+              curr.items.push(item);
+              map.set(key, curr);
+            }
+            const out = Array.from(map.entries())
+              .map(([k, v]) => ({ key: `prop:platform:${k}`, label: v.label, items: v.items }))
+              .sort((a, b) => b.items.length - a.items.length || a.label.localeCompare(b.label));
+            if (empty.length > 0) out.push({ key: "prop:platform:__none__", label: "No Platform", items: empty });
+            return out;
+          }
+          if (activeCustomSmartTabMode === "date") {
+            const map = new Map<string, ListItem[]>();
+            const noDate: ListItem[] = [];
+            for (const item of items) {
+              const d = item.scheduledAt ? item.scheduledAt.slice(0, 10) : "";
+              if (!d) {
+                noDate.push(item);
+                continue;
+              }
+              const arr = map.get(d) || [];
+              arr.push(item);
+              map.set(d, arr);
+            }
+            const out = Array.from(map.entries())
+              .sort((a, b) => a[0].localeCompare(b[0]))
+              .map(([d, arr]) => ({ key: `prop:date:${d}`, label: d, items: arr }));
+            if (noDate.length > 0) out.push({ key: "prop:date:__none__", label: "No Date", items: noDate });
+            return out;
+          }
+          if (activeCustomSmartTabMode === "rating") {
+            const out: Array<{ key: string; label: string; items: ListItem[] }> = [];
+            for (const r of [5, 4, 3, 2, 1]) {
+              const arr = items.filter((i) => i.rating === r);
+              if (arr.length > 0) {
+                out.push({ key: `prop:rating:${r}`, label: `${r} Star${r > 1 ? "s" : ""}`, items: arr });
+              }
+            }
+            const unrated = items.filter((i) => !i.rating);
+            if (unrated.length > 0) out.push({ key: "prop:rating:__none__", label: "Unrated", items: unrated });
+            return out;
+          }
           const byList = new Map<string, ListItem[]>();
           for (const item of items) {
             const arr = byList.get(item.listId) || [];
@@ -2312,6 +2568,20 @@ export const ListsView: React.FC<ListsViewProps> = ({
             }
             return Array.from(map.entries())
               .map(([k, v]) => ({ key: `provider:${k}`, label: v.label, items: v.items }))
+              .sort((a, b) => b.items.length - a.items.length || a.label.localeCompare(b.label));
+          }
+          if (scope.hub === "platform") {
+            const map = new Map<string, { label: string; items: ListItem[] }>();
+            for (const item of items) {
+              const plat = getListItemPlatform(item);
+              if (!plat) continue;
+              const key = plat.toLowerCase();
+              const curr = map.get(key) || { label: plat, items: [] };
+              curr.items.push(item);
+              map.set(key, curr);
+            }
+            return Array.from(map.entries())
+              .map(([k, v]) => ({ key: `platform:${k}`, label: v.label, items: v.items }))
               .sort((a, b) => b.items.length - a.items.length || a.label.localeCompare(b.label));
           }
           if (scope.hub === "domain") {
@@ -2399,6 +2669,36 @@ export const ListsView: React.FC<ListsViewProps> = ({
           groups.push({
             key: "provider:__none__",
             label: "No Provider",
+            items: empty,
+          });
+        }
+        return groups;
+      }
+      if (by === "platform") {
+        const map = new Map<string, { label: string; items: ListItem[] }>();
+        const empty: ListItem[] = [];
+        for (const item of items) {
+          const plat = getListItemPlatform(item).trim();
+          if (!plat) {
+            empty.push(item);
+          } else {
+            const key = plat.toLowerCase();
+            const entry = map.get(key) || { label: plat, items: [] };
+            entry.items.push(item);
+            map.set(key, entry);
+          }
+        }
+        const groups = Array.from(map.entries())
+          .sort(([, a], [, b]) => a.label.localeCompare(b.label))
+          .map(([key, entry]) => ({
+            key: `platform:${key}`,
+            label: entry.label,
+            items: entry.items,
+          }));
+        if (empty.length > 0) {
+          groups.push({
+            key: "platform:__none__",
+            label: "No Platform",
             items: empty,
           });
         }
@@ -3016,6 +3316,42 @@ export const ListsView: React.FC<ListsViewProps> = ({
             : changed === 1
               ? "Cleared provider"
               : `Cleared provider on ${changed} items`,
+          "success",
+        );
+      }
+    },
+    [workspace.listItems, updateListItem, appendItemsToGroupEnd, pushToast],
+  );
+
+  const handleChangeItemsPlatform = useCallback(
+    (
+      itemIds: string[],
+      platform: string | null,
+      groupItemIds?: string[],
+    ) => {
+      const nextVal = platform && platform.trim() ? platform.trim() : undefined;
+      const uniqueIds = Array.from(new Set(itemIds));
+      let changed = 0;
+      for (const id of uniqueIds) {
+        const item = workspace.listItems.find((i) => i.id === id);
+        if (!item) continue;
+        const current = getListItemPlatform(item);
+        if ((nextVal ?? "") === current) continue;
+        updateListItem(id, { platform: nextVal });
+        changed += 1;
+      }
+      if (groupItemIds) {
+        appendItemsToGroupEnd(uniqueIds, groupItemIds);
+      }
+      if (changed > 0) {
+        pushToast(
+          nextVal
+            ? changed === 1
+              ? `Set platform to ${nextVal}`
+              : `Updated platform on ${changed} items`
+            : changed === 1
+              ? "Cleared platform"
+              : `Cleared platform on ${changed} items`,
           "success",
         );
       }
@@ -4021,6 +4357,12 @@ export const ListsView: React.FC<ListsViewProps> = ({
         getListItemProvider,
         currentList?.color || "#0ea5e9",
       );
+    } else if (effectiveGroupBy === "platform") {
+      raw = buildKanbanColumnsForPlatforms(
+        filteredItems,
+        getListItemPlatform,
+        currentList?.color || "#06b6d4",
+      );
     } else if (effectiveGroupBy === "date") {
       raw = buildKanbanColumnsForDates(
         filteredItems,
@@ -4403,6 +4745,8 @@ export const ListsView: React.FC<ListsViewProps> = ({
         handleChangeItemsTopic(itemIds, col.topic || null, groupItemIds);
       } else if (col.provider !== undefined) {
         handleChangeItemsProvider(itemIds, col.provider || null, groupItemIds);
+      } else if (col.platform !== undefined) {
+        handleChangeItemsPlatform(itemIds, col.platform || null, groupItemIds);
       } else if (col.dateKey) {
         handleChangeItemsDate(itemIds, col.dateKey, groupItemIds);
       }
@@ -4413,6 +4757,7 @@ export const ListsView: React.FC<ListsViewProps> = ({
       handleChangeItemsTag,
       handleChangeItemsTopic,
       handleChangeItemsProvider,
+      handleChangeItemsPlatform,
       handleChangeItemsDate,
     ],
   );
@@ -4503,6 +4848,7 @@ export const ListsView: React.FC<ListsViewProps> = ({
       !isResourcesScope &&
       localState.statusFilter !== "all") ||
     localState.tagFilter !== "all" ||
+    (localState.platformFilter && localState.platformFilter !== "all") ||
     (Boolean(currentList && effectiveHasSublists) && !includeNested);
 
   const listsDisplayHasChanges =
@@ -4511,13 +4857,16 @@ export const ListsView: React.FC<ListsViewProps> = ({
     activeLayout.sortBy !== prefs.sortBy ||
     effectiveGroupBy !==
       (isSmartScope
-        ? "none"
-        : effectiveHasSublists
+        ? isSmartAllSelected
+          ? "subtab"
+          : "none"
+        : effectiveHasSublists && includeNested
           ? "sublist"
           : isResourcesScope
             ? "none"
             : prefs.groupBy) ||
-    effectiveThenBy !== "none" ||
+    effectiveThenBy !==
+      (isSmartScope || isResourcesScope ? "none" : prefs.thenBy) ||
     Object.entries(activeItemVisibility).some(([k, v]) =>
       k === "hideGridFooter" ? v === true : v === false,
     );
@@ -4528,23 +4877,35 @@ export const ListsView: React.FC<ListsViewProps> = ({
       count++;
     }
     if (localState.tagFilter !== "all") count++;
+    if (localState.platformFilter && localState.platformFilter !== "all") count++;
     const defaultGb: ListsGroupBy = isSmartScope
-      ? "none"
-      : hasSublists
+      ? isSmartAllSelected
+        ? "subtab"
+        : "none"
+      : hasSublists && includeNested
         ? "sublist"
         : isResourcesScope
           ? "none"
-          : "status";
+          : prefs.groupBy;
+    const defaultTb: ListsGroupBy =
+      isSmartScope || isResourcesScope ? "none" : prefs.thenBy;
     if (effectiveGroupBy !== defaultGb) count++;
+    if (effectiveThenBy !== defaultTb) count++;
     if (activeLayout.sortBy !== "custom") count++;
     return count;
   }, [
     isSmartScope,
+    isSmartAllSelected,
     isResourcesScope,
     hasSublists,
+    includeNested,
+    prefs.groupBy,
+    prefs.thenBy,
     localState.statusFilter,
     localState.tagFilter,
+    localState.platformFilter,
     effectiveGroupBy,
+    effectiveThenBy,
     activeLayout.sortBy,
   ]);
 
@@ -5046,6 +5407,13 @@ export const ListsView: React.FC<ListsViewProps> = ({
         ) {
           patch.provider = group.label;
         }
+        if (
+          effectiveGroupBy === "platform" &&
+          group.key.startsWith("platform:") &&
+          group.key !== "platform:__none__"
+        ) {
+          patch.platform = group.label;
+        }
         if (Object.keys(patch).length > 0) {
           updateListItem(created.id, patch);
         }
@@ -5296,6 +5664,124 @@ export const ListsView: React.FC<ListsViewProps> = ({
           })
           .sort((a, b) => b.count - a.count || a.label.localeCompare(b.label));
       }
+      if (activeCustomSmartTabMode === "status") {
+        return STATUS_ORDER.map((st) => ({
+          key: `prop:status:${st}`,
+          label: STATUS_META[st].label,
+          count: customSmartMatchedItems.filter((i) => i.status === st).length,
+          color: STATUS_META[st].color,
+          icon: STATUS_META[st].icon,
+        })).filter((e) => e.count > 0);
+      }
+      if (activeCustomSmartTabMode === "topic") {
+        const map = new Map<string, { label: string; count: number }>();
+        let empty = 0;
+        for (const item of customSmartMatchedItems) {
+          const topics = getListItemTopics(item);
+          if (topics.length === 0) empty += 1;
+          for (const t of topics) {
+            const key = t.toLowerCase();
+            const cur = map.get(key) || { label: t, count: 0 };
+            cur.count += 1;
+            map.set(key, cur);
+          }
+        }
+        const out: ListsSmartHubEntry[] = Array.from(map.entries())
+          .map(([k, v]) => ({ key: `prop:topic:${k}`, label: v.label, count: v.count, icon: Layers }))
+          .sort((a, b) => b.count - a.count || a.label.localeCompare(b.label));
+        if (empty > 0) out.push({ key: "prop:topic:__none__", label: "No Topic", count: empty, icon: Layers });
+        return out;
+      }
+      if (activeCustomSmartTabMode === "tag") {
+        const map = new Map<string, { label: string; count: number }>();
+        let empty = 0;
+        for (const item of customSmartMatchedItems) {
+          const tags = getListItemTags(item);
+          if (tags.length === 0) empty += 1;
+          for (const t of tags) {
+            const key = t.toLowerCase();
+            const cur = map.get(key) || { label: t, count: 0 };
+            cur.count += 1;
+            map.set(key, cur);
+          }
+        }
+        const out: ListsSmartHubEntry[] = Array.from(map.entries())
+          .map(([k, v]) => ({ key: `prop:tag:${k}`, label: v.label, count: v.count, icon: Hash }))
+          .sort((a, b) => b.count - a.count || a.label.localeCompare(b.label));
+        if (empty > 0) out.push({ key: "prop:tag:__none__", label: "Untagged", count: empty, icon: Hash });
+        return out;
+      }
+      if (activeCustomSmartTabMode === "provider") {
+        const map = new Map<string, { label: string; count: number }>();
+        let empty = 0;
+        for (const item of customSmartMatchedItems) {
+          const v = getListItemProvider(item);
+          if (!v) empty += 1;
+          else {
+            const key = v.toLowerCase();
+            const cur = map.get(key) || { label: v, count: 0 };
+            cur.count += 1;
+            map.set(key, cur);
+          }
+        }
+        const out: ListsSmartHubEntry[] = Array.from(map.entries())
+          .map(([k, v]) => ({ key: `prop:provider:${k}`, label: v.label, count: v.count, icon: UserRound }))
+          .sort((a, b) => b.count - a.count || a.label.localeCompare(b.label));
+        if (empty > 0) out.push({ key: "prop:provider:__none__", label: "No Provider", count: empty, icon: UserRound });
+        return out;
+      }
+      if (activeCustomSmartTabMode === "platform") {
+        const map = new Map<string, { label: string; count: number }>();
+        let empty = 0;
+        for (const item of customSmartMatchedItems) {
+          const v = getListItemPlatform(item);
+          if (!v) empty += 1;
+          else {
+            const key = v.toLowerCase();
+            const cur = map.get(key) || { label: v, count: 0 };
+            cur.count += 1;
+            map.set(key, cur);
+          }
+        }
+        const out: ListsSmartHubEntry[] = Array.from(map.entries())
+          .map(([k, v]) => ({ key: `prop:platform:${k}`, label: v.label, count: v.count, icon: Monitor }))
+          .sort((a, b) => b.count - a.count || a.label.localeCompare(b.label));
+        if (empty > 0) out.push({ key: "prop:platform:__none__", label: "No Platform", count: empty, icon: Monitor });
+        return out;
+      }
+      if (activeCustomSmartTabMode === "date") {
+        const map = new Map<string, number>();
+        for (const item of customSmartMatchedItems) {
+          const dk = toLocalDateKey(item.scheduledAt || item.updatedAt || item.createdAt);
+          map.set(dk, (map.get(dk) || 0) + 1);
+        }
+        return Array.from(map.entries())
+          .sort(([a], [b]) => b.localeCompare(a))
+          .map(([dk, count]) => ({
+            key: `prop:date:${dk}`,
+            label: formatCompactDayHeading(dk),
+            count,
+            icon: Calendar,
+          }));
+      }
+      if (activeCustomSmartTabMode === "rating") {
+        const map = new Map<string, { label: string; count: number; rank: number }>();
+        for (const item of customSmartMatchedItems) {
+          if (item.rating == null) {
+            const cur = map.get("__none__") || { label: "Unrated", count: 0, rank: -1 };
+            cur.count += 1;
+            map.set("__none__", cur);
+          } else {
+            const key = String(item.rating);
+            const cur = map.get(key) || { label: `${item.rating} ★`, count: 0, rank: item.rating };
+            cur.count += 1;
+            map.set(key, cur);
+          }
+        }
+        return Array.from(map.entries())
+          .sort(([, a], [, b]) => b.rank - a.rank)
+          .map(([k, v]) => ({ key: `prop:rating:${k}`, label: v.label, count: v.count, icon: Star }));
+      }
       const map = new Map<string, number>();
       for (const item of customSmartMatchedItems) {
         map.set(item.listId, (map.get(item.listId) || 0) + 1);
@@ -5361,6 +5847,14 @@ export const ListsView: React.FC<ListsViewProps> = ({
         icon: Globe,
       }));
     }
+    if (activeSmartHub === "platform") {
+      return platformDirectory.map((p) => ({
+        key: p.key,
+        label: p.label,
+        count: p.count,
+        icon: Monitor,
+      }));
+    }
     return providerDirectory.map((p) => ({
       key: p.key,
       label: p.label,
@@ -5378,6 +5872,7 @@ export const ListsView: React.FC<ListsViewProps> = ({
     topicsDirectory,
     tagsDirectory,
     providerDirectory,
+    platformDirectory,
     domainDirectory,
   ]);
 
@@ -5395,6 +5890,9 @@ export const ListsView: React.FC<ListsViewProps> = ({
     }
     if (activeSmartHub === "domain") {
       return workspace.listItems.filter((i) => Boolean(getCleanUrlDomain(i.url))).length;
+    }
+    if (activeSmartHub === "platform") {
+      return workspace.listItems.filter((i) => Boolean(getListItemPlatform(i))).length;
     }
     return workspace.listItems.filter((i) => Boolean(getListItemProvider(i))).length;
   }, [
@@ -5474,6 +5972,18 @@ export const ListsView: React.FC<ListsViewProps> = ({
           icon: Globe,
         };
       }
+      if (scope.hub === "platform") {
+        const match = selectedLower
+          ? platformDirectory.find((p) => p.key === selectedLower)
+          : null;
+        return {
+          title: "Platforms",
+          suffix: match ? match.label : null,
+          label: match ? match.label : "Platforms",
+          color: "var(--accent)",
+          icon: Monitor,
+        };
+      }
       const match = selectedLower
         ? providerDirectory.find((p) => p.key === selectedLower)
         : null;
@@ -5526,6 +6036,45 @@ export const ListsView: React.FC<ListsViewProps> = ({
           };
         }
       }
+      if (sel?.startsWith("prop:")) {
+        const rest = sel.slice("prop:".length);
+        const colonIdx = rest.indexOf(":");
+        if (colonIdx > 0) {
+          const propKind = rest.slice(0, colonIdx);
+          const propVal = rest.slice(colonIdx + 1);
+          let suffix = propVal;
+          if (propKind === "status" && STATUS_META[propVal as ListItemStatus]) {
+            suffix = STATUS_META[propVal as ListItemStatus].label;
+          } else if (propKind === "topic") {
+            suffix = propVal === "__none__"
+              ? "No Topic"
+              : topicsDirectory.find((t) => t.key === propVal.toLowerCase())?.label || propVal;
+          } else if (propKind === "tag") {
+            suffix = propVal === "__none__"
+              ? "No Tag"
+              : `#${tagsDirectory.find((t) => t.key === propVal.toLowerCase())?.label || propVal}`;
+          } else if (propKind === "provider") {
+            suffix = propVal === "__none__"
+              ? "No Provider"
+              : providerDirectory.find((p) => p.key === propVal.toLowerCase())?.label || propVal;
+          } else if (propKind === "platform") {
+            suffix = propVal === "__none__"
+              ? "No Platform"
+              : platformDirectory.find((p) => p.key === propVal.toLowerCase())?.label || propVal;
+          } else if (propKind === "date") {
+            suffix = propVal === "__none__" ? "No Date" : propVal;
+          } else if (propKind === "rating") {
+            suffix = propVal === "__none__" ? "Unrated" : `${propVal} Star${propVal === "1" ? "" : "s"}`;
+          }
+          return {
+            title: activeCustomSmartView.name,
+            suffix,
+            label: `${activeCustomSmartView.name} · ${suffix}`,
+            color: activeCustomSmartView.color || "var(--accent)",
+            icon: Sparkles,
+          };
+        }
+      }
       return {
         title: activeCustomSmartView.name,
         suffix: null as string | null,
@@ -5540,6 +6089,7 @@ export const ListsView: React.FC<ListsViewProps> = ({
     topicsDirectory,
     tagsDirectory,
     providerDirectory,
+    platformDirectory,
     domainDirectory,
     activeCustomSmartView,
     listTreeIndex.byId,
@@ -5657,7 +6207,8 @@ export const ListsView: React.FC<ListsViewProps> = ({
         !isSpaceScope &&
         !isResourcesScope &&
         localState.statusFilter !== "all") ||
-      localState.tagFilter !== "all",
+      localState.tagFilter !== "all" ||
+      (localState.platformFilter && localState.platformFilter !== "all"),
   );
 
   const handleResetAllFilters = useCallback(() => {
@@ -5666,6 +6217,7 @@ export const ListsView: React.FC<ListsViewProps> = ({
       ...prev,
       statusFilter: "all",
       tagFilter: "all",
+      platformFilter: "all",
     }));
   }, []);
 
@@ -6063,6 +6615,7 @@ export const ListsView: React.FC<ListsViewProps> = ({
                   subTab: "items",
                   statusFilter: "all",
                   tagFilter: "all",
+                  platformFilter: "all",
                 }));
                 if (currentList && effectiveHasSublists) {
                   setIncludeNestedForScope(true);
@@ -6391,6 +6944,69 @@ export const ListsView: React.FC<ListsViewProps> = ({
             </div>
           </div>
         )}
+        {platformDirectory.length > 0 && (
+          <div className="space-y-1.5">
+            <div className="flex items-center justify-between gap-2">
+              <span
+                className="text-[10.5px] font-mono uppercase tracking-wider"
+                style={{ color: "var(--text-muted)" }}
+              >
+                Platform
+              </span>
+              {localState.platformFilter && localState.platformFilter !== "all" && (
+                <button
+                  type="button"
+                  onClick={() =>
+                    setLocalState((prev) => ({
+                      ...prev,
+                      platformFilter: "all",
+                    }))
+                  }
+                  className="text-[10.5px] hover:underline cursor-pointer"
+                  style={{ color: "var(--accent)" }}
+                >
+                  Clear
+                </button>
+              )}
+            </div>
+            <div className="max-h-32 overflow-y-auto flex flex-wrap gap-1">
+              {platformDirectory.map((p) => {
+                const active =
+                  (localState.platformFilter || "all").toLowerCase() === p.key;
+                return (
+                  <button
+                    key={p.key}
+                    type="button"
+                    onClick={() =>
+                      setLocalState((prev) => ({
+                        ...prev,
+                        platformFilter:
+                          (prev.platformFilter || "all").toLowerCase() === p.key
+                            ? "all"
+                            : p.label,
+                      }))
+                    }
+                    className="h-6 px-2 rounded-md border text-[11px] inline-flex items-center gap-1 cursor-pointer"
+                    style={{
+                      backgroundColor: active
+                        ? "var(--accent-soft)"
+                        : "var(--bg-surface)",
+                      borderColor: active
+                        ? "var(--accent)"
+                        : "var(--border-subtle)",
+                      color: active
+                        ? "var(--accent)"
+                        : "var(--text-secondary)",
+                    }}
+                  >
+                    <span>{p.label}</span>
+                    {active && <Check className="w-2.5 h-2.5" />}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        )}
       </div>
     </ResponsivePopoverSheet>
   );
@@ -6426,6 +7042,7 @@ export const ListsView: React.FC<ListsViewProps> = ({
     { id: "topic", label: "Topic" },
     { id: "date", label: "Date" },
     { id: "provider", label: "Provider" },
+    { id: "platform", label: "Platform" },
   ];
 
   const activeGroupByLabel =
@@ -8094,6 +8711,9 @@ export const ListsView: React.FC<ListsViewProps> = ({
                     tabMode: activeCustomSmartTabMode,
                     matchMode: activeCustomSmartView.matchMode,
                     ruleCount: activeCustomSmartView.rules.length,
+                    addedTabModes: addedCustomSmartTabModes,
+                    onAddTabMode: handleAddCustomSmartTabMode,
+                    onRemoveTabMode: handleRemoveCustomSmartTabMode,
                     onChangeTabMode: (mode: CustomSmartViewTabMode) =>
                       handleChangeCustomSmartTabMode(activeCustomSmartView.id, mode),
                     onEditView: () =>
@@ -9971,6 +10591,7 @@ export const ListsView: React.FC<ListsViewProps> = ({
         cardStyle={normalizeListsCardStyle(prefs.cardStyle)}
         colorCardsByStatus={Boolean(prefs.colorCardsByStatus)}
         defaultGroupBy={prefs.groupBy}
+        defaultThenBy={prefs.thenBy}
         defaultSortBy={prefs.sortBy}
         includeNestedDefault={globalDefaults.includeNestedDefault}
         itemVisibility={prefs.itemVisibility}
@@ -9986,6 +10607,9 @@ export const ListsView: React.FC<ListsViewProps> = ({
         }
         onChangeDefaultGroupBy={(groupBy) =>
           setPrefs((prev) => ({ ...prev, groupBy }))
+        }
+        onChangeDefaultThenBy={(thenBy) =>
+          setPrefs((prev) => ({ ...prev, thenBy }))
         }
         onChangeDefaultSortBy={(sortBy) =>
           setPrefs((prev) => ({ ...prev, sortBy }))

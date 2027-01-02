@@ -10,6 +10,7 @@ import {
   Globe,
   Hash,
   Layers,
+  Monitor,
   MoreVertical,
   Pencil,
   Plus,
@@ -40,6 +41,7 @@ export type ListsSmartHubKind =
   | "topics"
   | "tags"
   | "provider"
+  | "platform"
   | "domain";
 
 export type ListsSidebarScope =
@@ -66,6 +68,7 @@ export interface ListsWorkspaceTreeProps {
     topics: number;
     tags: number;
     provider: number;
+    platform?: number;
     domain?: number;
   };
   customSmartViews?: CustomSmartView[];
@@ -810,6 +813,11 @@ export const ListsWorkspaceTree: React.FC<
                     hub: "provider" as ListsSmartHubKind,
                     label: "Provider",
                     icon: UserRound,
+                  },
+                  {
+                    hub: "platform" as ListsSmartHubKind,
+                    label: "Platforms",
+                    icon: Monitor,
                   },
                   {
                     hub: "domain" as ListsSmartHubKind,

@@ -178,10 +178,14 @@ export const AiVaultInspector: React.FC<AiVaultInspectorProps> = ({
           type="button"
           onClick={isMobile ? onCloseMobile : onCloseDesktop}
           aria-label="Close inspector"
-          className="h-7 w-7 flex items-center justify-center rounded-md hover:bg-[var(--bg-surface-hover)] cursor-pointer shrink-0"
-          style={{ color: "var(--text-muted)" }}
+          className="h-7 w-7 flex items-center justify-center rounded-lg border transition-colors hover:bg-[var(--bg-surface-hover)] cursor-pointer shrink-0"
+          style={{
+            backgroundColor: "var(--bg-surface)",
+            borderColor: "var(--border-subtle)",
+            color: "var(--text-secondary)",
+          }}
         >
-          <X className="w-4 h-4" />
+          <X className="w-3.5 h-3.5" />
         </button>
       </div>
 
@@ -350,7 +354,7 @@ export const AiVaultInspector: React.FC<AiVaultInspectorProps> = ({
                       onFocusAnnotation(ann);
                       if (isMobile) onCloseMobile();
                     }}
-                    className="rounded-xl border p-2.5 space-y-2 cursor-pointer transition-colors"
+                    className="rounded-lg border p-2.5 space-y-2 cursor-pointer transition-colors"
                     style={{
                       backgroundColor: "var(--bg-surface)",
                       borderColor: isActive
@@ -416,10 +420,11 @@ export const AiVaultInspector: React.FC<AiVaultInspectorProps> = ({
                       }
                       placeholder="Add takeaway..."
                       rows={2}
-                      className="w-full p-1.5 rounded-md border text-xs outline-none focus:border-[var(--accent)] resize-y"
+                      className="w-full p-2 rounded-lg border text-xs outline-none transition-colors hover:border-[var(--border-strong)] focus:border-[var(--accent)] resize-y placeholder:opacity-50"
                       style={{
-                        backgroundColor: "var(--bg-canvas)",
+                        backgroundColor: "var(--bg-surface-subtle)",
                         borderColor: "var(--border-subtle)",
+                        color: "var(--text-primary)",
                       }}
                     />
                   </div>

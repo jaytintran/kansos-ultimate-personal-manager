@@ -141,6 +141,8 @@ interface KansoDatePopoverProps {
   align?: "left" | "right";
   openUpwards?: boolean;
   fullWidth?: boolean;
+  triggerClassName?: string;
+  triggerStyle?: React.CSSProperties;
 }
 
 export const KansoDatePopover: React.FC<KansoDatePopoverProps> = ({
@@ -150,6 +152,8 @@ export const KansoDatePopover: React.FC<KansoDatePopoverProps> = ({
   align = "left",
   openUpwards = false,
   fullWidth = false,
+  triggerClassName,
+  triggerStyle,
 }) => {
   const [open, setOpen] = useState(false);
 
@@ -176,9 +180,15 @@ export const KansoDatePopover: React.FC<KansoDatePopoverProps> = ({
           onClick={() => setOpen((o) => !o)}
           aria-expanded={open}
           aria-haspopup="dialog"
-          className={`flex items-center gap-1.5 rounded-md px-2 py-1 -mx-1 text-xs font-medium transition-colors hover:bg-[var(--bg-surface-hover)] cursor-pointer ${
-            fullWidth ? "flex-1 min-w-0 justify-between" : ""
-          }`}
+          className={
+            triggerClassName
+              ? `flex items-center gap-1.5 text-xs font-medium transition-colors cursor-pointer ${triggerClassName} ${
+                  fullWidth ? "flex-1 min-w-0 justify-between" : ""
+                }`
+              : `flex items-center gap-1.5 rounded-md px-2 py-1 -mx-1 text-xs font-medium transition-colors hover:bg-[var(--bg-surface-hover)] cursor-pointer ${
+                  fullWidth ? "flex-1 min-w-0 justify-between" : ""
+                }`
+          }
           style={{
             backgroundColor: open ? "var(--bg-surface-hover)" : undefined,
             color: value
@@ -186,6 +196,7 @@ export const KansoDatePopover: React.FC<KansoDatePopoverProps> = ({
                 ? "var(--danger)"
                 : "var(--text-primary)"
               : "var(--text-muted)",
+            ...triggerStyle,
           }}
         >
           <span className="inline-flex items-center gap-1.5 min-w-0 truncate">

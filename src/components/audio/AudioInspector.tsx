@@ -286,7 +286,7 @@ export const AudioInspector: React.FC<AudioInspectorProps> = ({
               type="button"
               onClick={() => onAddToMix(track)}
               title="Layer track in active Mixer"
-              className="inline-flex items-center gap-1 px-2.5 py-2 rounded-md text-xs font-medium border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-secondary)] hover:text-[var(--accent)] cursor-pointer"
+              className="inline-flex items-center gap-1 h-8 px-2.5 rounded-lg text-xs font-medium border border-[var(--border-subtle)] bg-[var(--bg-surface-subtle)] text-[var(--text-secondary)] hover:border-[var(--border-strong)] hover:text-[var(--accent)] transition-colors cursor-pointer"
             >
               <Layers className="w-3.5 h-3.5" />
             </button>
@@ -296,7 +296,7 @@ export const AudioInspector: React.FC<AudioInspectorProps> = ({
                 type="button"
                 onClick={() => onSendToStreamer(track)}
                 title="Send track to Streamer grid & Vault"
-                className="inline-flex items-center gap-1 px-2.5 py-2 rounded-md text-xs font-medium border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-secondary)] hover:text-[var(--accent)] cursor-pointer"
+                className="inline-flex items-center gap-1 h-8 px-2.5 rounded-lg text-xs font-medium border border-[var(--border-subtle)] bg-[var(--bg-surface-subtle)] text-[var(--text-secondary)] hover:border-[var(--border-strong)] hover:text-[var(--accent)] transition-colors cursor-pointer"
               >
                 <Radio className="w-3.5 h-3.5" />
               </button>
@@ -306,7 +306,7 @@ export const AudioInspector: React.FC<AudioInspectorProps> = ({
               type="button"
               onClick={() => onAddToQueue(track)}
               title="Add to Queue"
-              className="inline-flex items-center gap-1 px-2.5 py-2 rounded-md text-xs font-medium border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer"
+              className="inline-flex items-center gap-1 h-8 px-2.5 rounded-lg text-xs font-medium border border-[var(--border-subtle)] bg-[var(--bg-surface-subtle)] text-[var(--text-secondary)] hover:border-[var(--border-strong)] hover:text-[var(--text-primary)] transition-colors cursor-pointer"
             >
               <ListPlus className="w-3.5 h-3.5" />
             </button>
@@ -315,10 +315,10 @@ export const AudioInspector: React.FC<AudioInspectorProps> = ({
               type="button"
               onClick={() => setShowCoverEditor((v) => !v)}
               title="Customize artwork"
-              className={`inline-flex items-center gap-1 px-2 py-2 rounded-md text-xs font-medium border transition-colors cursor-pointer ${
+              className={`inline-flex items-center gap-1 h-8 px-2 rounded-lg text-xs font-medium border transition-colors cursor-pointer ${
                 showCoverEditor
                   ? "border-[var(--accent)] bg-[var(--bg-accent-subtle)] text-[var(--accent)]"
-                  : "border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+                  : "border-[var(--border-subtle)] bg-[var(--bg-surface-subtle)] text-[var(--text-secondary)] hover:border-[var(--border-strong)] hover:text-[var(--text-primary)]"
               }`}
             >
               <Palette className="w-3.5 h-3.5" />
@@ -428,7 +428,7 @@ export const AudioInspector: React.FC<AudioInspectorProps> = ({
                   href={safeSourceUrl}
                   target="_blank"
                   rel="noopener noreferrer"
-                  className="inline-flex items-center gap-1 px-2 py-1 text-[11px] font-medium rounded border border-[var(--border-strong)] bg-[var(--bg-surface)] text-[var(--text-primary)] hover:border-[var(--accent)] hover:text-[var(--accent)] transition-colors shrink-0 whitespace-nowrap"
+                  className="inline-flex items-center gap-1 h-7 px-2.5 text-[11px] font-medium rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface-subtle)] text-[var(--text-primary)] hover:border-[var(--border-strong)] hover:text-[var(--accent)] transition-colors shrink-0 whitespace-nowrap"
                 >
                   <ExternalLink className="w-3 h-3" />
                   <span>Open Link</span>
@@ -540,7 +540,7 @@ export const AudioInspector: React.FC<AudioInspectorProps> = ({
             <button
               type="button"
               onClick={() => onEditMetadata(track)}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-md border border-[var(--border-strong)] text-[var(--text-primary)] hover:bg-[var(--bg-surface-hover)] cursor-pointer"
+              className="inline-flex items-center gap-1.5 h-8 px-3 text-xs font-medium rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface-subtle)] text-[var(--text-primary)] hover:border-[var(--border-strong)] transition-colors cursor-pointer"
             >
               <Pencil className="w-3.5 h-3.5" />
               <span>Edit Metadata</span>

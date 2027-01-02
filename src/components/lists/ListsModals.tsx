@@ -31,6 +31,7 @@ export type ListsGroupBy =
   | "subtab"
   | "date"
   | "provider"
+  | "platform"
   | "none";
 export type ListsSortMode =
   | "custom"

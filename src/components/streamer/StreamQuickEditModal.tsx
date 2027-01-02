@@ -248,7 +248,7 @@ export const StreamQuickEditModal: React.FC<StreamQuickEditModalProps> = ({
                 onChange={(e) => setCustomLabel(e.target.value)}
                 placeholder="e.g. 528Hz Deep Clarity"
                 autoFocus
-                className="w-full h-9 px-3 rounded-lg border text-xs outline-none focus:border-[var(--accent)]"
+                className="w-full h-8 px-2.5 rounded-lg border text-xs outline-none transition-colors hover:border-[var(--border-strong)] focus:border-[var(--accent)]"
                 style={{
                   backgroundColor: "var(--bg-surface-subtle)",
                   borderColor: "var(--border-subtle)",
@@ -269,7 +269,7 @@ export const StreamQuickEditModal: React.FC<StreamQuickEditModalProps> = ({
                 value={title}
                 onChange={(e) => setTitle(e.target.value)}
                 placeholder="Stream title"
-                className="w-full h-9 px-3 rounded-lg border text-xs outline-none focus:border-[var(--accent)]"
+                className="w-full h-8 px-2.5 rounded-lg border text-xs outline-none transition-colors hover:border-[var(--border-strong)] focus:border-[var(--accent)]"
                 style={{
                   backgroundColor: "var(--bg-surface-subtle)",
                   borderColor: "var(--border-subtle)",
@@ -292,7 +292,7 @@ export const StreamQuickEditModal: React.FC<StreamQuickEditModalProps> = ({
               value={channel}
               onChange={(e) => setChannel(e.target.value)}
               placeholder="e.g. Quadible Integrity"
-              className="w-full h-9 px-3 rounded-lg border text-xs outline-none focus:border-[var(--accent)]"
+              className="w-full h-8 px-2.5 rounded-lg border text-xs outline-none transition-colors hover:border-[var(--border-strong)] focus:border-[var(--accent)]"
               style={{
                 backgroundColor: "var(--bg-surface-subtle)",
                 borderColor: "var(--border-subtle)",
@@ -320,7 +320,7 @@ export const StreamQuickEditModal: React.FC<StreamQuickEditModalProps> = ({
               value={category}
               onChange={(e) => setCategory(e.target.value)}
               placeholder="e.g. Abundance, Confidence, Sleep"
-              className="w-full h-9 px-3 rounded-lg border text-xs outline-none focus:border-[var(--accent)]"
+              className="w-full h-8 px-2.5 rounded-lg border text-xs outline-none transition-colors hover:border-[var(--border-strong)] focus:border-[var(--accent)]"
               style={{
                 backgroundColor: "var(--bg-surface-subtle)",
                 borderColor: "var(--border-subtle)",
@@ -374,7 +374,7 @@ export const StreamQuickEditModal: React.FC<StreamQuickEditModalProps> = ({
               value={tagsText}
               onChange={(e) => setTagsText(e.target.value)}
               placeholder="528hz, silent, overnight, booster"
-              className="w-full h-9 px-3 rounded-lg border text-xs outline-none focus:border-[var(--accent)]"
+              className="w-full h-8 px-2.5 rounded-lg border text-xs outline-none transition-colors hover:border-[var(--border-strong)] focus:border-[var(--accent)]"
               style={{
                 backgroundColor: "var(--bg-surface-subtle)",
                 borderColor: "var(--border-subtle)",
@@ -410,13 +410,7 @@ export const StreamQuickEditModal: React.FC<StreamQuickEditModalProps> = ({
           </div>
 
           {/* Rating & Favorite row */}
-          <div
-            className="p-3 rounded-xl border flex items-center justify-between gap-3"
-            style={{
-              backgroundColor: "var(--bg-surface-subtle)",
-              borderColor: "var(--border-subtle)",
-            }}
-          >
+          <div className="pt-2 border-t flex items-center justify-between gap-3" style={{ borderColor: "var(--border-subtle)" }}>
             <div className="space-y-1">
               <div className="flex items-center gap-2">
                 <span
@@ -436,18 +430,17 @@ export const StreamQuickEditModal: React.FC<StreamQuickEditModalProps> = ({
                   </button>
                 )}
               </div>
-              <div className="flex items-center gap-1">
+              <div className="flex items-center gap-0.5">
                 {[1, 2, 3, 4, 5].map((star) => (
                   <button
                     key={star}
                     type="button"
                     onClick={() => setRating(rating === star ? 0 : star)}
-                    className="h-7 w-7 rounded-lg flex items-center justify-center transition-colors cursor-pointer"
+                    className="h-7 w-7 rounded-lg flex items-center justify-center transition-opacity hover:opacity-80 cursor-pointer"
                     style={{
                       color:
                         star <= rating ? "var(--warning)" : "var(--text-muted)",
-                      backgroundColor:
-                        star <= rating ? "var(--bg-surface)" : "transparent",
+                      backgroundColor: "transparent",
                     }}
                     aria-label={`Rate ${star} out of 5`}
                   >
@@ -462,11 +455,11 @@ export const StreamQuickEditModal: React.FC<StreamQuickEditModalProps> = ({
             <button
               type="button"
               onClick={() => setFavorite((prev) => !prev)}
-              className="h-8 px-3 rounded-lg border text-xs font-medium inline-flex items-center gap-1.5 transition-colors cursor-pointer"
+              className="h-8 px-3 rounded-lg border text-xs font-medium inline-flex items-center gap-1.5 transition-colors hover:border-[var(--border-strong)] cursor-pointer"
               style={{
                 backgroundColor: favorite
                   ? "var(--accent-soft)"
-                  : "var(--bg-surface)",
+                  : "var(--bg-surface-subtle)",
                 borderColor: favorite
                   ? "var(--warning)"
                   : "var(--border-subtle)",

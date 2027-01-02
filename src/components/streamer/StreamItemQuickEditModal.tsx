@@ -1000,9 +1000,9 @@ export const StreamItemQuickEditModal: React.FC<StreamItemQuickEditModalProps> =
                       value={startOffsetText}
                       onChange={(e) => setStartOffsetText(e.target.value)}
                       placeholder="0:00 (sec or mm:ss)"
-                      className="w-full h-8 px-2.5 rounded-lg border text-xs font-mono tabular-nums outline-none focus:border-[var(--accent)]"
+                      className="w-full max-w-[180px] h-8 px-2.5 rounded-lg border text-xs font-mono tabular-nums outline-none transition-colors hover:border-[var(--border-strong)] focus:border-[var(--accent)]"
                       style={{
-                        backgroundColor: 'var(--bg-canvas)',
+                        backgroundColor: 'var(--bg-surface-subtle)',
                         borderColor: 'var(--border-subtle)',
                         color: 'var(--text-primary)',
                       }}
@@ -1034,9 +1034,9 @@ export const StreamItemQuickEditModal: React.FC<StreamItemQuickEditModalProps> =
                             }}
                             placeholder="https://youtube.com/watch?v=... (one or multiple lines)"
                             autoFocus
-                            className="flex-1 min-w-0 px-2.5 py-1.5 rounded-lg border text-[11px] font-mono outline-none resize-y leading-snug focus:border-[var(--accent)]"
+                            className="flex-1 min-w-0 px-2.5 py-1.5 rounded-lg border text-[11px] font-mono outline-none resize-y leading-snug transition-colors hover:border-[var(--border-strong)] focus:border-[var(--accent)]"
                             style={{
-                              backgroundColor: 'var(--bg-canvas)',
+                              backgroundColor: 'var(--bg-surface-subtle)',
                               borderColor: 'var(--border-subtle)',
                               color: 'var(--text-primary)',
                             }}
@@ -1061,9 +1061,9 @@ export const StreamItemQuickEditModal: React.FC<StreamItemQuickEditModalProps> =
                               }
                             }}
                             placeholder="https://youtube.com/watch?v=..."
-                            className="flex-1 min-w-0 h-8 px-2.5 rounded-lg border text-[11px] font-mono outline-none focus:border-[var(--accent)]"
+                            className="flex-1 min-w-0 h-8 px-2.5 rounded-lg border text-[11px] font-mono outline-none transition-colors hover:border-[var(--border-strong)] focus:border-[var(--accent)]"
                             style={{
-                              backgroundColor: 'var(--bg-canvas)',
+                              backgroundColor: 'var(--bg-surface-subtle)',
                               borderColor: 'var(--border-subtle)',
                               color: 'var(--text-primary)',
                             }}
@@ -1075,9 +1075,9 @@ export const StreamItemQuickEditModal: React.FC<StreamItemQuickEditModalProps> =
                             disabled={fetching || !url.trim()}
                             onClick={handleFetchMetadata}
                             title="Fetch YouTube metadata"
-                            className="h-8 px-2.5 rounded-lg border text-[11px] font-medium inline-flex items-center gap-1 shrink-0 disabled:opacity-45 hover:bg-[var(--bg-surface-hover)] cursor-pointer"
+                            className="h-8 px-2.5 rounded-lg border text-[11px] font-medium inline-flex items-center gap-1 shrink-0 disabled:opacity-45 transition-colors hover:border-[var(--border-strong)] cursor-pointer"
                             style={{
-                              backgroundColor: 'var(--bg-canvas)',
+                              backgroundColor: 'var(--bg-surface-subtle)',
                               borderColor: 'var(--border-subtle)',
                               color: 'var(--text-primary)',
                             }}
@@ -1131,9 +1131,9 @@ export const StreamItemQuickEditModal: React.FC<StreamItemQuickEditModalProps> =
                         value={startOffsetText}
                         onChange={(e) => setStartOffsetText(e.target.value)}
                         placeholder="0:00 (sec or mm:ss)"
-                        className="w-full h-8 px-2.5 rounded-lg border text-xs font-mono tabular-nums outline-none focus:border-[var(--accent)]"
+                        className="w-full max-w-[180px] h-8 px-2.5 rounded-lg border text-xs font-mono tabular-nums outline-none transition-colors hover:border-[var(--border-strong)] focus:border-[var(--accent)]"
                         style={{
-                          backgroundColor: 'var(--bg-canvas)',
+                          backgroundColor: 'var(--bg-surface-subtle)',
                           borderColor: 'var(--border-subtle)',
                           color: 'var(--text-primary)',
                         }}
@@ -1158,9 +1158,9 @@ export const StreamItemQuickEditModal: React.FC<StreamItemQuickEditModalProps> =
                   value={channel}
                   onChange={(e) => setChannel(e.target.value)}
                   placeholder="Creator or channel..."
-                  className="w-full h-8 px-2.5 rounded-lg border text-xs outline-none focus:border-[var(--accent)]"
+                  className="w-full max-w-[220px] h-8 px-2.5 rounded-lg border text-xs outline-none transition-colors hover:border-[var(--border-strong)] focus:border-[var(--accent)]"
                   style={{
-                    backgroundColor: 'var(--bg-canvas)',
+                    backgroundColor: 'var(--bg-surface-subtle)',
                     borderColor: 'var(--border-subtle)',
                     color: 'var(--text-primary)',
                   }}
@@ -1174,18 +1174,16 @@ export const StreamItemQuickEditModal: React.FC<StreamItemQuickEditModalProps> =
 
               <RailRow icon={<Star className="w-3.5 h-3.5" />} label="Rating">
                 <div className="flex items-center justify-between gap-2">
-                  <div
-                    className="inline-flex items-center gap-0.5 rounded-full px-1 py-0.5"
-                    style={{ backgroundColor: 'var(--bg-canvas)' }}
-                  >
+                  <div className="inline-flex items-center gap-0.5">
                     {[1, 2, 3, 4, 5].map((star) => (
                       <button
                         key={star}
                         type="button"
                         onClick={() => setRating(rating === star ? 0 : star)}
                         aria-label={`Rate ${star} out of 5`}
-                        className="h-6 w-6 rounded-full flex items-center justify-center hover:bg-[var(--bg-surface-hover)] cursor-pointer transition-colors"
+                        className="h-6 w-6 rounded-md flex items-center justify-center hover:opacity-80 cursor-pointer transition-opacity"
                         style={{
+                          backgroundColor: 'transparent',
                           color: star <= rating ? '#fbbf24' : 'var(--text-muted)',
                         }}
                       >
@@ -1211,14 +1209,14 @@ export const StreamItemQuickEditModal: React.FC<StreamItemQuickEditModalProps> =
               </RailRow>
 
               <RailRow icon={<Headphones className="w-3.5 h-3.5" />} label="Listens">
-                <div className="flex items-center gap-1.5">
+                <div className="inline-flex items-center gap-1.5">
                   <button
                     type="button"
                     onClick={() => setListenCount((c) => Math.max(0, c - 1))}
                     aria-label="Decrease listen count"
-                    className="h-7 w-7 rounded-lg border flex items-center justify-center hover:bg-[var(--bg-surface-hover)] cursor-pointer"
+                    className="h-8 w-8 rounded-lg border flex items-center justify-center transition-colors hover:border-[var(--border-strong)] cursor-pointer"
                     style={{
-                      backgroundColor: 'var(--bg-canvas)',
+                      backgroundColor: 'var(--bg-surface-subtle)',
                       borderColor: 'var(--border-subtle)',
                       color: 'var(--text-secondary)',
                     }}
@@ -1226,9 +1224,9 @@ export const StreamItemQuickEditModal: React.FC<StreamItemQuickEditModalProps> =
                     <Minus className="w-3 h-3" />
                   </button>
                   <div
-                    className="flex-1 h-7 px-2.5 rounded-lg border flex items-center justify-center gap-1.5 text-xs font-mono tabular-nums font-semibold"
+                    className="min-w-[44px] h-8 px-2.5 rounded-lg border flex items-center justify-center gap-1.5 text-xs font-mono tabular-nums font-semibold"
                     style={{
-                      backgroundColor: 'var(--bg-canvas)',
+                      backgroundColor: 'var(--bg-surface-subtle)',
                       borderColor: 'var(--border-subtle)',
                     }}
                   >
@@ -1238,9 +1236,9 @@ export const StreamItemQuickEditModal: React.FC<StreamItemQuickEditModalProps> =
                     type="button"
                     onClick={() => setListenCount((c) => c + 1)}
                     aria-label="Increment listen count"
-                    className="h-7 w-7 rounded-lg border flex items-center justify-center hover:bg-[var(--bg-surface-hover)] cursor-pointer"
+                    className="h-8 w-8 rounded-lg border flex items-center justify-center transition-colors hover:border-[var(--border-strong)] cursor-pointer"
                     style={{
-                      backgroundColor: 'var(--bg-canvas)',
+                      backgroundColor: 'var(--bg-surface-subtle)',
                       borderColor: 'var(--border-subtle)',
                       color: 'var(--accent)',
                     }}
@@ -1270,9 +1268,9 @@ export const StreamItemQuickEditModal: React.FC<StreamItemQuickEditModalProps> =
                     value={category}
                     onChange={(e) => setCategory(e.target.value)}
                     placeholder="Abundance, Confidence, Sleep..."
-                    className="w-full h-8 px-2.5 rounded-lg border text-xs outline-none focus:border-[var(--accent)]"
+                    className="w-full h-8 px-2.5 rounded-lg border text-xs outline-none transition-colors hover:border-[var(--border-strong)] focus:border-[var(--accent)]"
                     style={{
-                      backgroundColor: 'var(--bg-canvas)',
+                      backgroundColor: 'var(--bg-surface-subtle)',
                       borderColor: 'var(--border-subtle)',
                       color: 'var(--text-primary)',
                     }}
@@ -1321,9 +1319,9 @@ export const StreamItemQuickEditModal: React.FC<StreamItemQuickEditModalProps> =
                     value={tagsText}
                     onChange={(e) => setTagsText(e.target.value)}
                     placeholder="528hz, silent, overnight..."
-                    className="w-full h-8 px-2.5 rounded-lg border text-xs outline-none focus:border-[var(--accent)]"
+                    className="w-full h-8 px-2.5 rounded-lg border text-xs outline-none transition-colors hover:border-[var(--border-strong)] focus:border-[var(--accent)]"
                     style={{
-                      backgroundColor: 'var(--bg-canvas)',
+                      backgroundColor: 'var(--bg-surface-subtle)',
                       borderColor: 'var(--border-subtle)',
                       color: 'var(--text-primary)',
                     }}
@@ -1395,7 +1393,7 @@ export const StreamItemQuickEditModal: React.FC<StreamItemQuickEditModalProps> =
                       placeholder="Folder name..."
                       className="flex-1 min-w-0 h-8 px-2.5 rounded-lg border text-xs outline-none"
                       style={{
-                        backgroundColor: 'var(--bg-canvas)',
+                        backgroundColor: 'var(--bg-surface-subtle)',
                         borderColor: 'var(--accent)',
                         color: 'var(--text-primary)',
                       }}
@@ -1415,9 +1413,9 @@ export const StreamItemQuickEditModal: React.FC<StreamItemQuickEditModalProps> =
                 )}
 
                 <div
-                  className="rounded-xl border divide-y max-h-44 overflow-y-auto"
+                  className="rounded-lg border divide-y max-h-44 overflow-y-auto"
                   style={{
-                    backgroundColor: 'var(--bg-canvas)',
+                    backgroundColor: 'var(--bg-surface-subtle)',
                     borderColor: 'var(--border-subtle)',
                   }}
                 >
