@@ -66,12 +66,16 @@ export type AiVaultSplitRightGroupBy =
   | "tag_topic"
   | "favorites"
   | "date";
+export type AiVaultSplitFolderGroupDepth = "path" | "branch";
 
 const SPLIT_WIDTH_KEY = "kanso_ai_vault_split_pane_width_v2";
 const SPLIT_DENSITY_KEY = "kanso_ai_vault_split_pane_density_v2";
 const SPLIT_LENS_KEY = "kanso_ai_vault_split_lens_v2";
 const SPLIT_RIGHT_LAYOUT_KEY = "kanso_ai_vault_split_right_layout_v2";
 const SPLIT_RIGHT_GROUP_KEY = "kanso_ai_vault_split_right_group_v1";
+const SPLIT_RIGHT_THEN_BY_KEY = "kanso_ai_vault_split_right_then_by_v1";
+const SPLIT_RIGHT_FOLDER_DEPTH_KEY = "kanso_ai_vault_split_folder_depth_v1";
+const SPLIT_INCLUDE_NESTED_KEY = "kanso_ai_vault_split_include_nested_v1";
 
 const DEFAULT_SPLIT_WIDTH = 288;
 const MIN_SPLIT_WIDTH = 236;
@@ -173,6 +177,52 @@ function loadRightGroupBy(): AiVaultSplitRightGroupBy {
     return "auto";
   } catch {
     return "auto";
+  }
+}
+
+function isValidRightGroupBy(
+  raw: unknown,
+): raw is AiVaultSplitRightGroupBy {
+  return (
+    raw === "auto" ||
+    raw === "none" ||
+    raw === "folder" ||
+    raw === "model_platform" ||
+    raw === "tag_topic" ||
+    raw === "favorites" ||
+    raw === "date"
+  );
+}
+
+function loadRightThenBy(): AiVaultSplitRightGroupBy {
+  if (typeof localStorage === "undefined") return "none";
+  try {
+    const raw = localStorage.getItem(SPLIT_RIGHT_THEN_BY_KEY);
+    return isValidRightGroupBy(raw) && raw !== "auto" ? raw : "none";
+  } catch {
+    return "none";
+  }
+}
+
+function loadFolderGroupDepth(): AiVaultSplitFolderGroupDepth {
+  if (typeof localStorage === "undefined") return "path";
+  try {
+    return localStorage.getItem(SPLIT_RIGHT_FOLDER_DEPTH_KEY) === "branch"
+      ? "branch"
+      : "path";
+  } catch {
+    return "path";
+  }
+}
+
+function loadIncludeNested(): boolean {
+  if (typeof localStorage === "undefined") return true;
+  try {
+    const raw = localStorage.getItem(SPLIT_INCLUDE_NESTED_KEY);
+    if (raw === "false") return false;
+    return true;
+  } catch {
+    return true;
   }
 }
 
@@ -289,20 +339,29 @@ export const AiVaultSplitWorkspace: React.FC<AiVaultSplitWorkspaceProps> = ({
   const [rightGroupBy, setRightGroupBy] = useState<AiVaultSplitRightGroupBy>(
     () => {
       const saved = initSnap?.rightGroupBy;
-      if (
-        saved === "auto" ||
-        saved === "none" ||
-        saved === "folder" ||
-        saved === "model_platform" ||
-        saved === "tag_topic" ||
-        saved === "favorites" ||
-        saved === "date"
-      ) {
-        return saved;
-      }
-      return loadRightGroupBy();
+      return isValidRightGroupBy(saved) ? saved : loadRightGroupBy();
     },
   );
+  const [rightThenBy, setRightThenBy] = useState<AiVaultSplitRightGroupBy>(
+    () => {
+      const saved = initSnap?.rightThenBy;
+      return isValidRightGroupBy(saved) && saved !== "auto"
+        ? saved
+        : loadRightThenBy();
+    },
+  );
+  const [folderGroupDepth, setFolderGroupDepth] =
+    useState<AiVaultSplitFolderGroupDepth>(() => {
+      const saved = initSnap?.folderGroupDepth;
+      return saved === "path" || saved === "branch"
+        ? saved
+        : loadFolderGroupDepth();
+    });
+  const [includeNested, setIncludeNested] = useState<boolean>(() => {
+    return typeof initSnap?.includeNested === "boolean"
+      ? initSnap.includeNested
+      : loadIncludeNested();
+  });
   const [lensMenuOpen, setLensMenuOpen] = useState(false);
   const [groupMenuOpen, setGroupMenuOpen] = useState(false);
   const [railFilter, setRailFilter] = useState("");
@@ -411,6 +470,30 @@ export const AiVaultSplitWorkspace: React.FC<AiVaultSplitWorkspaceProps> = ({
     }
   }, [rightGroupBy]);
 
+  useEffect(() => {
+    try {
+      localStorage.setItem(SPLIT_RIGHT_THEN_BY_KEY, rightThenBy);
+    } catch {
+      // ignore
+    }
+  }, [rightThenBy]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(SPLIT_RIGHT_FOLDER_DEPTH_KEY, folderGroupDepth);
+    } catch {
+      // ignore
+    }
+  }, [folderGroupDepth]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(SPLIT_INCLUDE_NESTED_KEY, String(includeNested));
+    } catch {
+      // ignore
+    }
+  }, [includeNested]);
+
   // Reset preview/editor to root on explicit top-level sidebar scope switch
   // while preserving restored state on initial mount (tab return, reload, view switch).
   useEffect(() => {
@@ -433,16 +516,20 @@ export const AiVaultSplitWorkspace: React.FC<AiVaultSplitWorkspaceProps> = ({
     if (saved?.rightLayout === "grid" || saved?.rightLayout === "table") {
       setRightLayout(saved.rightLayout);
     }
-    if (
-      saved?.rightGroupBy === "auto" ||
-      saved?.rightGroupBy === "none" ||
-      saved?.rightGroupBy === "folder" ||
-      saved?.rightGroupBy === "model_platform" ||
-      saved?.rightGroupBy === "tag_topic" ||
-      saved?.rightGroupBy === "favorites" ||
-      saved?.rightGroupBy === "date"
-    ) {
+    if (isValidRightGroupBy(saved?.rightGroupBy)) {
       setRightGroupBy(saved.rightGroupBy);
+    }
+    if (isValidRightGroupBy(saved?.rightThenBy) && saved.rightThenBy !== "auto") {
+      setRightThenBy(saved.rightThenBy);
+    }
+    if (
+      saved?.folderGroupDepth === "path" ||
+      saved?.folderGroupDepth === "branch"
+    ) {
+      setFolderGroupDepth(saved.folderGroupDepth);
+    }
+    if (typeof saved?.includeNested === "boolean") {
+      setIncludeNested(saved.includeNested);
     }
     setExpandedFolderIds(
       saved?.expandedFolderIds &&
@@ -478,6 +565,9 @@ export const AiVaultSplitWorkspace: React.FC<AiVaultSplitWorkspaceProps> = ({
         lens,
         rightLayout,
         rightGroupBy,
+        rightThenBy,
+        folderGroupDepth,
+        includeNested,
       },
     );
   }, [
@@ -489,6 +579,9 @@ export const AiVaultSplitWorkspace: React.FC<AiVaultSplitWorkspaceProps> = ({
     lens,
     rightLayout,
     rightGroupBy,
+    rightThenBy,
+    folderGroupDepth,
+    includeNested,
   ]);
 
   useEffect(() => {
@@ -600,9 +693,27 @@ export const AiVaultSplitWorkspace: React.FC<AiVaultSplitWorkspaceProps> = ({
     : null;
 
   const levelAllChats = useMemo<AiChatRecord[]>(() => {
-    if (drillFolderId) return getFolderSubtreeChats(drillFolderId);
-    return filteredChats;
-  }, [drillFolderId, getFolderSubtreeChats, filteredChats]);
+    if (drillFolderId) {
+      return includeNested
+        ? getFolderSubtreeChats(drillFolderId)
+        : filteredChats.filter((c) => c.folderId === drillFolderId);
+    }
+    if (currentFolder) {
+      return includeNested
+        ? filteredChats
+        : filteredChats.filter((c) => c.folderId === currentFolder.id);
+    }
+    return includeNested
+      ? filteredChats
+      : filteredChats.filter((c) => !c.folderId || !folderById.has(c.folderId));
+  }, [
+    drillFolderId,
+    currentFolder,
+    includeNested,
+    getFolderSubtreeChats,
+    filteredChats,
+    folderById,
+  ]);
 
   // Nested folder tree rows inside left rail (Auto lens)
   const nestedFolderRows = useMemo<LeftNavRow[]>(() => {
@@ -725,88 +836,420 @@ export const AiVaultSplitWorkspace: React.FC<AiVaultSplitWorkspaceProps> = ({
   }, [previewBucketKey, buckets]);
 
   const rightPaneChats = useMemo<AiChatRecord[]>(() => {
-    if (activePreviewFolder) return getFolderSubtreeChats(activePreviewFolder.id);
+    if (activePreviewFolder) {
+      return includeNested
+        ? getFolderSubtreeChats(activePreviewFolder.id)
+        : filteredChats.filter((c) => c.folderId === activePreviewFolder.id);
+    }
     if (activePreviewBucket) return activePreviewBucket.chats;
     return levelAllChats;
   }, [
     activePreviewFolder,
     activePreviewBucket,
+    includeNested,
+    filteredChats,
     getFolderSubtreeChats,
     levelAllChats,
   ]);
 
   const rightSections = useMemo(() => {
+    type RightSubGroup = {
+      key: string;
+      label: string;
+      chats: AiChatRecord[];
+    };
+    type RightSection = {
+      key: string;
+      label: string;
+      pathParts?: string[];
+      hideHeader?: boolean;
+      chats: AiChatRecord[];
+      subGroups: RightSubGroup[];
+      hasSubGroups: boolean;
+    };
+
+    const todayKey = getTodayKey();
+    const yesterdayKey = addDaysToKey(todayKey, -1);
+    const weekAgoKey = addDaysToKey(todayKey, -7);
+    const dateOrder: Record<string, number> = {
+      "date:today": 0,
+      "date:yesterday": 1,
+      "date:week": 2,
+      "date:earlier": 3,
+    };
+
+    const effectiveSubBy: AiVaultSplitRightGroupBy =
+      rightGroupBy === "none" ||
+      rightThenBy === "none" ||
+      rightThenBy === "auto" ||
+      (rightThenBy === rightGroupBy && rightThenBy !== "folder") ||
+      (rightGroupBy === "auto" && rightThenBy === "model_platform")
+        ? "none"
+        : rightThenBy;
+
+    const getBucketForMode = (
+      c: AiChatRecord,
+      mode: AiVaultSplitRightGroupBy,
+    ): { key: string; label: string } => {
+      if (mode === "folder") {
+        const f = c.folderId ? folderById.get(c.folderId) : null;
+        return {
+          key: f ? f.id : "__unfiled__",
+          label: f ? f.name : "Unfiled",
+        };
+      }
+      if (mode === "model_platform") {
+        const label =
+          (c.model || "").trim() ||
+          AI_PLATFORM_META[c.platform]?.label ||
+          "Other";
+        return { key: `mp:${label.toLowerCase()}`, label };
+      }
+      if (mode === "tag_topic") {
+        const topic = (c.topic || "").trim();
+        const tag = c.tags?.[0]?.trim();
+        if (topic) return { key: `topic:${topic.toLowerCase()}`, label: topic };
+        if (tag) return { key: `tag:${tag.toLowerCase()}`, label: `#${tag}` };
+        return { key: "tag:__none__", label: "Untagged" };
+      }
+      if (mode === "favorites") {
+        return c.favorite
+          ? { key: "fav:yes", label: "Favorites" }
+          : { key: "fav:no", label: "All Others" };
+      }
+      const dk = toLocalDateKey(c.chatDate || c.updatedAt || c.createdAt);
+      if (dk >= todayKey) return { key: "date:today", label: "Today" };
+      if (dk >= yesterdayKey) return { key: "date:yesterday", label: "Yesterday" };
+      if (dk >= weekAgoKey) return { key: "date:week", label: "Last 7 Days" };
+      return { key: "date:earlier", label: "Earlier" };
+    };
+
+    const sortGroups = <T extends { key: string; label: string }>(
+      arr: T[],
+      mode: AiVaultSplitRightGroupBy,
+    ): T[] => {
+      if (mode === "favorites") {
+        return [...arr].sort((a, b) =>
+          a.key === "fav:yes" ? -1 : b.key === "fav:yes" ? 1 : 0,
+        );
+      }
+      if (mode === "date") {
+        return [...arr].sort(
+          (a, b) => (dateOrder[a.key] ?? 9) - (dateOrder[b.key] ?? 9),
+        );
+      }
+      const isTail = (item: T) =>
+        item.key === "__unfiled__" ||
+        item.key === "folder:__unfiled__" ||
+        item.key === "tag:__none__" ||
+        (mode === "model_platform" && item.label === "Other");
+      return [...arr].sort((a, b) => {
+        const at = isTail(a);
+        const bt = isTail(b);
+        if (at !== bt) return at ? 1 : -1;
+        return a.label.localeCompare(b.label);
+      });
+    };
+
+    const buildSubGroups = (
+      secChats: AiChatRecord[],
+      by: AiVaultSplitRightGroupBy,
+    ): RightSubGroup[] => {
+      if (by === "none" || by === "auto" || secChats.length === 0) return [];
+      const map = new Map<string, { label: string; chats: AiChatRecord[] }>();
+      for (const c of secChats) {
+        const bucket = getBucketForMode(c, by);
+        const curr = map.get(bucket.key) || { label: bucket.label, chats: [] };
+        curr.chats.push(c);
+        map.set(bucket.key, curr);
+      }
+      return sortGroups(
+        Array.from(map.entries()).map(([k, val]) => ({
+          key: `${by}:${k}`,
+          label: val.label,
+          chats: val.chats,
+        })),
+        by,
+      );
+    };
+
+    const attachSubGroups = (
+      primary: Array<{
+        key: string;
+        label: string;
+        pathParts?: string[];
+        hideHeader?: boolean;
+        chats: AiChatRecord[];
+      }>,
+    ): RightSection[] =>
+      primary.map((sec) => {
+        if (effectiveSubBy === "none") {
+          return { ...sec, subGroups: [], hasSubGroups: false };
+        }
+        const subGroups = buildSubGroups(sec.chats, effectiveSubBy);
+        return {
+          ...sec,
+          subGroups,
+          hasSubGroups: subGroups.length > 0,
+        };
+      });
+
     if (rightGroupBy === "none") {
-      return [{ key: "flat", label: "", chats: rightPaneChats }];
+      return attachSubGroups([
+        { key: "flat", label: "", chats: rightPaneChats },
+      ]);
     }
 
     const groupMode: AiVaultSplitRightGroupBy =
       rightGroupBy === "auto" ? "model_platform" : rightGroupBy;
 
-    const todayKey = getTodayKey();
-    const yesterdayKey = addDaysToKey(todayKey, -1);
-    const weekAgoKey = addDaysToKey(todayKey, -7);
+    if (groupMode === "folder") {
+      // Direct scope: shelf already lists child folders, so show headerless Direct Items
+      if (!includeNested && !activePreviewBucket) {
+        return attachSubGroups([
+          {
+            key: "direct:flat",
+            label: "",
+            hideHeader: true,
+            chats: rightPaneChats,
+          },
+        ]);
+      }
+
+      const scopeAnchorFolder =
+        activePreviewFolder ??
+        (drillFolderId ? currentDrillFolder : currentFolder) ??
+        null;
+
+      const sortedChildrenMap = new Map<string, AiChatFolder[]>();
+      for (const f of allFolders) {
+        const pid =
+          f.parentId && folderById.has(f.parentId) ? f.parentId : "__root__";
+        const arr = sortedChildrenMap.get(pid) || [];
+        arr.push(f);
+        sortedChildrenMap.set(pid, arr);
+      }
+      sortedChildrenMap.forEach((arr) =>
+        arr.sort(
+          (a, b) =>
+            (a.sortOrder ?? 0) - (b.sortOrder ?? 0) ||
+            a.name.localeCompare(b.name),
+        ),
+      );
+
+      const getDirectChildBranchId = (
+        folderId: string | null | undefined,
+        anchorId: string | null,
+      ): string | null => {
+        if (!folderId) return null;
+        const guard = new Set<string>();
+        let curr = folderById.get(folderId) ?? null;
+        while (curr && !guard.has(curr.id)) {
+          guard.add(curr.id);
+          if (anchorId) {
+            if (curr.parentId === anchorId) return curr.id;
+            if (!curr.parentId) return null;
+          } else {
+            if (!curr.parentId || !folderById.has(curr.parentId)) return curr.id;
+          }
+          curr = folderById.get(curr.parentId) ?? null;
+        }
+        return null;
+      };
+
+      // Branch Only mode: immediate 1st-level branches with grandchildren rolled up
+      if (folderGroupDepth === "branch") {
+        const anchorId = scopeAnchorFolder?.id ?? null;
+        const anchorChildren =
+          sortedChildrenMap.get(anchorId ?? "__root__") || [];
+        const byBranch = new Map<string, AiChatRecord[]>();
+        const unfiled: AiChatRecord[] = [];
+        for (const c of rightPaneChats) {
+          if (anchorId && c.folderId === anchorId) {
+            const arr = byBranch.get("__direct__") || [];
+            arr.push(c);
+            byBranch.set("__direct__", arr);
+            continue;
+          }
+          const branch = getDirectChildBranchId(c.folderId, anchorId);
+          if (branch) {
+            const arr = byBranch.get(branch) || [];
+            arr.push(c);
+            byBranch.set(branch, arr);
+          } else {
+            unfiled.push(c);
+          }
+        }
+        const groups: Array<{
+          key: string;
+          label: string;
+          pathParts?: string[];
+          chats: AiChatRecord[];
+        }> = [];
+        const directArr = byBranch.get("__direct__") || [];
+        if (anchorId && directArr.length > 0) {
+          groups.push({
+            key: `folder:${anchorId}`,
+            label: "Direct Items",
+            chats: directArr,
+          });
+        }
+        for (const child of anchorChildren) {
+          const arr = byBranch.get(child.id) || [];
+          if (arr.length > 0) {
+            groups.push({
+              key: `folder:${child.id}`,
+              label: child.name,
+              chats: arr,
+            });
+          }
+        }
+        if (unfiled.length > 0) {
+          groups.push({
+            key: "folder:__unfiled__",
+            label: "Unfiled",
+            chats: unfiled,
+          });
+        }
+        return attachSubGroups(groups);
+      }
+
+      // Full Path mode (Option A): each panel holds ONLY chats directly inside
+      // that folder, in DFS tree order with relative breadcrumb headers.
+      const chatsByFolderId = new Map<string, AiChatRecord[]>();
+      for (const c of rightPaneChats) {
+        const f = c.folderId ? folderById.get(c.folderId) : null;
+        const key = f ? f.id : "__unfiled__";
+        const arr = chatsByFolderId.get(key) || [];
+        arr.push(c);
+        chatsByFolderId.set(key, arr);
+      }
+
+      const rawGroups: Array<{
+        key: string;
+        label: string;
+        pathParts?: string[];
+        chats: AiChatRecord[];
+      }> = [];
+      const visited = new Set<string>();
+
+      const buildRelativePath = (folderId: string): string[] => {
+        const parts: string[] = [];
+        const guard = new Set<string>();
+        let curr = folderById.get(folderId) ?? null;
+        while (curr && !guard.has(curr.id)) {
+          guard.add(curr.id);
+          if (scopeAnchorFolder && curr.id === scopeAnchorFolder.id) break;
+          parts.unshift(curr.name);
+          if (!curr.parentId) break;
+          curr = folderById.get(curr.parentId) ?? null;
+        }
+        return parts;
+      };
+
+      const walkDescendants = (parentId: string, prefixParts: string[]) => {
+        const children = sortedChildrenMap.get(parentId) || [];
+        for (const child of children) {
+          if (visited.has(child.id)) continue;
+          const nextParts = [...prefixParts, child.name];
+          const arr = chatsByFolderId.get(child.id) || [];
+          if (arr.length > 0) {
+            visited.add(child.id);
+            rawGroups.push({
+              key: `folder:${child.id}`,
+              label: nextParts.join(" › "),
+              pathParts: nextParts,
+              chats: arr,
+            });
+          }
+          walkDescendants(child.id, nextParts);
+        }
+      };
+
+      if (scopeAnchorFolder) {
+        const directArr = chatsByFolderId.get(scopeAnchorFolder.id) || [];
+        if (directArr.length > 0) {
+          visited.add(scopeAnchorFolder.id);
+          rawGroups.push({
+            key: `folder:${scopeAnchorFolder.id}`,
+            label: "Direct Items",
+            chats: directArr,
+          });
+        }
+        walkDescendants(scopeAnchorFolder.id, []);
+      } else {
+        walkDescendants("__root__", []);
+      }
+
+      const leftovers = Array.from(chatsByFolderId.entries())
+        .filter(([k]) => !visited.has(k))
+        .map(([k, arr]) => {
+          if (k === "__unfiled__") {
+            return {
+              key: "folder:__unfiled__",
+              label: "Unfiled",
+              pathParts: undefined as string[] | undefined,
+              chats: arr,
+            };
+          }
+          const parts = buildRelativePath(k);
+          const fallbackLabel = folderById.get(k)?.name ?? "Unfiled";
+          return {
+            key: `folder:${k}`,
+            label: parts.length > 0 ? parts.join(" › ") : fallbackLabel,
+            pathParts: parts.length > 0 ? parts : undefined,
+            chats: arr,
+          };
+        })
+        .sort((a, b) =>
+          a.key === "folder:__unfiled__"
+            ? 1
+            : b.key === "folder:__unfiled__"
+              ? -1
+              : a.label.localeCompare(b.label),
+        );
+
+      rawGroups.push(...leftovers);
+      return attachSubGroups(rawGroups);
+    }
 
     const map = new Map<string, { label: string; chats: AiChatRecord[] }>();
-    const add = (key: string, label: string, chat: AiChatRecord) => {
-      const curr = map.get(key) || { label, chats: [] };
-      curr.chats.push(chat);
-      map.set(key, curr);
-    };
-
     for (const c of rightPaneChats) {
-      if (groupMode === "folder") {
-        const f = c.folderId ? folderById.get(c.folderId) : null;
-        add(f ? f.id : "__unfiled__", f ? f.name : "Unfiled", c);
-      } else if (groupMode === "model_platform") {
-        const label =
-          (c.model || "").trim() ||
-          AI_PLATFORM_META[c.platform]?.label ||
-          "Other";
-        add(`mp:${label.toLowerCase()}`, label, c);
-      } else if (groupMode === "tag_topic") {
-        const topic = (c.topic || "").trim();
-        const tag = c.tags?.[0]?.trim();
-        if (topic) add(`topic:${topic.toLowerCase()}`, topic, c);
-        else if (tag) add(`tag:${tag.toLowerCase()}`, `#${tag}`, c);
-        else add("tag:__none__", "Untagged", c);
-      } else if (groupMode === "favorites") {
-        if (c.favorite) add("fav:yes", "Favorites", c);
-        else add("fav:no", "All Others", c);
-      } else if (groupMode === "date") {
-        const dk = toLocalDateKey(c.chatDate || c.updatedAt || c.createdAt);
-        if (dk >= todayKey) add("date:today", "Today", c);
-        else if (dk >= yesterdayKey) add("date:yesterday", "Yesterday", c);
-        else if (dk >= weekAgoKey) add("date:week", "Last 7 Days", c);
-        else add("date:earlier", "Earlier", c);
-      }
+      const bucket = getBucketForMode(c, groupMode);
+      const curr = map.get(bucket.key) || { label: bucket.label, chats: [] };
+      curr.chats.push(c);
+      map.set(bucket.key, curr);
     }
 
-    const groups = Array.from(map.entries()).map(([key, val]) => ({
-      key,
-      label: val.label,
-      chats: val.chats,
-    }));
-
-    if (groupMode === "favorites") {
-      groups.sort((a, b) =>
-        a.key === "fav:yes" ? -1 : b.key === "fav:yes" ? 1 : 0,
-      );
-    } else if (groupMode === "date") {
-      const order: Record<string, number> = {
-        "date:today": 0,
-        "date:yesterday": 1,
-        "date:week": 2,
-        "date:earlier": 3,
-      };
-      groups.sort((a, b) => (order[a.key] ?? 9) - (order[b.key] ?? 9));
-    }
+    const groups = sortGroups(
+      Array.from(map.entries()).map(([key, val]) => ({
+        key,
+        label: val.label,
+        chats: val.chats,
+      })),
+      groupMode,
+    );
 
     if (rightGroupBy === "auto" && groups.length <= 1) {
-      return [{ key: "flat", label: "", chats: rightPaneChats }];
+      return attachSubGroups([
+        { key: "flat", label: "", chats: rightPaneChats },
+      ]);
     }
-    return groups;
-  }, [rightPaneChats, rightGroupBy, folderById]);
+    return attachSubGroups(groups);
+  }, [
+    rightPaneChats,
+    rightGroupBy,
+    rightThenBy,
+    folderGroupDepth,
+    includeNested,
+    activePreviewBucket,
+    activePreviewFolder,
+    drillFolderId,
+    currentDrillFolder,
+    currentFolder,
+    allFolders,
+    folderById,
+  ]);
 
   const activeEditorChat = useMemo(() => {
     if (!inlineEditorChatId) return null;
@@ -1725,6 +2168,52 @@ export const AiVaultSplitWorkspace: React.FC<AiVaultSplitWorkspaceProps> = ({
                   );
                 })()}
 
+                {/* Folder Scope Toggle: Direct / All */}
+                <div
+                  role="group"
+                  aria-label="Folder scope"
+                  className="inline-flex items-center h-7 p-0.5 rounded-md border"
+                  style={{
+                    backgroundColor: "var(--bg-surface)",
+                    borderColor: "var(--border-subtle)",
+                  }}
+                >
+                  <button
+                    type="button"
+                    onClick={() => setIncludeNested(false)}
+                    aria-pressed={!includeNested}
+                    title="Show chats directly in this folder only"
+                    className="h-6 px-2 rounded text-[11px] font-medium cursor-pointer transition-colors whitespace-nowrap"
+                    style={{
+                      backgroundColor: !includeNested
+                        ? "var(--accent-soft)"
+                        : "transparent",
+                      color: !includeNested
+                        ? "var(--accent)"
+                        : "var(--text-muted)",
+                    }}
+                  >
+                    Direct
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setIncludeNested(true)}
+                    aria-pressed={includeNested}
+                    title="Include chats from nested subfolders"
+                    className="h-6 px-2 rounded text-[11px] font-medium cursor-pointer transition-colors whitespace-nowrap"
+                    style={{
+                      backgroundColor: includeNested
+                        ? "var(--accent-soft)"
+                        : "transparent",
+                      color: includeNested
+                        ? "var(--accent)"
+                        : "var(--text-muted)",
+                    }}
+                  >
+                    All
+                  </button>
+                </div>
+
                 {/* Group-By Dropdown */}
                 <div ref={groupMenuRef} className="relative">
                   <button
@@ -1736,15 +2225,15 @@ export const AiVaultSplitWorkspace: React.FC<AiVaultSplitWorkspaceProps> = ({
                     className="h-7 px-2 rounded-md border text-[11px] font-medium inline-flex items-center gap-1 cursor-pointer hover:bg-[var(--bg-surface-hover)] whitespace-nowrap"
                     style={{
                       backgroundColor:
-                        rightGroupBy !== "auto"
+                        rightGroupBy !== "auto" || rightThenBy !== "none"
                           ? "var(--accent-soft)"
                           : "var(--bg-surface)",
                       borderColor:
-                        rightGroupBy !== "auto"
+                        rightGroupBy !== "auto" || rightThenBy !== "none"
                           ? "var(--accent)"
                           : "var(--border-subtle)",
                       color:
-                        rightGroupBy !== "auto"
+                        rightGroupBy !== "auto" || rightThenBy !== "none"
                           ? "var(--accent)"
                           : "var(--text-secondary)",
                     }}
@@ -1758,7 +2247,7 @@ export const AiVaultSplitWorkspace: React.FC<AiVaultSplitWorkspaceProps> = ({
                   {groupMenuOpen && (
                     <div
                       role="menu"
-                      className="absolute right-0 top-[calc(100%+6px)] z-50 w-44 rounded-xl border p-1 space-y-0.5"
+                      className="absolute right-0 top-[calc(100%+6px)] z-50 w-52 rounded-xl border p-1 space-y-0.5"
                       style={{
                         backgroundColor: "var(--bg-elevated)",
                         borderColor: "var(--border-strong)",
@@ -1773,7 +2262,14 @@ export const AiVaultSplitWorkspace: React.FC<AiVaultSplitWorkspaceProps> = ({
                             type="button"
                             onClick={() => {
                               setRightGroupBy(opt.id);
-                              setGroupMenuOpen(false);
+                              if (
+                                opt.id === "none" ||
+                                (opt.id !== "folder" && rightThenBy === opt.id) ||
+                                (opt.id === "auto" &&
+                                  rightThenBy === "model_platform")
+                              ) {
+                                setRightThenBy("none");
+                              }
                             }}
                             className="w-full px-2 py-1.5 rounded-lg flex items-center justify-between text-xs cursor-pointer hover:bg-[var(--bg-surface-subtle)]"
                             style={{
@@ -1790,6 +2286,108 @@ export const AiVaultSplitWorkspace: React.FC<AiVaultSplitWorkspaceProps> = ({
                           </button>
                         );
                       })}
+                      {rightGroupBy === "folder" && (
+                        <>
+                          <div
+                            className="my-1 border-t"
+                            style={{ borderColor: "var(--border-subtle)" }}
+                          />
+                          <div
+                            className="px-2 pt-0.5 pb-1 text-[10px] font-semibold uppercase tracking-wider"
+                            style={{ color: "var(--text-muted)" }}
+                          >
+                            Folder Depth
+                          </div>
+                          <div
+                            role="group"
+                            aria-label="Folder grouping depth"
+                            className="mx-1 mb-1 grid grid-cols-2 p-0.5 rounded-lg border gap-0.5"
+                            style={{
+                              backgroundColor: "var(--bg-surface)",
+                              borderColor: "var(--border-subtle)",
+                            }}
+                          >
+                            {(
+                              [
+                                { id: "path", label: "Full Path" },
+                                { id: "branch", label: "Branch Only" },
+                              ] as const
+                            ).map((mode) => {
+                              const active = folderGroupDepth === mode.id;
+                              return (
+                                <button
+                                  key={mode.id}
+                                  type="button"
+                                  onClick={() => setFolderGroupDepth(mode.id)}
+                                  className="h-6 px-1.5 rounded-md text-[11px] font-medium transition-colors cursor-pointer whitespace-nowrap"
+                                  style={{
+                                    backgroundColor: active
+                                      ? "var(--accent-soft)"
+                                      : "transparent",
+                                    color: active
+                                      ? "var(--accent)"
+                                      : "var(--text-secondary)",
+                                  }}
+                                >
+                                  {mode.label}
+                                </button>
+                              );
+                            })}
+                          </div>
+                        </>
+                      )}
+                      {rightGroupBy !== "none" && (
+                        <>
+                          <div
+                            className="my-1 border-t"
+                            style={{ borderColor: "var(--border-subtle)" }}
+                          />
+                          <div
+                            className="px-2 pt-0.5 pb-1 text-[10px] font-semibold uppercase tracking-wider"
+                            style={{ color: "var(--text-muted)" }}
+                          >
+                            Then By
+                          </div>
+                          {RIGHT_GROUP_OPTIONS.filter((opt) => {
+                            if (opt.id === "auto") return false;
+                            if (
+                              opt.id !== "none" &&
+                              opt.id !== "folder" &&
+                              opt.id === rightGroupBy
+                            ) {
+                              return false;
+                            }
+                            if (
+                              rightGroupBy === "auto" &&
+                              opt.id === "model_platform"
+                            ) {
+                              return false;
+                            }
+                            return true;
+                          }).map((opt) => {
+                            const active = rightThenBy === opt.id;
+                            return (
+                              <button
+                                key={`then:${opt.id}`}
+                                type="button"
+                                onClick={() => setRightThenBy(opt.id)}
+                                className="w-full px-2 py-1.5 rounded-lg flex items-center justify-between text-xs cursor-pointer hover:bg-[var(--bg-surface-subtle)]"
+                                style={{
+                                  backgroundColor: active
+                                    ? "var(--accent-soft)"
+                                    : "transparent",
+                                  color: active
+                                    ? "var(--accent)"
+                                    : "var(--text-primary)",
+                                }}
+                              >
+                                <span>{opt.label}</span>
+                                {active && <Check className="w-3 h-3" />}
+                              </button>
+                            );
+                          })}
+                        </>
+                      )}
                     </div>
                   )}
                 </div>
@@ -1934,103 +2532,249 @@ export const AiVaultSplitWorkspace: React.FC<AiVaultSplitWorkspaceProps> = ({
                         borderColor: "var(--border-strong)",
                       }}
                     >
-                      <div
-                        className={`flex items-center justify-between gap-2 px-3 py-2 transition-colors ${
-                          !collapsed ? "border-b" : ""
-                        }`}
-                        style={{ borderColor: "var(--border-subtle)" }}
-                      >
-                        <button
-                          type="button"
-                          onClick={() =>
-                            setCollapsedRightSections((prev) => ({
-                              ...prev,
-                              [sec.key]: !prev[sec.key],
-                            }))
-                          }
-                          aria-expanded={!collapsed}
-                          className="flex-1 min-w-0 flex items-center gap-2 text-left cursor-pointer hover:text-[var(--text-primary)]"
-                          style={{ color: "var(--text-primary)" }}
+                      {!sec.hideHeader && (
+                        <div
+                          className={`flex items-center justify-between gap-2 px-3 py-2 transition-colors ${
+                            !collapsed ? "border-b" : ""
+                          }`}
+                          style={{ borderColor: "var(--border-subtle)" }}
                         >
-                          {collapsed ? (
-                            <ChevronRight
-                              className="w-3.5 h-3.5 shrink-0"
-                              style={{ color: "var(--text-muted)" }}
-                            />
-                          ) : (
-                            <ChevronDown
-                              className="w-3.5 h-3.5 shrink-0"
-                              style={{ color: "var(--text-muted)" }}
-                            />
-                          )}
-                          <span className="text-[13px] font-semibold tracking-tight truncate">
-                            {panelTitle}
-                          </span>
-                          <span
-                            className="text-[11px] font-mono tabular-nums shrink-0"
-                            style={{ color: "var(--text-muted)" }}
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setCollapsedRightSections((prev) => ({
+                                ...prev,
+                                [sec.key]: !prev[sec.key],
+                              }))
+                            }
+                            aria-expanded={!collapsed}
+                            className="flex-1 min-w-0 flex items-center gap-2 text-left cursor-pointer hover:text-[var(--text-primary)]"
+                            style={{ color: "var(--text-primary)" }}
                           >
-                            {sec.chats.length}
-                          </span>
-                        </button>
-                        <button
-                          type="button"
-                          onClick={handleAddToSection}
-                          className="h-6 px-2 rounded-md text-[11px] font-medium inline-flex items-center gap-1 transition-colors hover:bg-[var(--bg-surface-subtle)] cursor-pointer whitespace-nowrap shrink-0"
-                          style={{ color: "var(--text-secondary)" }}
-                        >
-                          <Plus className="w-3 h-3" />
-                          <span>Add</span>
-                        </button>
-                      </div>
+                            {collapsed ? (
+                              <ChevronRight
+                                className="w-3.5 h-3.5 shrink-0"
+                                style={{ color: "var(--text-muted)" }}
+                              />
+                            ) : (
+                              <ChevronDown
+                                className="w-3.5 h-3.5 shrink-0"
+                                style={{ color: "var(--text-muted)" }}
+                              />
+                            )}
+                            {sec.pathParts && sec.pathParts.length > 1 ? (
+                              <span className="min-w-0 flex items-center gap-1 truncate text-[13px] tracking-tight">
+                                {sec.pathParts.slice(0, -1).map((part, idx) => (
+                                  <React.Fragment key={`${sec.key}-p-${idx}`}>
+                                    <span
+                                      className="font-medium truncate"
+                                      style={{ color: "var(--text-muted)" }}
+                                    >
+                                      {part}
+                                    </span>
+                                    <ChevronRight
+                                      className="w-3 h-3 shrink-0 opacity-55"
+                                      style={{ color: "var(--text-muted)" }}
+                                    />
+                                  </React.Fragment>
+                                ))}
+                                <span className="font-semibold truncate">
+                                  {sec.pathParts[sec.pathParts.length - 1]}
+                                </span>
+                              </span>
+                            ) : (
+                              <span className="text-[13px] font-semibold tracking-tight truncate">
+                                {panelTitle}
+                              </span>
+                            )}
+                            <span
+                              className="text-[11px] font-mono tabular-nums shrink-0"
+                              style={{ color: "var(--text-muted)" }}
+                            >
+                              {sec.chats.length}
+                            </span>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={handleAddToSection}
+                            className="h-6 px-2 rounded-md text-[11px] font-medium inline-flex items-center gap-1 transition-colors hover:bg-[var(--bg-surface-subtle)] cursor-pointer whitespace-nowrap shrink-0"
+                            style={{ color: "var(--text-secondary)" }}
+                          >
+                            <Plus className="w-3 h-3" />
+                            <span>Add</span>
+                          </button>
+                        </div>
+                      )}
 
-                      {!collapsed &&
+                      {(sec.hideHeader || !collapsed) &&
                         (rightLayout === "grid" ? (
-                          <div className="p-3">
-                            <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-3.5">
-                              {sec.chats.map((chat) => (
-                                <div
-                                  key={chat.id}
-                                  className="relative group"
-                                  onClickCapture={(e) => {
-                                    if (
-                                      (e.target as HTMLElement)?.closest("button, a, input")
-                                    ) {
-                                      return;
-                                    }
-                                    e.preventDefault();
-                                    e.stopPropagation();
-                                    handleOpenInlineEditor(chat.id);
-                                  }}
-                                >
-                                  {renderChatCard(chat)}
-                                </div>
-                              ))}
-                            </div>
+                          <div className="p-3 space-y-3">
+                            {sec.hasSubGroups ? (
+                              sec.subGroups.map((sg) => {
+                                const sgKey = `${sec.key}::${sg.key}`;
+                                const sgCollapsed = Boolean(
+                                  collapsedRightSections[sgKey],
+                                );
+                                return (
+                                  <div key={sgKey} className="space-y-2">
+                                    <button
+                                      type="button"
+                                      onClick={() =>
+                                        setCollapsedRightSections((prev) => ({
+                                          ...prev,
+                                          [sgKey]: !prev[sgKey],
+                                        }))
+                                      }
+                                      className="flex items-center gap-1.5 text-left text-[11px] font-semibold cursor-pointer hover:text-[var(--text-primary)]"
+                                      style={{ color: "var(--text-secondary)" }}
+                                    >
+                                      {sgCollapsed ? (
+                                        <ChevronRight className="w-3 h-3 shrink-0 opacity-70" />
+                                      ) : (
+                                        <ChevronDown className="w-3 h-3 shrink-0 opacity-70" />
+                                      )}
+                                      <span className="truncate">{sg.label}</span>
+                                      <span
+                                        className="font-mono tabular-nums text-[10.5px]"
+                                        style={{ color: "var(--text-muted)" }}
+                                      >
+                                        {sg.chats.length}
+                                      </span>
+                                    </button>
+                                    {!sgCollapsed && (
+                                      <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-3.5">
+                                        {sg.chats.map((chat) => (
+                                          <div
+                                            key={chat.id}
+                                            className="relative group"
+                                            onClickCapture={(e) => {
+                                              if (
+                                                (e.target as HTMLElement)?.closest("button, a, input")
+                                              ) {
+                                                return;
+                                              }
+                                              e.preventDefault();
+                                              e.stopPropagation();
+                                              handleOpenInlineEditor(chat.id);
+                                            }}
+                                          >
+                                            {renderChatCard(chat)}
+                                          </div>
+                                        ))}
+                                      </div>
+                                    )}
+                                  </div>
+                                );
+                              })
+                            ) : (
+                              <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-3.5">
+                                {sec.chats.map((chat) => (
+                                  <div
+                                    key={chat.id}
+                                    className="relative group"
+                                    onClickCapture={(e) => {
+                                      if (
+                                        (e.target as HTMLElement)?.closest("button, a, input")
+                                      ) {
+                                        return;
+                                      }
+                                      e.preventDefault();
+                                      e.stopPropagation();
+                                      handleOpenInlineEditor(chat.id);
+                                    }}
+                                  >
+                                    {renderChatCard(chat)}
+                                  </div>
+                                ))}
+                              </div>
+                            )}
                           </div>
                         ) : (
                           <div className="overflow-x-auto">
                             {renderChatTableHeader?.()}
-                            <div className="divide-y divide-[var(--border-subtle)]">
-                              {sec.chats.map((chat, idx) => (
-                                <div
-                                  key={chat.id}
-                                  className="group hover:bg-[var(--bg-surface-subtle)] transition-colors cursor-pointer"
-                                  onClickCapture={(e) => {
-                                    if (
-                                      (e.target as HTMLElement)?.closest("button, a, input")
-                                    ) {
-                                      return;
-                                    }
-                                    e.preventDefault();
-                                    e.stopPropagation();
-                                    handleOpenInlineEditor(chat.id);
-                                  }}
-                                >
-                                  {renderChatTableRow(chat, idx)}
-                                </div>
-                              ))}
-                            </div>
+                            {sec.hasSubGroups ? (
+                              sec.subGroups.map((sg) => {
+                                const sgKey = `${sec.key}::${sg.key}`;
+                                const sgCollapsed = Boolean(
+                                  collapsedRightSections[sgKey],
+                                );
+                                return (
+                                  <div key={sgKey}>
+                                    <button
+                                      type="button"
+                                      onClick={() =>
+                                        setCollapsedRightSections((prev) => ({
+                                          ...prev,
+                                          [sgKey]: !prev[sgKey],
+                                        }))
+                                      }
+                                      className="w-full px-3 py-1.5 flex items-center gap-1.5 border-b text-left text-[11px] font-semibold cursor-pointer"
+                                      style={{
+                                        backgroundColor: "var(--bg-surface-subtle)",
+                                        borderColor: "var(--border-subtle)",
+                                        color: "var(--text-secondary)",
+                                      }}
+                                    >
+                                      {sgCollapsed ? (
+                                        <ChevronRight className="w-3 h-3 shrink-0 opacity-70" />
+                                      ) : (
+                                        <ChevronDown className="w-3 h-3 shrink-0 opacity-70" />
+                                      )}
+                                      <span className="truncate">{sg.label}</span>
+                                      <span
+                                        className="font-mono tabular-nums text-[10.5px]"
+                                        style={{ color: "var(--text-muted)" }}
+                                      >
+                                        {sg.chats.length}
+                                      </span>
+                                    </button>
+                                    {!sgCollapsed && (
+                                      <div className="divide-y divide-[var(--border-subtle)]">
+                                        {sg.chats.map((chat, idx) => (
+                                          <div
+                                            key={chat.id}
+                                            className="group hover:bg-[var(--bg-surface-subtle)] transition-colors cursor-pointer"
+                                            onClickCapture={(e) => {
+                                              if (
+                                                (e.target as HTMLElement)?.closest("button, a, input")
+                                              ) {
+                                                return;
+                                              }
+                                              e.preventDefault();
+                                              e.stopPropagation();
+                                              handleOpenInlineEditor(chat.id);
+                                            }}
+                                          >
+                                            {renderChatTableRow(chat, idx)}
+                                          </div>
+                                        ))}
+                                      </div>
+                                    )}
+                                  </div>
+                                );
+                              })
+                            ) : (
+                              <div className="divide-y divide-[var(--border-subtle)]">
+                                {sec.chats.map((chat, idx) => (
+                                  <div
+                                    key={chat.id}
+                                    className="group hover:bg-[var(--bg-surface-subtle)] transition-colors cursor-pointer"
+                                    onClickCapture={(e) => {
+                                      if (
+                                        (e.target as HTMLElement)?.closest("button, a, input")
+                                      ) {
+                                        return;
+                                      }
+                                      e.preventDefault();
+                                      e.stopPropagation();
+                                      handleOpenInlineEditor(chat.id);
+                                    }}
+                                  >
+                                    {renderChatTableRow(chat, idx)}
+                                  </div>
+                                ))}
+                              </div>
+                            )}
                           </div>
                         ))}
                     </section>

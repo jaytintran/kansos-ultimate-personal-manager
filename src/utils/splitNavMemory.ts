@@ -17,6 +17,8 @@ export interface NotesSplitNavSnapshot {
   lens?: string;
   rightLayout?: string;
   rightGroupBy?: string;
+  rightThenBy?: string;
+  folderGroupDepth?: "path" | "branch";
 }
 
 export interface ListsSplitNavSnapshot {
@@ -38,6 +40,9 @@ export interface AiVaultSplitNavSnapshot {
   lens?: string;
   rightLayout?: string;
   rightGroupBy?: string;
+  rightThenBy?: string;
+  folderGroupDepth?: "path" | "branch";
+  includeNested?: boolean;
 }
 
 function readMap<T>(storageKey: string): Record<string, T> {

@@ -77,12 +77,15 @@ export type SplitRightGroupBy =
   | "type"
   | "updated"
   | "pinned";
+export type SplitFolderGroupDepth = "path" | "branch";
 
 const SPLIT_WIDTH_STORAGE_KEY = "kanso_notes_split_pane_width_v3";
 const SPLIT_DENSITY_STORAGE_KEY = "kanso_notes_split_pane_density_v2";
 const SPLIT_LENS_STORAGE_KEY = "kanso_notes_split_lens_v3";
 const SPLIT_RIGHT_LAYOUT_KEY = "kanso_notes_split_right_layout_v1";
 const SPLIT_RIGHT_GROUP_KEY = "kanso_notes_split_right_group_v1";
+const SPLIT_RIGHT_THEN_BY_KEY = "kanso_notes_split_right_then_by_v1";
+const SPLIT_RIGHT_FOLDER_DEPTH_KEY = "kanso_notes_split_right_folder_depth_v1";
 
 const DEFAULT_SPLIT_WIDTH = 288;
 const MIN_SPLIT_WIDTH = 236;
@@ -318,6 +321,7 @@ export const NotebookSplitWorkspace: React.FC<NotebookSplitWorkspaceProps> = ({
   notes,
   allActiveNotes,
   noteBodiesMap,
+  includeNested,
   showIcon,
   subNotebookWrapTitle,
   connectionsOpen,
@@ -398,6 +402,49 @@ export const NotebookSplitWorkspace: React.FC<NotebookSplitWorkspaceProps> = ({
     }
     return loadRightGroupBy();
   });
+  const [rightThenBy, setRightThenBy] = useState<SplitRightGroupBy>(() => {
+    const saved = initSnap?.rightThenBy;
+    if (
+      saved === "none" ||
+      saved === "notebook" ||
+      saved === "tag" ||
+      saved === "type" ||
+      saved === "updated" ||
+      saved === "pinned"
+    ) {
+      return saved;
+    }
+    if (typeof localStorage === "undefined") return "none";
+    try {
+      const raw = localStorage.getItem(SPLIT_RIGHT_THEN_BY_KEY);
+      if (
+        raw === "none" ||
+        raw === "notebook" ||
+        raw === "tag" ||
+        raw === "type" ||
+        raw === "updated" ||
+        raw === "pinned"
+      ) {
+        return raw;
+      }
+      return "none";
+    } catch {
+      return "none";
+    }
+  });
+  const [folderGroupDepth, setFolderGroupDepth] =
+    useState<SplitFolderGroupDepth>(() => {
+      const saved = initSnap?.folderGroupDepth;
+      if (saved === "path" || saved === "branch") return saved;
+      if (typeof localStorage === "undefined") return "path";
+      try {
+        return localStorage.getItem(SPLIT_RIGHT_FOLDER_DEPTH_KEY) === "branch"
+          ? "branch"
+          : "path";
+      } catch {
+        return "path";
+      }
+    });
   const [inlineQuery, setInlineQuery] = useState("");
   const [rightQuery, setRightQuery] = useState("");
   const [displayOpen, setDisplayOpen] = useState(false);
@@ -549,6 +596,22 @@ export const NotebookSplitWorkspace: React.FC<NotebookSplitWorkspaceProps> = ({
     ) {
       setRightGroupBy(saved.rightGroupBy);
     }
+    if (
+      saved?.rightThenBy === "none" ||
+      saved?.rightThenBy === "notebook" ||
+      saved?.rightThenBy === "tag" ||
+      saved?.rightThenBy === "type" ||
+      saved?.rightThenBy === "updated" ||
+      saved?.rightThenBy === "pinned"
+    ) {
+      setRightThenBy(saved.rightThenBy);
+    }
+    if (
+      saved?.folderGroupDepth === "path" ||
+      saved?.folderGroupDepth === "branch"
+    ) {
+      setFolderGroupDepth(saved.folderGroupDepth);
+    }
     setExpandedNbIds(
       saved?.expandedNbIds && typeof saved.expandedNbIds === "object"
         ? saved.expandedNbIds
@@ -589,6 +652,8 @@ export const NotebookSplitWorkspace: React.FC<NotebookSplitWorkspaceProps> = ({
         lens,
         rightLayout,
         rightGroupBy,
+        rightThenBy,
+        folderGroupDepth,
       },
     );
   }, [
@@ -602,6 +667,8 @@ export const NotebookSplitWorkspace: React.FC<NotebookSplitWorkspaceProps> = ({
     lens,
     rightLayout,
     rightGroupBy,
+    rightThenBy,
+    folderGroupDepth,
   ]);
 
   useEffect(() => {
@@ -640,6 +707,25 @@ export const NotebookSplitWorkspace: React.FC<NotebookSplitWorkspaceProps> = ({
     setGroupMenuOpen(false);
     try {
       localStorage.setItem(SPLIT_RIGHT_GROUP_KEY, next);
+    } catch {
+      // ignore
+    }
+  };
+
+  const handleSetRightThenBy = (next: SplitRightGroupBy) => {
+    setRightThenBy(next);
+    setGroupMenuOpen(false);
+    try {
+      localStorage.setItem(SPLIT_RIGHT_THEN_BY_KEY, next);
+    } catch {
+      // ignore
+    }
+  };
+
+  const handleSetFolderGroupDepth = (next: SplitFolderGroupDepth) => {
+    setFolderGroupDepth(next);
+    try {
+      localStorage.setItem(SPLIT_RIGHT_FOLDER_DEPTH_KEY, next);
     } catch {
       // ignore
     }
@@ -850,6 +936,11 @@ export const NotebookSplitWorkspace: React.FC<NotebookSplitWorkspaceProps> = ({
   // All notes inside current drilled scope (used for facet counts & root preview)
   const levelAllNotes = useMemo(() => {
     if (currentDrillId) {
+      if (!includeNested) {
+        return allActiveNotes.filter(
+          (n) => !n.archived && n.notebookId === currentDrillId,
+        );
+      }
       const descIds = getNotebookDescendantIds(currentDrillId, notebooks);
       descIds.add(currentDrillId);
       return allActiveNotes.filter(
@@ -860,14 +951,25 @@ export const NotebookSplitWorkspace: React.FC<NotebookSplitWorkspaceProps> = ({
       const allowed = new Set<string>();
       for (const nbId of activeSpaceObj.notebookIds) {
         allowed.add(nbId);
-        getNotebookDescendantIds(nbId, notebooks).forEach((d) => allowed.add(d));
+        if (includeNested) {
+          getNotebookDescendantIds(nbId, notebooks).forEach((d) =>
+            allowed.add(d),
+          );
+        }
       }
       return smartViewBaseNotes.filter(
         (n) => n.notebookId && allowed.has(n.notebookId),
       );
     }
     return smartViewBaseNotes;
-  }, [currentDrillId, activeSpaceObj, notebooks, allActiveNotes, smartViewBaseNotes]);
+  }, [
+    currentDrillId,
+    includeNested,
+    activeSpaceObj,
+    notebooks,
+    allActiveNotes,
+    smartViewBaseNotes,
+  ]);
 
   const facetGroups = useMemo<FacetGroupItem[]>(() => {
     if (effectiveLens === "space") {
@@ -1060,12 +1162,18 @@ export const NotebookSplitWorkspace: React.FC<NotebookSplitWorkspaceProps> = ({
         base = levelAllNotes;
       }
     } else if (previewNotebookId) {
-      const descIds = getNotebookDescendantIds(previewNotebookId, notebooks);
-      descIds.add(previewNotebookId);
       const source = sidebarRootNotebookId ? allActiveNotes : smartViewBaseNotes;
-      base = source.filter(
-        (n) => !n.archived && n.notebookId && descIds.has(n.notebookId),
-      );
+      if (!includeNested) {
+        base = source.filter(
+          (n) => !n.archived && n.notebookId === previewNotebookId,
+        );
+      } else {
+        const descIds = getNotebookDescendantIds(previewNotebookId, notebooks);
+        descIds.add(previewNotebookId);
+        base = source.filter(
+          (n) => !n.archived && n.notebookId && descIds.has(n.notebookId),
+        );
+      }
     } else {
       base = levelAllNotes;
     }
@@ -1076,6 +1184,7 @@ export const NotebookSplitWorkspace: React.FC<NotebookSplitWorkspaceProps> = ({
     spaces,
     notebookMap,
     previewNotebookId,
+    includeNested,
     notebooks,
     sidebarRootNotebookId,
     allActiveNotes,
@@ -1087,8 +1196,109 @@ export const NotebookSplitWorkspace: React.FC<NotebookSplitWorkspaceProps> = ({
 
   // Right Canvas collapsible grouping sections
   const rightSections = useMemo(() => {
+    type RightSubGroup = {
+      key: string;
+      label: string;
+      items: Entry[];
+    };
+    type RightSection = {
+      key: string;
+      label: string;
+      pathParts?: string[];
+      hideHeader?: boolean;
+      items: Entry[];
+      subGroups: RightSubGroup[];
+      hasSubGroups: boolean;
+    };
+
+    const effectiveSubBy: SplitRightGroupBy =
+      rightGroupBy === "none" ||
+      rightThenBy === "none" ||
+      rightThenBy === "auto" ||
+      (rightThenBy === rightGroupBy && rightThenBy !== "notebook") ||
+      (rightGroupBy === "auto" && rightThenBy === "type")
+        ? "none"
+        : rightThenBy;
+
+    const buildSubGroups = (
+      secItems: Entry[],
+      by: SplitRightGroupBy,
+    ): RightSubGroup[] => {
+      if (by === "none" || by === "auto" || secItems.length === 0) return [];
+      const map = new Map<string, { label: string; items: Entry[] }>();
+      const push = (k: string, label: string, n: Entry) => {
+        const curr = map.get(k) || { label, items: [] };
+        curr.items.push(n);
+        map.set(k, curr);
+      };
+      for (const n of secItems) {
+        if (by === "notebook") {
+          const nb = n.notebookId ? notebookMap.get(n.notebookId) : null;
+          push(nb ? nb.id : "__unfiled__", nb ? nb.name : "Unfiled", n);
+        } else if (by === "type") {
+          const tk = getNoteTypeKey(n);
+          const lbl =
+            tk === "books" ? "Book Notes" : tk === "lists" ? "List Notes" : "Notes";
+          push(tk, lbl, n);
+        } else if (by === "tag") {
+          const lbl = n.tags && n.tags.length > 0 ? `#${n.tags[0]}` : "Untagged";
+          push(lbl, lbl, n);
+        } else if (by === "pinned") {
+          push(n.pinned ? "true" : "false", n.pinned ? "Pinned" : "Unpinned", n);
+        } else if (by === "updated") {
+          const dk = toLocalDateKey(n.updatedAt || n.createdAt);
+          push(dk, formatCompactDayHeading(dk), n);
+        }
+      }
+      const entries = Array.from(map.entries());
+      if (by === "updated") {
+        entries.sort(([a], [b]) => b.localeCompare(a));
+      } else if (by === "pinned") {
+        entries.sort(([a], [b]) => (a === "true" ? -1 : b === "true" ? 1 : 0));
+      } else if (by === "type") {
+        const ord: Record<string, number> = { notes: 0, books: 1, lists: 2 };
+        entries.sort(([a], [b]) => (ord[a] ?? 9) - (ord[b] ?? 9));
+      } else {
+        entries.sort(([ak, a], [bk, b]) =>
+          ak === "__unfiled__" || ak === "Untagged"
+            ? 1
+            : bk === "__unfiled__" || bk === "Untagged"
+              ? -1
+              : a.label.localeCompare(b.label),
+        );
+      }
+      return entries.map(([k, g]) => ({
+        key: `${by}:${k}`,
+        label: g.label,
+        items: g.items,
+      }));
+    };
+
+    const attachSubGroups = (
+      primary: Array<{
+        key: string;
+        label: string;
+        pathParts?: string[];
+        hideHeader?: boolean;
+        items: Entry[];
+      }>,
+    ): RightSection[] =>
+      primary.map((sec) => {
+        if (effectiveSubBy === "none") {
+          return { ...sec, subGroups: [], hasSubGroups: false };
+        }
+        const subGroups = buildSubGroups(sec.items, effectiveSubBy);
+        return {
+          ...sec,
+          subGroups,
+          hasSubGroups: subGroups.length > 0,
+        };
+      });
+
     if (rightGroupBy === "none") {
-      return [{ key: "flat", label: "", items: rightPaneNotes }];
+      return attachSubGroups([
+        { key: "flat", label: "", items: rightPaneNotes },
+      ]);
     }
 
     if (rightGroupBy === "auto") {
@@ -1105,41 +1315,224 @@ export const NotebookSplitWorkspace: React.FC<NotebookSplitWorkspaceProps> = ({
         { key: "lists", label: "List Notes", items: lists },
       ].filter((g) => g.items.length > 0);
       if (groups.length <= 1) {
-        return [{ key: "flat", label: "", items: rightPaneNotes }];
+        return attachSubGroups([
+          { key: "flat", label: "", items: rightPaneNotes },
+        ]);
       }
-      return groups;
+      return attachSubGroups(groups);
     }
 
     if (rightGroupBy === "notebook") {
-      const map = new Map<string, { label: string; items: Entry[] }>();
+      // Direct scope: shelf already lists child notebooks, so show headerless Direct Items
+      if (!includeNested && !selectedFacetKey) {
+        return attachSubGroups([
+          {
+            key: "direct:flat",
+            label: "",
+            hideHeader: true,
+            items: rightPaneNotes,
+          },
+        ]);
+      }
+
+      const scopeAnchorId = previewNotebookId ?? currentDrillId ?? null;
+      const scopeAnchorNb = scopeAnchorId
+        ? (notebookMap.get(scopeAnchorId) ?? null)
+        : null;
+
+      const childrenMap = new Map<string, NoteNotebook[]>();
+      for (const nb of notebooks) {
+        const pid =
+          nb.parentId && notebookMap.has(nb.parentId) ? nb.parentId : "__root__";
+        const arr = childrenMap.get(pid) || [];
+        arr.push(nb);
+        childrenMap.set(pid, arr);
+      }
+      childrenMap.forEach((arr) =>
+        arr.sort((a, b) => a.name.localeCompare(b.name)),
+      );
+
+      const getDirectChildBranchId = (
+        nbId: string | null | undefined,
+        anchorId: string,
+      ): string | null => {
+        if (!nbId) return null;
+        const guard = new Set<string>();
+        let curr = notebookMap.get(nbId) ?? null;
+        while (curr && !guard.has(curr.id)) {
+          guard.add(curr.id);
+          if (curr.parentId === anchorId) return curr.id;
+          if (!curr.parentId) return null;
+          curr = notebookMap.get(curr.parentId) ?? null;
+        }
+        return null;
+      };
+
+      // Branch Only mode: immediate 1st-level branches with grandchildren rolled up
+      if (folderGroupDepth === "branch" && scopeAnchorNb) {
+        const anchorChildren = childrenMap.get(scopeAnchorNb.id) || [];
+        const byBranch = new Map<string, Entry[]>();
+        const unfiled: Entry[] = [];
+        for (const n of rightPaneNotes) {
+          if (n.notebookId === scopeAnchorNb.id) {
+            const arr = byBranch.get("__direct__") || [];
+            arr.push(n);
+            byBranch.set("__direct__", arr);
+            continue;
+          }
+          const branch = getDirectChildBranchId(n.notebookId, scopeAnchorNb.id);
+          if (branch) {
+            const arr = byBranch.get(branch) || [];
+            arr.push(n);
+            byBranch.set(branch, arr);
+          } else {
+            unfiled.push(n);
+          }
+        }
+        const groups: Array<{
+          key: string;
+          label: string;
+          pathParts?: string[];
+          items: Entry[];
+        }> = [];
+        const directArr = byBranch.get("__direct__") || [];
+        if (directArr.length > 0) {
+          groups.push({
+            key: `nb:${scopeAnchorNb.id}`,
+            label: "Direct Items",
+            items: directArr,
+          });
+        }
+        for (const child of anchorChildren) {
+          const arr = byBranch.get(child.id) || [];
+          if (arr.length > 0) {
+            groups.push({
+              key: `nb:${child.id}`,
+              label: child.name,
+              items: arr,
+            });
+          }
+        }
+        if (unfiled.length > 0) {
+          groups.push({
+            key: "nb:__unfiled__",
+            label: "Unfiled",
+            items: unfiled,
+          });
+        }
+        return attachSubGroups(groups);
+      }
+
+      // Full Path mode (Option A): each panel holds ONLY notes directly inside
+      // that notebook, in DFS tree order with relative breadcrumb headers.
+      const itemsByNbId = new Map<string, Entry[]>();
       for (const n of rightPaneNotes) {
         const nb = n.notebookId ? notebookMap.get(n.notebookId) : null;
         const key = nb ? nb.id : "__unfiled__";
-        const label = nb ? nb.name : "Unfiled";
-        const curr = map.get(key) || { label, items: [] };
-        curr.items.push(n);
-        map.set(key, curr);
+        const arr = itemsByNbId.get(key) || [];
+        arr.push(n);
+        itemsByNbId.set(key, arr);
       }
-      return Array.from(map.entries())
-        .sort(([aKey, a], [bKey, b]) =>
-          aKey === "__unfiled__"
+
+      const rawGroups: Array<{
+        key: string;
+        label: string;
+        pathParts?: string[];
+        items: Entry[];
+      }> = [];
+      const visited = new Set<string>();
+
+      const buildRelativePath = (nbId: string): string[] => {
+        const parts: string[] = [];
+        const guard = new Set<string>();
+        let curr = notebookMap.get(nbId) ?? null;
+        while (curr && !guard.has(curr.id)) {
+          guard.add(curr.id);
+          if (scopeAnchorNb && curr.id === scopeAnchorNb.id) break;
+          parts.unshift(curr.name);
+          if (!curr.parentId) break;
+          curr = notebookMap.get(curr.parentId) ?? null;
+        }
+        return parts;
+      };
+
+      const walkDescendants = (parentId: string, prefixParts: string[]) => {
+        const children = childrenMap.get(parentId) || [];
+        for (const child of children) {
+          if (visited.has(child.id)) continue;
+          const nextParts = [...prefixParts, child.name];
+          const arr = itemsByNbId.get(child.id) || [];
+          if (arr.length > 0) {
+            visited.add(child.id);
+            rawGroups.push({
+              key: `nb:${child.id}`,
+              label: nextParts.join(" › "),
+              pathParts: nextParts,
+              items: arr,
+            });
+          }
+          walkDescendants(child.id, nextParts);
+        }
+      };
+
+      if (scopeAnchorNb) {
+        const directArr = itemsByNbId.get(scopeAnchorNb.id) || [];
+        if (directArr.length > 0) {
+          visited.add(scopeAnchorNb.id);
+          rawGroups.push({
+            key: `nb:${scopeAnchorNb.id}`,
+            label: "Direct Items",
+            items: directArr,
+          });
+        }
+        walkDescendants(scopeAnchorNb.id, []);
+      } else {
+        walkDescendants("__root__", []);
+      }
+
+      const leftovers = Array.from(itemsByNbId.entries())
+        .filter(([k]) => !visited.has(k))
+        .map(([k, arr]) => {
+          if (k === "__unfiled__") {
+            return {
+              key: "nb:__unfiled__",
+              label: "Unfiled",
+              pathParts: undefined as string[] | undefined,
+              items: arr,
+            };
+          }
+          const parts = buildRelativePath(k);
+          const fallbackLabel = notebookMap.get(k)?.name ?? "Unfiled";
+          return {
+            key: `nb:${k}`,
+            label: parts.length > 0 ? parts.join(" › ") : fallbackLabel,
+            pathParts: parts.length > 0 ? parts : undefined,
+            items: arr,
+          };
+        })
+        .sort((a, b) =>
+          a.key === "nb:__unfiled__"
             ? 1
-            : bKey === "__unfiled__"
+            : b.key === "nb:__unfiled__"
               ? -1
               : a.label.localeCompare(b.label),
-        )
-        .map(([key, g]) => ({ key: `nb:${key}`, label: g.label, items: g.items }));
+        );
+
+      rawGroups.push(...leftovers);
+      return attachSubGroups(rawGroups);
     }
 
     if (rightGroupBy === "type") {
       const regular = rightPaneNotes.filter((n) => getNoteTypeKey(n) === "notes");
       const books = rightPaneNotes.filter((n) => getNoteTypeKey(n) === "books");
       const lists = rightPaneNotes.filter((n) => getNoteTypeKey(n) === "lists");
-      return [
-        { key: "type:notes", label: "Notes", items: regular },
-        { key: "type:books", label: "Book Notes", items: books },
-        { key: "type:lists", label: "List Notes", items: lists },
-      ].filter((g) => g.items.length > 0);
+      return attachSubGroups(
+        [
+          { key: "type:notes", label: "Notes", items: regular },
+          { key: "type:books", label: "Book Notes", items: books },
+          { key: "type:lists", label: "List Notes", items: lists },
+        ].filter((g) => g.items.length > 0),
+      );
     }
 
     if (rightGroupBy === "tag") {
@@ -1150,26 +1543,30 @@ export const NotebookSplitWorkspace: React.FC<NotebookSplitWorkspaceProps> = ({
         arr.push(n);
         map.set(label, arr);
       }
-      return Array.from(map.entries())
-        .sort(([a], [b]) =>
-          a === "Untagged" ? 1 : b === "Untagged" ? -1 : a.localeCompare(b),
-        )
-        .map(([label, items]) => ({ key: `tag:${label}`, label, items }));
+      return attachSubGroups(
+        Array.from(map.entries())
+          .sort(([a], [b]) =>
+            a === "Untagged" ? 1 : b === "Untagged" ? -1 : a.localeCompare(b),
+          )
+          .map(([label, items]) => ({ key: `tag:${label}`, label, items })),
+      );
     }
 
     if (rightGroupBy === "pinned") {
-      return [
-        {
-          key: "pin:true",
-          label: "Pinned",
-          items: rightPaneNotes.filter((n) => Boolean(n.pinned)),
-        },
-        {
-          key: "pin:false",
-          label: "Unpinned",
-          items: rightPaneNotes.filter((n) => !n.pinned),
-        },
-      ].filter((g) => g.items.length > 0);
+      return attachSubGroups(
+        [
+          {
+            key: "pin:true",
+            label: "Pinned",
+            items: rightPaneNotes.filter((n) => Boolean(n.pinned)),
+          },
+          {
+            key: "pin:false",
+            label: "Unpinned",
+            items: rightPaneNotes.filter((n) => !n.pinned),
+          },
+        ].filter((g) => g.items.length > 0),
+      );
     }
 
     // updated
@@ -1180,14 +1577,27 @@ export const NotebookSplitWorkspace: React.FC<NotebookSplitWorkspaceProps> = ({
       arr.push(n);
       map.set(dayKey, arr);
     }
-    return Array.from(map.entries())
-      .sort(([a], [b]) => b.localeCompare(a))
-      .map(([dayKey, items]) => ({
-        key: `upd:${dayKey}`,
-        label: formatCompactDayHeading(dayKey),
-        items,
-      }));
-  }, [rightPaneNotes, rightGroupBy, notebookMap]);
+    return attachSubGroups(
+      Array.from(map.entries())
+        .sort(([a], [b]) => b.localeCompare(a))
+        .map(([dayKey, items]) => ({
+          key: `upd:${dayKey}`,
+          label: formatCompactDayHeading(dayKey),
+          items,
+        })),
+    );
+  }, [
+    rightPaneNotes,
+    rightGroupBy,
+    rightThenBy,
+    folderGroupDepth,
+    includeNested,
+    selectedFacetKey,
+    previewNotebookId,
+    currentDrillId,
+    notebooks,
+    notebookMap,
+  ]);
 
   // Inline Editor active note (ONLY opened explicitly via Edit button!)
   const activeEditorNote = useMemo(() => {
@@ -2390,7 +2800,7 @@ export const NotebookSplitWorkspace: React.FC<NotebookSplitWorkspaceProps> = ({
                   {groupMenuOpen && (
                     <div
                       role="menu"
-                      className="absolute right-0 top-[calc(100%+6px)] z-50 w-40 rounded-xl border p-1 space-y-0.5"
+                      className="absolute right-0 top-[calc(100%+6px)] z-50 w-52 rounded-xl border p-1 space-y-0.5"
                       style={{
                         backgroundColor: "var(--bg-elevated)",
                         borderColor: "var(--border-strong)",
@@ -2419,6 +2829,105 @@ export const NotebookSplitWorkspace: React.FC<NotebookSplitWorkspaceProps> = ({
                           </button>
                         );
                       })}
+                      {rightGroupBy === "notebook" && (
+                        <>
+                          <div
+                            className="my-1 border-t"
+                            style={{ borderColor: "var(--border-subtle)" }}
+                          />
+                          <div
+                            className="px-2 pt-0.5 pb-1 text-[10px] font-semibold uppercase tracking-wider"
+                            style={{ color: "var(--text-muted)" }}
+                          >
+                            Notebook Depth
+                          </div>
+                          <div
+                            role="group"
+                            aria-label="Notebook grouping depth"
+                            className="mx-1 mb-1 grid grid-cols-2 p-0.5 rounded-lg border gap-0.5"
+                            style={{
+                              backgroundColor: "var(--bg-surface)",
+                              borderColor: "var(--border-subtle)",
+                            }}
+                          >
+                            {(
+                              [
+                                { id: "path", label: "Full Path" },
+                                { id: "branch", label: "Branch Only" },
+                              ] as const
+                            ).map((mode) => {
+                              const active = folderGroupDepth === mode.id;
+                              return (
+                                <button
+                                  key={mode.id}
+                                  type="button"
+                                  onClick={() => handleSetFolderGroupDepth(mode.id)}
+                                  className="h-6 px-1.5 rounded-md text-[11px] font-medium transition-colors cursor-pointer whitespace-nowrap"
+                                  style={{
+                                    backgroundColor: active
+                                      ? "var(--accent-soft)"
+                                      : "transparent",
+                                    color: active
+                                      ? "var(--accent)"
+                                      : "var(--text-secondary)",
+                                  }}
+                                >
+                                  {mode.label}
+                                </button>
+                              );
+                            })}
+                          </div>
+                        </>
+                      )}
+                      {rightGroupBy !== "none" && (
+                        <>
+                          <div
+                            className="my-1 border-t"
+                            style={{ borderColor: "var(--border-subtle)" }}
+                          />
+                          <div
+                            className="px-2 pt-0.5 pb-1 text-[10px] font-semibold uppercase tracking-wider"
+                            style={{ color: "var(--text-muted)" }}
+                          >
+                            Then By
+                          </div>
+                          {GROUP_BY_OPTIONS.filter((opt) => {
+                            if (opt.id === "auto") return false;
+                            if (
+                              opt.id !== "none" &&
+                              opt.id !== "notebook" &&
+                              opt.id === rightGroupBy
+                            ) {
+                              return false;
+                            }
+                            if (rightGroupBy === "auto" && opt.id === "type") {
+                              return false;
+                            }
+                            return true;
+                          }).map((opt) => {
+                            const active = rightThenBy === opt.id;
+                            return (
+                              <button
+                                key={`then:${opt.id}`}
+                                type="button"
+                                onClick={() => handleSetRightThenBy(opt.id)}
+                                className="w-full px-2 py-1.5 rounded-lg flex items-center justify-between text-xs cursor-pointer hover:bg-[var(--bg-surface-subtle)]"
+                                style={{
+                                  backgroundColor: active
+                                    ? "var(--accent-soft)"
+                                    : "transparent",
+                                  color: active
+                                    ? "var(--accent)"
+                                    : "var(--text-primary)",
+                                }}
+                              >
+                                <span>{opt.label}</span>
+                                {active && <Check className="w-3 h-3" />}
+                              </button>
+                            );
+                          })}
+                        </>
+                      )}
                     </div>
                   )}
                 </div>
@@ -2548,86 +3057,178 @@ export const NotebookSplitWorkspace: React.FC<NotebookSplitWorkspaceProps> = ({
                             borderColor: "var(--border-strong)",
                           }}
                         >
-                          <div
-                            className={`flex items-center justify-between gap-2 px-3 py-2 transition-colors ${
-                              !collapsed ? "border-b" : ""
-                            }`}
-                            style={{ borderColor: "var(--border-subtle)" }}
-                          >
-                            <button
-                              type="button"
-                              onClick={() =>
-                                setCollapsedRightSections((prev) => ({
-                                  ...prev,
-                                  [sec.key]: !prev[sec.key],
-                                }))
-                              }
-                              aria-expanded={!collapsed}
-                              className="flex-1 min-w-0 flex items-center gap-2 text-left cursor-pointer hover:text-[var(--text-primary)]"
-                              style={{ color: "var(--text-primary)" }}
+                          {!sec.hideHeader && (
+                            <div
+                              className={`flex items-center justify-between gap-2 px-3 py-2 transition-colors ${
+                                !collapsed ? "border-b" : ""
+                              }`}
+                              style={{ borderColor: "var(--border-subtle)" }}
                             >
-                              {collapsed ? (
-                                <ChevronRight
-                                  className="w-3.5 h-3.5 shrink-0"
-                                  style={{ color: "var(--text-muted)" }}
-                                />
-                              ) : (
-                                <ChevronDown
-                                  className="w-3.5 h-3.5 shrink-0"
-                                  style={{ color: "var(--text-muted)" }}
-                                />
-                              )}
-                              <span className="text-[13px] font-semibold tracking-tight truncate">
-                                {panelTitle}
-                              </span>
-                              <span
-                                className="text-[11px] font-mono tabular-nums shrink-0"
-                                style={{ color: "var(--text-muted)" }}
-                              >
-                                {sec.items.length}
-                              </span>
-                            </button>
-                            {scopeKind !== "archive" && (
                               <button
                                 type="button"
-                                onClick={handleAddToSection}
-                                className="h-6 px-2 rounded-md text-[11px] font-medium inline-flex items-center gap-1 transition-colors hover:bg-[var(--bg-surface-subtle)] cursor-pointer whitespace-nowrap shrink-0"
-                                style={{ color: "var(--text-secondary)" }}
+                                onClick={() =>
+                                  setCollapsedRightSections((prev) => ({
+                                    ...prev,
+                                    [sec.key]: !prev[sec.key],
+                                  }))
+                                }
+                                aria-expanded={!collapsed}
+                                className="flex-1 min-w-0 flex items-center gap-2 text-left cursor-pointer hover:text-[var(--text-primary)]"
+                                style={{ color: "var(--text-primary)" }}
                               >
-                                <Plus className="w-3 h-3" />
-                                <span>Add</span>
+                                {collapsed ? (
+                                  <ChevronRight
+                                    className="w-3.5 h-3.5 shrink-0"
+                                    style={{ color: "var(--text-muted)" }}
+                                  />
+                                ) : (
+                                  <ChevronDown
+                                    className="w-3.5 h-3.5 shrink-0"
+                                    style={{ color: "var(--text-muted)" }}
+                                  />
+                                )}
+                                {sec.pathParts && sec.pathParts.length > 1 ? (
+                                  <span className="min-w-0 flex items-center gap-1 truncate text-[13px] tracking-tight">
+                                    {sec.pathParts.slice(0, -1).map((part, idx) => (
+                                      <React.Fragment key={`${sec.key}-p-${idx}`}>
+                                        <span
+                                          className="font-medium truncate"
+                                          style={{ color: "var(--text-muted)" }}
+                                        >
+                                          {part}
+                                        </span>
+                                        <ChevronRight
+                                          className="w-3 h-3 shrink-0 opacity-55"
+                                          style={{ color: "var(--text-muted)" }}
+                                        />
+                                      </React.Fragment>
+                                    ))}
+                                    <span className="font-semibold truncate">
+                                      {sec.pathParts[sec.pathParts.length - 1]}
+                                    </span>
+                                  </span>
+                                ) : (
+                                  <span className="text-[13px] font-semibold tracking-tight truncate">
+                                    {panelTitle}
+                                  </span>
+                                )}
+                                <span
+                                  className="text-[11px] font-mono tabular-nums shrink-0"
+                                  style={{ color: "var(--text-muted)" }}
+                                >
+                                  {sec.items.length}
+                                </span>
                               </button>
-                            )}
-                          </div>
-                          {!collapsed &&
+                              {scopeKind !== "archive" && (
+                                <button
+                                  type="button"
+                                  onClick={handleAddToSection}
+                                  className="h-6 px-2 rounded-md text-[11px] font-medium inline-flex items-center gap-1 transition-colors hover:bg-[var(--bg-surface-subtle)] cursor-pointer whitespace-nowrap shrink-0"
+                                  style={{ color: "var(--text-secondary)" }}
+                                >
+                                  <Plus className="w-3 h-3" />
+                                  <span>Add</span>
+                                </button>
+                              )}
+                            </div>
+                          )}
+                          {(sec.hideHeader || !collapsed) &&
                             (renderNoteTableRow ? (
                               <div className="overflow-x-auto">
                                 {renderNoteTableHeader?.(`split:${sec.key}`)}
-                                <div
-                                  className="divide-y"
-                                  style={{ borderColor: "var(--border-subtle)" }}
-                                >
-                                  {sec.items.map((note) => (
-                                    <div
-                                      key={note.id}
-                                      onClickCapture={(e) => {
-                                        if (
-                                          (e.target as HTMLElement)?.closest(
-                                            "button, a, input, [role='checkbox']",
-                                          )
-                                        ) {
-                                          return;
-                                        }
-                                        e.preventDefault();
-                                        e.stopPropagation();
-                                        handleOpenInlineEditor(note.id);
-                                      }}
-                                      onContextMenu={(e) => onNoteContextMenu(note, e)}
-                                    >
-                                      {renderNoteTableRow(note)}
-                                    </div>
-                                  ))}
-                                </div>
+                                {sec.hasSubGroups ? (
+                                  sec.subGroups.map((sg) => {
+                                    const sgKey = `${sec.key}::${sg.key}`;
+                                    const sgCollapsed = Boolean(
+                                      collapsedRightSections[sgKey],
+                                    );
+                                    return (
+                                      <div key={sgKey}>
+                                        <button
+                                          type="button"
+                                          onClick={() =>
+                                            setCollapsedRightSections((prev) => ({
+                                              ...prev,
+                                              [sgKey]: !prev[sgKey],
+                                            }))
+                                          }
+                                          className="w-full px-3 py-1.5 flex items-center gap-1.5 border-b text-left text-[11px] font-semibold cursor-pointer"
+                                          style={{
+                                            backgroundColor: "var(--bg-surface-subtle)",
+                                            borderColor: "var(--border-subtle)",
+                                            color: "var(--text-secondary)",
+                                          }}
+                                        >
+                                          {sgCollapsed ? (
+                                            <ChevronRight className="w-3 h-3 shrink-0 opacity-70" />
+                                          ) : (
+                                            <ChevronDown className="w-3 h-3 shrink-0 opacity-70" />
+                                          )}
+                                          <span className="truncate">{sg.label}</span>
+                                          <span
+                                            className="font-mono tabular-nums text-[10.5px]"
+                                            style={{ color: "var(--text-muted)" }}
+                                          >
+                                            {sg.items.length}
+                                          </span>
+                                        </button>
+                                        {!sgCollapsed && (
+                                          <div
+                                            className="divide-y"
+                                            style={{ borderColor: "var(--border-subtle)" }}
+                                          >
+                                            {sg.items.map((note) => (
+                                              <div
+                                                key={note.id}
+                                                onClickCapture={(e) => {
+                                                  if (
+                                                    (e.target as HTMLElement)?.closest(
+                                                      "button, a, input, [role='checkbox']",
+                                                    )
+                                                  ) {
+                                                    return;
+                                                  }
+                                                  e.preventDefault();
+                                                  e.stopPropagation();
+                                                  handleOpenInlineEditor(note.id);
+                                                }}
+                                                onContextMenu={(e) => onNoteContextMenu(note, e)}
+                                              >
+                                                {renderNoteTableRow(note)}
+                                              </div>
+                                            ))}
+                                          </div>
+                                        )}
+                                      </div>
+                                    );
+                                  })
+                                ) : (
+                                  <div
+                                    className="divide-y"
+                                    style={{ borderColor: "var(--border-subtle)" }}
+                                  >
+                                    {sec.items.map((note) => (
+                                      <div
+                                        key={note.id}
+                                        onClickCapture={(e) => {
+                                          if (
+                                            (e.target as HTMLElement)?.closest(
+                                              "button, a, input, [role='checkbox']",
+                                            )
+                                          ) {
+                                            return;
+                                          }
+                                          e.preventDefault();
+                                          e.stopPropagation();
+                                          handleOpenInlineEditor(note.id);
+                                        }}
+                                        onContextMenu={(e) => onNoteContextMenu(note, e)}
+                                      >
+                                        {renderNoteTableRow(note)}
+                                      </div>
+                                    ))}
+                                  </div>
+                                )}
                               </div>
                             ) : (
                               <div className="divide-y" style={{ borderColor: "var(--border-subtle)" }}>
@@ -2735,101 +3336,205 @@ export const NotebookSplitWorkspace: React.FC<NotebookSplitWorkspaceProps> = ({
                           borderColor: "var(--border-strong)",
                         }}
                       >
-                        <div
-                          className={`flex items-center justify-between gap-2 px-3 py-2 transition-colors ${
-                            !collapsed ? "border-b" : ""
-                          }`}
-                          style={{ borderColor: "var(--border-subtle)" }}
-                        >
-                          <button
-                            type="button"
-                            onClick={() =>
-                              setCollapsedRightSections((prev) => ({
-                                ...prev,
-                                [sec.key]: !prev[sec.key],
-                              }))
-                            }
-                            aria-expanded={!collapsed}
-                            className="flex-1 min-w-0 flex items-center gap-2 text-left cursor-pointer hover:text-[var(--text-primary)]"
-                            style={{ color: "var(--text-primary)" }}
+                        {!sec.hideHeader && (
+                          <div
+                            className={`flex items-center justify-between gap-2 px-3 py-2 transition-colors ${
+                              !collapsed ? "border-b" : ""
+                            }`}
+                            style={{ borderColor: "var(--border-subtle)" }}
                           >
-                            {collapsed ? (
-                              <ChevronRight
-                                className="w-3.5 h-3.5 shrink-0"
-                                style={{ color: "var(--text-muted)" }}
-                              />
-                            ) : (
-                              <ChevronDown
-                                className="w-3.5 h-3.5 shrink-0"
-                                style={{ color: "var(--text-muted)" }}
-                              />
-                            )}
-                            <span className="text-[13px] font-semibold tracking-tight truncate">
-                              {panelTitle}
-                            </span>
-                            <span
-                              className="text-[11px] font-mono tabular-nums shrink-0"
-                              style={{ color: "var(--text-muted)" }}
-                            >
-                              {sec.items.length}
-                            </span>
-                          </button>
-                          {scopeKind !== "archive" && (
                             <button
                               type="button"
-                              onClick={handleAddToSection}
-                              className="h-6 px-2 rounded-md text-[11px] font-medium inline-flex items-center gap-1 transition-colors hover:bg-[var(--bg-surface-subtle)] cursor-pointer whitespace-nowrap shrink-0"
-                              style={{ color: "var(--text-secondary)" }}
+                              onClick={() =>
+                                setCollapsedRightSections((prev) => ({
+                                  ...prev,
+                                  [sec.key]: !prev[sec.key],
+                                }))
+                              }
+                              aria-expanded={!collapsed}
+                              className="flex-1 min-w-0 flex items-center gap-2 text-left cursor-pointer hover:text-[var(--text-primary)]"
+                              style={{ color: "var(--text-primary)" }}
                             >
-                              <Plus className="w-3 h-3" />
-                              <span>Add</span>
-                            </button>
-                          )}
-                        </div>
-
-                        {!collapsed && (
-                          <div className="p-3">
-                            <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 auto-rows-fr gap-3">
-                              {sec.items.map((note) =>
-                                renderNoteCard ? (
-                                  <div
-                                    key={note.id}
-                                    className="relative group h-full"
-                                    onClickCapture={(e) => {
-                                      if (
-                                        (e.target as HTMLElement)?.closest("button, a, input")
-                                      ) {
-                                        return;
-                                      }
-                                      e.preventDefault();
-                                      e.stopPropagation();
-                                      handleOpenInlineEditor(note.id);
-                                    }}
-                                    onContextMenu={(e) => onNoteContextMenu(note, e)}
-                                  >
-                                    {renderNoteCard(note)}
-                                  </div>
-                                ) : (
-                                  <div
-                                    key={note.id}
-                                    onClick={() => handleOpenInlineEditor(note.id)}
-                                    onContextMenu={(e) => onNoteContextMenu(note, e)}
-                                    className="relative group h-full p-3 rounded-xl border text-left space-y-1 hover:border-[var(--border-strong)] cursor-pointer"
-                                    style={{
-                                      backgroundColor: "var(--bg-surface)",
-                                      borderColor: "var(--border-subtle)",
-                                    }}
-                                  >
-                                    <div
-                                      className="text-xs font-semibold truncate"
-                                      style={{ color: "var(--text-primary)" }}
-                                    >
-                                      {note.title || "Untitled Note"}
-                                    </div>
-                                  </div>
-                                ),
+                              {collapsed ? (
+                                <ChevronRight
+                                  className="w-3.5 h-3.5 shrink-0"
+                                  style={{ color: "var(--text-muted)" }}
+                                />
+                              ) : (
+                                <ChevronDown
+                                  className="w-3.5 h-3.5 shrink-0"
+                                  style={{ color: "var(--text-muted)" }}
+                                />
                               )}
-                            </div>
+                              {sec.pathParts && sec.pathParts.length > 1 ? (
+                                <span className="min-w-0 flex items-center gap-1 truncate text-[13px] tracking-tight">
+                                  {sec.pathParts.slice(0, -1).map((part, idx) => (
+                                    <React.Fragment key={`${sec.key}-gp-${idx}`}>
+                                      <span
+                                        className="font-medium truncate"
+                                        style={{ color: "var(--text-muted)" }}
+                                      >
+                                        {part}
+                                      </span>
+                                      <ChevronRight
+                                        className="w-3 h-3 shrink-0 opacity-55"
+                                        style={{ color: "var(--text-muted)" }}
+                                      />
+                                    </React.Fragment>
+                                  ))}
+                                  <span className="font-semibold truncate">
+                                    {sec.pathParts[sec.pathParts.length - 1]}
+                                  </span>
+                                </span>
+                              ) : (
+                                <span className="text-[13px] font-semibold tracking-tight truncate">
+                                  {panelTitle}
+                                </span>
+                              )}
+                              <span
+                                className="text-[11px] font-mono tabular-nums shrink-0"
+                                style={{ color: "var(--text-muted)" }}
+                              >
+                                {sec.items.length}
+                              </span>
+                            </button>
+                            {scopeKind !== "archive" && (
+                              <button
+                                type="button"
+                                onClick={handleAddToSection}
+                                className="h-6 px-2 rounded-md text-[11px] font-medium inline-flex items-center gap-1 transition-colors hover:bg-[var(--bg-surface-subtle)] cursor-pointer whitespace-nowrap shrink-0"
+                                style={{ color: "var(--text-secondary)" }}
+                              >
+                                <Plus className="w-3 h-3" />
+                                <span>Add</span>
+                              </button>
+                            )}
+                          </div>
+                        )}
+
+                        {(sec.hideHeader || !collapsed) && (
+                          <div className="p-3 space-y-3">
+                            {sec.hasSubGroups ? (
+                              sec.subGroups.map((sg) => {
+                                const sgKey = `${sec.key}::${sg.key}`;
+                                const sgCollapsed = Boolean(
+                                  collapsedRightSections[sgKey],
+                                );
+                                return (
+                                  <div key={sgKey} className="space-y-2">
+                                    <button
+                                      type="button"
+                                      onClick={() =>
+                                        setCollapsedRightSections((prev) => ({
+                                          ...prev,
+                                          [sgKey]: !prev[sgKey],
+                                        }))
+                                      }
+                                      className="flex items-center gap-1.5 text-left text-[11px] font-semibold cursor-pointer hover:text-[var(--text-primary)]"
+                                      style={{ color: "var(--text-secondary)" }}
+                                    >
+                                      {sgCollapsed ? (
+                                        <ChevronRight className="w-3 h-3 shrink-0 opacity-70" />
+                                      ) : (
+                                        <ChevronDown className="w-3 h-3 shrink-0 opacity-70" />
+                                      )}
+                                      <span className="truncate">{sg.label}</span>
+                                      <span
+                                        className="font-mono tabular-nums text-[10.5px]"
+                                        style={{ color: "var(--text-muted)" }}
+                                      >
+                                        {sg.items.length}
+                                      </span>
+                                    </button>
+                                    {!sgCollapsed && (
+                                      <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 auto-rows-fr gap-3">
+                                        {sg.items.map((note) =>
+                                          renderNoteCard ? (
+                                            <div
+                                              key={note.id}
+                                              className="relative group h-full"
+                                              onClickCapture={(e) => {
+                                                if (
+                                                  (e.target as HTMLElement)?.closest("button, a, input")
+                                                ) {
+                                                  return;
+                                                }
+                                                e.preventDefault();
+                                                e.stopPropagation();
+                                                handleOpenInlineEditor(note.id);
+                                              }}
+                                              onContextMenu={(e) => onNoteContextMenu(note, e)}
+                                            >
+                                              {renderNoteCard(note)}
+                                            </div>
+                                          ) : (
+                                            <div
+                                              key={note.id}
+                                              onClick={() => handleOpenInlineEditor(note.id)}
+                                              onContextMenu={(e) => onNoteContextMenu(note, e)}
+                                              className="relative group h-full p-3 rounded-xl border text-left space-y-1 hover:border-[var(--border-strong)] cursor-pointer"
+                                              style={{
+                                                backgroundColor: "var(--bg-surface)",
+                                                borderColor: "var(--border-subtle)",
+                                              }}
+                                            >
+                                              <div
+                                                className="text-xs font-semibold truncate"
+                                                style={{ color: "var(--text-primary)" }}
+                                              >
+                                                {note.title || "Untitled Note"}
+                                              </div>
+                                            </div>
+                                          ),
+                                        )}
+                                      </div>
+                                    )}
+                                  </div>
+                                );
+                              })
+                            ) : (
+                              <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 auto-rows-fr gap-3">
+                                {sec.items.map((note) =>
+                                  renderNoteCard ? (
+                                    <div
+                                      key={note.id}
+                                      className="relative group h-full"
+                                      onClickCapture={(e) => {
+                                        if (
+                                          (e.target as HTMLElement)?.closest("button, a, input")
+                                        ) {
+                                          return;
+                                        }
+                                        e.preventDefault();
+                                        e.stopPropagation();
+                                        handleOpenInlineEditor(note.id);
+                                      }}
+                                      onContextMenu={(e) => onNoteContextMenu(note, e)}
+                                    >
+                                      {renderNoteCard(note)}
+                                    </div>
+                                  ) : (
+                                    <div
+                                      key={note.id}
+                                      onClick={() => handleOpenInlineEditor(note.id)}
+                                      onContextMenu={(e) => onNoteContextMenu(note, e)}
+                                      className="relative group h-full p-3 rounded-xl border text-left space-y-1 hover:border-[var(--border-strong)] cursor-pointer"
+                                      style={{
+                                        backgroundColor: "var(--bg-surface)",
+                                        borderColor: "var(--border-subtle)",
+                                      }}
+                                    >
+                                      <div
+                                        className="text-xs font-semibold truncate"
+                                        style={{ color: "var(--text-primary)" }}
+                                      >
+                                        {note.title || "Untitled Note"}
+                                      </div>
+                                    </div>
+                                  ),
+                                )}
+                              </div>
+                            )}
                           </div>
                         )}
                       </section>
