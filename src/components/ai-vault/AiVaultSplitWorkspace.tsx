@@ -215,6 +215,11 @@ export interface AiVaultSplitWorkspaceProps {
   ) => React.ReactNode;
   renderChatCard: (chat: AiChatRecord) => React.ReactNode;
   renderChatTableRow: (chat: AiChatRecord, idx: number) => React.ReactNode;
+  renderChatTableHeader?: () => React.ReactNode;
+  renderFoldersShelfForParent?: (
+    parentFolderId: string | null,
+    onSelectFolder: (folder: AiChatFolder, opts?: { newTab?: boolean }) => void,
+  ) => React.ReactNode;
 }
 
 export const AiVaultSplitWorkspace: React.FC<AiVaultSplitWorkspaceProps> = ({
@@ -232,6 +237,8 @@ export const AiVaultSplitWorkspace: React.FC<AiVaultSplitWorkspaceProps> = ({
   renderReader,
   renderChatCard,
   renderChatTableRow,
+  renderChatTableHeader,
+  renderFoldersShelfForParent,
 }) => {
   const splitScopeKey = currentFolder?.id
     ? `folder:${currentFolder.id}`
@@ -630,9 +637,6 @@ export const AiVaultSplitWorkspace: React.FC<AiVaultSplitWorkspaceProps> = ({
         isExpanded,
         count: getFolderSubtreeChats(folder.id).length,
       });
-      if (hasChildren && isExpanded) {
-        for (const k of kids) visit(k, depth + 1);
-      }
     };
 
     for (const node of startNodes) visit(node, 0);
@@ -1250,9 +1254,9 @@ export const AiVaultSplitWorkspace: React.FC<AiVaultSplitWorkspaceProps> = ({
           </div>
         </div>
 
-        {/* Left Rail Body: Clean Nested Folders / Group Rows ONLY */}
+        {/* Left Rail Body: Overview + Divider + Flat Direct Children / Groups */}
         <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain p-1.5 space-y-0.5">
-          {/* Root / Current Scope Row */}
+          {/* Top Overview Row */}
           {(() => {
             const isRootActive = !previewBucketKey;
             return (
@@ -1275,19 +1279,7 @@ export const AiVaultSplitWorkspace: React.FC<AiVaultSplitWorkspaceProps> = ({
                 className={`relative w-full px-2 ${
                   isCompact ? "py-1.5" : "py-2"
                 } rounded-lg flex items-center justify-between gap-2 text-left transition-colors hover:bg-[var(--bg-surface-hover)] cursor-pointer`}
-                style={{
-                  backgroundColor: isRootActive
-                    ? "var(--accent-soft)"
-                    : "transparent",
-                }}
               >
-                {isRootActive && (
-                  <span
-                    aria-hidden="true"
-                    className="absolute left-0 top-1.5 bottom-1.5 w-[3px] rounded-r-full"
-                    style={{ backgroundColor: "var(--accent)" }}
-                  />
-                )}
                 <span className="flex items-center gap-2 min-w-0">
                   <Home
                     className="w-3.5 h-3.5 shrink-0"
@@ -1298,14 +1290,16 @@ export const AiVaultSplitWorkspace: React.FC<AiVaultSplitWorkspaceProps> = ({
                     }}
                   />
                   <span
-                    className="text-xs font-semibold truncate"
+                    className={`text-xs truncate ${
+                      isRootActive ? "font-semibold" : "font-medium"
+                    }`}
                     style={{
                       color: isRootActive
                         ? "var(--accent)"
                         : "var(--text-primary)",
                     }}
                   >
-                    Root Scope
+                    Overview
                   </span>
                 </span>
                 <span
@@ -1318,11 +1312,40 @@ export const AiVaultSplitWorkspace: React.FC<AiVaultSplitWorkspaceProps> = ({
             );
           })()}
 
-          {/* Nested Folder Rows */}
+          {/* Subtle Divider + Section Micro-Header */}
+          <div
+            className="mt-1.5 pt-2 border-t px-2 pb-1 flex items-center justify-between gap-2"
+            style={{ borderColor: "var(--border-subtle)" }}
+          >
+            <span
+              className="text-[10px] font-semibold uppercase tracking-wider truncate"
+              style={{ color: "var(--text-muted)" }}
+            >
+              {lens === "auto" ? "Sub-folders" : "Groups"}
+            </span>
+            {lens === "auto" && onCreateFolder && (
+              <button
+                type="button"
+                onClick={() =>
+                  onCreateFolder(
+                    activePreviewFolder?.id ?? currentDrillFolderId ?? null,
+                  )
+                }
+                title="New folder"
+                aria-label="New folder"
+                className="h-4 w-4 rounded inline-flex items-center justify-center shrink-0 cursor-pointer hover:bg-[var(--bg-surface-hover)] transition-colors"
+                style={{ color: "var(--text-muted)" }}
+              >
+                <Plus className="w-3 h-3" />
+              </button>
+            )}
+          </div>
+
+          {/* Flat Direct Folder Rows */}
           {lens === "auto" &&
             nestedFolderRows.map((row) => {
               if (row.kind !== "folder") return null;
-              const { folder, depth, hasChildren, isExpanded, count } = row;
+              const { folder, hasChildren, isExpanded, count } = row;
               const active = previewBucketKey === row.key;
               const focused = focusedRowKey === row.key;
               return (
@@ -1352,59 +1375,17 @@ export const AiVaultSplitWorkspace: React.FC<AiVaultSplitWorkspaceProps> = ({
                       y: e.clientY,
                     });
                   }}
-                  className={`group relative w-full pr-2 ${
+                  className={`group relative w-full px-2 ${
                     isCompact ? "py-1.5" : "py-2"
-                  } rounded-lg flex items-center justify-between gap-1.5 text-left transition-colors hover:bg-[var(--bg-surface-hover)] cursor-pointer`}
+                  } rounded-lg flex items-center justify-between gap-2 text-left transition-colors hover:bg-[var(--bg-surface-hover)] cursor-pointer`}
                   style={{
-                    paddingLeft: `${8 + depth * 14}px`,
-                    backgroundColor: active
-                      ? "var(--accent-soft)"
-                      : focused
+                    backgroundColor:
+                      !active && focused
                         ? "var(--bg-surface-subtle)"
                         : "transparent",
                   }}
                 >
-                  {active && (
-                    <span
-                      aria-hidden="true"
-                      className="absolute left-0 top-1.5 bottom-1.5 w-[3px] rounded-r-full"
-                      style={{ backgroundColor: "var(--accent)" }}
-                    />
-                  )}
-                  <span className="flex items-center gap-1.5 min-w-0 flex-1">
-                    <button
-                      type="button"
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        if (hasChildren) {
-                          setExpandedFolderIds((prev) => ({
-                            ...prev,
-                            [folder.id]: !prev[folder.id],
-                          }));
-                        } else {
-                          handleDrillIntoFolder(folder.id);
-                        }
-                      }}
-                      aria-label={
-                        hasChildren
-                          ? isExpanded
-                            ? "Collapse folder"
-                            : "Expand folder"
-                          : "Open folder"
-                      }
-                      className={`h-4 w-4 rounded inline-flex items-center justify-center shrink-0 cursor-pointer hover:bg-[var(--bg-surface-hover)] ${
-                        hasChildren
-                          ? "opacity-80"
-                          : "opacity-0 group-hover:opacity-60"
-                      }`}
-                      style={{ color: "var(--text-muted)" }}
-                    >
-                      {hasChildren && isExpanded ? (
-                        <ChevronDown className="w-3 h-3" />
-                      ) : (
-                        <ChevronRight className="w-3 h-3" />
-                      )}
-                    </button>
+                  <span className="flex items-center gap-2 min-w-0 flex-1">
                     <FolderOpen
                       className="w-3.5 h-3.5 shrink-0"
                       style={{
@@ -1412,7 +1393,9 @@ export const AiVaultSplitWorkspace: React.FC<AiVaultSplitWorkspaceProps> = ({
                       }}
                     />
                     <span
-                      className="text-xs font-medium truncate"
+                      className={`text-xs truncate ${
+                        active ? "font-semibold" : "font-medium"
+                      }`}
                       style={{
                         color: active ? "var(--accent)" : "var(--text-primary)",
                       }}
@@ -1420,11 +1403,30 @@ export const AiVaultSplitWorkspace: React.FC<AiVaultSplitWorkspaceProps> = ({
                       {folder.name}
                     </span>
                   </span>
-                  <span
-                    className="text-[11px] font-mono tabular-nums shrink-0"
-                    style={{ color: "var(--text-muted)" }}
-                  >
-                    {count}
+                  <span className="flex items-center gap-1 shrink-0">
+                    <span
+                      className="text-[11px] font-mono tabular-nums"
+                      style={{ color: "var(--text-muted)" }}
+                    >
+                      {count}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        handleDrillIntoFolder(folder.id);
+                      }}
+                      aria-label={`Open ${folder.name}`}
+                      title={`Open ${folder.name}`}
+                      className={`h-4 w-4 rounded inline-flex items-center justify-center shrink-0 cursor-pointer hover:bg-[var(--bg-surface-hover)] transition-opacity ${
+                        hasChildren
+                          ? "opacity-55 group-hover:opacity-100"
+                          : "opacity-0 group-hover:opacity-55 hover:!opacity-100"
+                      }`}
+                      style={{ color: "var(--text-muted)" }}
+                    >
+                      <ChevronRight className="w-3 h-3" />
+                    </button>
                   </span>
                 </div>
               );
@@ -1470,20 +1472,12 @@ export const AiVaultSplitWorkspace: React.FC<AiVaultSplitWorkspaceProps> = ({
                     isCompact ? "py-1.5" : "py-2"
                   } rounded-lg flex items-center justify-between gap-2 text-left transition-colors hover:bg-[var(--bg-surface-hover)] cursor-pointer`}
                   style={{
-                    backgroundColor: active
-                      ? "var(--accent-soft)"
-                      : focused
+                    backgroundColor:
+                      !active && focused
                         ? "var(--bg-surface-subtle)"
                         : "transparent",
                   }}
                 >
-                  {active && (
-                    <span
-                      aria-hidden="true"
-                      className="absolute left-0 top-1.5 bottom-1.5 w-[3px] rounded-r-full"
-                      style={{ backgroundColor: "var(--accent)" }}
-                    />
-                  )}
                   <span className="flex items-center gap-2 min-w-0">
                     <BucketIcon
                       className="w-3.5 h-3.5 shrink-0 opacity-80"
@@ -1497,7 +1491,9 @@ export const AiVaultSplitWorkspace: React.FC<AiVaultSplitWorkspaceProps> = ({
                       }
                     />
                     <span
-                      className="text-xs font-medium truncate"
+                      className={`text-xs truncate ${
+                        active ? "font-semibold" : "font-medium"
+                      }`}
                       style={{
                         color: active ? "var(--accent)" : "var(--text-primary)",
                       }}
@@ -1851,6 +1847,37 @@ export const AiVaultSplitWorkspace: React.FC<AiVaultSplitWorkspaceProps> = ({
             </div>
 
             <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain p-3 sm:p-4 space-y-4">
+              {/* Horizontal scrollable Folders / Subfolders cards shelf (Overview & any folder tab with children) */}
+              {(() => {
+                if (!renderFoldersShelfForParent || activePreviewBucket) {
+                  return null;
+                }
+                const activeShelfFolderId =
+                  activePreviewFolder?.id ??
+                  drillFolderId ??
+                  currentFolder?.id ??
+                  null;
+                return renderFoldersShelfForParent(
+                  activeShelfFolderId,
+                  (folder, opts) => {
+                    if (opts?.newTab) {
+                      onOpenFolderInTab?.(folder.id);
+                      return;
+                    }
+                    if (
+                      (folder.parentId ?? null) ===
+                      (currentDrillFolderId ?? null)
+                    ) {
+                      setFocusedRowKey(`folder:${folder.id}`);
+                      setPreviewBucketKey(`folder:${folder.id}`);
+                      setInlineEditorChatId(null);
+                      setMobilePane("overview");
+                      return;
+                    }
+                    handleDrillIntoFolder(folder.id);
+                  },
+                );
+              })()}
               {rightPaneChats.length === 0 ? (
                 <div
                   className="rounded-xl border border-dashed py-12 px-4 text-center space-y-2"
@@ -1884,12 +1911,35 @@ export const AiVaultSplitWorkspace: React.FC<AiVaultSplitWorkspaceProps> = ({
                 </div>
               ) : (
                 rightSections.map((sec) => {
-                  const showHeading = Boolean(sec.label);
-                  const collapsed =
-                    showHeading && Boolean(collapsedRightSections[sec.key]);
+                  const panelTitle =
+                    sec.label ||
+                    activePreviewFolder?.name ||
+                    activePreviewBucket?.label ||
+                    currentDrillFolder?.name ||
+                    scopeLabel ||
+                    "Chats";
+                  const collapsed = Boolean(collapsedRightSections[sec.key]);
+                  const handleAddToSection = () => {
+                    const targetFolderId = sec.key.startsWith("folder:")
+                      ? sec.key.slice("folder:".length)
+                      : (activePreviewFolder?.id ?? currentDrillFolderId ?? null);
+                    onCreateChat(targetFolderId === "__unfiled__" ? null : targetFolderId);
+                  };
                   return (
-                    <div key={sec.key} className="space-y-2">
-                      {showHeading && (
+                    <section
+                      key={sec.key}
+                      className="rounded-lg border overflow-hidden shadow-sm"
+                      style={{
+                        backgroundColor: "var(--bg-elevated)",
+                        borderColor: "var(--border-strong)",
+                      }}
+                    >
+                      <div
+                        className={`flex items-center justify-between gap-2 px-3 py-2 transition-colors ${
+                          !collapsed ? "border-b" : ""
+                        }`}
+                        style={{ borderColor: "var(--border-subtle)" }}
+                      >
                         <button
                           type="button"
                           onClick={() =>
@@ -1899,74 +1949,91 @@ export const AiVaultSplitWorkspace: React.FC<AiVaultSplitWorkspaceProps> = ({
                             }))
                           }
                           aria-expanded={!collapsed}
-                          className="w-full flex items-center justify-between gap-2 px-0.5 py-0.5 text-left cursor-pointer hover:text-[var(--text-primary)]"
-                          style={{ color: "var(--text-muted)" }}
+                          className="flex-1 min-w-0 flex items-center gap-2 text-left cursor-pointer hover:text-[var(--text-primary)]"
+                          style={{ color: "var(--text-primary)" }}
                         >
-                          <span className="inline-flex items-center gap-1.5 text-[10.5px] font-mono uppercase tracking-wider">
-                            {collapsed ? (
-                              <ChevronRight className="w-3.5 h-3.5" />
-                            ) : (
-                              <ChevronDown className="w-3.5 h-3.5" />
-                            )}
-                            <span>{sec.label}</span>
+                          {collapsed ? (
+                            <ChevronRight
+                              className="w-3.5 h-3.5 shrink-0"
+                              style={{ color: "var(--text-muted)" }}
+                            />
+                          ) : (
+                            <ChevronDown
+                              className="w-3.5 h-3.5 shrink-0"
+                              style={{ color: "var(--text-muted)" }}
+                            />
+                          )}
+                          <span className="text-[13px] font-semibold tracking-tight truncate">
+                            {panelTitle}
                           </span>
-                          <span className="text-[11px] font-mono tabular-nums">
+                          <span
+                            className="text-[11px] font-mono tabular-nums shrink-0"
+                            style={{ color: "var(--text-muted)" }}
+                          >
                             {sec.chats.length}
                           </span>
                         </button>
-                      )}
+                        <button
+                          type="button"
+                          onClick={handleAddToSection}
+                          className="h-6 px-2 rounded-md text-[11px] font-medium inline-flex items-center gap-1 transition-colors hover:bg-[var(--bg-surface-subtle)] cursor-pointer whitespace-nowrap shrink-0"
+                          style={{ color: "var(--text-secondary)" }}
+                        >
+                          <Plus className="w-3 h-3" />
+                          <span>Add</span>
+                        </button>
+                      </div>
 
                       {!collapsed &&
                         (rightLayout === "grid" ? (
-                          <div className="grid grid-cols-1 xl:grid-cols-2 gap-3">
-                            {sec.chats.map((chat) => (
-                              <div
-                                key={chat.id}
-                                className="relative group"
-                                onClickCapture={(e) => {
-                                  if (
-                                    (e.target as HTMLElement)?.closest("button, a, input")
-                                  ) {
-                                    return;
-                                  }
-                                  e.preventDefault();
-                                  e.stopPropagation();
-                                  handleOpenInlineEditor(chat.id);
-                                }}
-                              >
-                                {renderChatCard(chat)}
-                              </div>
-                            ))}
+                          <div className="p-3">
+                            <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-3.5">
+                              {sec.chats.map((chat) => (
+                                <div
+                                  key={chat.id}
+                                  className="relative group"
+                                  onClickCapture={(e) => {
+                                    if (
+                                      (e.target as HTMLElement)?.closest("button, a, input")
+                                    ) {
+                                      return;
+                                    }
+                                    e.preventDefault();
+                                    e.stopPropagation();
+                                    handleOpenInlineEditor(chat.id);
+                                  }}
+                                >
+                                  {renderChatCard(chat)}
+                                </div>
+                              ))}
+                            </div>
                           </div>
                         ) : (
-                          <div
-                            className="rounded-xl border overflow-hidden divide-y divide-[var(--border-subtle)]"
-                            style={{
-                              backgroundColor: "var(--bg-surface)",
-                              borderColor: "var(--border-subtle)",
-                            }}
-                          >
-                            {sec.chats.map((chat, idx) => (
-                              <div
-                                key={chat.id}
-                                className="group hover:bg-[var(--bg-surface-subtle)] transition-colors cursor-pointer"
-                                onClickCapture={(e) => {
-                                  if (
-                                    (e.target as HTMLElement)?.closest("button, a, input")
-                                  ) {
-                                    return;
-                                  }
-                                  e.preventDefault();
-                                  e.stopPropagation();
-                                  handleOpenInlineEditor(chat.id);
-                                }}
-                              >
-                                {renderChatTableRow(chat, idx)}
-                              </div>
-                            ))}
+                          <div className="overflow-x-auto">
+                            {renderChatTableHeader?.()}
+                            <div className="divide-y divide-[var(--border-subtle)]">
+                              {sec.chats.map((chat, idx) => (
+                                <div
+                                  key={chat.id}
+                                  className="group hover:bg-[var(--bg-surface-subtle)] transition-colors cursor-pointer"
+                                  onClickCapture={(e) => {
+                                    if (
+                                      (e.target as HTMLElement)?.closest("button, a, input")
+                                    ) {
+                                      return;
+                                    }
+                                    e.preventDefault();
+                                    e.stopPropagation();
+                                    handleOpenInlineEditor(chat.id);
+                                  }}
+                                >
+                                  {renderChatTableRow(chat, idx)}
+                                </div>
+                              ))}
+                            </div>
                           </div>
                         ))}
-                    </div>
+                    </section>
                   );
                 })
               )}

@@ -319,6 +319,10 @@ interface ListsSplitWorkspaceProps {
   renderCard: (item: ListItem) => React.ReactNode;
   renderTableRow: (item: ListItem) => React.ReactNode;
   renderTableHeader?: (tableKey: string) => React.ReactNode;
+  renderSublistsShelfForParent?: (
+    parentList: ListCollection,
+    onSelectSublist: (sub: ListCollection, opts?: { newTab?: boolean }) => void,
+  ) => React.ReactNode;
   renderItemEditor?: (
     item: ListItem,
     controls: { onCloseEditor: () => void; breadcrumbBar?: React.ReactNode },
@@ -367,6 +371,7 @@ export const ListsSplitWorkspace: React.FC<ListsSplitWorkspaceProps> = ({
   renderCard,
   renderTableRow,
   renderTableHeader,
+  renderSublistsShelfForParent,
   renderItemEditor,
 }) => {
   const splitScopeKey = currentList?.id
@@ -530,6 +535,8 @@ export const ListsSplitWorkspace: React.FC<ListsSplitWorkspaceProps> = ({
   }, []);
   const [quickAddOpen, setQuickAddOpen] = useState(false);
   const [quickAddText, setQuickAddText] = useState("");
+  const [addingSectionKey, setAddingSectionKey] = useState<string | null>(null);
+  const [addingSectionText, setAddingSectionText] = useState("");
   const [rowContextMenu, setRowContextMenu] = useState<
     | { kind: "root"; x: number; y: number }
     | {
@@ -911,11 +918,6 @@ export const ListsSplitWorkspace: React.FC<ListsSplitWorkspaceProps> = ({
         isExpanded,
         count: getSubtreeItems(sub.id).length,
       });
-      if (hasChildren && isExpanded) {
-        for (const k of kids) {
-          visit(k, depth + 1);
-        }
-      }
     };
 
     const hiddenSublists = getHiddenGroupSet(groupPrefs, "sublist");
@@ -2029,9 +2031,9 @@ export const ListsSplitWorkspace: React.FC<ListsSplitWorkspaceProps> = ({
           </form>
         )}
 
-        {/* Scrollable Rail Body: Clean Nested Sublists / Groups ONLY */}
+        {/* Scrollable Rail Body: Overview + Divider + Flat Direct Children / Groups */}
         <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain p-1.5 space-y-0.5">
-          {/* Root / Current List Summary Row */}
+          {/* Top Overview Row */}
           {(() => {
             const isRootActive = !previewBucketKey;
             return (
@@ -2054,19 +2056,7 @@ export const ListsSplitWorkspace: React.FC<ListsSplitWorkspaceProps> = ({
                 className={`relative w-full px-2 ${
                   isCompact ? "py-1.5" : "py-2"
                 } rounded-lg flex items-center justify-between gap-2 text-left transition-colors hover:bg-[var(--bg-surface-hover)] cursor-pointer`}
-                style={{
-                  backgroundColor: isRootActive
-                    ? "var(--accent-soft)"
-                    : "transparent",
-                }}
               >
-                {isRootActive && (
-                  <span
-                    aria-hidden="true"
-                    className="absolute left-0 top-1.5 bottom-1.5 w-[3px] rounded-r-full"
-                    style={{ backgroundColor: "var(--accent)" }}
-                  />
-                )}
                 <span className="flex items-center gap-2 min-w-0">
                   <Home
                     className="w-3.5 h-3.5 shrink-0"
@@ -2077,14 +2067,16 @@ export const ListsSplitWorkspace: React.FC<ListsSplitWorkspaceProps> = ({
                     }}
                   />
                   <span
-                    className="text-xs font-semibold truncate"
+                    className={`text-xs truncate ${
+                      isRootActive ? "font-semibold" : "font-medium"
+                    }`}
                     style={{
                       color: isRootActive
                         ? "var(--accent)"
                         : "var(--text-primary)",
                     }}
                   >
-                    Root Scope
+                    Overview
                   </span>
                 </span>
                 <span
@@ -2097,11 +2089,42 @@ export const ListsSplitWorkspace: React.FC<ListsSplitWorkspaceProps> = ({
             );
           })()}
 
-          {/* Nested Sublist Rows (Auto lens) */}
+          {/* Subtle Divider + Section Micro-Header */}
+          <div
+            className="mt-1.5 pt-2 border-t px-2 pb-1 flex items-center justify-between gap-2"
+            style={{ borderColor: "var(--border-subtle)" }}
+          >
+            <span
+              className="text-[10px] font-semibold uppercase tracking-wider truncate"
+              style={{ color: "var(--text-muted)" }}
+            >
+              {activeLens === "auto" ? "Sub-lists" : "Groups"}
+            </span>
+            {activeLens === "auto" && onCreateSublist && (
+              <button
+                type="button"
+                onClick={() => {
+                  if (drillSublistId && currentDrillList && onCreateSublistFor) {
+                    onCreateSublistFor(currentDrillList);
+                  } else {
+                    onCreateSublist();
+                  }
+                }}
+                title="New sublist"
+                aria-label="New sublist"
+                className="h-4 w-4 rounded inline-flex items-center justify-center shrink-0 cursor-pointer hover:bg-[var(--bg-surface-hover)] transition-colors"
+                style={{ color: "var(--text-muted)" }}
+              >
+                <Plus className="w-3 h-3" />
+              </button>
+            )}
+          </div>
+
+          {/* Flat Direct Sublist Rows (Auto lens) */}
           {activeLens === "auto" &&
             nestedSublistRows.map((row) => {
               if (row.kind !== "sublist") return null;
-              const { list: sub, depth, hasChildren, isExpanded, count } = row;
+              const { list: sub, hasChildren, isExpanded, count } = row;
               const active = previewBucketKey === row.key;
               const focused = focusedRowKey === row.key;
               const isDropTarget = dragHoverTarget === row.key;
@@ -2234,9 +2257,9 @@ export const ListsSplitWorkspace: React.FC<ListsSplitWorkspaceProps> = ({
                       }
                     }
                   }}
-                  className={`group relative w-full pr-2 ${
+                  className={`group relative w-full px-2 ${
                     isCompact ? "py-1.5" : "py-2"
-                  } rounded-lg flex items-center justify-between gap-1.5 text-left transition-colors hover:bg-[var(--bg-surface-hover)] cursor-pointer ${
+                  } rounded-lg flex items-center justify-between gap-2 text-left transition-colors hover:bg-[var(--bg-surface-hover)] cursor-pointer ${
                     isBeingDragged ? "opacity-45" : ""
                   } ${
                     isDropTarget || dropPos === "inside"
@@ -2244,11 +2267,10 @@ export const ListsSplitWorkspace: React.FC<ListsSplitWorkspaceProps> = ({
                       : ""
                   }`}
                   style={{
-                    paddingLeft: `${8 + depth * 14}px`,
                     backgroundColor:
-                      isDropTarget || dropPos === "inside" || active
+                      isDropTarget || dropPos === "inside"
                         ? "var(--accent-soft)"
-                        : focused
+                        : !active && focused
                           ? "var(--bg-surface-subtle)"
                           : "transparent",
                     boxShadow:
@@ -2264,56 +2286,20 @@ export const ListsSplitWorkspace: React.FC<ListsSplitWorkspaceProps> = ({
                       : sub.title
                   }
                 >
-                  {active && (
-                    <span
-                      aria-hidden="true"
-                      className="absolute left-0 top-1.5 bottom-1.5 w-[3px] rounded-r-full"
-                      style={{ backgroundColor: "var(--accent)" }}
-                    />
-                  )}
-                  <span className="flex items-center gap-1.5 min-w-0 flex-1">
-                    <button
-                      type="button"
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        if (hasChildren) {
-                          setExpandedSublistIds((prev) => ({
-                            ...prev,
-                            [sub.id]: !prev[sub.id],
-                          }));
-                        } else {
-                          handleDrillIntoSublist(sub.id);
-                        }
-                      }}
-                      aria-label={
-                        hasChildren
-                          ? isExpanded
-                            ? "Collapse sublist"
-                            : "Expand sublist"
-                          : "Open sublist"
-                      }
-                      className={`h-4 w-4 rounded inline-flex items-center justify-center shrink-0 cursor-pointer hover:bg-[var(--bg-surface-hover)] ${
-                        hasChildren
-                          ? "opacity-80"
-                          : "opacity-0 group-hover:opacity-60"
-                      }`}
-                      style={{ color: "var(--text-muted)" }}
-                    >
-                      {hasChildren && isExpanded ? (
-                        <ChevronDown className="w-3 h-3" />
-                      ) : (
-                        <ChevronRight className="w-3 h-3" />
-                      )}
-                    </button>
+                  <span className="flex items-center gap-2 min-w-0 flex-1">
                     <DynamicIcon
                       name={sub.icon || "ListChecks"}
                       className="w-3.5 h-3.5 shrink-0"
                       style={{
-                        color: sub.color || currentList?.color || "var(--accent)",
+                        color: active
+                          ? "var(--accent)"
+                          : sub.color || currentList?.color || "var(--accent)",
                       }}
                     />
                     <span
-                      className="text-xs font-medium truncate"
+                      className={`text-xs truncate ${
+                        active ? "font-semibold" : "font-medium"
+                      }`}
                       style={{
                         color: active ? "var(--accent)" : "var(--text-primary)",
                       }}
@@ -2321,11 +2307,30 @@ export const ListsSplitWorkspace: React.FC<ListsSplitWorkspaceProps> = ({
                       {sub.title}
                     </span>
                   </span>
-                  <span
-                    className="text-[11px] font-mono tabular-nums shrink-0"
-                    style={{ color: "var(--text-muted)" }}
-                  >
-                    {count}
+                  <span className="flex items-center gap-1 shrink-0">
+                    <span
+                      className="text-[11px] font-mono tabular-nums"
+                      style={{ color: "var(--text-muted)" }}
+                    >
+                      {count}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        handleDrillIntoSublist(sub.id);
+                      }}
+                      aria-label={`Open ${sub.title}`}
+                      title={`Open ${sub.title}`}
+                      className={`h-4 w-4 rounded inline-flex items-center justify-center shrink-0 cursor-pointer hover:bg-[var(--bg-surface-hover)] transition-opacity ${
+                        hasChildren
+                          ? "opacity-55 group-hover:opacity-100"
+                          : "opacity-0 group-hover:opacity-55 hover:!opacity-100"
+                      }`}
+                      style={{ color: "var(--text-muted)" }}
+                    >
+                      <ChevronRight className="w-3 h-3" />
+                    </button>
                   </span>
                 </div>
               );
@@ -2424,24 +2429,16 @@ export const ListsSplitWorkspace: React.FC<ListsSplitWorkspaceProps> = ({
                     isCompact ? "py-1.5" : "py-2"
                   } rounded-lg flex items-center justify-between gap-2 text-left transition-colors hover:bg-[var(--bg-surface-hover)] cursor-pointer`}
                   style={{
-                    backgroundColor:
-                      isDropTarget || active
-                        ? "var(--accent-soft)"
-                        : focused
-                          ? "var(--bg-surface-subtle)"
-                          : "transparent",
+                    backgroundColor: isDropTarget
+                      ? "var(--accent-soft)"
+                      : !active && focused
+                        ? "var(--bg-surface-subtle)"
+                        : "transparent",
                     outline: isDropTarget
                       ? "1.5px solid var(--accent)"
                       : "none",
                   }}
                 >
-                  {active && (
-                    <span
-                      aria-hidden="true"
-                      className="absolute left-0 top-1.5 bottom-1.5 w-[3px] rounded-r-full"
-                      style={{ backgroundColor: "var(--accent)" }}
-                    />
-                  )}
                   <span className="flex items-center gap-2 min-w-0">
                     {StatusIcon ? (
                       <StatusIcon
@@ -2472,7 +2469,9 @@ export const ListsSplitWorkspace: React.FC<ListsSplitWorkspaceProps> = ({
                       />
                     )}
                     <span
-                      className="text-xs font-medium truncate"
+                      className={`text-xs truncate ${
+                        active ? "font-semibold" : "font-medium"
+                      }`}
                       style={{
                         color: active ? "var(--accent)" : "var(--text-primary)",
                       }}
@@ -2866,6 +2865,31 @@ export const ListsSplitWorkspace: React.FC<ListsSplitWorkspaceProps> = ({
               onDragOver={handleRightPaneDragOver}
               className="flex-1 min-h-0 overflow-y-auto overscroll-contain p-3 sm:p-4 space-y-4"
             >
+              {/* Horizontal scrollable Sub-lists cards shelf (Overview & any sublist tab with children) */}
+              {(() => {
+                if (!renderSublistsShelfForParent) return null;
+                const activeShelfParent =
+                  activePreviewSublist ??
+                  (activePreviewBucket ? null : currentDrillList);
+                if (!activeShelfParent) return null;
+                return renderSublistsShelfForParent(
+                  activeShelfParent,
+                  (sub, opts) => {
+                    if (opts?.newTab) {
+                      onOpenSublistInTab?.(sub.id);
+                      return;
+                    }
+                    if (sub.parentId === currentDrillListId) {
+                      setFocusedRowKey(`sublist:${sub.id}`);
+                      setPreviewBucketKey(`sublist:${sub.id}`);
+                      setInlineEditorItemId(null);
+                      setMobilePane("overview");
+                      return;
+                    }
+                    handleDrillIntoSublist(sub.id);
+                  },
+                );
+              })()}
               {rightPaneItems.length === 0 ? (
                 <div
                   className="rounded-xl border border-dashed py-12 px-4 text-center space-y-2"
@@ -2895,12 +2919,16 @@ export const ListsSplitWorkspace: React.FC<ListsSplitWorkspaceProps> = ({
                 </div>
               ) : (
                 rightSections.map((sec) => {
-                  const showHeading = Boolean(sec.label);
-                  const collapsed =
-                    showHeading &&
-                    Boolean(
-                      collapsedRightSections[sec.key] ?? sec.defaultCollapsed,
-                    );
+                  const panelTitle =
+                    sec.label ||
+                    activePreviewSublist?.title ||
+                    activePreviewBucket?.label ||
+                    (drillSublistId ? currentDrillList?.title : scopeLabel) ||
+                    "Items";
+                  const isAddingHere = addingSectionKey === sec.key;
+                  const collapsed = Boolean(
+                    collapsedRightSections[sec.key] ?? sec.defaultCollapsed,
+                  );
                   const secDropTarget = (() => {
                     if (sec.key.startsWith("st:")) {
                       return {
@@ -3011,8 +3039,38 @@ export const ListsSplitWorkspace: React.FC<ListsSplitWorkspaceProps> = ({
                       );
                     }
                   };
+                  const handleSectionAddSubmit = (e: React.FormEvent) => {
+                    e.preventDefault();
+                    const trimmed = addingSectionText.trim();
+                    if (!trimmed) return;
+                    const hints: {
+                      listId?: string;
+                      status?: ListItemStatus;
+                      tag?: string | null;
+                      dateKey?: string;
+                    } = {};
+                    if (activePreviewSublist) hints.listId = activePreviewSublist.id;
+                    else if (drillSublistId) hints.listId = drillSublistId;
+                    if (activePreviewBucket?.status) {
+                      hints.status = activePreviewBucket.status;
+                    }
+                    if (activePreviewBucket?.tag) {
+                      hints.tag = activePreviewBucket.tag;
+                    }
+                    if (secDropTarget?.kind === "sublist") {
+                      hints.listId = secDropTarget.listId;
+                    } else if (secDropTarget?.kind === "status") {
+                      hints.status = secDropTarget.status;
+                    } else if (secDropTarget?.kind === "tag") {
+                      hints.tag = secDropTarget.tag;
+                    }
+                    onQuickAddItem(trimmed, hints);
+                    setAddingSectionText("");
+                    setAddingSectionKey(null);
+                  };
+                  const showPanelBody = !collapsed || isAddingHere;
                   return (
-                    <div
+                    <section
                       key={sec.key}
                       onDragOver={handleSecDragOver}
                       onDragLeave={(e) => {
@@ -3025,25 +3083,30 @@ export const ListsSplitWorkspace: React.FC<ListsSplitWorkspaceProps> = ({
                         }
                       }}
                       onDrop={handleSecDrop}
-                      className={`space-y-2 rounded-xl transition-all ${
+                      className={`rounded-lg border overflow-hidden shadow-sm transition-all ${
                         isSectionDropHover
-                          ? "p-2 -m-2 border ring-1 ring-[var(--accent)]/60"
+                          ? "ring-1 ring-[var(--accent)]/60"
                           : ""
                       }`}
-                      style={
-                        isSectionDropHover
-                          ? {
-                              backgroundColor: "var(--accent-soft)",
-                              borderColor: "var(--accent)",
-                            }
-                          : undefined
-                      }
+                      style={{
+                        backgroundColor: isSectionDropHover
+                          ? "var(--accent-soft)"
+                          : "var(--bg-elevated)",
+                        borderColor: isSectionDropHover
+                          ? "var(--accent)"
+                          : "var(--border-strong)",
+                      }}
                     >
-                      {showHeading && (
+                      <div
+                        onDragOver={handleSecDragOver}
+                        onDrop={handleSecDrop}
+                        className={`flex items-center justify-between gap-2 px-3 py-2 transition-colors ${
+                          showPanelBody ? "border-b" : ""
+                        }`}
+                        style={{ borderColor: "var(--border-subtle)" }}
+                      >
                         <button
                           type="button"
-                          onDragOver={handleSecDragOver}
-                          onDrop={handleSecDrop}
                           onClick={() =>
                             setCollapsedRightSections((prev) => ({
                               ...prev,
@@ -3053,66 +3116,107 @@ export const ListsSplitWorkspace: React.FC<ListsSplitWorkspaceProps> = ({
                             }))
                           }
                           aria-expanded={!collapsed}
-                          className="w-full flex items-center justify-between gap-2 px-0.5 py-0.5 text-left cursor-pointer hover:text-[var(--text-primary)]"
+                          className="flex-1 min-w-0 flex items-center gap-2 text-left cursor-pointer hover:text-[var(--text-primary)]"
                           style={{
                             color: isSectionDropHover
                               ? "var(--accent)"
-                              : "var(--text-muted)",
+                              : "var(--text-primary)",
                           }}
                         >
-                          <span className="inline-flex items-center gap-1.5 text-[10.5px] font-mono uppercase tracking-wider">
-                            {collapsed ? (
-                              <ChevronRight className="w-3.5 h-3.5" />
-                            ) : (
-                              <ChevronDown className="w-3.5 h-3.5" />
-                            )}
-                            <span>{sec.label}</span>
+                          {collapsed ? (
+                            <ChevronRight
+                              className="w-3.5 h-3.5 shrink-0"
+                              style={{ color: "var(--text-muted)" }}
+                            />
+                          ) : (
+                            <ChevronDown
+                              className="w-3.5 h-3.5 shrink-0"
+                              style={{ color: "var(--text-muted)" }}
+                            />
+                          )}
+                          <span className="text-[13px] font-semibold tracking-tight truncate">
+                            {panelTitle}
                           </span>
-                          <span className="text-[11px] font-mono tabular-nums">
+                          <span
+                            className="text-[11px] font-mono tabular-nums shrink-0"
+                            style={{ color: "var(--text-muted)" }}
+                          >
                             {sec.items.length}
                           </span>
                         </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            if (collapsed) {
+                              setCollapsedRightSections((prev) => ({
+                                ...prev,
+                                [sec.key]: false,
+                              }));
+                            }
+                            setAddingSectionKey((prev) =>
+                              prev === sec.key ? null : sec.key,
+                            );
+                            setAddingSectionText("");
+                          }}
+                          className="h-6 px-2 rounded-md text-[11px] font-medium inline-flex items-center gap-1 transition-colors hover:bg-[var(--bg-surface-subtle)] cursor-pointer whitespace-nowrap shrink-0"
+                          style={{ color: "var(--text-secondary)" }}
+                        >
+                          <Plus className="w-3 h-3" />
+                          <span>Add</span>
+                        </button>
+                      </div>
+
+                      {isAddingHere && (
+                        <form
+                          onSubmit={handleSectionAddSubmit}
+                          className={`px-3 py-2 flex items-center gap-1.5 ${
+                            !collapsed ? "border-b" : ""
+                          }`}
+                          style={{
+                            backgroundColor: "var(--bg-surface)",
+                            borderColor: "var(--border-subtle)",
+                          }}
+                        >
+                          <input
+                            autoFocus
+                            type="text"
+                            value={addingSectionText}
+                            onChange={(e) => setAddingSectionText(e.target.value)}
+                            onKeyDown={(e) => {
+                              if (e.key === "Escape") {
+                                setAddingSectionKey(null);
+                                setAddingSectionText("");
+                              }
+                            }}
+                            placeholder={`Add to ${panelTitle}...`}
+                            className="flex-1 min-w-0 h-7 px-2.5 rounded-md border text-xs outline-none focus:border-[var(--accent)]"
+                            style={{
+                              backgroundColor: "var(--bg-canvas)",
+                              borderColor: "var(--border-strong)",
+                              color: "var(--text-primary)",
+                            }}
+                          />
+                          <button
+                            type="submit"
+                            className="h-7 px-2.5 rounded-md text-[11px] font-semibold cursor-pointer shrink-0"
+                            style={{
+                              backgroundColor: "var(--accent)",
+                              color: "var(--accent-fg)",
+                            }}
+                          >
+                            Add
+                          </button>
+                        </form>
                       )}
 
                       {!collapsed &&
                         (rightLayout === "grid" ? (
-                          <div className={gridClassName}>
-                            {sec.items.map((item) => (
-                              <div
-                                key={item.id}
-                                className="relative group"
-                                onClickCapture={(e) => {
-                                  if (!useInlineEditor) return;
-                                  if (
-                                    (e.target as HTMLElement)?.closest(
-                                      "button, a, input, [role='checkbox']",
-                                    )
-                                  ) {
-                                    return;
-                                  }
-                                  e.preventDefault();
-                                  e.stopPropagation();
-                                  handleOpenInlineEditor(item.id);
-                                }}
-                              >
-                                {renderCard(item)}
-                              </div>
-                            ))}
-                          </div>
-                        ) : (
-                          <div
-                            className="rounded-lg border overflow-hidden"
-                            style={{
-                              backgroundColor: "var(--bg-surface)",
-                              borderColor: "var(--border-subtle)",
-                            }}
-                          >
-                            {renderTableHeader?.(`split:${sec.key}`)}
-                            <div className="divide-y divide-[var(--border-subtle)]">
+                          <div className="p-3">
+                            <div className={gridClassName}>
                               {sec.items.map((item) => (
                                 <div
                                   key={item.id}
-                                  className="group hover:bg-[var(--bg-surface-subtle)] transition-colors cursor-pointer"
+                                  className="relative group"
                                   onClickCapture={(e) => {
                                     if (!useInlineEditor) return;
                                     if (
@@ -3127,13 +3231,42 @@ export const ListsSplitWorkspace: React.FC<ListsSplitWorkspaceProps> = ({
                                     handleOpenInlineEditor(item.id);
                                   }}
                                 >
-                                  {renderTableRow(item)}
+                                  {renderCard(item)}
                                 </div>
                               ))}
                             </div>
                           </div>
+                        ) : (
+                          <div className="overflow-x-auto">
+                            <div className="min-w-max w-full">
+                              {renderTableHeader?.(`split:${sec.key}`)}
+                              <div className="divide-y divide-[var(--border-subtle)]">
+                                {sec.items.map((item) => (
+                                  <div
+                                    key={item.id}
+                                    className="group hover:bg-[var(--bg-surface-subtle)] transition-colors cursor-pointer"
+                                    onClickCapture={(e) => {
+                                      if (!useInlineEditor) return;
+                                      if (
+                                        (e.target as HTMLElement)?.closest(
+                                          "button, a, input, [role='checkbox']",
+                                        )
+                                      ) {
+                                        return;
+                                      }
+                                      e.preventDefault();
+                                      e.stopPropagation();
+                                      handleOpenInlineEditor(item.id);
+                                    }}
+                                  >
+                                    {renderTableRow(item)}
+                                  </div>
+                                ))}
+                              </div>
+                            </div>
+                          </div>
                         ))}
-                    </div>
+                    </section>
                   );
                 })
               )}

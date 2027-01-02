@@ -7275,19 +7275,39 @@ export const NotesView: React.FC<NotesViewProps> = ({
               );
             };
 
-            const renderNotebooksShelf = () => {
-              if (notebooksShelfItems.length === 0) return null;
-              const isSubNbMode =
-                effectiveScope.kind === "notebook" && Boolean(activeNotebook);
+            const renderNotebooksShelf = (options?: {
+              parentNotebookId?: string | null;
+              items?: NoteNotebook[];
+              onSelectNotebook?: (
+                nb: NoteNotebook,
+                opts?: { newTab?: boolean },
+              ) => void;
+            }) => {
+              const targetItems =
+                options?.items !== undefined
+                  ? options.items
+                  : notebooksShelfItems;
+              if (targetItems.length === 0) return null;
+              const targetParentId =
+                options?.parentNotebookId !== undefined
+                  ? options.parentNotebookId
+                  : effectiveScope.kind === "notebook" && activeNotebook
+                    ? activeNotebook.id
+                    : null;
+              const isSubNbMode = Boolean(targetParentId);
+              const subNbCollapseKey =
+                options?.parentNotebookId !== undefined && targetParentId
+                  ? `shelf:subnotebooks:${targetParentId}`
+                  : "shelf:subnotebooks";
               const isShelfCollapsed = isSubNbMode
-                ? Boolean(collapsedGroups["shelf:subnotebooks"])
+                ? Boolean(collapsedGroups[subNbCollapseKey])
                 : effectiveScope.kind === "all"
                   ? allNotesShelfCollapsed
                   : Boolean(collapsedGroups["shelf:notebooks"]);
 
               const handleToggleShelfCollapse = () => {
                 if (isSubNbMode) {
-                  toggleGroupCollapsed("shelf:subnotebooks");
+                  toggleGroupCollapsed(subNbCollapseKey);
                 } else if (effectiveScope.kind === "all") {
                   setAllNotesShelfCollapsed((prev) => !prev);
                 } else {
@@ -7325,7 +7345,7 @@ export const NotesView: React.FC<NotesViewProps> = ({
                         className="text-[11px] font-mono tabular-nums"
                         style={{ color: "var(--text-muted)" }}
                       >
-                        {notebooksShelfItems.length}
+                        {targetItems.length}
                       </span>
                     </button>
 
@@ -7339,10 +7359,7 @@ export const NotesView: React.FC<NotesViewProps> = ({
                             name: "",
                             icon: "BookOpen",
                             color: undefined,
-                            parentId:
-                              isSubNbMode && activeNotebook
-                                ? activeNotebook.id
-                                : null,
+                            parentId: targetParentId,
                           });
                         }}
                         className="h-6 px-2 rounded-md text-[11px] font-medium inline-flex items-center gap-1 transition-colors hover:bg-[var(--bg-surface-subtle)] cursor-pointer"
@@ -7406,7 +7423,7 @@ export const NotesView: React.FC<NotesViewProps> = ({
                       onScroll={updateShelfScrollState}
                       className="flex gap-3 overflow-x-auto no-scrollbar scroll-smooth pb-1 snap-x"
                     >
-                      {notebooksShelfItems.map((nb) => {
+                      {targetItems.map((nb) => {
                         const stats = notebookStatsMap.get(nb.id) || {
                           totalNotes: 0,
                           totalSubNotebooks: 0,
@@ -7450,15 +7467,35 @@ export const NotesView: React.FC<NotesViewProps> = ({
                               setDraggingNotebookId(nb.id);
                             }}
                             onDragEnd={clearAllDragStates}
-                            onClick={() =>
-                              handleSelectScope({
-                                kind: "notebook",
-                                notebookId: nb.id,
-                              })
-                            }
+                            onClick={(e) => {
+                              const newTab = e.metaKey || e.ctrlKey;
+                              if (options?.onSelectNotebook) {
+                                options.onSelectNotebook(nb, { newTab });
+                                return;
+                              }
+                              handleSelectScope(
+                                {
+                                  kind: "notebook",
+                                  notebookId: nb.id,
+                                },
+                                newTab
+                                  ? { newTab: true, activate: true }
+                                  : undefined,
+                              );
+                            }}
+                            onAuxClick={(e) => {
+                              if (e.button === 1 && options?.onSelectNotebook) {
+                                e.preventDefault();
+                                options.onSelectNotebook(nb, { newTab: true });
+                              }
+                            }}
                             onKeyDown={(e) => {
                               if (e.key === "Enter" || e.key === " ") {
                                 e.preventDefault();
+                                if (options?.onSelectNotebook) {
+                                  options.onSelectNotebook(nb);
+                                  return;
+                                }
                                 handleSelectScope({
                                   kind: "notebook",
                                   notebookId: nb.id,
@@ -7928,6 +7965,31 @@ export const NotesView: React.FC<NotesViewProps> = ({
                   renderNoteCard={(note) =>
                     renderGridCard(note, false, undefined, "splitgrid")
                   }
+                  renderNoteTableHeader={(tableKey) =>
+                    renderTableHeader("Notebook", tableKey)
+                  }
+                  renderNoteTableRow={(note) =>
+                    renderListRow(note, false, undefined, "splittable")
+                  }
+                  renderNotebooksShelfForParent={(
+                    parentNotebookId,
+                    onSelectNotebook,
+                  ) => {
+                    const items =
+                      parentNotebookId ===
+                      (effectiveScope.kind === "notebook" && activeNotebook
+                        ? activeNotebook.id
+                        : null)
+                        ? notebooksShelfItems
+                        : parentNotebookId
+                          ? (notebookChildrenMap.get(parentNotebookId) ?? [])
+                          : notebooksShelfItems;
+                    return renderNotebooksShelf({
+                      parentNotebookId,
+                      items,
+                      onSelectNotebook,
+                    });
+                  }}
                 />
               );
             }

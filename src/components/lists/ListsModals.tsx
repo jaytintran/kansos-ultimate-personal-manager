@@ -23,7 +23,15 @@ import { ListsDisplayTabsPanel } from "./ListsDisplayTabsPanel";
 import { formatCompactDayHeading, getEntryDayKey, toLocalDateKey } from "../../utils/date";
 
 export type ListsViewMode = "grid" | "table" | "board" | "split";
-export type ListsGroupBy = "tag" | "status" | "sublist" | "subtab" | "date" | "none";
+export type ListsGroupBy =
+  | "tag"
+  | "topic"
+  | "status"
+  | "sublist"
+  | "subtab"
+  | "date"
+  | "provider"
+  | "none";
 export type ListsSortMode =
   | "custom"
   | "newest"

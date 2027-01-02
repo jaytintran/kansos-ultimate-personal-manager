@@ -3312,12 +3312,24 @@ export const AiVaultView: React.FC<AiVaultViewProps> = ({
   }, [selectedIds, chatById, bodiesById, addNotePage, toggleAiChatNoteLink, pushToast]);
 
   // Horizontal scrollable Folder Cards Shelf
-  const renderFoldersShelf = () => {
-    if (folderShelfItems.length === 0) return null;
-    const isSearching = Boolean(searchQuery.trim());
+  const renderFoldersShelf = (options?: {
+    parentFolderId?: string | null;
+    items?: AiChatFolder[];
+    onSelectFolder?: (folder: AiChatFolder, opts?: { newTab?: boolean }) => void;
+  }) => {
+    const targetItems =
+      options?.items !== undefined ? options.items : folderShelfItems;
+    if (targetItems.length === 0) return null;
+    const isSearching = options === undefined && Boolean(searchQuery.trim());
+    const targetParentId =
+      options?.parentFolderId !== undefined
+        ? options.parentFolderId
+        : displayScope.kind === "folder"
+          ? displayScope.folderId
+          : null;
     const heading = isSearching
       ? "Matching Folders"
-      : displayScope.kind === "folder"
+      : targetParentId
         ? "Subfolders"
         : "Folders";
 
@@ -3335,7 +3347,7 @@ export const AiVaultView: React.FC<AiVaultViewProps> = ({
               className="text-[11px] font-mono tabular-nums"
               style={{ color: "var(--text-muted)" }}
             >
-              {folderShelfItems.length}
+              {targetItems.length}
             </span>
           </div>
           <button
@@ -3343,8 +3355,7 @@ export const AiVaultView: React.FC<AiVaultViewProps> = ({
             onClick={() =>
               setFolderModal({
                 mode: "create",
-                parentId:
-                  displayScope.kind === "folder" ? displayScope.folderId : null,
+                parentId: targetParentId,
                 name: "",
                 icon: "Folder",
               })
@@ -3358,7 +3369,7 @@ export const AiVaultView: React.FC<AiVaultViewProps> = ({
         </div>
 
         <div className="flex items-stretch gap-2.5 overflow-x-auto pb-1 no-scrollbar">
-          {folderShelfItems.map((folder) => {
+          {targetItems.map((folder) => {
             const stats = folderStatsById.get(folder.id) ?? {
               recursiveCount: 0,
               directCount: 0,
@@ -3384,6 +3395,10 @@ export const AiVaultView: React.FC<AiVaultViewProps> = ({
                 data-ai-folder-drop-id={folder.id}
                 onClick={(e) => {
                   const wantNewTab = e.ctrlKey || e.metaKey;
+                  if (options?.onSelectFolder) {
+                    options.onSelectFolder(folder, { newTab: wantNewTab });
+                    return;
+                  }
                   handleSelectScope(
                     { kind: "folder", folderId: folder.id },
                     { newTab: wantNewTab, activate: !wantNewTab },
@@ -3392,6 +3407,10 @@ export const AiVaultView: React.FC<AiVaultViewProps> = ({
                 onAuxClick={(e) => {
                   if (e.button === 1) {
                     e.preventDefault();
+                    if (options?.onSelectFolder) {
+                      options.onSelectFolder(folder, { newTab: true });
+                      return;
+                    }
                     handleSelectScope(
                       { kind: "folder", folderId: folder.id },
                       { newTab: true, activate: false },
@@ -3401,6 +3420,10 @@ export const AiVaultView: React.FC<AiVaultViewProps> = ({
                 onKeyDown={(e) => {
                   if (e.key === "Enter" || e.key === " ") {
                     e.preventDefault();
+                    if (options?.onSelectFolder) {
+                      options.onSelectFolder(folder);
+                      return;
+                    }
                     handleSelectScope({ kind: "folder", folderId: folder.id });
                   }
                 }}
@@ -5924,6 +5947,31 @@ export const AiVaultView: React.FC<AiVaultViewProps> = ({
                 renderChatTableRow={(chat, idx) =>
                   renderQuietLedgerRow(chat, idx)
                 }
+                renderChatTableHeader={renderLedgerTableHeader}
+                renderFoldersShelfForParent={(
+                  parentFolderId,
+                  onSelectFolder,
+                ) => {
+                  const scopeFolderId =
+                    displayScope.kind === "folder"
+                      ? displayScope.folderId
+                      : null;
+                  const items =
+                    parentFolderId === scopeFolderId
+                      ? folderShelfItems
+                      : [...folders]
+                          .filter((f) => (f.parentId ?? null) === parentFolderId)
+                          .sort(
+                            (a, b) =>
+                              (a.sortOrder ?? 0) - (b.sortOrder ?? 0) ||
+                              a.name.localeCompare(b.name),
+                          );
+                  return renderFoldersShelf({
+                    parentFolderId,
+                    items,
+                    onSelectFolder,
+                  });
+                }}
                 renderReader={(chat, controls) => (
                   <AiVaultReader
                     key={`home-split-${chat.id}`}

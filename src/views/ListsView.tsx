@@ -115,10 +115,14 @@ import { TargetListPickerModal } from "../components/lists/TargetListPickerModal
 import { DeleteListItemsConfirmModal } from "../components/lists/DeleteListItemsConfirmModal";
 import { ListItemQuickEditModal } from "../components/lists/ListItemQuickEditModal";
 import {
+  buildKanbanColumnsForAll,
+  buildKanbanColumnsForDates,
   buildKanbanColumnsForList,
+  buildKanbanColumnsForProviders,
   buildKanbanColumnsForSmartTab,
   buildKanbanColumnsForSublists,
   buildKanbanColumnsForTags,
+  buildKanbanColumnsForTopics,
   KanbanColumnDef,
   ListKanbanBoard,
 } from "../components/lists/ListKanbanBoard";
@@ -832,6 +836,7 @@ export const ListsView: React.FC<ListsViewProps> = ({
   const [filterMenuOpen, setFilterMenuOpen] = useState(false);
   const [splitModeInspectorOpen, setSplitModeInspectorOpen] = useState(false);
   const [displayMenuOpen, setDisplayMenuOpen] = useState(false);
+  const [groupMenuOpen, setGroupMenuOpen] = useState(false);
   const [organizeGroupsOpen, setOrganizeGroupsOpen] = useState(false);
   const [draggingGroupKey, setDraggingGroupKey] = useState<string | null>(null);
   const [groupDropTarget, setGroupDropTarget] = useState<{
@@ -2343,6 +2348,62 @@ export const ListsView: React.FC<ListsViewProps> = ({
             items: arr,
           }));
       }
+      if (by === "topic") {
+        const map = new Map<string, { label: string; items: ListItem[] }>();
+        const empty: ListItem[] = [];
+        for (const item of items) {
+          const primary = getListItemTopics(item)[0]?.trim();
+          if (!primary) {
+            empty.push(item);
+          } else {
+            const key = primary.toLowerCase();
+            const entry = map.get(key) || { label: primary, items: [] };
+            entry.items.push(item);
+            map.set(key, entry);
+          }
+        }
+        const groups = Array.from(map.entries())
+          .sort(([, a], [, b]) => a.label.localeCompare(b.label))
+          .map(([key, entry]) => ({
+            key: `topic:${key}`,
+            label: entry.label,
+            items: entry.items,
+          }));
+        if (empty.length > 0) {
+          groups.push({ key: "topic:__none__", label: "No Topic", items: empty });
+        }
+        return groups;
+      }
+      if (by === "provider") {
+        const map = new Map<string, { label: string; items: ListItem[] }>();
+        const empty: ListItem[] = [];
+        for (const item of items) {
+          const prov = getListItemProvider(item).trim();
+          if (!prov) {
+            empty.push(item);
+          } else {
+            const key = prov.toLowerCase();
+            const entry = map.get(key) || { label: prov, items: [] };
+            entry.items.push(item);
+            map.set(key, entry);
+          }
+        }
+        const groups = Array.from(map.entries())
+          .sort(([, a], [, b]) => a.label.localeCompare(b.label))
+          .map(([key, entry]) => ({
+            key: `provider:${key}`,
+            label: entry.label,
+            items: entry.items,
+          }));
+        if (empty.length > 0) {
+          groups.push({
+            key: "provider:__none__",
+            label: "No Provider",
+            items: empty,
+          });
+        }
+        return groups;
+      }
       // by === 'tag'
       const map = new Map<string, ListItem[]>();
       for (const item of items) {
@@ -2773,6 +2834,51 @@ export const ListsView: React.FC<ListsViewProps> = ({
           moved === 1
             ? `Moved to ${STATUS_META[targetStatus].label}`
             : `Moved ${moved} items to ${STATUS_META[targetStatus].label}`,
+          "success",
+        );
+      }
+    },
+    [workspace.listItems, updateListItem, appendItemsToGroupEnd, pushToast],
+  );
+
+  const handleChangeItemsTopic = useCallback(
+    (
+      itemIds: string[],
+      topic: string | null,
+      groupItemIds?: string[],
+    ) => {
+      const nextTopic = topic && topic.trim() ? topic.trim() : "";
+      const uniqueIds = Array.from(new Set(itemIds));
+      let changed = 0;
+      for (const id of uniqueIds) {
+        const item = workspace.listItems.find((i) => i.id === id);
+        if (!item) continue;
+        const currentTopics = getListItemTopics(item);
+        if (!nextTopic) {
+          if (currentTopics.length === 0) continue;
+          updateListItem(id, { topics: undefined });
+          changed += 1;
+        } else {
+          if (currentTopics[0]?.toLowerCase() === nextTopic.toLowerCase()) continue;
+          const rest = currentTopics.filter(
+            (t) => t.toLowerCase() !== nextTopic.toLowerCase(),
+          );
+          updateListItem(id, { topics: [nextTopic, ...rest] });
+          changed += 1;
+        }
+      }
+      if (groupItemIds) {
+        appendItemsToGroupEnd(uniqueIds, groupItemIds);
+      }
+      if (changed > 0) {
+        pushToast(
+          nextTopic
+            ? changed === 1
+              ? `Set topic to ${nextTopic}`
+              : `Updated topic on ${changed} items`
+            : changed === 1
+              ? "Cleared topic"
+              : `Cleared topic on ${changed} items`,
           "success",
         );
       }
@@ -3846,34 +3952,50 @@ export const ListsView: React.FC<ListsViewProps> = ({
     if (col.id.startsWith("sublist:")) return col.id;
     if (col.tag) return `#${col.tag}`;
     if (col.id === "tag:__untagged__") return "Untagged";
+    if (col.topic !== undefined) return col.id;
+    if (col.provider !== undefined) return col.id;
+    if (col.dateKey) return col.id;
     return col.id;
   }, []);
 
   const kanbanOrderKind = useMemo<ListsGroupOrderKind | null>(() => {
-    if (isSmartScope) return null;
-    if (
-      effectiveBoardBy === "sublist" &&
-      effectiveBaseList &&
-      effectiveHasSublists
-    ) {
-      return "sublist";
+    if (effectiveGroupBy === "subtab" || effectiveGroupBy === "none") {
+      return null;
     }
-    if (isResourcesScope) return "tag";
-    return "status";
-  }, [isSmartScope, effectiveBoardBy, effectiveBaseList, effectiveHasSublists, isResourcesScope]);
+    if (
+      effectiveGroupBy === "sublist" &&
+      (!effectiveBaseList || !effectiveHasSublists || !includeNested)
+    ) {
+      return isResourcesScope ? "tag" : "status";
+    }
+    if (effectiveGroupBy === "status" && isResourcesScope) {
+      return null;
+    }
+    return isGroupOrderKind(effectiveGroupBy) ? effectiveGroupBy : null;
+  }, [
+    effectiveGroupBy,
+    effectiveBaseList,
+    effectiveHasSublists,
+    includeNested,
+    isResourcesScope,
+  ]);
 
-  // Kanban columns & callbacks
+  // Kanban columns & callbacks (synced with shared effectiveGroupBy)
   const allKanbanColumns = useMemo<KanbanColumnDef[]>(() => {
     let raw: KanbanColumnDef[];
-    if (isSmartScope) {
+    const fallbackColor = currentList?.color || "#64748b";
+    if (effectiveGroupBy === "none") {
+      raw = buildKanbanColumnsForAll(filteredItems, fallbackColor);
+    } else if (effectiveGroupBy === "subtab" && isSmartScope) {
       raw = buildKanbanColumnsForSmartTab(
         filteredItems,
         flattenedLists.map((n) => n.list),
       );
     } else if (
-      effectiveBoardBy === "sublist" &&
+      effectiveGroupBy === "sublist" &&
       effectiveBaseList &&
-      effectiveHasSublists
+      effectiveHasSublists &&
+      includeNested
     ) {
       raw = buildKanbanColumnsForSublists(
         filteredItems,
@@ -3881,6 +4003,37 @@ export const ListsView: React.FC<ListsViewProps> = ({
         effectiveBaseDirectSublists,
         (itemListId, baseId) =>
           getDirectChildBranchId(itemListId, baseId, listTreeIndex.byId),
+      );
+    } else if (effectiveGroupBy === "tag") {
+      raw = buildKanbanColumnsForTags(
+        filteredItems,
+        currentList?.color || "#10b981",
+      );
+    } else if (effectiveGroupBy === "topic") {
+      raw = buildKanbanColumnsForTopics(
+        filteredItems,
+        getListItemTopics,
+        currentList?.color || "#6366f1",
+      );
+    } else if (effectiveGroupBy === "provider") {
+      raw = buildKanbanColumnsForProviders(
+        filteredItems,
+        getListItemProvider,
+        currentList?.color || "#0ea5e9",
+      );
+    } else if (effectiveGroupBy === "date") {
+      raw = buildKanbanColumnsForDates(
+        filteredItems,
+        toLocalDateKey,
+        formatCompactDayHeading,
+        currentList?.color || "#f59e0b",
+      );
+    } else if (effectiveGroupBy === "status" && !isResourcesScope) {
+      raw = buildKanbanColumnsForList(filteredItems, STATUS_META, STATUS_ORDER);
+    } else if (isSmartScope) {
+      raw = buildKanbanColumnsForSmartTab(
+        filteredItems,
+        flattenedLists.map((n) => n.list),
       );
     } else if (isResourcesScope) {
       raw = buildKanbanColumnsForTags(
@@ -3896,12 +4049,13 @@ export const ListsView: React.FC<ListsViewProps> = ({
       getSavedGroupOrder(scopeGroupPrefs, kanbanOrderKind),
     ).map(({ colId, key: _k, ...rest }) => ({ ...rest, id: colId }));
   }, [
+    effectiveGroupBy,
     isSmartScope,
     filteredItems,
     flattenedLists,
-    effectiveBoardBy,
     effectiveBaseList,
     effectiveHasSublists,
+    includeNested,
     effectiveBaseDirectSublists,
     listTreeIndex.byId,
     isResourcesScope,
@@ -4245,9 +4399,22 @@ export const ListsView: React.FC<ListsViewProps> = ({
         handleMoveItemsToList(itemIds, col.listId, groupItemIds);
       } else if (col.tag !== undefined) {
         handleChangeItemsTag(itemIds, col.tag || null, groupItemIds);
+      } else if (col.topic !== undefined) {
+        handleChangeItemsTopic(itemIds, col.topic || null, groupItemIds);
+      } else if (col.provider !== undefined) {
+        handleChangeItemsProvider(itemIds, col.provider || null, groupItemIds);
+      } else if (col.dateKey) {
+        handleChangeItemsDate(itemIds, col.dateKey, groupItemIds);
       }
     },
-    [handleChangeItemsStatus, handleMoveItemsToList, handleChangeItemsTag],
+    [
+      handleChangeItemsStatus,
+      handleMoveItemsToList,
+      handleChangeItemsTag,
+      handleChangeItemsTopic,
+      handleChangeItemsProvider,
+      handleChangeItemsDate,
+    ],
   );
 
   const handleDropOnKanbanColumn = useCallback(
@@ -4259,20 +4426,26 @@ export const ListsView: React.FC<ListsViewProps> = ({
 
   const handleInlineAddInKanbanColumn = useCallback(
     (col: KanbanColumnDef, rawText: string) => {
+      let created: ListItem | null | undefined;
       if (isSmartScope) {
         const targetListId =
           col.listId || smartAddTargetListId || activeLists[0]?.id;
         if (!targetListId) return;
         const targetStatus: ListItemStatus =
-          scope.kind === "smart"
+          col.status ||
+          (scope.kind === "smart"
             ? scope.status
             : scope.kind === "smart_hub" &&
                 scope.hub === "status" &&
                 scope.selected &&
                 STATUS_ORDER.includes(scope.selected as ListItemStatus)
               ? (scope.selected as ListItemStatus)
-              : "inbox";
-        handleQuickAddListItem(targetListId, rawText, targetStatus);
+              : "inbox");
+        const formattedRaw =
+          col.tag && !rawText.toLowerCase().includes(`#${col.tag.toLowerCase()}`)
+            ? `${rawText.trim()} #${col.tag}`
+            : rawText;
+        created = handleQuickAddListItem(targetListId, formattedRaw, targetStatus);
       } else {
         const targetListId = col.listId || (scope.kind === "list" ? scope.listId : "");
         const targetList = listById.get(targetListId);
@@ -4286,15 +4459,28 @@ export const ListsView: React.FC<ListsViewProps> = ({
           col.tag && !rawText.toLowerCase().includes(`#${col.tag.toLowerCase()}`)
             ? `${rawText.trim()} #${col.tag}`
             : rawText;
-        handleQuickAddListItem(targetListId, formattedRaw, targetStatus);
+        created = handleQuickAddListItem(targetListId, formattedRaw, targetStatus);
+      }
+      if (created) {
+        const patch: Partial<ListItem> = {};
+        if (col.topic) patch.topics = [col.topic];
+        if (col.provider) patch.provider = col.provider;
+        if (col.dateKey && !created.scheduledAt) {
+          patch.scheduledAt = new Date(`${col.dateKey}T12:00:00`).toISOString();
+        }
+        if (Object.keys(patch).length > 0) {
+          updateListItem(created.id, patch);
+        }
       }
     },
     [
+      isSmartScope,
       scope,
       smartAddTargetListId,
       activeLists,
       listById,
       handleQuickAddListItem,
+      updateListItem,
       localState.statusFilter,
     ],
   );
@@ -4838,12 +5024,30 @@ export const ListsView: React.FC<ListsViewProps> = ({
       }
 
       const created = handleQuickAddListItem(targetListId, finalRaw, targetStatus);
-      if (created && effectiveGroupBy === "date" && group.key.startsWith("date:")) {
-        const dateKey = group.key.slice("date:".length);
-        if (dateKey && !created.scheduledAt) {
-          updateListItem(created.id, {
-            scheduledAt: new Date(`${dateKey}T12:00:00`).toISOString(),
-          });
+      if (created) {
+        const patch: Partial<ListItem> = {};
+        if (effectiveGroupBy === "date" && group.key.startsWith("date:")) {
+          const dateKey = group.key.slice("date:".length);
+          if (dateKey && !created.scheduledAt) {
+            patch.scheduledAt = new Date(`${dateKey}T12:00:00`).toISOString();
+          }
+        }
+        if (
+          effectiveGroupBy === "topic" &&
+          group.key.startsWith("topic:") &&
+          group.key !== "topic:__none__"
+        ) {
+          patch.topics = [group.label];
+        }
+        if (
+          effectiveGroupBy === "provider" &&
+          group.key.startsWith("provider:") &&
+          group.key !== "provider:__none__"
+        ) {
+          patch.provider = group.label;
+        }
+        if (Object.keys(patch).length > 0) {
+          updateListItem(created.id, patch);
         }
       }
       setAddingGroupKey(null);
@@ -5525,19 +5729,50 @@ export const ListsView: React.FC<ListsViewProps> = ({
   }, [collapsibleGroupKeys, areAllGroupsCollapsed]);
 
 
-  const renderInlineSublistsSection = () => {
-    if (!currentList || !effectiveHasSublists) return null;
+  const renderInlineSublistsSection = (options?: {
+    parentList?: ListCollection | null;
+    sublists?: ListCollection[];
+    onSelectSublist?: (sub: ListCollection, opts?: { newTab?: boolean }) => void;
+  }) => {
+    const targetParent =
+      options?.parentList !== undefined ? options.parentList : currentList;
+    const targetSublists =
+      options?.sublists !== undefined
+        ? options.sublists
+        : effectiveBaseDirectSublists;
+    if (!targetParent || targetSublists.length === 0) return null;
     const isShelfCollapsed = Boolean(
-      localState.sublistShelfCollapsedByListId[currentList.id],
+      localState.sublistShelfCollapsedByListId[targetParent.id],
     );
     const toggleShelfCollapsed = () => {
       setLocalState((prev) => ({
         ...prev,
         sublistShelfCollapsedByListId: {
           ...prev.sublistShelfCollapsedByListId,
-          [currentList.id]: !prev.sublistShelfCollapsedByListId[currentList.id],
+          [targetParent.id]:
+            !prev.sublistShelfCollapsedByListId[targetParent.id],
         },
       }));
+    };
+
+    const resolveSublistStats = (sub: ListCollection) => {
+      const cached = sublistStatsMap.get(sub.id);
+      if (cached) return cached;
+      const branchIds = getDescendantListIds(sub.id, listTreeIndex.childrenMap);
+      const branchSet = new Set(branchIds);
+      let latestMs = new Date(sub.updatedAt || sub.createdAt).getTime();
+      let count = 0;
+      for (const item of workspace.listItems) {
+        if (!branchSet.has(item.listId)) continue;
+        count++;
+        const itemMs = new Date(item.updatedAt || item.createdAt).getTime();
+        if (itemMs > latestMs) latestMs = itemMs;
+      }
+      return {
+        totalItems: count,
+        nestedSublists: Math.max(0, branchIds.length - 1),
+        latestUpdatedMs: latestMs,
+      };
     };
 
     return (
@@ -5570,14 +5805,14 @@ export const ListsView: React.FC<ListsViewProps> = ({
               className="text-[11px] font-mono tabular-nums"
               style={{ color: "var(--text-muted)" }}
             >
-              {effectiveBaseDirectSublists.length}
+              {targetSublists.length}
             </span>
           </button>
 
           <div className="flex items-center gap-1">
             <button
               type="button"
-              onClick={() => openCreateSublistModal(currentList)}
+              onClick={() => openCreateSublistModal(targetParent)}
               className="h-6 px-2 rounded-md text-[11px] font-medium inline-flex items-center gap-1 transition-colors hover:bg-[var(--bg-surface-subtle)] cursor-pointer whitespace-nowrap shrink-0"
               style={{ color: "var(--text-secondary)" }}
             >
@@ -5636,14 +5871,8 @@ export const ListsView: React.FC<ListsViewProps> = ({
             onScroll={updateShelfScrollState}
             className="flex gap-3 overflow-x-auto no-scrollbar scroll-smooth pb-1 snap-x"
           >
-            {effectiveBaseDirectSublists.map((sub) => {
-              const stats = sublistStatsMap.get(sub.id) || {
-                totalItems: listItemCountsByCollection.get(sub.id) || 0,
-                nestedSublists: 0,
-                latestUpdatedMs: new Date(
-                  sub.updatedAt || sub.createdAt,
-                ).getTime(),
-              };
+            {targetSublists.map((sub) => {
+              const stats = resolveSublistStats(sub);
               const updatedLabel = formatCompactDayHeading(
                 toLocalDateKey(new Date(stats.latestUpdatedMs).toISOString()),
               );
@@ -5654,18 +5883,27 @@ export const ListsView: React.FC<ListsViewProps> = ({
                   key={sub.id}
                   role="button"
                   tabIndex={0}
-                  onClick={(e) =>
+                  onClick={(e) => {
+                    const newTab = e.metaKey || e.ctrlKey;
+                    if (options?.onSelectSublist) {
+                      options.onSelectSublist(sub, { newTab });
+                      return;
+                    }
                     handleSelectScope(
                       { kind: "list", listId: sub.id },
                       {
-                        newTab: e.metaKey || e.ctrlKey,
+                        newTab,
                         activate: true,
                       },
-                    )
-                  }
+                    );
+                  }}
                   onKeyDown={(e) => {
                     if (e.key === "Enter" || e.key === " ") {
                       e.preventDefault();
+                      if (options?.onSelectSublist) {
+                        options.onSelectSublist(sub);
+                        return;
+                      }
                       handleSelectScope({ kind: "list", listId: sub.id });
                     }
                   }}
@@ -5675,6 +5913,10 @@ export const ListsView: React.FC<ListsViewProps> = ({
                   onAuxClick={(e) => {
                     if (e.button === 1) {
                       e.preventDefault();
+                      if (options?.onSelectSublist) {
+                        options.onSelectSublist(sub, { newTab: true });
+                        return;
+                      }
                       handleSelectScope(
                         { kind: "list", listId: sub.id },
                         { newTab: true, activate: true },
@@ -6153,6 +6395,117 @@ export const ListsView: React.FC<ListsViewProps> = ({
     </ResponsivePopoverSheet>
   );
 
+  useEffect(() => {
+    if (!groupMenuOpen) return;
+    const onMouseDown = (e: MouseEvent) => {
+      const target = e.target as HTMLElement | null;
+      if (target?.closest('[data-lists-group-by-menu="true"]')) return;
+      setGroupMenuOpen(false);
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setGroupMenuOpen(false);
+    };
+    document.addEventListener("mousedown", onMouseDown);
+    document.addEventListener("keydown", onKeyDown);
+    return () => {
+      document.removeEventListener("mousedown", onMouseDown);
+      document.removeEventListener("keydown", onKeyDown);
+    };
+  }, [groupMenuOpen]);
+
+  const quickGroupByOptions: Array<{ id: ListsGroupBy; label: string }> = [
+    { id: "none", label: "None" },
+    ...(isSmartScope ? [{ id: "subtab" as ListsGroupBy, label: "Sub-tabs" }] : []),
+    ...(!isResourcesScope
+      ? [{ id: "status" as ListsGroupBy, label: "Status" }]
+      : []),
+    ...(effectiveHasSublists && includeNested
+      ? [{ id: "sublist" as ListsGroupBy, label: "Sublist" }]
+      : []),
+    { id: "tag", label: "Tag" },
+    { id: "topic", label: "Topic" },
+    { id: "date", label: "Date" },
+    { id: "provider", label: "Provider" },
+  ];
+
+  const activeGroupByLabel =
+    quickGroupByOptions.find((o) => o.id === effectiveGroupBy)?.label ??
+    (effectiveGroupBy === "subtab" ? "Sub-tabs" : "None");
+
+  const renderGroupByDropdown = (align: "left" | "right" = "right") => (
+    <div data-lists-group-by-menu="true" className="relative shrink-0">
+      <button
+        type="button"
+        onClick={() => {
+          setGroupMenuOpen((v) => !v);
+          setDisplayMenuOpen(false);
+          setFilterMenuOpen(false);
+        }}
+        aria-haspopup="menu"
+        aria-expanded={groupMenuOpen}
+        title="Group items"
+        className="h-7 px-2 rounded-md border text-[11px] font-medium inline-flex items-center gap-1 cursor-pointer hover:bg-[var(--bg-surface-hover)] whitespace-nowrap"
+        style={{
+          backgroundColor:
+            effectiveGroupBy !== "none"
+              ? "var(--accent-soft)"
+              : "var(--bg-surface)",
+          borderColor:
+            effectiveGroupBy !== "none"
+              ? "var(--accent)"
+              : "var(--border-subtle)",
+          color:
+            effectiveGroupBy !== "none"
+              ? "var(--accent)"
+              : "var(--text-secondary)",
+        }}
+      >
+        <Layers className="w-3 h-3 shrink-0" />
+        <span>{activeGroupByLabel}</span>
+        <ChevronDown className="w-3 h-3 opacity-65 shrink-0" />
+      </button>
+      {groupMenuOpen && (
+        <div
+          role="menu"
+          className={`absolute ${
+            align === "left" ? "left-0" : "right-0"
+          } top-[calc(100%+6px)] z-50 w-44 rounded-xl border p-1 space-y-0.5`}
+          style={{
+            backgroundColor: "var(--bg-elevated)",
+            borderColor: "var(--border-strong)",
+            boxShadow: "var(--shadow-popover)",
+          }}
+        >
+          {quickGroupByOptions.map((opt) => {
+            const active = effectiveGroupBy === opt.id;
+            return (
+              <button
+                key={opt.id}
+                type="button"
+                role="menuitemradio"
+                aria-checked={active}
+                onClick={() => {
+                  updateActiveLayout({ groupBy: opt.id });
+                  setGroupMenuOpen(false);
+                }}
+                className="w-full px-2 py-1.5 rounded-lg flex items-center justify-between text-xs cursor-pointer hover:bg-[var(--bg-surface-subtle)]"
+                style={{
+                  backgroundColor: active
+                    ? "var(--accent-soft)"
+                    : "transparent",
+                  color: active ? "var(--accent)" : "var(--text-primary)",
+                }}
+              >
+                <span>{opt.label}</span>
+                {active && <Check className="w-3 h-3 shrink-0" />}
+              </button>
+            );
+          })}
+        </div>
+      )}
+    </div>
+  );
+
   const renderDisplayPopover = () => (
     <ResponsivePopoverSheet
       isOpen={displayMenuOpen}
@@ -6261,6 +6614,613 @@ export const ListsView: React.FC<ListsViewProps> = ({
       />
     </ResponsivePopoverSheet>
   );
+
+  const renderTableHeader = (tableKey: string) => {
+    const getColSortDir = (
+      colKey: ListsTableColumnKey,
+    ): "asc" | "desc" | null => {
+      if (colKey === "title") {
+        if (activeLayout.sortBy === "title") return "asc";
+        if (activeLayout.sortBy === "title-desc")
+          return "desc";
+        return null;
+      }
+      if (colKey === "status") {
+        if (activeLayout.sortBy === "status")
+          return "asc";
+        if (activeLayout.sortBy === "status-desc")
+          return "desc";
+        return null;
+      }
+      if (colKey === "dueDate") {
+        if (activeLayout.sortBy === "dueDate")
+          return "asc";
+        if (activeLayout.sortBy === "dueDate-desc")
+          return "desc";
+        return null;
+      }
+      return null;
+    };
+
+    const setColSort = (
+      colKey: ListsTableColumnKey,
+      dir: "asc" | "desc",
+    ) => {
+      const modeMap: Record<
+        ListsTableColumnKey,
+        { asc: ListsSortMode; desc: ListsSortMode }
+      > = {
+        title: { asc: "title", desc: "title-desc" },
+        status: { asc: "status", desc: "status-desc" },
+        dueDate: {
+          asc: "dueDate",
+          desc: "dueDate-desc",
+        },
+      };
+      updateActiveLayout({
+        sortBy: modeMap[colKey][dir],
+      });
+    };
+
+    const cycleColSort = (
+      colKey: ListsTableColumnKey,
+    ) => {
+      const cur = getColSortDir(colKey);
+      if (cur === "asc") setColSort(colKey, "desc");
+      else if (cur === "desc")
+        updateActiveLayout({ sortBy: "custom" });
+      else setColSort(colKey, "asc");
+    };
+
+    const showStatusCol = isResourcesScope
+      ? activeItemVisibility.resourceBadge
+      : activeItemVisibility.status;
+    const showUrlCol =
+      activeItemVisibility.urlDisplay !== "off";
+    const urlColWidth =
+      activeItemVisibility.urlDisplay === "full"
+        ? TABLE_LIST_COL_WIDTHS.urlFull
+        : activeItemVisibility.urlDisplay === "icon"
+          ? TABLE_LIST_COL_WIDTHS.urlIcon
+          : TABLE_LIST_COL_WIDTHS.urlDomain;
+    const propCountMeta = countVisibleItemProperties(
+      activeItemVisibility,
+      { hideStatusControls: isResourcesScope },
+    );
+    const hiddenPropsCount =
+      propCountMeta.total - propCountMeta.visible;
+    const hasAnyHidden = hiddenPropsCount > 0;
+
+    const renderSortableCol = (
+      colKey: ListsTableColumnKey,
+      label: string,
+      wrapperClass: string,
+      align: "left" | "right" = "left",
+    ) => {
+      const colDir = getColSortDir(colKey);
+      const isSorted = colDir !== null;
+      const isMenuOpen =
+        openTableColMenu?.tableKey === tableKey &&
+        openTableColMenu.col === colKey;
+      const hideable = colKey !== "title";
+
+      return (
+        <div
+          data-lists-table-menu
+          className={`relative ${wrapperClass}`}
+        >
+          <div
+            className={`inline-flex items-center gap-1 max-w-full ${
+              align === "right"
+                ? "justify-end w-full"
+                : ""
+            }`}
+          >
+            <button
+              type="button"
+              onClick={() => {
+                setOpenTablePropsMenuKey(null);
+                setOpenTableColMenu((prev) =>
+                  prev?.tableKey === tableKey &&
+                  prev.col === colKey
+                    ? null
+                    : { tableKey, col: colKey },
+                );
+              }}
+              aria-expanded={isMenuOpen}
+              title={`Sort or manage ${label} column`}
+              className="inline-flex items-center gap-1 px-1.5 py-0.5 -mx-1.5 rounded hover:bg-[var(--bg-surface-hover)] transition-colors cursor-pointer truncate"
+              style={{
+                color:
+                  isSorted || isMenuOpen
+                    ? "var(--text-primary)"
+                    : "var(--text-muted)",
+              }}
+            >
+              <span className="truncate">{label}</span>
+            </button>
+            {isSorted && (
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  cycleColSort(colKey);
+                }}
+                title="Click to cycle sort (Asc → Desc → Custom)"
+                aria-label={`Cycle sort for ${label}`}
+                className="h-4 w-4 inline-flex items-center justify-center rounded hover:bg-[var(--bg-surface-hover)] cursor-pointer shrink-0"
+                style={{ color: "var(--accent)" }}
+              >
+                {colDir === "asc" ? (
+                  <ArrowUp className="w-3 h-3" />
+                ) : (
+                  <ArrowDown className="w-3 h-3" />
+                )}
+              </button>
+            )}
+          </div>
+
+          {isMenuOpen && (
+            <div
+              className={`absolute top-full mt-1.5 w-48 rounded-xl border p-1 z-40 ${
+                align === "right"
+                  ? "right-0"
+                  : "left-0"
+              }`}
+              style={{
+                backgroundColor: "var(--bg-elevated)",
+                borderColor: "var(--border-strong)",
+                boxShadow: "var(--shadow-popover)",
+              }}
+            >
+              <button
+                type="button"
+                onClick={() => {
+                  setColSort(colKey, "asc");
+                  setOpenTableColMenu(null);
+                }}
+                className="w-full px-2.5 py-1.5 rounded-lg text-xs flex items-center justify-between gap-2 hover:bg-[var(--bg-surface-hover)] cursor-pointer text-left"
+                style={{
+                  color:
+                    colDir === "asc"
+                      ? "var(--accent)"
+                      : "var(--text-primary)",
+                }}
+              >
+                <span className="inline-flex items-center gap-2">
+                  <ArrowUp className="w-3.5 h-3.5" />
+                  <span>Sort ascending</span>
+                </span>
+                {colDir === "asc" && (
+                  <Check className="w-3.5 h-3.5" />
+                )}
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setColSort(colKey, "desc");
+                  setOpenTableColMenu(null);
+                }}
+                className="w-full px-2.5 py-1.5 rounded-lg text-xs flex items-center justify-between gap-2 hover:bg-[var(--bg-surface-hover)] cursor-pointer text-left"
+                style={{
+                  color:
+                    colDir === "desc"
+                      ? "var(--accent)"
+                      : "var(--text-primary)",
+                }}
+              >
+                <span className="inline-flex items-center gap-2">
+                  <ArrowDown className="w-3.5 h-3.5" />
+                  <span>Sort descending</span>
+                </span>
+                {colDir === "desc" && (
+                  <Check className="w-3.5 h-3.5" />
+                )}
+              </button>
+              {isSorted && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    updateActiveLayout({
+                      sortBy: "custom",
+                    });
+                    setOpenTableColMenu(null);
+                  }}
+                  className="w-full px-2.5 py-1.5 rounded-lg text-xs flex items-center gap-2 hover:bg-[var(--bg-surface-hover)] cursor-pointer text-left"
+                  style={{
+                    color: "var(--text-secondary)",
+                  }}
+                >
+                  <GripVertical className="w-3.5 h-3.5" />
+                  <span>Reset to Custom Order</span>
+                </button>
+              )}
+              {hideable && (
+                <>
+                  <div
+                    className="my-1 border-t"
+                    style={{
+                      borderColor:
+                        "var(--border-subtle)",
+                    }}
+                  />
+                  <button
+                    type="button"
+                    onClick={() => {
+                      toggleItemVisibility(
+                        colKey === "status" &&
+                          isResourcesScope
+                          ? "resourceBadge"
+                          : colKey === "status"
+                            ? "status"
+                            : "dueDate",
+                      );
+                      setOpenTableColMenu(null);
+                    }}
+                    className="w-full px-2.5 py-1.5 rounded-lg text-xs flex items-center gap-2 hover:bg-[var(--bg-surface-hover)] cursor-pointer text-left"
+                    style={{
+                      color: "var(--text-secondary)",
+                    }}
+                  >
+                    <EyeOff className="w-3.5 h-3.5" />
+                    <span>Hide column</span>
+                  </button>
+                </>
+              )}
+            </div>
+          )}
+        </div>
+      );
+    };
+
+    const isPropsMenuOpen =
+      openTablePropsMenuKey === tableKey;
+
+    return (
+      <div
+        className="h-8 px-3 rounded-t-[11px] border-b flex items-center gap-3 text-[11px] font-medium select-none min-w-max"
+        style={{
+          backgroundColor: "var(--bg-surface-subtle)",
+          borderColor: "var(--border-subtle)",
+          color: "var(--text-muted)",
+        }}
+      >
+        {renderSortableCol(
+          "title",
+          "Item",
+          "flex-1 min-w-[240px]",
+          "left",
+        )}
+        {showUrlCol && (
+          <div
+            className="flex items-center shrink-0 truncate"
+            style={{ width: urlColWidth }}
+          >
+            {activeItemVisibility.urlDisplay === "icon"
+              ? "URL"
+              : activeItemVisibility.urlDisplay === "full"
+                ? "URL"
+                : "Weblinks"}
+          </div>
+        )}
+        {showStatusCol &&
+          renderSortableCol(
+            "status",
+            isResourcesScope ? "Type" : "Status",
+            "flex items-center shrink-0 w-[112px]",
+            "left",
+          )}
+        {activeItemVisibility.tags && (
+          <div
+            className="flex items-center shrink-0 truncate"
+            style={{ width: TABLE_LIST_COL_WIDTHS.tags }}
+          >
+            Tags
+          </div>
+        )}
+        {activeItemVisibility.topics && (
+          <div
+            className="flex items-center shrink-0 truncate"
+            style={{ width: TABLE_LIST_COL_WIDTHS.topics }}
+          >
+            Topics
+          </div>
+        )}
+        {activeItemVisibility.linkedNotes && (
+          <div
+            className="flex items-center justify-end shrink-0 truncate"
+            style={{
+              width: TABLE_LIST_COL_WIDTHS.linkedNotes,
+            }}
+          >
+            Notes
+          </div>
+        )}
+        {activeItemVisibility.dueDate &&
+          renderSortableCol(
+            "dueDate",
+            "Due Date",
+            "flex items-center justify-end shrink-0 w-[96px]",
+            "right",
+          )}
+        {activeItemVisibility.createdDate && (
+          <div
+            className="flex items-center justify-end shrink-0 truncate"
+            style={{
+              width: TABLE_LIST_COL_WIDTHS.createdDate,
+            }}
+          >
+            Created
+          </div>
+        )}
+        <div
+          data-lists-table-menu
+          className="relative shrink-0 flex items-center justify-end"
+          style={{ width: TABLE_LIST_COL_WIDTHS.actions }}
+        >
+          <button
+            type="button"
+            onClick={() => {
+              setOpenTableColMenu(null);
+              setOpenTablePropsMenuKey((prev) =>
+                prev === tableKey ? null : tableKey,
+              );
+            }}
+            aria-expanded={isPropsMenuOpen}
+            aria-label="Manage properties"
+            title="Show or hide properties"
+            className="h-6 w-6 inline-flex items-center justify-center rounded-md hover:bg-[var(--bg-surface-hover)] transition-colors cursor-pointer"
+            style={{
+              color:
+                isPropsMenuOpen || hiddenPropsCount > 0
+                  ? "var(--accent)"
+                  : "var(--text-muted)",
+              backgroundColor: isPropsMenuOpen
+                ? "var(--accent-soft)"
+                : "transparent",
+            }}
+          >
+            <Columns3 className="w-3.5 h-3.5" />
+          </button>
+
+          {isPropsMenuOpen && (
+            <div
+              className="absolute right-0 top-full mt-1.5 w-60 rounded-xl border p-2.5 space-y-1.5 z-40"
+              style={{
+                backgroundColor: "var(--bg-elevated)",
+                borderColor: "var(--border-strong)",
+                boxShadow: "var(--shadow-popover)",
+              }}
+            >
+              <div className="flex items-center justify-between gap-2 px-1">
+                <span
+                  className="text-[11px] font-semibold uppercase tracking-[0.06em]"
+                  style={{ color: "var(--text-muted)" }}
+                >
+                  Properties
+                </span>
+                {hasAnyHidden && (
+                  <button
+                    type="button"
+                    onClick={resetItemVisibility}
+                    className="text-[11px] font-medium hover:underline cursor-pointer"
+                    style={{ color: "var(--accent)" }}
+                  >
+                    Show All
+                  </button>
+                )}
+              </div>
+              <div className="space-y-0.5 max-h-72 overflow-y-auto">
+                <div
+                  className="h-7 px-2 rounded-md flex items-center justify-between gap-2 text-xs opacity-65 select-none"
+                  style={{
+                    color: "var(--text-secondary)",
+                  }}
+                >
+                  <span className="inline-flex items-center gap-2 min-w-0">
+                    <FileText className="w-3.5 h-3.5 shrink-0" />
+                    <span className="truncate">
+                      Item Title
+                    </span>
+                  </span>
+                  <Lock
+                    className="w-3 h-3 shrink-0"
+                    style={{
+                      color: "var(--text-muted)",
+                    }}
+                  />
+                </div>
+                {(
+                  [
+                    {
+                      key: "status",
+                      label: "Status",
+                      icon: CheckCircle2,
+                    },
+                    {
+                      key: "tags",
+                      label: "Tags",
+                      icon: Hash,
+                    },
+                    {
+                      key: "topics",
+                      label: "Topics",
+                      icon: Layers,
+                    },
+                    {
+                      key: "linkedNotes",
+                      label: "Linked notes",
+                      icon: FileText,
+                    },
+                    {
+                      key: "dueDate",
+                      label: "Due date",
+                      icon: Calendar,
+                    },
+                    {
+                      key: "createdDate",
+                      label: "Created date",
+                      icon: Clock,
+                    },
+                    {
+                      key: "cover",
+                      label: "Thumbnail",
+                      icon: LayoutGrid,
+                    },
+                    {
+                      key: "content",
+                      label: "Snippet",
+                      icon: FileText,
+                    },
+                    {
+                      key: "subtitle",
+                      label: "Provider",
+                      icon: UserRound,
+                    },
+                    {
+                      key: "resourceBadge",
+                      label: "Type label",
+                      icon: Tag,
+                    },
+                    {
+                      key: "checkbox",
+                      label: "Checkbox",
+                      icon: CheckSquare,
+                    },
+                    {
+                      key: "dragHandle",
+                      label: "Drag handle",
+                      icon: GripVertical,
+                    },
+                    {
+                      key: "moreActions",
+                      label: "More actions",
+                      icon: MoreVertical,
+                    },
+                  ] as Array<{
+                    key: ListsItemBooleanVisibilityKey;
+                    label: string;
+                    icon: React.ComponentType<{
+                      className?: string;
+                    }>;
+                    hint?: string;
+                  }>
+                ).map(
+                  ({
+                    key,
+                    label,
+                    icon: PropIcon,
+                    hint,
+                  }) => {
+                    const isShown =
+                      activeItemVisibility[key];
+                    return (
+                      <button
+                        key={key}
+                        type="button"
+                        onClick={() =>
+                          toggleItemVisibility(key)
+                        }
+                        aria-pressed={isShown}
+                        className="w-full h-7 px-2 rounded-md flex items-center justify-between gap-2 text-xs transition-colors hover:bg-[var(--bg-surface-hover)] cursor-pointer"
+                        style={{
+                          color: isShown
+                            ? "var(--text-primary)"
+                            : "var(--text-muted)",
+                        }}
+                      >
+                        <span className="inline-flex items-center gap-2 min-w-0">
+                          <PropIcon className="w-3.5 h-3.5 shrink-0" />
+                          <span className="truncate">
+                            {label}
+                          </span>
+                          {hint && (
+                            <span
+                              className="text-[10px] shrink-0"
+                              style={{
+                                color:
+                                  "var(--text-muted)",
+                              }}
+                            >
+                              {hint}
+                            </span>
+                          )}
+                        </span>
+                        {isShown ? (
+                          <Eye
+                            className="w-3.5 h-3.5 shrink-0"
+                            style={{
+                              color: "var(--accent)",
+                            }}
+                          />
+                        ) : (
+                          <EyeOff
+                            className="w-3.5 h-3.5 shrink-0 opacity-55"
+                            style={{
+                              color:
+                                "var(--text-muted)",
+                            }}
+                          />
+                        )}
+                      </button>
+                    );
+                  },
+                )}
+                <div
+                  className="pt-1.5 mt-1 border-t space-y-1 px-1"
+                  style={{
+                    borderColor: "var(--border-subtle)",
+                  }}
+                >
+                  <div
+                    className="text-[10px] font-semibold uppercase tracking-wider"
+                    style={{
+                      color: "var(--text-muted)",
+                    }}
+                  >
+                    URL
+                  </div>
+                  <div className="grid grid-cols-4 gap-1">
+                    {LISTS_URL_DISPLAY_OPTIONS.map(
+                      (opt) => {
+                        const active =
+                          activeItemVisibility.urlDisplay ===
+                          opt.id;
+                        return (
+                          <button
+                            key={opt.id}
+                            type="button"
+                            onClick={() =>
+                              setItemUrlDisplay(opt.id)
+                            }
+                            aria-pressed={active}
+                            className="h-6 rounded border text-[10.5px] font-medium cursor-pointer"
+                            style={{
+                              backgroundColor: active
+                                ? "var(--accent-soft)"
+                                : "var(--bg-surface)",
+                              borderColor: active
+                                ? "var(--accent)"
+                                : "var(--border-subtle)",
+                              color: active
+                                ? "var(--accent)"
+                                : "var(--text-secondary)",
+                            }}
+                          >
+                            {opt.label}
+                          </button>
+                        );
+                      },
+                    )}
+                  </div>
+                </div>
+              </div>
+            </div>
+          )}
+        </div>
+      </div>
+    );
+  };
 
   return (
     <div
@@ -6863,12 +7823,15 @@ export const ListsView: React.FC<ListsViewProps> = ({
               ariaLabel="Lists Breadcrumb"
               search={
                 currentList || isSmartScope ? (
-                  <ExpandableRowSearch
-                    value={search}
-                    onChange={setSearch}
-                    placeholder="Search lists..."
-                    ariaLabel="Search items in view"
-                  />
+                  <div className="flex items-center gap-1.5">
+                    {localState.subTab === "items" && renderGroupByDropdown("right")}
+                    <ExpandableRowSearch
+                      value={search}
+                      onChange={setSearch}
+                      placeholder="Search lists..."
+                      ariaLabel="Search items in view"
+                    />
+                  </div>
                 ) : undefined
               }
             >
@@ -7037,6 +8000,23 @@ export const ListsView: React.FC<ListsViewProps> = ({
             </div>
           )}
 
+          {/* Mobile compact sub-toolbar with shared Group By dropdown */}
+          {!isItemsSplitView &&
+            localState.subTab === "items" &&
+            (currentList || isSmartScope) && (
+              <div
+                className="lg:hidden -mx-4 sm:-mx-5 px-4 sm:px-5 border-t flex items-center justify-between gap-2 min-h-[38px] py-1.5 text-xs"
+                style={{ borderColor: "var(--border-subtle)" }}
+              >
+                <span
+                  className="text-[11px] font-medium shrink-0"
+                  style={{ color: "var(--text-muted)" }}
+                >
+                  Group by
+                </span>
+                {renderGroupByDropdown("right")}
+              </div>
+            )}
 
         </UnifiedViewHeaderBlock>
       )}
@@ -7308,6 +8288,18 @@ export const ListsView: React.FC<ListsViewProps> = ({
                 onClearDragStates={clearAllDragStates}
                 renderCard={(item) => renderCard(item, false)}
                 renderTableRow={(item) => renderItemRowImpl(item, true)}
+                renderTableHeader={renderTableHeader}
+                renderSublistsShelfForParent={(parentList, onSelectSublist) => {
+                  const kids =
+                    parentList.id === currentList?.id
+                      ? effectiveBaseDirectSublists
+                      : (listTreeIndex.childrenMap.get(parentList.id) ?? []);
+                  return renderInlineSublistsSection({
+                    parentList,
+                    sublists: kids,
+                    onSelectSublist,
+                  });
+                }}
                 renderItemEditor={(item, controls) => (
                   <ListItemTabEditor
                     key={`lists-split-editor:${item.id}`}
@@ -7578,613 +8570,6 @@ export const ListsView: React.FC<ListsViewProps> = ({
                           );
 
                           const isAddingHere = addingGroupKey === group.key;
-
-                          const renderTableHeader = (tableKey: string) => {
-                            const getColSortDir = (
-                              colKey: ListsTableColumnKey,
-                            ): "asc" | "desc" | null => {
-                              if (colKey === "title") {
-                                if (activeLayout.sortBy === "title") return "asc";
-                                if (activeLayout.sortBy === "title-desc")
-                                  return "desc";
-                                return null;
-                              }
-                              if (colKey === "status") {
-                                if (activeLayout.sortBy === "status")
-                                  return "asc";
-                                if (activeLayout.sortBy === "status-desc")
-                                  return "desc";
-                                return null;
-                              }
-                              if (colKey === "dueDate") {
-                                if (activeLayout.sortBy === "dueDate")
-                                  return "asc";
-                                if (activeLayout.sortBy === "dueDate-desc")
-                                  return "desc";
-                                return null;
-                              }
-                              return null;
-                            };
-
-                            const setColSort = (
-                              colKey: ListsTableColumnKey,
-                              dir: "asc" | "desc",
-                            ) => {
-                              const modeMap: Record<
-                                ListsTableColumnKey,
-                                { asc: ListsSortMode; desc: ListsSortMode }
-                              > = {
-                                title: { asc: "title", desc: "title-desc" },
-                                status: { asc: "status", desc: "status-desc" },
-                                dueDate: {
-                                  asc: "dueDate",
-                                  desc: "dueDate-desc",
-                                },
-                              };
-                              updateActiveLayout({
-                                sortBy: modeMap[colKey][dir],
-                              });
-                            };
-
-                            const cycleColSort = (
-                              colKey: ListsTableColumnKey,
-                            ) => {
-                              const cur = getColSortDir(colKey);
-                              if (cur === "asc") setColSort(colKey, "desc");
-                              else if (cur === "desc")
-                                updateActiveLayout({ sortBy: "custom" });
-                              else setColSort(colKey, "asc");
-                            };
-
-                            const showStatusCol = isResourcesScope
-                              ? activeItemVisibility.resourceBadge
-                              : activeItemVisibility.status;
-                            const showUrlCol =
-                              activeItemVisibility.urlDisplay !== "off";
-                            const urlColWidth =
-                              activeItemVisibility.urlDisplay === "full"
-                                ? TABLE_LIST_COL_WIDTHS.urlFull
-                                : activeItemVisibility.urlDisplay === "icon"
-                                  ? TABLE_LIST_COL_WIDTHS.urlIcon
-                                  : TABLE_LIST_COL_WIDTHS.urlDomain;
-                            const propCountMeta = countVisibleItemProperties(
-                              activeItemVisibility,
-                              { hideStatusControls: isResourcesScope },
-                            );
-                            const hiddenPropsCount =
-                              propCountMeta.total - propCountMeta.visible;
-                            const hasAnyHidden = hiddenPropsCount > 0;
-
-                            const renderSortableCol = (
-                              colKey: ListsTableColumnKey,
-                              label: string,
-                              wrapperClass: string,
-                              align: "left" | "right" = "left",
-                            ) => {
-                              const colDir = getColSortDir(colKey);
-                              const isSorted = colDir !== null;
-                              const isMenuOpen =
-                                openTableColMenu?.tableKey === tableKey &&
-                                openTableColMenu.col === colKey;
-                              const hideable = colKey !== "title";
-
-                              return (
-                                <div
-                                  data-lists-table-menu
-                                  className={`relative ${wrapperClass}`}
-                                >
-                                  <div
-                                    className={`inline-flex items-center gap-1 max-w-full ${
-                                      align === "right"
-                                        ? "justify-end w-full"
-                                        : ""
-                                    }`}
-                                  >
-                                    <button
-                                      type="button"
-                                      onClick={() => {
-                                        setOpenTablePropsMenuKey(null);
-                                        setOpenTableColMenu((prev) =>
-                                          prev?.tableKey === tableKey &&
-                                          prev.col === colKey
-                                            ? null
-                                            : { tableKey, col: colKey },
-                                        );
-                                      }}
-                                      aria-expanded={isMenuOpen}
-                                      title={`Sort or manage ${label} column`}
-                                      className="inline-flex items-center gap-1 px-1.5 py-0.5 -mx-1.5 rounded hover:bg-[var(--bg-surface-hover)] transition-colors cursor-pointer truncate"
-                                      style={{
-                                        color:
-                                          isSorted || isMenuOpen
-                                            ? "var(--text-primary)"
-                                            : "var(--text-muted)",
-                                      }}
-                                    >
-                                      <span className="truncate">{label}</span>
-                                    </button>
-                                    {isSorted && (
-                                      <button
-                                        type="button"
-                                        onClick={(e) => {
-                                          e.stopPropagation();
-                                          cycleColSort(colKey);
-                                        }}
-                                        title="Click to cycle sort (Asc → Desc → Custom)"
-                                        aria-label={`Cycle sort for ${label}`}
-                                        className="h-4 w-4 inline-flex items-center justify-center rounded hover:bg-[var(--bg-surface-hover)] cursor-pointer shrink-0"
-                                        style={{ color: "var(--accent)" }}
-                                      >
-                                        {colDir === "asc" ? (
-                                          <ArrowUp className="w-3 h-3" />
-                                        ) : (
-                                          <ArrowDown className="w-3 h-3" />
-                                        )}
-                                      </button>
-                                    )}
-                                  </div>
-
-                                  {isMenuOpen && (
-                                    <div
-                                      className={`absolute top-full mt-1.5 w-48 rounded-xl border p-1 z-40 ${
-                                        align === "right"
-                                          ? "right-0"
-                                          : "left-0"
-                                      }`}
-                                      style={{
-                                        backgroundColor: "var(--bg-elevated)",
-                                        borderColor: "var(--border-strong)",
-                                        boxShadow: "var(--shadow-popover)",
-                                      }}
-                                    >
-                                      <button
-                                        type="button"
-                                        onClick={() => {
-                                          setColSort(colKey, "asc");
-                                          setOpenTableColMenu(null);
-                                        }}
-                                        className="w-full px-2.5 py-1.5 rounded-lg text-xs flex items-center justify-between gap-2 hover:bg-[var(--bg-surface-hover)] cursor-pointer text-left"
-                                        style={{
-                                          color:
-                                            colDir === "asc"
-                                              ? "var(--accent)"
-                                              : "var(--text-primary)",
-                                        }}
-                                      >
-                                        <span className="inline-flex items-center gap-2">
-                                          <ArrowUp className="w-3.5 h-3.5" />
-                                          <span>Sort ascending</span>
-                                        </span>
-                                        {colDir === "asc" && (
-                                          <Check className="w-3.5 h-3.5" />
-                                        )}
-                                      </button>
-                                      <button
-                                        type="button"
-                                        onClick={() => {
-                                          setColSort(colKey, "desc");
-                                          setOpenTableColMenu(null);
-                                        }}
-                                        className="w-full px-2.5 py-1.5 rounded-lg text-xs flex items-center justify-between gap-2 hover:bg-[var(--bg-surface-hover)] cursor-pointer text-left"
-                                        style={{
-                                          color:
-                                            colDir === "desc"
-                                              ? "var(--accent)"
-                                              : "var(--text-primary)",
-                                        }}
-                                      >
-                                        <span className="inline-flex items-center gap-2">
-                                          <ArrowDown className="w-3.5 h-3.5" />
-                                          <span>Sort descending</span>
-                                        </span>
-                                        {colDir === "desc" && (
-                                          <Check className="w-3.5 h-3.5" />
-                                        )}
-                                      </button>
-                                      {isSorted && (
-                                        <button
-                                          type="button"
-                                          onClick={() => {
-                                            updateActiveLayout({
-                                              sortBy: "custom",
-                                            });
-                                            setOpenTableColMenu(null);
-                                          }}
-                                          className="w-full px-2.5 py-1.5 rounded-lg text-xs flex items-center gap-2 hover:bg-[var(--bg-surface-hover)] cursor-pointer text-left"
-                                          style={{
-                                            color: "var(--text-secondary)",
-                                          }}
-                                        >
-                                          <GripVertical className="w-3.5 h-3.5" />
-                                          <span>Reset to Custom Order</span>
-                                        </button>
-                                      )}
-                                      {hideable && (
-                                        <>
-                                          <div
-                                            className="my-1 border-t"
-                                            style={{
-                                              borderColor:
-                                                "var(--border-subtle)",
-                                            }}
-                                          />
-                                          <button
-                                            type="button"
-                                            onClick={() => {
-                                              toggleItemVisibility(
-                                                colKey === "status" &&
-                                                  isResourcesScope
-                                                  ? "resourceBadge"
-                                                  : colKey === "status"
-                                                    ? "status"
-                                                    : "dueDate",
-                                              );
-                                              setOpenTableColMenu(null);
-                                            }}
-                                            className="w-full px-2.5 py-1.5 rounded-lg text-xs flex items-center gap-2 hover:bg-[var(--bg-surface-hover)] cursor-pointer text-left"
-                                            style={{
-                                              color: "var(--text-secondary)",
-                                            }}
-                                          >
-                                            <EyeOff className="w-3.5 h-3.5" />
-                                            <span>Hide column</span>
-                                          </button>
-                                        </>
-                                      )}
-                                    </div>
-                                  )}
-                                </div>
-                              );
-                            };
-
-                            const isPropsMenuOpen =
-                              openTablePropsMenuKey === tableKey;
-
-                            return (
-                              <div
-                                className="h-8 px-3 rounded-t-[11px] border-b flex items-center gap-3 text-[11px] font-medium select-none min-w-max"
-                                style={{
-                                  backgroundColor: "var(--bg-surface-subtle)",
-                                  borderColor: "var(--border-subtle)",
-                                  color: "var(--text-muted)",
-                                }}
-                              >
-                                {renderSortableCol(
-                                  "title",
-                                  "Item",
-                                  "flex-1 min-w-[240px]",
-                                  "left",
-                                )}
-                                {showUrlCol && (
-                                  <div
-                                    className="flex items-center shrink-0 truncate"
-                                    style={{ width: urlColWidth }}
-                                  >
-                                    {activeItemVisibility.urlDisplay === "icon"
-                                      ? "URL"
-                                      : activeItemVisibility.urlDisplay === "full"
-                                        ? "URL"
-                                        : "Weblinks"}
-                                  </div>
-                                )}
-                                {showStatusCol &&
-                                  renderSortableCol(
-                                    "status",
-                                    isResourcesScope ? "Type" : "Status",
-                                    "flex items-center shrink-0 w-[112px]",
-                                    "left",
-                                  )}
-                                {activeItemVisibility.tags && (
-                                  <div
-                                    className="flex items-center shrink-0 truncate"
-                                    style={{ width: TABLE_LIST_COL_WIDTHS.tags }}
-                                  >
-                                    Tags
-                                  </div>
-                                )}
-                                {activeItemVisibility.topics && (
-                                  <div
-                                    className="flex items-center shrink-0 truncate"
-                                    style={{ width: TABLE_LIST_COL_WIDTHS.topics }}
-                                  >
-                                    Topics
-                                  </div>
-                                )}
-                                {activeItemVisibility.linkedNotes && (
-                                  <div
-                                    className="flex items-center justify-end shrink-0 truncate"
-                                    style={{
-                                      width: TABLE_LIST_COL_WIDTHS.linkedNotes,
-                                    }}
-                                  >
-                                    Notes
-                                  </div>
-                                )}
-                                {activeItemVisibility.dueDate &&
-                                  renderSortableCol(
-                                    "dueDate",
-                                    "Due Date",
-                                    "flex items-center justify-end shrink-0 w-[96px]",
-                                    "right",
-                                  )}
-                                {activeItemVisibility.createdDate && (
-                                  <div
-                                    className="flex items-center justify-end shrink-0 truncate"
-                                    style={{
-                                      width: TABLE_LIST_COL_WIDTHS.createdDate,
-                                    }}
-                                  >
-                                    Created
-                                  </div>
-                                )}
-                                <div
-                                  data-lists-table-menu
-                                  className="relative shrink-0 flex items-center justify-end"
-                                  style={{ width: TABLE_LIST_COL_WIDTHS.actions }}
-                                >
-                                  <button
-                                    type="button"
-                                    onClick={() => {
-                                      setOpenTableColMenu(null);
-                                      setOpenTablePropsMenuKey((prev) =>
-                                        prev === tableKey ? null : tableKey,
-                                      );
-                                    }}
-                                    aria-expanded={isPropsMenuOpen}
-                                    aria-label="Manage properties"
-                                    title="Show or hide properties"
-                                    className="h-6 w-6 inline-flex items-center justify-center rounded-md hover:bg-[var(--bg-surface-hover)] transition-colors cursor-pointer"
-                                    style={{
-                                      color:
-                                        isPropsMenuOpen || hiddenPropsCount > 0
-                                          ? "var(--accent)"
-                                          : "var(--text-muted)",
-                                      backgroundColor: isPropsMenuOpen
-                                        ? "var(--accent-soft)"
-                                        : "transparent",
-                                    }}
-                                  >
-                                    <Columns3 className="w-3.5 h-3.5" />
-                                  </button>
-
-                                  {isPropsMenuOpen && (
-                                    <div
-                                      className="absolute right-0 top-full mt-1.5 w-60 rounded-xl border p-2.5 space-y-1.5 z-40"
-                                      style={{
-                                        backgroundColor: "var(--bg-elevated)",
-                                        borderColor: "var(--border-strong)",
-                                        boxShadow: "var(--shadow-popover)",
-                                      }}
-                                    >
-                                      <div className="flex items-center justify-between gap-2 px-1">
-                                        <span
-                                          className="text-[11px] font-semibold uppercase tracking-[0.06em]"
-                                          style={{ color: "var(--text-muted)" }}
-                                        >
-                                          Properties
-                                        </span>
-                                        {hasAnyHidden && (
-                                          <button
-                                            type="button"
-                                            onClick={resetItemVisibility}
-                                            className="text-[11px] font-medium hover:underline cursor-pointer"
-                                            style={{ color: "var(--accent)" }}
-                                          >
-                                            Show All
-                                          </button>
-                                        )}
-                                      </div>
-                                      <div className="space-y-0.5 max-h-72 overflow-y-auto">
-                                        <div
-                                          className="h-7 px-2 rounded-md flex items-center justify-between gap-2 text-xs opacity-65 select-none"
-                                          style={{
-                                            color: "var(--text-secondary)",
-                                          }}
-                                        >
-                                          <span className="inline-flex items-center gap-2 min-w-0">
-                                            <FileText className="w-3.5 h-3.5 shrink-0" />
-                                            <span className="truncate">
-                                              Item Title
-                                            </span>
-                                          </span>
-                                          <Lock
-                                            className="w-3 h-3 shrink-0"
-                                            style={{
-                                              color: "var(--text-muted)",
-                                            }}
-                                          />
-                                        </div>
-                                        {(
-                                          [
-                                            {
-                                              key: "status",
-                                              label: "Status",
-                                              icon: CheckCircle2,
-                                            },
-                                            {
-                                              key: "tags",
-                                              label: "Tags",
-                                              icon: Hash,
-                                            },
-                                            {
-                                              key: "topics",
-                                              label: "Topics",
-                                              icon: Layers,
-                                            },
-                                            {
-                                              key: "linkedNotes",
-                                              label: "Linked notes",
-                                              icon: FileText,
-                                            },
-                                            {
-                                              key: "dueDate",
-                                              label: "Due date",
-                                              icon: Calendar,
-                                            },
-                                            {
-                                              key: "createdDate",
-                                              label: "Created date",
-                                              icon: Clock,
-                                            },
-                                            {
-                                              key: "cover",
-                                              label: "Thumbnail",
-                                              icon: LayoutGrid,
-                                            },
-                                            {
-                                              key: "content",
-                                              label: "Snippet",
-                                              icon: FileText,
-                                            },
-                                            {
-                                              key: "subtitle",
-                                              label: "Provider",
-                                              icon: UserRound,
-                                            },
-                                            {
-                                              key: "resourceBadge",
-                                              label: "Type label",
-                                              icon: Tag,
-                                            },
-                                            {
-                                              key: "checkbox",
-                                              label: "Checkbox",
-                                              icon: CheckSquare,
-                                            },
-                                            {
-                                              key: "dragHandle",
-                                              label: "Drag handle",
-                                              icon: GripVertical,
-                                            },
-                                            {
-                                              key: "moreActions",
-                                              label: "More actions",
-                                              icon: MoreVertical,
-                                            },
-                                          ] as Array<{
-                                            key: ListsItemBooleanVisibilityKey;
-                                            label: string;
-                                            icon: React.ComponentType<{
-                                              className?: string;
-                                            }>;
-                                            hint?: string;
-                                          }>
-                                        ).map(
-                                          ({
-                                            key,
-                                            label,
-                                            icon: PropIcon,
-                                            hint,
-                                          }) => {
-                                            const isShown =
-                                              activeItemVisibility[key];
-                                            return (
-                                              <button
-                                                key={key}
-                                                type="button"
-                                                onClick={() =>
-                                                  toggleItemVisibility(key)
-                                                }
-                                                aria-pressed={isShown}
-                                                className="w-full h-7 px-2 rounded-md flex items-center justify-between gap-2 text-xs transition-colors hover:bg-[var(--bg-surface-hover)] cursor-pointer"
-                                                style={{
-                                                  color: isShown
-                                                    ? "var(--text-primary)"
-                                                    : "var(--text-muted)",
-                                                }}
-                                              >
-                                                <span className="inline-flex items-center gap-2 min-w-0">
-                                                  <PropIcon className="w-3.5 h-3.5 shrink-0" />
-                                                  <span className="truncate">
-                                                    {label}
-                                                  </span>
-                                                  {hint && (
-                                                    <span
-                                                      className="text-[10px] shrink-0"
-                                                      style={{
-                                                        color:
-                                                          "var(--text-muted)",
-                                                      }}
-                                                    >
-                                                      {hint}
-                                                    </span>
-                                                  )}
-                                                </span>
-                                                {isShown ? (
-                                                  <Eye
-                                                    className="w-3.5 h-3.5 shrink-0"
-                                                    style={{
-                                                      color: "var(--accent)",
-                                                    }}
-                                                  />
-                                                ) : (
-                                                  <EyeOff
-                                                    className="w-3.5 h-3.5 shrink-0 opacity-55"
-                                                    style={{
-                                                      color:
-                                                        "var(--text-muted)",
-                                                    }}
-                                                  />
-                                                )}
-                                              </button>
-                                            );
-                                          },
-                                        )}
-                                        <div
-                                          className="pt-1.5 mt-1 border-t space-y-1 px-1"
-                                          style={{
-                                            borderColor: "var(--border-subtle)",
-                                          }}
-                                        >
-                                          <div
-                                            className="text-[10px] font-semibold uppercase tracking-wider"
-                                            style={{
-                                              color: "var(--text-muted)",
-                                            }}
-                                          >
-                                            URL
-                                          </div>
-                                          <div className="grid grid-cols-4 gap-1">
-                                            {LISTS_URL_DISPLAY_OPTIONS.map(
-                                              (opt) => {
-                                                const active =
-                                                  activeItemVisibility.urlDisplay ===
-                                                  opt.id;
-                                                return (
-                                                  <button
-                                                    key={opt.id}
-                                                    type="button"
-                                                    onClick={() =>
-                                                      setItemUrlDisplay(opt.id)
-                                                    }
-                                                    aria-pressed={active}
-                                                    className="h-6 rounded border text-[10.5px] font-medium cursor-pointer"
-                                                    style={{
-                                                      backgroundColor: active
-                                                        ? "var(--accent-soft)"
-                                                        : "var(--bg-surface)",
-                                                      borderColor: active
-                                                        ? "var(--accent)"
-                                                        : "var(--border-subtle)",
-                                                      color: active
-                                                        ? "var(--accent)"
-                                                        : "var(--text-secondary)",
-                                                    }}
-                                                  >
-                                                    {opt.label}
-                                                  </button>
-                                                );
-                                              },
-                                            )}
-                                          </div>
-                                        </div>
-                                      </div>
-                                    </div>
-                                  )}
-                                </div>
-                              </div>
-                            );
-                          };
 
                           const renderItemsContainer = (
                             groupItems: ListItem[],

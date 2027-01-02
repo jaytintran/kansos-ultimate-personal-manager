@@ -1272,6 +1272,7 @@ export type ListsGroupOrderKind =
   | "status"
   | "sublist"
   | "tag"
+  | "topic"
   | "date"
   | "provider";
 

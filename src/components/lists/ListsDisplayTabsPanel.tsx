@@ -425,98 +425,75 @@ export const ListsDisplayTabsPanel: React.FC<ListsDisplayTabsPanelProps> = ({
 
         {activeTab === "organize" && (
           <div className="space-y-2">
-            {viewMode === "board" &&
-            !isSmartScope &&
-            hasSublists &&
-            includeNested &&
-            !hideStatusControls &&
-            onChangeBoardBy ? (
+            <div className="space-y-1">
+              <label
+                className="text-[11px] font-medium"
+                style={{ color: "var(--text-muted)" }}
+              >
+                Group By
+              </label>
+              <ThemedSelect
+                value={groupBy}
+                onChange={(v) => onChangeGroupBy(v as ListsGroupBy)}
+                options={[
+                  { value: "none", label: "None" },
+                  ...(isSmartScope
+                    ? [{ value: "subtab", label: "Sub-tabs" }]
+                    : []),
+                  ...(!hideStatusControls
+                    ? [{ value: "status", label: "Status" }]
+                    : []),
+                  ...(hasSublists && includeNested
+                    ? [{ value: "sublist", label: "Sublist" }]
+                    : []),
+                  { value: "tag", label: "Tag" },
+                  { value: "topic", label: "Topic" },
+                  { value: "date", label: "Date" },
+                  { value: "provider", label: "Provider" },
+                ]}
+                ariaLabel="Group by"
+                menuTitle="Group By"
+                fullWidth
+              />
+            </div>
+
+            {viewMode !== "board" && groupBy !== "none" && (
               <div className="space-y-1">
                 <label
                   className="text-[11px] font-medium"
                   style={{ color: "var(--text-muted)" }}
                 >
-                  Board Columns
+                  Then By
                 </label>
                 <ThemedSelect
-                  value={boardBy}
-                  onChange={(v) => onChangeBoardBy(v as "status" | "sublist")}
+                  value={thenBy}
+                  onChange={(v) => onChangeThenBy(v as ListsGroupBy)}
                   options={[
-                    { value: "sublist", label: "Sublists" },
-                    { value: "status", label: "Status" },
+                    { value: "none", label: "None" },
+                    ...(hasSublists && includeNested
+                      ? [{ value: "sublist", label: "Sublist" }]
+                      : []),
+                    ...(!hideStatusControls && groupBy !== "status"
+                      ? [{ value: "status", label: "Status" }]
+                      : []),
+                    ...(groupBy !== "tag"
+                      ? [{ value: "tag", label: "Tag" }]
+                      : []),
+                    ...(groupBy !== "topic"
+                      ? [{ value: "topic", label: "Topic" }]
+                      : []),
+                    ...(groupBy !== "date"
+                      ? [{ value: "date", label: "Date" }]
+                      : []),
+                    ...(groupBy !== "provider"
+                      ? [{ value: "provider", label: "Provider" }]
+                      : []),
                   ]}
-                  ariaLabel="Board columns"
-                  menuTitle="Board Columns"
+                  ariaLabel="Then by"
+                  menuTitle="Then By"
                   fullWidth
                 />
               </div>
-            ) : (
-              viewMode !== "board" && (
-                <>
-                  <div className="space-y-1">
-                    <label
-                      className="text-[11px] font-medium"
-                      style={{ color: "var(--text-muted)" }}
-                    >
-                      Group By
-                    </label>
-                    <ThemedSelect
-                      value={groupBy}
-                      onChange={(v) => onChangeGroupBy(v as ListsGroupBy)}
-                      options={[
-                        ...(isSmartScope
-                          ? [{ value: "subtab", label: "Sub-tabs" }]
-                          : []),
-                        ...(hasSublists && includeNested
-                          ? [{ value: "sublist", label: "Sublist" }]
-                          : []),
-                        ...(!hideStatusControls
-                          ? [{ value: "status", label: "Status" }]
-                          : []),
-                        { value: "date", label: "Due / Updated" },
-                        { value: "tag", label: "Tag" },
-                        { value: "none", label: "None" },
-                      ]}
-                      ariaLabel="Group by"
-                      menuTitle="Group By"
-                      fullWidth
-                    />
-                  </div>
-
-                  {groupBy !== "none" && (
-                    <div className="space-y-1">
-                      <label
-                        className="text-[11px] font-medium"
-                        style={{ color: "var(--text-muted)" }}
-                      >
-                        Then By
-                      </label>
-                      <ThemedSelect
-                        value={thenBy}
-                        onChange={(v) => onChangeThenBy(v as ListsGroupBy)}
-                        options={[
-                          { value: "none", label: "None" },
-                          ...(hasSublists && includeNested
-                            ? [{ value: "sublist", label: "Sublist" }]
-                            : []),
-                          ...(groupBy !== "tag"
-                            ? [{ value: "tag", label: "Tag" }]
-                            : []),
-                          ...(groupBy !== "date"
-                            ? [{ value: "date", label: "Due / Updated" }]
-                            : []),
-                          ...(!hideStatusControls && groupBy !== "status"
-                            ? [{ value: "status", label: "Status" }]
-                            : []),
-                        ]}
-                        ariaLabel="Then by"
-                        menuTitle="Then By"
-                        fullWidth
-                      />
-                    </div>
-                  )}
-                </>
-              )
             )}
 
             <div className="space-y-1">

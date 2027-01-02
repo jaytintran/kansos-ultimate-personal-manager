@@ -56,11 +56,13 @@ export interface ListsGlobalDisplayModalProps {
 }
 
 const GROUP_OPTIONS: Array<{ value: ListsGroupBy; label: string }> = [
+  { value: "none", label: "None" },
   { value: "status", label: "Status" },
   { value: "sublist", label: "Sublist" },
   { value: "tag", label: "Tag" },
+  { value: "topic", label: "Topic" },
   { value: "date", label: "Date" },
-  { value: "none", label: "None" },
+  { value: "provider", label: "Provider" },
 ];
 
 const SORT_OPTIONS: Array<{ value: ListsSortMode; label: string }> = [

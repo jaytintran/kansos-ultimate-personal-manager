@@ -299,6 +299,12 @@ interface NotebookSplitWorkspaceProps {
   onDropNotesOnPinned?: (noteIds: string[], pinned: boolean) => void;
   onClearDragStates?: () => void;
   renderNoteCard?: (note: Entry) => React.ReactNode;
+  renderNoteTableHeader?: (tableKey: string) => React.ReactNode;
+  renderNoteTableRow?: (note: Entry) => React.ReactNode;
+  renderNotebooksShelfForParent?: (
+    parentNotebookId: string | null,
+    onSelectNotebook: (nb: NoteNotebook, opts?: { newTab?: boolean }) => void,
+  ) => React.ReactNode;
 }
 
 export const NotebookSplitWorkspace: React.FC<NotebookSplitWorkspaceProps> = ({
@@ -335,6 +341,9 @@ export const NotebookSplitWorkspace: React.FC<NotebookSplitWorkspaceProps> = ({
   onDropNotesOnPinned,
   onClearDragStates,
   renderNoteCard,
+  renderNoteTableHeader,
+  renderNoteTableRow,
+  renderNotebooksShelfForParent,
 }) => {
   const splitScopeKey = activeNotebookId
     ? `nb:${activeNotebookId}`
@@ -818,11 +827,6 @@ export const NotebookSplitWorkspace: React.FC<NotebookSplitWorkspaceProps> = ({
         isExpanded,
         noteCount: count,
       });
-      if (hasChildren && isExpanded) {
-        for (const kid of visibleKids) {
-          visit(kid, depth + 1);
-        }
-      }
     };
 
     for (const node of startNodes) {
@@ -1783,9 +1787,9 @@ export const NotebookSplitWorkspace: React.FC<NotebookSplitWorkspaceProps> = ({
           )}
         </div>
 
-        {/* Left Rail Body: Clean Nested Folders / Grouping Buckets ONLY (items live on Right Canvas!) */}
+        {/* Left Rail Body: Overview + Divider + Flat Direct Children / Groups */}
         <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain p-1.5 space-y-0.5">
-          {/* Root / Current Scope Summary Row */}
+          {/* Top Overview Row */}
           {(() => {
             const isRootActive =
               !previewNotebookId && !selectedFacetKey;
@@ -1821,22 +1825,14 @@ export const NotebookSplitWorkspace: React.FC<NotebookSplitWorkspaceProps> = ({
                   isCompact ? "py-1.5" : "py-2"
                 } rounded-lg flex items-center justify-between gap-2 text-left cursor-pointer transition-colors hover:bg-[var(--bg-surface-subtle)]`}
                 style={{
-                  backgroundColor:
-                    rootDropActive || isRootActive
-                      ? "var(--accent-soft)"
-                      : "transparent",
+                  backgroundColor: rootDropActive
+                    ? "var(--accent-soft)"
+                    : "transparent",
                   outline: rootDropActive
                     ? "1.5px solid var(--accent)"
                     : "none",
                 }}
               >
-                {isRootActive && (
-                  <span
-                    aria-hidden="true"
-                    className="absolute left-0 top-1.5 bottom-1.5 w-[3px] rounded-r-full"
-                    style={{ backgroundColor: "var(--accent)" }}
-                  />
-                )}
                 <span className="min-w-0 flex items-center gap-2">
                   <Home
                     className="w-3.5 h-3.5 shrink-0"
@@ -1845,14 +1841,16 @@ export const NotebookSplitWorkspace: React.FC<NotebookSplitWorkspaceProps> = ({
                     }}
                   />
                   <span
-                    className="text-xs font-semibold truncate"
+                    className={`text-xs truncate ${
+                      isRootActive ? "font-semibold" : "font-medium"
+                    }`}
                     style={{
                       color: isRootActive
                         ? "var(--accent)"
                         : "var(--text-primary)",
                     }}
                   >
-                    Root Scope
+                    Overview
                   </span>
                 </span>
                 <span
@@ -1865,11 +1863,36 @@ export const NotebookSplitWorkspace: React.FC<NotebookSplitWorkspaceProps> = ({
             );
           })()}
 
-          {/* Nested Sub-Notebook Rows */}
+          {/* Subtle Divider + Section Micro-Header */}
+          <div
+            className="mt-1.5 pt-2 border-t px-2 pb-1 flex items-center justify-between gap-2"
+            style={{ borderColor: "var(--border-subtle)" }}
+          >
+            <span
+              className="text-[10px] font-semibold uppercase tracking-wider truncate"
+              style={{ color: "var(--text-muted)" }}
+            >
+              {effectiveLens === "subnotebook" ? "Sub-notebooks" : "Groups"}
+            </span>
+            {effectiveLens === "subnotebook" && scopeKind !== "archive" && (
+              <button
+                type="button"
+                onClick={() => onCreateSubNotebook(effectiveContainerId)}
+                title="New sub-notebook"
+                aria-label="New sub-notebook"
+                className="h-4 w-4 rounded inline-flex items-center justify-center shrink-0 cursor-pointer hover:bg-[var(--bg-surface-hover)] transition-colors"
+                style={{ color: "var(--text-muted)" }}
+              >
+                <Plus className="w-3 h-3" />
+              </button>
+            )}
+          </div>
+
+          {/* Flat Direct Sub-Notebook Rows */}
           {effectiveLens === "subnotebook" &&
             nestedNotebookRows.map((row) => {
               if (row.kind !== "notebook") return null;
-              const { nb, depth, hasChildren, isExpanded, noteCount } = row;
+              const { nb, hasChildren, isExpanded, noteCount } = row;
               const isSelected = previewNotebookId === nb.id;
               const focused = focusedRowKey === row.key;
               const dropActive = dragHoverTarget === row.key;
@@ -1910,68 +1933,34 @@ export const NotebookSplitWorkspace: React.FC<NotebookSplitWorkspaceProps> = ({
                     if (dragHoverTarget === row.key) setDragHoverTarget(null);
                   }}
                   onDrop={(e) => handleDropOnNotebook(e, nb.id)}
-                  className={`group relative w-full pr-2 ${
+                  className={`group relative w-full px-2 ${
                     isCompact ? "py-1.5" : "py-2"
-                  } rounded-lg flex items-center justify-between gap-1.5 text-left cursor-pointer transition-colors hover:bg-[var(--bg-surface-subtle)]`}
+                  } rounded-lg flex items-center justify-between gap-2 text-left cursor-pointer transition-colors hover:bg-[var(--bg-surface-subtle)]`}
                   style={{
-                    paddingLeft: `${8 + depth * 14}px`,
-                    backgroundColor:
-                      dropActive || isSelected
-                        ? "var(--accent-soft)"
-                        : focused
-                          ? "var(--bg-surface-subtle)"
-                          : "transparent",
+                    backgroundColor: dropActive
+                      ? "var(--accent-soft)"
+                      : !isSelected && focused
+                        ? "var(--bg-surface-subtle)"
+                        : "transparent",
                     outline: dropActive
                       ? "1.5px solid var(--accent)"
                       : "none",
                   }}
                 >
-                  {isSelected && (
-                    <span
-                      aria-hidden="true"
-                      className="absolute left-0 top-1.5 bottom-1.5 w-[3px] rounded-r-full"
-                      style={{ backgroundColor: "var(--accent)" }}
-                    />
-                  )}
-                  <div className="min-w-0 flex items-center gap-1.5 flex-1">
-                    <button
-                      type="button"
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        if (hasChildren) {
-                          setExpandedNbIds((prev) => ({
-                            ...prev,
-                            [nb.id]: !prev[nb.id],
-                          }));
-                        } else {
-                          handleDrillIntoNotebook(nb.id);
-                        }
-                      }}
-                      aria-label={
-                        hasChildren
-                          ? isExpanded
-                            ? "Collapse sub-notebooks"
-                            : "Expand sub-notebooks"
-                          : "Drill into notebook"
-                      }
-                      className={`h-4 w-4 rounded inline-flex items-center justify-center shrink-0 cursor-pointer hover:bg-[var(--bg-surface-hover)] ${
-                        hasChildren ? "opacity-80" : "opacity-0 group-hover:opacity-60"
-                      }`}
-                      style={{ color: "var(--text-muted)" }}
-                    >
-                      {hasChildren && isExpanded ? (
-                        <ChevronDown className="w-3 h-3" />
-                      ) : (
-                        <ChevronRight className="w-3 h-3" />
-                      )}
-                    </button>
+                  <div className="min-w-0 flex items-center gap-2 flex-1">
                     <DynamicIcon
                       name={resolveNotebookIconName(nb.icon)}
                       className="w-3.5 h-3.5 shrink-0"
-                      style={{ color: nb.color || "var(--accent)" }}
+                      style={{
+                        color: isSelected
+                          ? "var(--accent)"
+                          : nb.color || "var(--accent)",
+                      }}
                     />
                     <span
-                      className={`text-xs font-medium min-w-0 ${
+                      className={`text-xs min-w-0 ${
+                        isSelected ? "font-semibold" : "font-medium"
+                      } ${
                         subNotebookWrapTitle
                           ? "line-clamp-2 leading-snug"
                           : "truncate"
@@ -1985,11 +1974,30 @@ export const NotebookSplitWorkspace: React.FC<NotebookSplitWorkspaceProps> = ({
                       {nb.name}
                     </span>
                   </div>
-                  <span
-                    className="text-[11px] font-mono tabular-nums shrink-0"
-                    style={{ color: "var(--text-muted)" }}
-                  >
-                    {noteCount}
+                  <span className="flex items-center gap-1 shrink-0">
+                    <span
+                      className="text-[11px] font-mono tabular-nums"
+                      style={{ color: "var(--text-muted)" }}
+                    >
+                      {noteCount}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        handleDrillIntoNotebook(nb.id);
+                      }}
+                      aria-label={`Open ${nb.name}`}
+                      title={`Open ${nb.name}`}
+                      className={`h-4 w-4 rounded inline-flex items-center justify-center shrink-0 cursor-pointer hover:bg-[var(--bg-surface-hover)] transition-opacity ${
+                        hasChildren
+                          ? "opacity-55 group-hover:opacity-100"
+                          : "opacity-0 group-hover:opacity-55 hover:!opacity-100"
+                      }`}
+                      style={{ color: "var(--text-muted)" }}
+                    >
+                      <ChevronRight className="w-3 h-3" />
+                    </button>
                   </span>
                 </div>
               );
@@ -2047,28 +2055,22 @@ export const NotebookSplitWorkspace: React.FC<NotebookSplitWorkspaceProps> = ({
                     isCompact ? "py-1.5" : "py-2"
                   } rounded-lg flex items-center justify-between gap-2 text-left cursor-pointer transition-colors hover:bg-[var(--bg-surface-subtle)]`}
                   style={{
-                    backgroundColor:
-                      dropActive || active
-                        ? "var(--accent-soft)"
-                        : focused
-                          ? "var(--bg-surface-subtle)"
-                          : "transparent",
+                    backgroundColor: dropActive
+                      ? "var(--accent-soft)"
+                      : !active && focused
+                        ? "var(--bg-surface-subtle)"
+                        : "transparent",
                     outline: dropActive
                       ? "1.5px solid var(--accent)"
                       : "none",
                   }}
                 >
-                  {active && (
-                    <span
-                      aria-hidden="true"
-                      className="absolute left-0 top-1.5 bottom-1.5 w-[3px] rounded-r-full"
-                      style={{ backgroundColor: "var(--accent)" }}
-                    />
-                  )}
                   <span className="min-w-0 flex items-center gap-2">
                     {renderFacetIcon(facet)}
                     <span
-                      className="text-xs font-medium truncate"
+                      className={`text-xs truncate ${
+                        active ? "font-semibold" : "font-medium"
+                      }`}
                       style={{
                         color: active ? "var(--accent)" : "var(--text-primary)",
                       }}
@@ -2462,212 +2464,380 @@ export const NotebookSplitWorkspace: React.FC<NotebookSplitWorkspaceProps> = ({
               </div>
             </div>
 
-            {rightPaneNotes.length === 0 ? (
-              <div
-                className="flex-1 flex flex-col items-center justify-center p-8 text-center space-y-2"
-                style={{ color: "var(--text-muted)" }}
-              >
-                <Layers className="w-6 h-6 opacity-40" />
-                <div
-                  className="text-sm font-medium"
-                  style={{ color: "var(--text-secondary)" }}
-                >
-                  {rightQueryNorm ? "No matching notes" : "No notes here yet"}
-                </div>
-                <p className="text-xs max-w-xs">
-                  {rightQueryNorm
-                    ? "Try clearing the search in this pane."
-                    : "Select another folder or create a new note."}
-                </p>
-              </div>
-            ) : rightLayout === "table" ? (
-              <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain">
-                {rightSections.map((sec) => {
-                  const showHeading = Boolean(sec.label);
-                  const collapsed =
-                    showHeading && Boolean(collapsedRightSections[sec.key]);
-                  return (
-                    <div key={sec.key}>
-                      {showHeading && (
-                        <button
-                          type="button"
-                          onClick={() =>
-                            setCollapsedRightSections((prev) => ({
-                              ...prev,
-                              [sec.key]: !prev[sec.key],
-                            }))
-                          }
-                          aria-expanded={!collapsed}
-                          className="w-full px-4 py-1.5 border-b flex items-center justify-between text-[10.5px] font-mono uppercase tracking-wider cursor-pointer"
+            {(() => {
+              const overviewShelf =
+                !selectedFacetKey && renderNotebooksShelfForParent
+                  ? renderNotebooksShelfForParent(
+                      previewNotebookId ?? currentDrillId ?? null,
+                      (nb, opts) => {
+                        if (opts?.newTab) {
+                          onOpenNotebookInTab?.(nb.id);
+                          return;
+                        }
+                        if ((nb.parentId ?? null) === (currentDrillId ?? null)) {
+                          setFocusedRowKey(`nb:${nb.id}`);
+                          setPreviewNotebookId(nb.id);
+                          setSelectedFacetKey(null);
+                          setInlineEditorNoteId(null);
+                          setMobilePane("overview");
+                          return;
+                        }
+                        handleDrillIntoNotebook(nb.id);
+                      },
+                    )
+                  : null;
+
+              if (rightPaneNotes.length === 0) {
+                return (
+                  <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain p-3 sm:p-4 flex flex-col gap-4">
+                    {overviewShelf}
+                    <div
+                      className="flex-1 flex flex-col items-center justify-center p-8 text-center space-y-2 rounded-xl border border-dashed"
+                      style={{
+                        color: "var(--text-muted)",
+                        borderColor: "var(--border-subtle)",
+                      }}
+                    >
+                      <Layers className="w-6 h-6 opacity-40" />
+                      <div
+                        className="text-sm font-medium"
+                        style={{ color: "var(--text-secondary)" }}
+                      >
+                        {rightQueryNorm ? "No matching notes" : "No notes here yet"}
+                      </div>
+                      <p className="text-xs max-w-xs">
+                        {rightQueryNorm
+                          ? "Try clearing the search in this pane."
+                          : "Select another folder or create a new note."}
+                      </p>
+                    </div>
+                  </div>
+                );
+              }
+
+              if (rightLayout === "table") {
+                return (
+                  <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain p-3 sm:p-4 space-y-4">
+                    {overviewShelf}
+                    {rightSections.map((sec) => {
+                      const panelTitle =
+                        sec.label ||
+                        (previewNotebookId
+                          ? notebookMap.get(previewNotebookId)?.name
+                          : null) ||
+                        activeNotebook?.name ||
+                        "Notes";
+                      const collapsed = Boolean(collapsedRightSections[sec.key]);
+                      const handleAddToSection = () => {
+                        const targetNotebookId = sec.key.startsWith("nb:")
+                          ? sec.key.slice(3)
+                          : effectiveContainerId;
+                        onCreateNote({
+                          notebookId:
+                            targetNotebookId === "__unfiled__"
+                              ? null
+                              : targetNotebookId,
+                        });
+                      };
+                      return (
+                        <section
+                          key={sec.key}
+                          className="rounded-lg border overflow-hidden shadow-sm"
                           style={{
-                            borderColor: "var(--border-subtle)",
-                            color: "var(--text-muted)",
-                            backgroundColor: "var(--bg-surface-subtle)",
+                            backgroundColor: "var(--bg-elevated)",
+                            borderColor: "var(--border-strong)",
                           }}
                         >
-                          <span className="inline-flex items-center gap-1.5">
-                            {collapsed ? (
-                              <ChevronRight className="w-3 h-3" />
-                            ) : (
-                              <ChevronDown className="w-3 h-3" />
-                            )}
-                            <span>{sec.label}</span>
-                          </span>
-                          <span className="tabular-nums">{sec.items.length}</span>
-                        </button>
-                      )}
-                      {!collapsed &&
-                        sec.items.map((note) => {
-                          const nb = note.notebookId
-                            ? notebookMap.get(note.notebookId)
-                            : null;
-                          return (
-                            <div
-                              key={note.id}
-                              draggable
-                              onDragStart={(e) => {
-                                e.dataTransfer.setData(NOTE_ID_MIME, note.id);
-                                if (activeDragNoteIdRef) {
-                                  activeDragNoteIdRef.current = note.id;
-                                }
-                              }}
-                              onDragEnd={() => {
-                                if (activeDragNoteIdRef) {
-                                  activeDragNoteIdRef.current = null;
-                                }
-                                onClearDragStates?.();
-                              }}
-                              onClick={() => handleOpenInlineEditor(note.id)}
-                              onContextMenu={(e) => onNoteContextMenu(note, e)}
-                              className="group w-full px-4 py-2 border-b flex items-center justify-between gap-3 text-left cursor-pointer transition-colors hover:bg-[var(--bg-surface-subtle)]"
-                              style={{ borderColor: "var(--border-subtle)" }}
+                          <div
+                            className={`flex items-center justify-between gap-2 px-3 py-2 transition-colors ${
+                              !collapsed ? "border-b" : ""
+                            }`}
+                            style={{ borderColor: "var(--border-subtle)" }}
+                          >
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setCollapsedRightSections((prev) => ({
+                                  ...prev,
+                                  [sec.key]: !prev[sec.key],
+                                }))
+                              }
+                              aria-expanded={!collapsed}
+                              className="flex-1 min-w-0 flex items-center gap-2 text-left cursor-pointer hover:text-[var(--text-primary)]"
+                              style={{ color: "var(--text-primary)" }}
                             >
-                              <div className="min-w-0 flex items-center gap-2 flex-1">
-                                {showIcon && (
-                                  <NotePageIcon
-                                    icon={note.icon}
-                                    className="w-3.5 h-3.5 shrink-0"
-                                  />
-                                )}
-                                <span
-                                  className="text-xs font-medium truncate"
-                                  style={{ color: "var(--text-primary)" }}
-                                >
-                                  {note.title || "Untitled Note"}
-                                </span>
-                                {note.pinned && (
-                                  <Pin
-                                    className="w-3 h-3 shrink-0"
-                                    style={{ color: "var(--accent)" }}
-                                  />
-                                )}
-                              </div>
-                              <div className="flex items-center gap-2 shrink-0">
-                                {nb && (
-                                  <span
-                                    className="hidden sm:inline text-[11px] truncate max-w-[130px]"
-                                    style={{ color: "var(--text-muted)" }}
-                                  >
-                                    {nb.name}
-                                  </span>
-                                )}
-                                <span
-                                  className="text-[11px] font-mono tabular-nums"
+                              {collapsed ? (
+                                <ChevronRight
+                                  className="w-3.5 h-3.5 shrink-0"
                                   style={{ color: "var(--text-muted)" }}
-                                >
-                                  {formatShortDate(note.updatedAt || note.createdAt)}
-                                </span>
-                              </div>
-                            </div>
-                          );
-                        })}
-                    </div>
-                  );
-                })}
-              </div>
-            ) : (
-              <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain p-3 sm:p-4 space-y-4">
-                {rightSections.map((sec) => {
-                  const showHeading = Boolean(sec.label);
-                  const collapsed =
-                    showHeading && Boolean(collapsedRightSections[sec.key]);
-                  return (
-                    <div key={sec.key} className="space-y-2.5">
-                      {showHeading && (
-                        <button
-                          type="button"
-                          onClick={() =>
-                            setCollapsedRightSections((prev) => ({
-                              ...prev,
-                              [sec.key]: !prev[sec.key],
-                            }))
-                          }
-                          aria-expanded={!collapsed}
-                          className="w-full flex items-center justify-between gap-2 px-0.5 py-0.5 text-left cursor-pointer hover:text-[var(--text-primary)]"
-                          style={{ color: "var(--text-muted)" }}
-                        >
-                          <span className="inline-flex items-center gap-1.5 text-[10.5px] font-mono uppercase tracking-wider">
-                            {collapsed ? (
-                              <ChevronRight className="w-3.5 h-3.5" />
-                            ) : (
-                              <ChevronDown className="w-3.5 h-3.5" />
+                                />
+                              ) : (
+                                <ChevronDown
+                                  className="w-3.5 h-3.5 shrink-0"
+                                  style={{ color: "var(--text-muted)" }}
+                                />
+                              )}
+                              <span className="text-[13px] font-semibold tracking-tight truncate">
+                                {panelTitle}
+                              </span>
+                              <span
+                                className="text-[11px] font-mono tabular-nums shrink-0"
+                                style={{ color: "var(--text-muted)" }}
+                              >
+                                {sec.items.length}
+                              </span>
+                            </button>
+                            {scopeKind !== "archive" && (
+                              <button
+                                type="button"
+                                onClick={handleAddToSection}
+                                className="h-6 px-2 rounded-md text-[11px] font-medium inline-flex items-center gap-1 transition-colors hover:bg-[var(--bg-surface-subtle)] cursor-pointer whitespace-nowrap shrink-0"
+                                style={{ color: "var(--text-secondary)" }}
+                              >
+                                <Plus className="w-3 h-3" />
+                                <span>Add</span>
+                              </button>
                             )}
-                            <span>{sec.label}</span>
-                          </span>
-                          <span className="text-[11px] font-mono tabular-nums">
-                            {sec.items.length}
-                          </span>
-                        </button>
-                      )}
-
-                      {!collapsed && (
-                        <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 auto-rows-fr gap-3">
-                          {sec.items.map((note) =>
-                            renderNoteCard ? (
-                              <div
-                                key={note.id}
-                                className="relative group h-full"
-                                onClickCapture={(e) => {
-                                  if (
-                                    (e.target as HTMLElement)?.closest("button, a, input")
-                                  ) {
-                                    return;
-                                  }
-                                  e.preventDefault();
-                                  e.stopPropagation();
-                                  handleOpenInlineEditor(note.id);
-                                }}
-                                onContextMenu={(e) => onNoteContextMenu(note, e)}
-                              >
-                                {renderNoteCard(note)}
-                              </div>
-                            ) : (
-                              <div
-                                key={note.id}
-                                onClick={() => handleOpenInlineEditor(note.id)}
-                                onContextMenu={(e) => onNoteContextMenu(note, e)}
-                                className="relative group h-full p-3 rounded-xl border text-left space-y-1 hover:border-[var(--border-strong)] cursor-pointer"
-                                style={{
-                                  backgroundColor: "var(--bg-surface)",
-                                  borderColor: "var(--border-subtle)",
-                                }}
-                              >
+                          </div>
+                          {!collapsed &&
+                            (renderNoteTableRow ? (
+                              <div className="overflow-x-auto">
+                                {renderNoteTableHeader?.(`split:${sec.key}`)}
                                 <div
-                                  className="text-xs font-semibold truncate"
-                                  style={{ color: "var(--text-primary)" }}
+                                  className="divide-y"
+                                  style={{ borderColor: "var(--border-subtle)" }}
                                 >
-                                  {note.title || "Untitled Note"}
+                                  {sec.items.map((note) => (
+                                    <div
+                                      key={note.id}
+                                      onClickCapture={(e) => {
+                                        if (
+                                          (e.target as HTMLElement)?.closest(
+                                            "button, a, input, [role='checkbox']",
+                                          )
+                                        ) {
+                                          return;
+                                        }
+                                        e.preventDefault();
+                                        e.stopPropagation();
+                                        handleOpenInlineEditor(note.id);
+                                      }}
+                                      onContextMenu={(e) => onNoteContextMenu(note, e)}
+                                    >
+                                      {renderNoteTableRow(note)}
+                                    </div>
+                                  ))}
                                 </div>
                               </div>
-                            ),
+                            ) : (
+                              <div className="divide-y" style={{ borderColor: "var(--border-subtle)" }}>
+                                {sec.items.map((note) => {
+                                  const nb = note.notebookId
+                                    ? notebookMap.get(note.notebookId)
+                                    : null;
+                                  return (
+                                    <div
+                                      key={note.id}
+                                      draggable
+                                      onDragStart={(e) => {
+                                        e.dataTransfer.setData(NOTE_ID_MIME, note.id);
+                                        if (activeDragNoteIdRef) {
+                                          activeDragNoteIdRef.current = note.id;
+                                        }
+                                      }}
+                                      onDragEnd={() => {
+                                        if (activeDragNoteIdRef) {
+                                          activeDragNoteIdRef.current = null;
+                                        }
+                                        onClearDragStates?.();
+                                      }}
+                                      onClick={() => handleOpenInlineEditor(note.id)}
+                                      onContextMenu={(e) => onNoteContextMenu(note, e)}
+                                      className="group w-full px-4 py-2 flex items-center justify-between gap-3 text-left cursor-pointer transition-colors hover:bg-[var(--bg-surface-subtle)]"
+                                    >
+                                      <div className="min-w-0 flex items-center gap-2 flex-1">
+                                        {showIcon && (
+                                          <NotePageIcon
+                                            icon={note.icon}
+                                            className="w-3.5 h-3.5 shrink-0"
+                                          />
+                                        )}
+                                        <span
+                                          className="text-xs font-medium truncate"
+                                          style={{ color: "var(--text-primary)" }}
+                                        >
+                                          {note.title || "Untitled Note"}
+                                        </span>
+                                        {note.pinned && (
+                                          <Pin
+                                            className="w-3 h-3 shrink-0"
+                                            style={{ color: "var(--accent)" }}
+                                          />
+                                        )}
+                                      </div>
+                                      <div className="flex items-center gap-2 shrink-0">
+                                        {nb && (
+                                          <span
+                                            className="hidden sm:inline text-[11px] truncate max-w-[130px]"
+                                            style={{ color: "var(--text-muted)" }}
+                                          >
+                                            {nb.name}
+                                          </span>
+                                        )}
+                                        <span
+                                          className="text-[11px] font-mono tabular-nums"
+                                          style={{ color: "var(--text-muted)" }}
+                                        >
+                                          {formatShortDate(note.updatedAt || note.createdAt)}
+                                        </span>
+                                      </div>
+                                    </div>
+                                  );
+                                })}
+                              </div>
+                            ))}
+                        </section>
+                      );
+                    })}
+                  </div>
+                );
+              }
+
+              return (
+                <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain p-3 sm:p-4 space-y-4">
+                  {overviewShelf}
+                  {rightSections.map((sec) => {
+                    const panelTitle =
+                      sec.label ||
+                      (previewNotebookId
+                        ? notebookMap.get(previewNotebookId)?.name
+                        : null) ||
+                      activeNotebook?.name ||
+                      "Notes";
+                    const collapsed = Boolean(collapsedRightSections[sec.key]);
+                    const handleAddToSection = () => {
+                      const targetNotebookId = sec.key.startsWith("nb:")
+                        ? sec.key.slice(3)
+                        : effectiveContainerId;
+                      onCreateNote({
+                        notebookId:
+                          targetNotebookId === "__unfiled__"
+                            ? null
+                            : targetNotebookId,
+                      });
+                    };
+                    return (
+                      <section
+                        key={sec.key}
+                        className="rounded-lg border overflow-hidden shadow-sm"
+                        style={{
+                          backgroundColor: "var(--bg-elevated)",
+                          borderColor: "var(--border-strong)",
+                        }}
+                      >
+                        <div
+                          className={`flex items-center justify-between gap-2 px-3 py-2 transition-colors ${
+                            !collapsed ? "border-b" : ""
+                          }`}
+                          style={{ borderColor: "var(--border-subtle)" }}
+                        >
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setCollapsedRightSections((prev) => ({
+                                ...prev,
+                                [sec.key]: !prev[sec.key],
+                              }))
+                            }
+                            aria-expanded={!collapsed}
+                            className="flex-1 min-w-0 flex items-center gap-2 text-left cursor-pointer hover:text-[var(--text-primary)]"
+                            style={{ color: "var(--text-primary)" }}
+                          >
+                            {collapsed ? (
+                              <ChevronRight
+                                className="w-3.5 h-3.5 shrink-0"
+                                style={{ color: "var(--text-muted)" }}
+                              />
+                            ) : (
+                              <ChevronDown
+                                className="w-3.5 h-3.5 shrink-0"
+                                style={{ color: "var(--text-muted)" }}
+                              />
+                            )}
+                            <span className="text-[13px] font-semibold tracking-tight truncate">
+                              {panelTitle}
+                            </span>
+                            <span
+                              className="text-[11px] font-mono tabular-nums shrink-0"
+                              style={{ color: "var(--text-muted)" }}
+                            >
+                              {sec.items.length}
+                            </span>
+                          </button>
+                          {scopeKind !== "archive" && (
+                            <button
+                              type="button"
+                              onClick={handleAddToSection}
+                              className="h-6 px-2 rounded-md text-[11px] font-medium inline-flex items-center gap-1 transition-colors hover:bg-[var(--bg-surface-subtle)] cursor-pointer whitespace-nowrap shrink-0"
+                              style={{ color: "var(--text-secondary)" }}
+                            >
+                              <Plus className="w-3 h-3" />
+                              <span>Add</span>
+                            </button>
                           )}
                         </div>
-                      )}
-                    </div>
-                  );
-                })}
-              </div>
-            )}
+
+                        {!collapsed && (
+                          <div className="p-3">
+                            <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 auto-rows-fr gap-3">
+                              {sec.items.map((note) =>
+                                renderNoteCard ? (
+                                  <div
+                                    key={note.id}
+                                    className="relative group h-full"
+                                    onClickCapture={(e) => {
+                                      if (
+                                        (e.target as HTMLElement)?.closest("button, a, input")
+                                      ) {
+                                        return;
+                                      }
+                                      e.preventDefault();
+                                      e.stopPropagation();
+                                      handleOpenInlineEditor(note.id);
+                                    }}
+                                    onContextMenu={(e) => onNoteContextMenu(note, e)}
+                                  >
+                                    {renderNoteCard(note)}
+                                  </div>
+                                ) : (
+                                  <div
+                                    key={note.id}
+                                    onClick={() => handleOpenInlineEditor(note.id)}
+                                    onContextMenu={(e) => onNoteContextMenu(note, e)}
+                                    className="relative group h-full p-3 rounded-xl border text-left space-y-1 hover:border-[var(--border-strong)] cursor-pointer"
+                                    style={{
+                                      backgroundColor: "var(--bg-surface)",
+                                      borderColor: "var(--border-subtle)",
+                                    }}
+                                  >
+                                    <div
+                                      className="text-xs font-semibold truncate"
+                                      style={{ color: "var(--text-primary)" }}
+                                    >
+                                      {note.title || "Untitled Note"}
+                                    </div>
+                                  </div>
+                                ),
+                              )}
+                            </div>
+                          </div>
+                        )}
+                      </section>
+                    );
+                  })}
+                </div>
+              );
+            })()}
           </>
         );
         })()}

@@ -21,6 +21,9 @@ export interface KanbanColumnDef {
   status?: ListItemStatus;
   listId?: string;
   tag?: string;
+  topic?: string;
+  provider?: string;
+  dateKey?: string;
   collapsible?: boolean;
   items: ListItem[];
 }
@@ -710,4 +713,141 @@ export function buildKanbanColumnsForTags(
   }
 
   return cols;
+}
+
+export function buildKanbanColumnsForTopics(
+  items: ListItem[],
+  getTopics: (item: ListItem) => string[],
+  fallbackColor = "#6366f1",
+): KanbanColumnDef[] {
+  const buckets = new Map<string, { label: string; items: ListItem[] }>();
+  const empty: ListItem[] = [];
+
+  for (const item of items) {
+    const primary = getTopics(item)[0]?.trim();
+    if (!primary) {
+      empty.push(item);
+    } else {
+      const key = primary.toLowerCase();
+      const entry = buckets.get(key) || { label: primary, items: [] };
+      entry.items.push(item);
+      buckets.set(key, entry);
+    }
+  }
+
+  const cols: KanbanColumnDef[] = Array.from(buckets.entries())
+    .sort(([, a], [, b]) => a.label.localeCompare(b.label))
+    .map(([key, entry]) => ({
+      id: `topic:${key}`,
+      label: entry.label,
+      color: fallbackColor,
+      topic: entry.label,
+      items: entry.items,
+    }));
+
+  if (empty.length > 0 || cols.length === 0) {
+    cols.push({
+      id: "topic:__none__",
+      label: cols.length === 0 ? "Items" : "No Topic",
+      color: fallbackColor,
+      topic: "",
+      items: empty,
+    });
+  }
+
+  return cols;
+}
+
+export function buildKanbanColumnsForProviders(
+  items: ListItem[],
+  getProvider: (item: ListItem) => string,
+  fallbackColor = "#0ea5e9",
+): KanbanColumnDef[] {
+  const buckets = new Map<string, { label: string; items: ListItem[] }>();
+  const empty: ListItem[] = [];
+
+  for (const item of items) {
+    const provider = getProvider(item).trim();
+    if (!provider) {
+      empty.push(item);
+    } else {
+      const key = provider.toLowerCase();
+      const entry = buckets.get(key) || { label: provider, items: [] };
+      entry.items.push(item);
+      buckets.set(key, entry);
+    }
+  }
+
+  const cols: KanbanColumnDef[] = Array.from(buckets.entries())
+    .sort(([, a], [, b]) => a.label.localeCompare(b.label))
+    .map(([key, entry]) => ({
+      id: `provider:${key}`,
+      label: entry.label,
+      color: fallbackColor,
+      provider: entry.label,
+      items: entry.items,
+    }));
+
+  if (empty.length > 0 || cols.length === 0) {
+    cols.push({
+      id: "provider:__none__",
+      label: cols.length === 0 ? "Items" : "No Provider",
+      color: fallbackColor,
+      provider: "",
+      items: empty,
+    });
+  }
+
+  return cols;
+}
+
+export function buildKanbanColumnsForDates(
+  items: ListItem[],
+  toDayKey: (iso: string | Date) => string,
+  formatHeading: (dayKey: string) => string,
+  fallbackColor = "#f59e0b",
+): KanbanColumnDef[] {
+  const buckets = new Map<string, ListItem[]>();
+
+  for (const item of items) {
+    const dayKey = toDayKey(item.scheduledAt || item.updatedAt || item.createdAt);
+    const arr = buckets.get(dayKey) || [];
+    arr.push(item);
+    buckets.set(dayKey, arr);
+  }
+
+  const cols: KanbanColumnDef[] = Array.from(buckets.entries())
+    .sort(([a], [b]) => b.localeCompare(a))
+    .map(([dayKey, bucket]) => ({
+      id: `date:${dayKey}`,
+      label: formatHeading(dayKey),
+      color: fallbackColor,
+      dateKey: dayKey,
+      items: bucket,
+    }));
+
+  if (cols.length === 0) {
+    cols.push({
+      id: "date:__empty__",
+      label: "Items",
+      color: fallbackColor,
+      items: [],
+    });
+  }
+
+  return cols;
+}
+
+export function buildKanbanColumnsForAll(
+  items: ListItem[],
+  fallbackColor = "#64748b",
+): KanbanColumnDef[] {
+  return [
+    {
+      id: "all",
+      label: "All Items",
+      color: fallbackColor,
+      items,
+    },
+  ];
 }

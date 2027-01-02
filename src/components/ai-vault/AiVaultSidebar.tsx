@@ -468,11 +468,7 @@ export const AiVaultWorkspaceTree: React.FC<
             } transition-colors hover:bg-[var(--bg-surface-hover)] cursor-pointer`}
             style={{
               paddingLeft: `${depth * (isMobile ? 16 : 13) + (isMobile ? 10 : 6)}px`,
-              backgroundColor: isDropInside
-                ? "var(--accent-soft)"
-                : active
-                  ? "color-mix(in srgb, var(--accent-soft) 70%, transparent)"
-                  : undefined,
+              backgroundColor: isDropInside ? "var(--accent-soft)" : undefined,
               outline: isDropInside ? "1px solid var(--accent)" : undefined,
               opacity: draggingFolderId === folder.id ? 0.5 : 1,
             }}

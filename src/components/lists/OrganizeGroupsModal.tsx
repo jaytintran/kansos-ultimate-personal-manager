@@ -39,6 +39,7 @@ const KIND_LABELS: Record<ListsGroupOrderKind, string> = {
   status: "Status",
   sublist: "Sublist",
   tag: "Tag",
+  topic: "Topic",
   date: "Date",
   provider: "Provider",
 };

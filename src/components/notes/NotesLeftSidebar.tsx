@@ -1662,10 +1662,9 @@ const NotesWorkspaceTreeBody: React.FC<
                             isItemDropHover ? "ring-1 ring-[var(--accent)]" : ""
                           }`}
                           style={{
-                            backgroundColor:
-                              isItemDropHover || active
-                                ? "var(--accent-soft)"
-                                : undefined,
+                            backgroundColor: isItemDropHover
+                              ? "var(--accent-soft)"
+                              : undefined,
                             color:
                               isItemDropHover || active
                                 ? "var(--accent)"
@@ -1696,7 +1695,7 @@ const NotesWorkspaceTreeBody: React.FC<
                             />
                             <span
                               className={`truncate ${
-                                active ? "font-medium" : "font-normal"
+                                active ? "font-semibold" : "font-normal"
                               }`}
                               style={{
                                 color:

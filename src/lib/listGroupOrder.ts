@@ -5,6 +5,7 @@ export function isGroupOrderKind(value: string): value is ListsGroupOrderKind {
     value === "status" ||
     value === "sublist" ||
     value === "tag" ||
+    value === "topic" ||
     value === "date" ||
     value === "provider"
   );

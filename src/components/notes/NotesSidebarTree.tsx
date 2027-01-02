@@ -131,10 +131,9 @@ export const NotesSidebarTree: React.FC<NotesSidebarTreeProps> = ({
     return (
       <div key={note.id}>
         <div
-          className="group flex items-center gap-1 pr-1.5 py-1 rounded-lg transition-colors text-xs"
+          className="group flex items-center gap-1 pr-1.5 py-1 rounded-lg transition-colors text-xs hover:bg-[var(--bg-surface-subtle)]"
           style={{
             paddingLeft: `${8 + depth * 14}px`,
-            backgroundColor: isActive ? "var(--accent-soft)" : "transparent",
             color: isActive ? "var(--accent)" : "var(--text-secondary)",
           }}
         >
@@ -167,7 +166,7 @@ export const NotesSidebarTree: React.FC<NotesSidebarTreeProps> = ({
               {note.icon || "📝"}
             </span>
             <span
-              className="truncate font-medium"
+              className={`truncate ${isActive ? "font-semibold" : "font-medium"}`}
               style={{
                 color: isActive ? "var(--accent)" : "var(--text-primary)",
               }}
@@ -281,12 +280,12 @@ export const NotesSidebarTree: React.FC<NotesSidebarTreeProps> = ({
               onSelectScope({ type: "all" });
               onCloseMobile();
             }}
-            className="w-full px-2.5 py-1.5 rounded-lg text-xs font-medium flex items-center justify-between transition-colors"
+            className={`w-full px-2.5 py-1.5 rounded-lg text-xs flex items-center justify-between transition-colors hover:bg-[var(--bg-surface-subtle)] ${
+              activeScope.type === "all" && !activeNoteId
+                ? "font-semibold"
+                : "font-medium"
+            }`}
             style={{
-              backgroundColor:
-                activeScope.type === "all" && !activeNoteId
-                  ? "var(--accent-soft)"
-                  : "transparent",
               color:
                 activeScope.type === "all" && !activeNoteId
                   ? "var(--accent)"
@@ -311,12 +310,12 @@ export const NotesSidebarTree: React.FC<NotesSidebarTreeProps> = ({
               onSelectScope({ type: "favorites" });
               onCloseMobile();
             }}
-            className="w-full px-2.5 py-1.5 rounded-lg text-xs font-medium flex items-center justify-between transition-colors"
+            className={`w-full px-2.5 py-1.5 rounded-lg text-xs flex items-center justify-between transition-colors hover:bg-[var(--bg-surface-subtle)] ${
+              activeScope.type === "favorites" && !activeNoteId
+                ? "font-semibold"
+                : "font-medium"
+            }`}
             style={{
-              backgroundColor:
-                activeScope.type === "favorites" && !activeNoteId
-                  ? "var(--accent-soft)"
-                  : "transparent",
               color:
                 activeScope.type === "favorites" && !activeNoteId
                   ? "var(--accent)"
@@ -356,10 +355,6 @@ export const NotesSidebarTree: React.FC<NotesSidebarTreeProps> = ({
                   }}
                   className="w-full px-2.5 py-1 rounded-lg text-xs flex items-center gap-2 text-left transition-colors hover:bg-[var(--bg-surface-subtle)]"
                   style={{
-                    backgroundColor:
-                      activeNoteId === fav.id
-                        ? "var(--accent-soft)"
-                        : "transparent",
                     color:
                       activeNoteId === fav.id
                         ? "var(--accent)"
@@ -367,7 +362,11 @@ export const NotesSidebarTree: React.FC<NotesSidebarTreeProps> = ({
                   }}
                 >
                   <span className="text-xs shrink-0">{fav.icon || "📝"}</span>
-                  <span className="truncate font-medium">
+                  <span
+                    className={`truncate ${
+                      activeNoteId === fav.id ? "font-semibold" : "font-medium"
+                    }`}
+                  >
                     {fav.title || "Untitled Note"}
                   </span>
                 </button>
@@ -439,14 +438,7 @@ export const NotesSidebarTree: React.FC<NotesSidebarTreeProps> = ({
 
               return (
                 <div key={nb.id} className="space-y-0.5">
-                  <div
-                    className="group relative flex items-center gap-1 px-1.5 py-1 rounded-lg transition-colors"
-                    style={{
-                      backgroundColor: isScopeActive
-                        ? "var(--accent-soft)"
-                        : "transparent",
-                    }}
-                  >
+                  <div className="group relative flex items-center gap-1 px-1.5 py-1 rounded-lg transition-colors hover:bg-[var(--bg-surface-subtle)]">
                     <button
                       type="button"
                       onClick={() =>
@@ -627,12 +619,12 @@ export const NotesSidebarTree: React.FC<NotesSidebarTreeProps> = ({
             onSelectScope({ type: "archive" });
             onCloseMobile();
           }}
-          className="w-full px-2.5 py-1.5 rounded-lg text-xs font-medium flex items-center justify-between transition-colors hover:bg-[var(--bg-surface-subtle)]"
+          className={`w-full px-2.5 py-1.5 rounded-lg text-xs flex items-center justify-between transition-colors hover:bg-[var(--bg-surface-subtle)] ${
+            activeScope.type === "archive" && !activeNoteId
+              ? "font-semibold"
+              : "font-medium"
+          }`}
           style={{
-            backgroundColor:
-              activeScope.type === "archive" && !activeNoteId
-                ? "var(--accent-soft)"
-                : "transparent",
             color:
               activeScope.type === "archive" && !activeNoteId
                 ? "var(--accent)"
